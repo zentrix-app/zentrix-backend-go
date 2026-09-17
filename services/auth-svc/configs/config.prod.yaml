@@ -1,0 +1,78 @@
+server:
+  address: ":8080"
+  openapiPath: "/api.json"
+  swaggerPath: "/swagger"
+  errorStack: false
+  errorLogEnabled: false
+  errorLogPattern: "error-{Ymd}.log"
+
+logger:
+  path: "./log/"
+  file: "app.log"
+  prefix: ""
+  level: "info"
+  timeFormat: "2006-01-02 15:04:05"
+  ctxKeys: ["req", "TraceId"]
+  header: true
+  stSkip: 0
+  stdout: true
+  rotateSize: 100
+  rotateExpire: 30
+  rotateBackupLimit: 5
+  rotateBackupExpire: 30
+  rotateBackupCompress: 1
+  rotateCheckInterval: "1h"
+  stdoutColorDisabled: true
+  writerColorEnable: false
+  flags: 92
+
+database:
+  host: "postgres"
+  port: "5432"
+  user: "admin"
+  password: "admin123"
+  dbname: "auth-service"
+  sslmode: "disable"
+  max_open_conns: 150
+  max_idle_conns: 10
+  conn_max_lifetime: 1
+  logger:
+    level: "error"
+    stdout: true
+  debug: false
+  timezone: "UTC"
+
+kafka:
+  brokers:
+    - "kafka-bitzap:9092"
+  required_acks: 1
+  max_retry: 3
+  topics:
+    activity_logs: "activity-logs"
+
+redis:
+  default:
+    address: redis:6379
+    password: "redispass"
+    db: 0
+    idleTimeout: "60s"
+    maxConnLifetime: "90s"
+    waitTimeout: "60s"
+    dialTimeout: "30s"
+    readTimeout: "30s"
+    writeTimeout: "30s"
+    maxActive: 10000
+
+# JWT: auth-svc signs tokens, Kong verifies. Use same secret as Kong consumer (bitzap-app).
+auth:
+  secretKey: bitzap-secret-2025 # must match Kong consumer jwt secret
+  jwtKeyId: bitzap-key # Kong credential key (iss claim)
+  accessTokenExpireMinute: 60
+  refreshTokenExpireMinute: 1440
+
+email:
+  mailjet_api_key: ${MAILJET_API_KEY}
+  mailjet_secret_key: ${MAILJET_SECRET_KEY}
+  from_email: bitzapofficial@gmail.com
+  from_name: Bitzap Official
+  app_url: https://api.z.online
