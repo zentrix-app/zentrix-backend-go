@@ -9,15 +9,23 @@ package di
 import (
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/config"
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/controller/auth"
+	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/domain/repository/repository_impl"
+	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/logic"
+	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/service"
 )
 
 // InitializeApp wires application dependencies.
 func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	logger := provideLogger(cfg)
 	appLogger := provideAppLogger(logger)
-	authControllerInterface := auth.NewAuthController(appLogger)
-	controller := provideControllers(authControllerInterface)
-	fiberApp := provideFiberApp(appLogger, controller)
+
+	userRepository := repository_impl.NewUserRepository()
+	authLogicInterface := logic.NewAuthLogic(userRepository, appLogger)
+	authServiceInterface := service.NewAuthService(authLogicInterface)
+	authControllerInterface := auth.NewAuthController(appLogger, authServiceInterface)
+
+	controllers := provideControllers(authControllerInterface)
+	fiberApp := provideFiberApp(appLogger, controllers)
 	app := NewApp(cfg, fiberApp)
 	return app, func() {}, nil
 }

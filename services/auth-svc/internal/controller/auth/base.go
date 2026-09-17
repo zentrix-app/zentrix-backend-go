@@ -1,17 +1,26 @@
 package auth
 
 import (
+	"github.com/gofiber/fiber/v2"
+	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/service"
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/util"
 )
 
-type AuthController struct {
-	// Add any dependencies you need here, e.g., services, repositories, etc.
-	logger util.Logger
+// AuthControllerInterface defines HTTP handlers for auth endpoints.
+type AuthControllerInterface interface {
+	Login(ctx *fiber.Ctx) error
+	GetProfile(ctx *fiber.Ctx) error
 }
 
-func NewAuthController(logger util.Logger) AuthControllerInterface {
-	// Add any dependencies you need here, e.g., services, repositories, etc.
+type AuthController struct {
+	logger      util.Logger
+	authService service.AuthServiceInterface
+}
+
+// NewAuthController constructs AuthControllerInterface.
+func NewAuthController(logger util.Logger, authService service.AuthServiceInterface) AuthControllerInterface {
 	return &AuthController{
-		logger: logger,
+		logger:      logger,
+		authService: authService,
 	}
 }

@@ -8,10 +8,13 @@ import (
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/config"
 )
 
-// Chạy: wire gen ./internal/di/
+// Chạy: go run github.com/google/wire/cmd/wire@latest gen ./internal/di/
 func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	wire.Build(
 		InfrastructureSet,
+		RepositorySet,
+		LogicSet,
+		ServiceSet,
 		ControllerSet,
 		NewApp,
 	)

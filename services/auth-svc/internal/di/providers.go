@@ -6,8 +6,11 @@ import (
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/config"
 	authCtrl "github.com/khuongphamduyme-commits/go-core/auth-svc/internal/controller/auth"
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/controller/routes"
+	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/domain/repository/repository_impl"
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/initialize"
+	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/logic"
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/middleware"
+	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/service"
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/util"
 	"go.uber.org/zap"
 )
@@ -16,6 +19,18 @@ var InfrastructureSet = wire.NewSet(
 	provideLogger,
 	provideAppLogger,
 	provideFiberApp,
+)
+
+var RepositorySet = wire.NewSet(
+	repository_impl.NewUserRepository,
+)
+
+var LogicSet = wire.NewSet(
+	logic.NewAuthLogic,
+)
+
+var ServiceSet = wire.NewSet(
+	service.NewAuthService,
 )
 
 var ControllerSet = wire.NewSet(
@@ -38,13 +53,13 @@ func provideAppLogger(logger *zap.Logger) util.Logger {
 	return util.NewZapLogger(logger)
 }
 
-func provideControllers(auth authCtrl.AuthControllerInterface) routes.Controller {
-	return routes.Controller{
+func provideControllers(auth authCtrl.AuthControllerInterface) routes.Controllers {
+	return routes.Controllers{
 		AuthController: auth,
 	}
 }
 
-func provideFiberApp(logger util.Logger, controllers routes.Controller) *fiber.App {
+func provideFiberApp(logger util.Logger, controllers routes.Controllers) *fiber.App {
 	app := fiber.New()
 	app.Use(
 		middleware.RequestIDMiddleware(),
