@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	"github.com/gofiber/fiber/v2"
-	audit "github.com/khuongphamduyme-commits/go-core/common-svc/protobuf/es-svc"
 	_const "github.com/khuongphamduyme-commits/go-core/auth-svc/internal/const"
 )
 
@@ -17,11 +16,21 @@ type ExportRequest struct {
 	Format    string `json:"format"`
 }
 
+// FilterParams holds audit log filter query params.
+// Replace with protobuf type when common-svc is available.
+type FilterParams struct {
+	Page      int32  `json:"page"`
+	PageSize  int32  `json:"page_size"`
+	StartDate string `json:"start_date"`
+	EndDate   string `json:"end_date"`
+	Action    string `json:"action"`
+	Service   string `json:"service"`
+}
 
-func ParseFilterParams(ctx *fiber.Ctx) *audit.FilterParams {
+func ParseFilterParams(ctx *fiber.Ctx) *FilterParams {
 	page, _ := strconv.Atoi(ctx.Query("page", "1"))
 	pageSize, _ := strconv.Atoi(ctx.Query("page_size", "20"))
-	
+
 	if page < 1 {
 		page = _const.DefaultPage
 	}
@@ -31,7 +40,7 @@ func ParseFilterParams(ctx *fiber.Ctx) *audit.FilterParams {
 		pageSize = _const.MaxPageSize
 	}
 
-	return &audit.FilterParams{
+	return &FilterParams{
 		Page:      int32(page),
 		PageSize:  int32(pageSize),
 		StartDate: ctx.Query("start_date", _const.DefaultStartDate),
