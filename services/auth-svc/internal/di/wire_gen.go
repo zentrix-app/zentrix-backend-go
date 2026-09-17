@@ -19,7 +19,12 @@ func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	logger := provideLogger(cfg)
 	appLogger := provideAppLogger(logger)
 
-	userRepository := repository_impl.NewUserRepository()
+	db, cleanup, err := provideDatabase(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	userRepository := repository_impl.NewUserRepository(db)
 	authLogicInterface := logic.NewAuthLogic(userRepository, appLogger)
 	authServiceInterface := service.NewAuthService(authLogicInterface)
 	authControllerInterface := auth.NewAuthController(appLogger, authServiceInterface)
@@ -27,5 +32,5 @@ func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	controllers := provideControllers(authControllerInterface)
 	fiberApp := provideFiberApp(appLogger, controllers)
 	app := NewApp(cfg, fiberApp)
-	return app, func() {}, nil
+	return app, cleanup, nil
 }

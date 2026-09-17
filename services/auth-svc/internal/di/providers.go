@@ -1,6 +1,9 @@
 package di
 
 import (
+	"fmt"
+	"time"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/wire"
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/config"
@@ -13,11 +16,13 @@ import (
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/service"
 	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/util"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 )
 
 var InfrastructureSet = wire.NewSet(
 	provideLogger,
 	provideAppLogger,
+	provideDatabase,
 	provideFiberApp,
 )
 
@@ -51,6 +56,40 @@ func provideLogger(cfg *config.Config) *zap.Logger {
 
 func provideAppLogger(logger *zap.Logger) util.Logger {
 	return util.NewZapLogger(logger)
+}
+
+func provideDatabase(cfg *config.Config) (*gorm.DB, func(), error) {
+	dbConfig := initialize.DatabaseConfig{
+		Host:            cfg.Database.Host,
+		Port:            cfg.Database.Port,
+		User:            cfg.Database.User,
+		Password:        cfg.Database.Password,
+		DBName:          cfg.Database.DBName,
+		SSLMode:         cfg.Database.SSLMode,
+		MaxOpenConns:    cfg.Database.MaxOpenConns,
+		MaxIdleConns:    cfg.Database.MaxIdleConns,
+		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetime) * time.Hour,
+	}
+
+	db, err := initialize.InitDatabase(dbConfig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("init database: %w", err)
+	}
+
+	if err := initialize.AutoMigrate(db); err != nil {
+		_ = initialize.CloseDatabase(db)
+		return nil, nil, fmt.Errorf("auto migrate: %w", err)
+	}
+
+	if err := repository_impl.SeedDemoUser(db); err != nil {
+		_ = initialize.CloseDatabase(db)
+		return nil, nil, fmt.Errorf("seed demo user: %w", err)
+	}
+
+	cleanup := func() {
+		_ = initialize.CloseDatabase(db)
+	}
+	return db, cleanup, nil
 }
 
 func provideControllers(auth authCtrl.AuthControllerInterface) routes.Controllers {
