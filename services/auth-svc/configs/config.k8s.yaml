@@ -1,3 +1,5 @@
+environment: production
+
 server:
   address: ":8080"
   openapiPath: "/api.json"
@@ -30,7 +32,7 @@ database:
   host: "postgres"
   port: "5432"
   user: "admin"
-  password: "admin123"
+  password: ""
   # Matches helm-charts/postgres POSTGRES_DB (single shared DB on Minikube/K8s)
   dbname: "bitzap"
   sslmode: "disable"
@@ -65,10 +67,15 @@ redis:
     maxActive: 10000
 
 auth:
-  secretKey: bitzap-secret-2025
+  secretKey: ""
   jwtKeyId: bitzap-key
   accessTokenExpireMinute: 60
   refreshTokenExpireMinute: 1440
+
+binance:
+  base_url: "https://api.binance.com"
+  recv_window: 5000
+  timeout_seconds: 10
 
 email:
   mailjet_api_key: ${MAILJET_API_KEY}

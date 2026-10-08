@@ -1,0 +1,6 @@
+.env
+*.local
+log/
+coverage.out
+auth-svc
+*.exe

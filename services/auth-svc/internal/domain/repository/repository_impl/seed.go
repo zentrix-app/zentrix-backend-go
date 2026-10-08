@@ -16,7 +16,7 @@ func SeedDemoUser(db *gorm.DB) error {
 	const email = "demo@example.com"
 
 	var count int64
-	if err := db.Model(&entity.User{}).Where("email = ?", email).Count(&count).Error; err != nil {
+	if err := db.Model(&entity.User{}).Where("email = ? AND is_deleted = FALSE", email).Count(&count).Error; err != nil {
 		return err
 	}
 	if count > 0 {

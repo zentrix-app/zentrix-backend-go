@@ -1,5 +1,7 @@
+environment: development
+
 server:
-  address: ":8080"
+  address: ":8081"
   openapiPath: "/api.json"
   swaggerPath: "/swagger"
   errorStack: false
@@ -28,7 +30,7 @@ logger:
 
 database:
   host: "127.0.0.1"
-  port: "5432"
+  port: "5433"
   user: "admin"
   password: "admin123"
   dbname: "auth-service"
@@ -68,6 +70,11 @@ auth:
   jwtKeyId: z-key # Kong credential key (iss); override secret via AUTH_JWT_SECRET for Kong
   accessTokenExpireMinute: 60
   refreshTokenExpireMinute: 1440
+
+binance:
+  base_url: "https://testnet.binance.vision"
+  recv_window: 5000
+  timeout_seconds: 10
 
 email:
   mailjet_api_key: ${MAILJET_API_KEY}

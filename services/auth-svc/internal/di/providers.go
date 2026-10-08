@@ -76,7 +76,7 @@ func provideDatabase(cfg *config.Config) (*gorm.DB, func(), error) {
 		return nil, nil, fmt.Errorf("init database: %w", err)
 	}
 
-	if err := initialize.AutoMigrate(db); err != nil {
+	if err := initialize.RunMigrations(db); err != nil {
 		_ = initialize.CloseDatabase(db)
 		return nil, nil, fmt.Errorf("auto migrate: %w", err)
 	}

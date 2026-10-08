@@ -1,10 +1,11 @@
 package initialize
 
 import (
+	"context"
 	"fmt"
 	"time"
 
-	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/domain/entity"
+	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/migration"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -54,9 +55,13 @@ func InitDatabase(config DatabaseConfig) (*gorm.DB, error) {
 	return db, nil
 }
 
-// AutoMigrate runs schema migrations for known entities.
-func AutoMigrate(db *gorm.DB) error {
-	return db.AutoMigrate(&entity.User{})
+// RunMigrations applies checksummed, versioned SQL migrations.
+func RunMigrations(db *gorm.DB) error {
+	sqlDB, err := db.DB()
+	if err != nil {
+		return fmt.Errorf("get sql db for migrations: %w", err)
+	}
+	return migration.Run(context.Background(), sqlDB)
 }
 
 // CloseDatabase closes database connection.
