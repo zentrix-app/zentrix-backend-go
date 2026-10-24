@@ -1,27 +1,45 @@
-# Zentrix Backend Go (Microservices Platform Core)
+# Zentrix Backend Go (Affiliate & Multi-Tenant Broker Core)
+
+Nền tảng backend microservices viết bằng Go phục vụ mạng lưới affiliate đa tầng (F0/F1/F2) cho các sàn forex (Exness, XM...), tích hợp sổ cái hoa hồng (Ledger), phân quyền Tenant SSO và hệ thống rút tiền tiền mã hóa EVM (BEP-20).
+
+---
+
+## 📑 Mục Lục
+1. [🏛️ Kiến Trúc Hệ Thống (System Topology)](#️-kiến-trúc-hệ-thống-system-topology)
+2. [📁 Cấu Trúc Monorepo (Directory Layout)](#-cấu-trúc-monorepo-directory-layout)
+3. [🚀 Khởi Động Nhanh Trong 5 Phút (Quickstart)](#-khởi-động-nhanh-trong-5-phút-quickstart)
+4. [🗺️ Bảng Tham Chiếu Cổng & Cấu Hình (Service Matrix)](#️-bảng-tham-chiếu-cổng--cấu-hình-service-matrix)
+5. [🧪 Kiểm Thử Từng Dịch Vụ (Service-by-Service Sanity Check)](#-kiểm-thử-từng-dịch-vụ-service-by-service-sanity-check)
+   - [5.1. Auth Service (`auth-svc`)](#51-auth-service-auth-svc)
+   - [5.2. Wallet Service (`wallet-svc`)](#52-wallet-service-wallet-svc)
+6. [📚 Tài Liệu Đặc Tả & Cơ Sở Dữ Liệu (Deep Links)](#-tài-liệu-đặc-tả--cơ-sở-dữ-liệu-deep-links)
+7. [🛠️ Lệnh Phát Triển Thường Dùng (Makefile Cheat Sheet)](#️-lệnh-phát-triển-thường-dùng-makefile-cheat-sheet)
+8. [❓ Xử Lý Sự Cố Thường Gặp (Troubleshooting)](#-xử-lý-sự-cố-thường-gặp-troubleshooting)
+
+---
 
 ## 🏛️ Kiến Trúc Hệ Thống (System Topology)
 
 ```mermaid
 flowchart TD
-    Client["Client / Frontend / Third-Party"] -->|HTTP / REST| Kong["Kong API Gateway (:8000)"]
+    Client["Client / Frontend / Broker SSO"] -->|HTTP / REST| Kong["Kong API Gateway (:8000)"]
     
-    subgraph Services ["Microservices Layer"]
-        Kong -->|/api/v1/auth| AuthSvc["Auth Service (:8080)<br/><i>User, RBAC, JWT</i>"]
-        Kong -->|/api/v1/wallet| WalletSvc["Wallet Service (:8081)<br/><i>Ledger, Commission, Withdrawals</i>"]
+    subgraph Services ["Tầng Dịch Vụ Microservices"]
+        Kong -->|/api/v1/auth/*| AuthSvc["Auth Service (:8080)<br/><i>Tenant SSO, Admin 2FA, JWT Manager</i>"]
+        Kong -->|/api/v1/wallet/*| WalletSvc["Wallet Service (:8081)<br/><i>Tree F0-F2, R1/R2, Ledger, BEP-20 Payout</i>"]
     end
 
-    subgraph Core ["Shared Platform Core"]
-        PkgCore["pkg/core<br/><i>Logger, DB, Redis, Middleware, Security, Telemetry</i>"]
+    subgraph Core ["Module Dùng Chung (go-core)"]
+        PkgCore["pkg/core<br/><i>Logger, DB GORM, Redis, Security, Telemetry, Messaging</i>"]
     end
 
     AuthSvc -.-> PkgCore
     WalletSvc -.-> PkgCore
 
-    subgraph Infra ["Local Infrastructure (Docker)"]
-        Postgres[("PostgreSQL 16 (:5433)<br/>DB: auth-service")]
-        Redis[("Redis 7 (:6379)")]
-        Kafka[("Apache Kafka KRaft (:9094)")]
+    subgraph Infra ["Hạ Tầng Local (Docker Compose)"]
+        Postgres[("PostgreSQL 16 (:5433)<br/>Database: auth-service")]
+        Redis[("Redis 7 (:6379)<br/>Session & Caching")]
+        Kafka[("Apache Kafka KRaft (:9094)<br/>Transactional Outbox & Events")]
     end
 
     AuthSvc --> Postgres
@@ -33,50 +51,53 @@ flowchart TD
 
 ---
 
-## 📁 Cấu Trúc Thư Mục (Monorepo Layout)
+## 📁 Cấu Trúc Monorepo (Directory Layout)
 
 ```text
 zentrix-backend-go/
-├── go.work                # Quản lý liên kết 3 Go modules độc lập
-├── Makefile               # Bộ lệnh tự động hóa build, lint, infra, DI
-├── docker-compose.yml     # Khởi tạo Postgres, Redis, Kafka KRaft
+├── go.work                # Quản lý liên kết 3 Go modules độc lập (Go 1.27.2+)
+├── Makefile               # Bộ lệnh tự động hóa: test, build, lint, tidy, infra
+├── docker-compose.yml     # Khởi tạo hạ tầng: PostgreSQL 16, Redis 7, Kafka KRaft
+├── docs/                  # Tài liệu đặc tả chuẩn (Single Source of Truth)
+│   ├── business/          # user-spec.md (Quy tắc cây 3 tầng, hoa hồng, ví, rút)
+│   └── database/          # schema.md, erd.drawio (Thiết kế 14 bảng, ràng buộc & kiểu dữ liệu)
 ├── infra/
-│   └── kongs/             # Cấu hình định tuyến & plugin của Kong Gateway
+│   └── kong/              # kong.yml (Cấu hình định tuyến Gateway & xác thực JWT)
 ├── pkg/
-│   └── core/              # Module dùng chung (go-core)
-│       ├── database/      # GORM connection pool & Migration engine
-│       ├── logger/        # Zap logger + Lumberjack log rotation
+│   └── core/              # Module dùng chung (github.com/zentrix-app/zentrix-backend-go/pkg/core)
+│       ├── database/      # GORM connection pool & Migration engine tự động
+│       ├── logger/        # Zap structured logger + log rotation (Lumberjack)
+│       ├── messaging/     # Kafka producer/consumer client
 │       ├── middleware/    # Fiber middlewares: RequestID, Logger, Context
-│       ├── redis/         # Redis connection pool & Helper caching
-│       ├── response/      # Envelope phản hồi JSON chuẩn RESTful
-│       ├── security/      # AES-256 cipher, JWTManager, Bcrypt hasher
+│       ├── redis/         # Redis connection pool & Caching helper
+│       ├── response/      # Chuẩn hóa JSON Response Envelope (Success, Error, BadRequest)
+│       ├── security/      # AES-256 cipher, JWTManager (HMAC-SHA256), Bcrypt hasher
 │       └── telemetry/     # Prometheus metrics collector (/metrics)
 └── services/
-    ├── auth-svc/          # Microservice Quản lý Định danh & Tài khoản
-    │   ├── cmd/main.go    # Entrypoint service (:8080)
-    │   ├── configs/       # Cấu hình đa môi trường (dev, k8s, prod)
-│   └── internal/      # Controller, Service, Repository, Entity, DI thuần Go
-    └── wallet-svc/        # Microservice Quản lý Ví, Hoa hồng & Rút tiền
-        ├── cmd/main.go    # Entrypoint service (:8081)
-        ├── configs/       # Cấu hình ví & rút tiền
-        └── internal/      # Controller, Service, Repository, Entity, Workers, DI
+    ├── auth-svc/          # Microservice Quản lý Định danh & Phân quyền (:8080)
+    │   ├── cmd/main.go    # Entrypoint service
+    │   ├── configs/       # Cấu hình YAML đa môi trường (dev, k8s, prod)
+    │   └── internal/      # controller, di, dto, entity, middleware, migration, repository, service
+    └── wallet-svc/        # Microservice Quản lý Cây, Hoa hồng, Ví & Rút tiền (:8081)
+        ├── cmd/main.go    # Entrypoint service (nạp cấu hình từ Environment Variables)
+        └── internal/      # controller, di, dto, entity, middleware, repository, service, worker
 ```
 
 ---
 
-## 🚀 5-Minute Onboarding (Chạy Dự Án Trong 5 Phút)
+## 🚀 Khởi Động Nhanh Trong 5 Phút (Quickstart)
 
 ### 1. Yêu cầu môi trường
-- **Go**: Phiên bản `>= 1.26` (Khuyến nghị `Go 1.27+`)
-- **Docker & Docker Compose**: Để khởi chạy database và message broker
-- **Make**: Tiện ích chạy lệnh tự động
+- **Go**: Phiên bản `>= 1.26` (Khuyến nghị `1.27.2+`).
+- **Docker & Docker Compose**: Để chạy hạ tầng PostgreSQL, Redis, Kafka.
+- **Make**: Tiện ích chạy lệnh tự động.
 
-### 2. Khởi động hạ tầng Local (Docker)
-Chạy một lệnh duy nhất để khởi động PostgreSQL, Redis và Kafka:
+### 2. Khởi động hạ tầng Docker
+Chạy lệnh sau tại thư mục gốc để khởi chạy Postgres, Redis và Kafka ở chế độ chạy ngầm:
 ```bash
 make run-infra
 ```
-> Database `auth-service` sẽ tự động được tạo trên cổng `localhost:5433`.
+> PostgreSQL lắng nghe tại cổng `localhost:5433` (DB: `auth-service`, user: `admin`, pass: `admin123`).
 
 ### 3. Khởi chạy các Microservices
 Mở 2 cửa sổ terminal riêng biệt:
@@ -85,8 +106,8 @@ Mở 2 cửa sổ terminal riêng biệt:
   ```bash
   make run-auth
   # Service khởi động tại: http://localhost:8080
+  # Migration SQL tự động chạy khi khởi động lần đầu
   ```
-  *(Khi khởi động lần đầu, hệ thống sẽ tự động chạy SQL Migration và tự động seed tài khoản demo)*.
 
 - **Terminal 2 - Khởi chạy `wallet-svc`**:
   ```bash
@@ -96,93 +117,223 @@ Mở 2 cửa sổ terminal riêng biệt:
 
 ---
 
-## 🧪 Kiểm Tra Hoạt Động (Smoke Test)
+## 🗺️ Bảng Tham Chiếu Cổng & Cấu Hình (Service Matrix)
 
-### 1. Kiểm tra Health Check & Metrics
+| Thành phần | Cổng Host | Cổng Container | Cơ chế Cấu hình / Tài khoản mặc định | Mục đích |
+| :--- | :--- | :--- | :--- | :--- |
+| **PostgreSQL 16** | `5433` | `5432` | `admin` / `admin123` (DB: `auth-service`) | Lưu trữ cơ sở dữ liệu quan hệ |
+| **Redis 7** | `6379` | `6379` | Password: `redispass` | Cache session, rate limiting |
+| **Kafka KRaft** | `9094` | `9092` | Chế độ KRaft không ZooKeeper | Transactional Outbox & Event Streaming |
+| **Kong Gateway** | `8000` | `8000` | `infra/kong/kong.yml` | API Gateway định tuyến và xác thực JWT |
+| **auth-svc** | `8080` | `8080` | File YAML `services/auth-svc/configs/config.yaml` | Định danh User (SSO) & Quản trị viên (Admin) |
+| **wallet-svc** | `8081` | `8081` | Biến môi trường (`PORT`, `DB_HOST`, `DB_PORT`, `AUTH_JWT_SECRET`...) | Quản lý cây, chia hoa hồng, ví & rút tiền |
+
+---
+
+## 🧪 Kiểm Thử Từng Dịch Vụ (Service-by-Service Sanity Check)
+
+### 5.1. Auth Service (`auth-svc`)
+
+Hệ thống phân định rõ 2 phương thức xác thực theo [`docs/business/user-spec.md`](docs/business/user-spec.md):
+- **User (Trader / IB)**: Đăng nhập hoàn toàn qua **Broker SSO** (không có mật khẩu).
+- **Admin**: Đăng nhập nội bộ qua Email + Mật khẩu (Bcrypt) + Mã 2FA TOTP.
+
+#### a. Kiểm tra Health & Metrics
 ```bash
-# Kiểm tra Auth Service
 curl http://localhost:8080/health
 curl http://localhost:8080/metrics
-
-# Kiểm tra Wallet Service
-curl http://localhost:8081/health
-curl http://localhost:8081/metrics
 ```
 
-### 2. Test Đăng nhập bằng Tài khoản Demo Seed sẵn
-Hệ thống đã tự động tạo tài khoản kiểm thử khi khởi động:
-- **Email**: `demo@example.com`
-- **Password**: `Demo@123`
-
+#### b. Đăng nhập Trader / IB qua Broker SSO
+Gọi endpoint callback SSO để hệ thống tự động nhận diện hoặc provision tài khoản:
 ```bash
-# Gọi API đăng nhập để nhận Access Token & Refresh Token
-curl -X POST http://localhost:8080/api/v1/auth/login \
+curl -X POST http://localhost:8080/api/v1/auth/sso/callback \
   -H "Content-Type: application/json" \
   -d '{
-    "email": "demo@example.com",
-    "password": "Demo@123"
+    "tenant_id": "00000000-0000-0000-0000-000000000001",
+    "external_user_uuid": "exn-8f3a21",
+    "email": "hung@gmail.com",
+    "name": "Trần Văn Hùng",
+    "email_verified": true
   }'
 ```
+> Phản hồi trả về `access_token`, `refresh_token`, và `user_id`.
 
+#### c. Lấy thông tin cá nhân (Profile)
+Sử dụng `access_token` nhận được ở trên:
 ```bash
-# Gọi API lấy profile (thay <ACCESS_TOKEN> bằng token nhận được ở trên)
 curl -X GET http://localhost:8080/api/v1/auth/me \
   -H "Authorization: Bearer <ACCESS_TOKEN>"
 ```
 
+#### d. Đăng nhập Quản trị viên (Admin Login)
+```bash
+curl -X POST http://localhost:8080/api/v1/auth/admin/login \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "ops@zentrix.io",
+    "password": "AdminPassword123!",
+    "totp_code": "123456"
+  }'
+```
+
 ---
 
-## 🗺️ Bảng Tham Chiếu Cổng & Thông Tin Kết Nối (Service Matrix)
+### 5.2. Wallet Service (`wallet-svc`)
 
-| Thành phần | Cổng Host | Cổng Container | Tài khoản mặc định | Mục đích |
-| :--- | :--- | :--- | :--- | :--- |
-| **PostgreSQL 16** | `5433` | `5432` | `admin` / `admin123` (DB: `auth-service`) | Cơ sở dữ liệu chính |
-| **Redis 7** | `6379` | `6379` | Password: `redispass` | Cache session & rate limit |
-| **Kafka KRaft** | `9094` | `9092` | *(Không mật khẩu)* | Event streaming / Message bus |
-| **Kong Gateway** | `8000` | `8000` | *(Tùy cấu hình kong.yml)* | API Gateway định tuyến |
-| **auth-svc** | `8080` | `8080` | Endpoint: `/api/v1/auth/*` | Định danh, JWT & người dùng |
-| **wallet-svc** | `8081` | `8081` | Endpoint: `/api/v1/wallet/*` | Quản lý ví, ledger, đối soát |
+#### a. Kiểm tra Health & Metrics
+```bash
+curl http://localhost:8081/health
+curl http://localhost:8081/metrics
+```
+
+#### b. Quản lý Cây Đại Lý 3 Tầng (Tree Management)
+- **Khởi tạo F0 (Tổng đại lý do Admin tạo)**:
+  ```bash
+  curl -X POST http://localhost:8081/api/v1/wallet/tree/f0 \
+    -H "Content-Type: application/json" \
+    -d '{
+      "tenant_id": "<TENANT_UUID>",
+      "user_id": 1001,
+      "external_uuid": "f0-minh",
+      "referral_code": "MINH888"
+    }'
+  ```
+
+- **Trader / IB nhập mã giới thiệu để vào cây**:
+  ```bash
+  curl -X POST http://localhost:8081/api/v1/wallet/tree/link \
+    -H "Content-Type: application/json" \
+    -d '{
+      "tenant_id": "<TENANT_UUID>",
+      "tenant_user_id": "<TENANT_USER_UUID>",
+      "referral_code": "MINH888"
+    }'
+  ```
+
+- **Tra cứu tuyến dưới (Downline - giấu tuyến trên, minh bạch tuyến dưới)**:
+  ```bash
+  curl -X GET http://localhost:8081/api/v1/wallet/tree/<TENANT_UUID>/<TENANT_USER_UUID>
+  ```
+
+#### c. Thiết Lập Giao Kèo Hoa Hồng (Agreements R1 / R2)
+- **F0 đặt % cho F1 (Giao kèo R1)**:
+  ```bash
+  curl -X POST http://localhost:8081/api/v1/wallet/agreements/r1 \
+    -H "Content-Type: application/json" \
+    -d '{
+      "tenant_id": "<TENANT_UUID>",
+      "f0_tenant_user_id": "<F0_UUID>",
+      "f1_tenant_user_id": "<F1_UUID>",
+      "rate": "70.00"
+    }'
+  ```
+
+- **F1 đặt % chung cho toàn bộ F2 (Giao kèo R2)**:
+  ```bash
+  curl -X POST http://localhost:8081/api/v1/wallet/agreements/r2 \
+    -H "Content-Type: application/json" \
+    -d '{
+      "tenant_id": "<TENANT_UUID>",
+      "f1_tenant_user_id": "<F1_UUID>",
+      "rate": "40.00"
+    }'
+  ```
+
+#### d. Tra Cứu Số Dư Ví (3 Loại Số Dư)
+Tra cứu số dư **Khả dụng (Available)**, **Đang xử lý (Pending)**, và **Đã rút (Total Withdrawn)**:
+```bash
+curl -X GET "http://localhost:8081/api/v1/wallet/balances/<TENANT_UUID>/<TENANT_USER_UUID>"
+```
+
+#### e. Đăng Ký Ví BEP-20 & Xác Thực OTP 15 Phút
+- **Bước 1: Đăng ký địa chỉ ví EVM (`0x...`)**:
+  ```bash
+  curl -X POST http://localhost:8081/api/v1/wallet/payout-wallets \
+    -H "Content-Type: application/json" \
+    -d '{
+      "tenant_id": "<TENANT_UUID>",
+      "tenant_user_id": "<TENANT_USER_UUID>",
+      "wallet_address": "0x71C826A8FB72A3163cd028615A807a909D3E90bE"
+    }'
+  ```
+  *(Ví tạo mới ở trạng thái `PENDING_OTP`, mã xác thực OTP có hiệu lực 15 phút được gửi tới email của user)*.
+
+- **Bước 2: Xác thực OTP để kích hoạt ví sang trạng thái `ACTIVE`**:
+  ```bash
+  curl -X POST http://localhost:8081/api/v1/wallet/payout-wallets/verify-otp \
+    -H "Content-Type: application/json" \
+    -d '{
+      "payout_wallet_id": "<PAYOUT_WALLET_UUID>",
+      "otp_code": "123456"
+    }'
+  ```
+
+#### f. Tạo Lệnh Rút Tiền USDT (BEP-20)
+Quy đổi **1 USD = 1 USDT**, rút tối thiểu **10 USDT**, phí cố định **0.2 USDT**, xác nhận sau **15 block**:
+```bash
+curl -X POST http://localhost:8081/api/v1/wallet/withdrawals/request \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tenant_id": "<TENANT_UUID>",
+    "tenant_user_id": "<TENANT_USER_UUID>",
+    "user_wallet_id": "<USER_WALLET_UUID>",
+    "amount": "100.000000",
+    "wallet_address": "0x71C826A8FB72A3163cd028615A807a909D3E90bE",
+    "idempotency_key": "req-wd-001"
+  }'
+```
+
+---
+
+## 📚 Tài Liệu Đặc Tả & Cơ Sở Dữ Liệu (Deep Links)
+
+Mọi quy tắc nghiệp vụ và lược đồ dữ liệu đều tuân thủ chặt chẽ theo hai tài liệu nguồn:
+
+| Tài liệu | Đường dẫn | Nội dung tóm lược |
+| :--- | :--- | :--- |
+| **Đặc tả nghiệp vụ Affiliate** | [`docs/business/user-spec.md`](docs/business/user-spec.md) | - Cây đại lý 3 tầng: `F0 → F1 → F2`, giấu tuyến trên, minh bạch tuyến dưới.<br/>- 2 giao kèo hoa hồng: F0 chia cho F1 ($R1$), F1 chia tiếp cho F2 ($R2$).<br/>- Chốt hoa hồng tính theo **giờ đóng lệnh** (không phụ thuộc giờ mở lệnh hay giờ tiền về).<br/>- Phân bổ làm tròn xuống sàn 6 chữ số thập phân (`NUMERIC(20,6)`), phần dư bù về người chia.<br/>- Thu hồi hoa hồng (Clawback): trừ thẳng vào số dư Khả dụng theo % ban đầu (có thể âm).<br/>- Rút tiền USDT qua mạng BNB Chain (BEP-20), phí 0.2 USDT, xác nhận đủ 15 block chain. |
+| **Giải thích Lược đồ CSDL** | [`docs/database/schema.md`](docs/database/schema.md) | - Định nghĩa chi tiết 14 bảng: `tenants`, `users`, `admins`, `tenant_users`, `trading_accounts`, `commission_agreements`, `rebate_history`, `wallet_accounts`, `ledger_entries`, `user_wallets`, `withdrawals`, `outbox_messages`...<br/>- Ràng buộc khóa ngoại, chỉ mục hiệu năng cao và mẫu dữ liệu tham chiếu chuẩn. |
+| **Sơ đồ ERD Cơ sở dữ liệu** | [`docs/database/erd.drawio`](docs/database/erd.drawio) | Biểu đồ thực thể quan hệ trực quan mô tả liên kết bảng trong hệ thống. |
 
 ---
 
 ## 🛠️ Lệnh Phát Triển Thường Dùng (Makefile Cheat Sheet)
 
-| Lệnh | Ý nghĩa & Mô tả |
+| Lệnh | Ý nghĩa & Mô tả chức năng |
 | :--- | :--- |
-| `make run-infra` | Khởi chạy Docker containers cho PostgreSQL, Redis, Kafka ở chế độ chạy ngầm (`-d`). |
-| `make stop-infra` | Tắt và dừng toàn bộ containers hạ tầng local. |
+| `make run-infra` | Khởi chạy Docker containers (PostgreSQL, Redis, Kafka KRaft) chạy ngầm (`-d`). |
+| `make stop-infra` | Dừng và hạ toàn bộ containers hạ tầng local. |
 | `make run-auth` | Khởi chạy trực tiếp `services/auth-svc` trên cổng `8080`. |
 | `make run-wallet` | Khởi chạy trực tiếp `services/wallet-svc` trên cổng `8081`. |
-| `make build` | Biên dịch toàn bộ các microservices ra nhị phân tại thư mục `bin/`. |
-| `make lint` | Chạy `go vet` kiểm tra lỗi cú pháp và type safety trên toàn bộ workspace. |
-| `make tidy` | Tự động đồng bộ và dọn dẹp `go.mod`, `go.sum` của cả 3 modules. |
-| `make clean` | Dọn dẹp thư mục chứa file build (`bin/`). |
+| `make test` | Chạy bộ kiểm thử tự động với cờ kiểm tra Race condition (`go test -race`) trên cả 3 modules. |
+| `make build` | Biên dịch toàn bộ các microservices ra file nhị phân tại thư mục `bin/`. |
+| `make lint` | Chạy `go vet` kiểm tra lỗi cú pháp và type safety trên toàn bộ Go workspace. |
+| `make tidy` | Tự động đồng bộ và dọn dẹp các tệp `go.mod`, `go.sum` của cả 3 modules độc lập. |
+| `make clean` | Dọn dẹp thư mục chứa file biên dịch (`bin/`). |
 
 ---
 
-## 📐 Quy Ước Phát Triển (Development Conventions)
-
-1. **Kiến Trúc Go Tinh Gọn (Idiomatic Clean Architecture):**
-   - **Controller** (`internal/controller`): Tiếp nhận HTTP request, parse body, gọi Service, trả về response envelope qua `pkg/core/response`. Không đặt logic nghiệp vụ ở Controller.
-   - **Service** (`internal/service`): Chứa toàn bộ business logic. Nhận interface Repository và các helper core.
-   - **Repository** (`internal/repository`): Thao tác với cơ sở dữ liệu qua GORM. Trả về Entity hoặc Domain Error.
-2. **Nguyên Tắc Dùng Chung Core (`pkg/core`):**
-   - Không tự viết lại logger, mã hóa JWT, hash mật khẩu, hoặc middleware wrapper. Luôn tái sử dụng các package đã được kiểm định từ `pkg/core`.
----
-
-## ❓ Câu Hỏi Thường Gặp & Xử Lý Sự Cố (FAQ)
+## ❓ Xử Lý Sự Cố Thường Gặp (Troubleshooting)
 
 <details>
 <summary><b>1. Lỗi xung đột cổng 5433 hoặc 6379 khi chạy <code>make run-infra</code>?</b></summary>
-Kiểm tra xem máy bạn có đang chạy service PostgreSQL hoặc Redis local nào khác không bằng lệnh:
-<code>sudo lsof -i :5433</code> hoặc <code>docker ps</code>. Bạn có thể tắt service cũ hoặc đổi cổng ánh xạ trong <code>docker-compose.yml</code>.
+Máy bạn có thể đang chạy dịch vụ PostgreSQL hoặc Redis local khác. Kiểm tra bằng lệnh:
+<code>sudo lsof -i :5433</code> hoặc <code>sudo lsof -i :6379</code>. Bạn có thể tắt dịch vụ đang xung đột hoặc đổi cổng ánh xạ phía Host trong file <code>docker-compose.yml</code>.
 </details>
 
 <details>
-<summary><b>2. Cơ chế Dependency Injection trong Monorepo?</b></summary>
-Dự án sử dụng Manual Dependency Injection thuần Go (Pure Go Factory pattern) tại <code>internal/di/app.go</code>, không phụ thuộc vào code generation của Google Wire, giúp code trực quan, dễ debug và tốc độ build cao.
+<summary><b>2. Tại sao User không thể đăng nhập bằng email và mật khẩu tại <code>/api/v1/auth/login</code>?</b></summary>
+Theo thiết kế chuẩn tại <code>docs/business/user-spec.md</code> (Mục 2) và <code>docs/database/schema.md</code>, bảng <code>users</code> không lưu mật khẩu. Mọi Trader và IB đều xác thực qua cơ chế Broker SSO (OIDC) tại <code>/api/v1/auth/sso/callback</code>. Endpoint <code>/api/v1/auth/admin/login</code> chỉ dành riêng cho Quản trị viên nội bộ (Admin).
 </details>
+
 <details>
-<summary><b>3. Thêm một microservice mới vào Monorepo như thế nào?</b></summary>
-Tạo thư mục trong <code>services/ten-svc-moi</code>, khởi tạo <code>go mod init</code>, sau đó đăng ký service vào workspace ở file root bằng lệnh: <code>go work use ./services/ten-svc-moi</code>.
+<summary><b>3. Làm sao cấu hình kết nối DB và JWT cho <code>wallet-svc</code>?</b></summary>
+Khác với <code>auth-svc</code> dùng file cấu hình YAML, <code>wallet-svc</code> nhận cấu hình chuẩn 12-Factor App qua các biến môi trường:
+<code>PORT</code> (mặc định 8081), <code>DB_HOST</code> (localhost), <code>DB_PORT</code> (5433), <code>DB_USER</code> (admin), <code>DB_PASSWORD</code> (admin123), <code>DB_NAME</code> (auth-service), <code>AUTH_JWT_SECRET</code> (+hd>PywO8jrAnIewJvK7U[bU1;*28m).
+</details>
+
+<details>
+<summary><b>4. Khi số dư Khả dụng bị âm do sàn thu hồi hoa hồng (Clawback) thì xử lý thế nào?</b></summary>
+Khi số dư Khả dụng âm, hệ thống sẽ tự động chặn mọi yêu cầu rút tiền mới. Khi có hoa hồng giao dịch phát sinh tiếp theo, tiền sẽ tự động được bù trừ vào phần dư âm cho đến khi số dư khả dụng lớn hơn hoặc bằng 0.
 </details>
