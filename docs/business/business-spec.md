@@ -1,0 +1,276 @@
+# Đặc tả nghiệp vụ – Zentrix Affiliate
+
+> **Ghi chú:** Các quy tắc có nhãn **(mới)** được bổ sung ngày 24/10/2026, cần Product Owner xác nhận trước khi code.
+
+**Thuật ngữ**
+
+- **Sàn:** sàn forex (Exness, XM…). Mỗi sàn có cây đại lý và giao kèo riêng.
+- **Tài khoản giao dịch:** tài khoản MT4/MT5 của trader trên sàn. **(mới)** Một trader có thể có nhiều tài khoản trên cùng một sàn; hoa hồng của mọi tài khoản đều tính cho trader đó.
+- **Lot:** đơn vị khối lượng giao dịch forex. "Volume" trong tài liệu này tính bằng lot.
+- **Hoa hồng sàn (P):** số tiền sàn trả cho đại lý (IB) khi trader giao dịch, thường tính theo lot (ví dụ 8 USD/lot). Hoa hồng trong hệ thống được chia từ khoản này.
+- **Giờ đóng lệnh:** thời điểm lệnh được đóng trên sàn. **Chỉ khi đóng lệnh mới chốt rebate**, nên mọi mốc thời gian đều so theo giờ đóng lệnh (không phải giờ mở lệnh, cũng không phải lúc sàn gửi dữ liệu hay trả tiền về).
+
+---
+
+## 1. Vai trò và quyền xem
+
+Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.**
+
+| Vai trò | Là ai         | Được xem gì                                          | Được làm gì                  |
+| :------ | :------------ | :--------------------------------------------------- | :--------------------------- |
+| **F0**  | Tổng đại lý   | Toàn bộ cây F0 → F1 → F2, thống kê toàn hệ thống     | Đặt % chia cho từng F1       |
+| **F1**  | Đại lý cấp 1  | Chỉ nhánh của mình (F1 → F2). Không thấy gì về F0    | Đặt % chia cho các F2        |
+| **F2**  | Trader        | Không xem cây. Chỉ thấy volume (lot) và lịch sử của mình   | Nhập mã giới thiệu của F1    |
+
+---
+
+## 2. Cây giới thiệu
+
+**Cây có tối đa 3 tầng và được tạo như sau:**
+
+1. **F0** do Admin tạo, mỗi F0 thuộc một sàn.
+2. **F1** nhập mã giới thiệu của F0 để vào cây.
+3. **F2** nhập mã giới thiệu của F1 để vào cây.
+
+**Quy tắc:**
+
+- Mỗi F2 chỉ thuộc **một F1**, mỗi F1 chỉ thuộc **một F0**.
+- Đã vào cây thì **không đổi tuyến được**, và không được tự nhập mã của chính mình.
+- **(mới)** F2 không có mã giới thiệu, nên không ai đứng dưới F2 được.
+- **(mới)** F2 không được gắn thẳng vào F0. Nếu F0 muốn có trader trực tiếp, F0 tự tạo một tài khoản F1 cho mình.
+- **(mới)** Quan hệ tính **riêng từng sàn**. Cùng một người có thể là F2 của anh A ở Exness và là F2 của chị B ở XM.
+
+**Trạng thái của F2:**
+
+- **Chưa liên kết:** chưa nhập mã. Giao dịch không chia hoa hồng. **(mới)** F0 của sàn đó giữ 100% hoa hồng sàn.
+- **Đã liên kết:** đã nhập mã F1. Giao dịch được chia hoa hồng **từ lúc liên kết trở đi**.
+
+**(mới) "Từ lúc liên kết" so theo giờ đóng lệnh.**
+
+> Ví dụ 1: F2 đóng lệnh lúc 9:00, nhập mã F1 lúc 9:30, sàn gửi dữ liệu về lúc 11:00.
+> Lệnh đóng **trước** khi liên kết → không chia hoa hồng, F0 giữ 100%.
+>
+> Ví dụ 2: F2 mở lệnh lúc 8:00, nhập mã F1 lúc 9:30, đóng lệnh lúc 10:00.
+> Lệnh đóng **sau** khi liên kết → **có** chia hoa hồng.
+
+---
+
+## 3. Giao kèo % hoa hồng
+
+- F0 đặt **% cho F1** (gọi là **R1**): F1 được bao nhiêu % trên **hoa hồng sàn trả**.
+- F1 đặt **% cho F2** (gọi là **R2**): F2 được bao nhiêu % trên **phần F1 nhận được**, không phải trên tổng hoa hồng sàn trả.
+- Giao kèo đặt **riêng cho từng sàn**.
+
+**Quy tắc:**
+
+- % nằm trong khoảng **0% đến 100%**. **(mới)** Tối đa 2 chữ số thập phân, ví dụ 33.25%.
+- **(mới)** F1 đặt **một mức % chung** cho tất cả F2 của mình, không đặt riêng từng người.
+- Vì R2 tính trên phần của F1, F1 chỉ chia đi tiền của chính mình nên **không bao giờ bị âm**. R1 và R2 đặt độc lập, không ràng buộc nhau.
+- Lưu ý: khi F0 hạ R1, phần F1 nhận giảm nên **tiền của F2 cũng giảm theo**, dù R2 không đổi.
+
+  > Ví dụ: P = 1,000 USD, R2 = 40%. F0 hạ R1 từ 70% xuống 50%.
+  > → F2 nhận từ 1,000 × 70% × 40% = **280** giảm còn 1,000 × 50% × 40% = **200**.
+
+**Khi nào % mới có hiệu lực?**
+
+Nguyên tắc: **chỉ khi đóng lệnh mới chốt rebate.** Mỗi lệnh tính theo mức % **đang áp dụng tại giờ đóng lệnh**.
+
+- Áp dụng **ngay** cho các lệnh **đóng sau** lúc lưu.
+- **Không** tính lại các lệnh đã đóng trước đó.
+- Giờ **mở lệnh** không ảnh hưởng: lệnh mở trước lúc đổi nhưng đóng sau lúc đổi thì tính **% mới**.
+- Giờ **tiền sàn về** không ảnh hưởng: lệnh đóng trước lúc đổi nhưng tiền về sau lúc đổi thì vẫn tính **% cũ**.
+- Mỗi lần đổi %, hệ thống lưu lại mức cũ kèm khoảng thời gian áp dụng, để khi tiền về tra đúng mức % tại giờ đóng lệnh.
+
+  > **Ví dụ:** R2 đổi từ 50% xuống 30% lúc 10:00.
+  >
+  > | Lệnh | Mở lệnh | Đóng lệnh | Tiền sàn về | Tính theo |
+  > | :--- | :------ | :-------- | :---------- | :-------- |
+  > | A    | 8:00    | 9:00      | 15:00       | **50%** (đóng trước lúc đổi, dù tiền về sau) |
+  > | B    | 8:00    | 11:00     | 15:00       | **30%** (đóng sau lúc đổi, dù mở trước)      |
+  > | C    | 10:30   | 11:00     | hôm sau     | **30%** (mở và đóng đều sau lúc đổi)         |
+
+---
+
+## 4. Cách chia tiền
+
+### 4.1. Công thức
+
+Với mỗi lệnh của F2 mà sàn trả hoa hồng là **P**:
+
+Chia theo **2 bước**, như chia bánh: F0 cắt cho F1 một phần, rồi F1 cắt tiếp phần của mình cho F2.
+
+1. **F0 chia cho F1:** phần của F1 = **P × R1**. F0 giữ phần còn lại.
+2. **F1 chia cho F2:** F2 nhận **R2 của phần F1**. F1 giữ phần còn lại.
+
+| Ai nhận | Công thức              | Ý nghĩa                                  |
+| :------ | :--------------------- | :--------------------------------------- |
+| **F0**  | P × (100% − R1)        | Phần F0 giữ lại                          |
+| **F1**  | P × R1 × (100% − R2)   | Phần F1 còn lại sau khi chia cho F2      |
+| **F2**  | P × R1 × R2            | R2 của phần F1 được nhận                 |
+
+Cộng 3 phần luôn bằng đúng P.
+
+> **Ví dụ:** F2 giao dịch 125 lot, sàn trả 8 USD/lot → P = 1,000 USD. R1 = 70%, R2 = 40%
+>
+> - Bước 1: F0 giao cho F1 1,000 × 70% = 700, F0 giữ 1,000 − 700 = 300
+> - Bước 2: F1 chia cho F2 700 × 40% = 280, F1 giữ 700 − 280 = 420
+>
+> **Kết quả:** F0 = **300 USD**, F1 = **420 USD**, F2 = **280 USD**
+> Kiểm tra: 300 + 420 + 280 = 1,000 ✅
+
+### 4.2. (mới) F1 hoặc F0 tự giao dịch
+
+- **F1 tự giao dịch:** F1 nhận **P × R1**, F0 giữ phần còn lại (coi F1 như trader trực tiếp của F0).
+- **F0 tự giao dịch:** F0 giữ **100%**.
+
+### 4.3. (mới) Đơn vị tiền
+
+- Hoa hồng tính bằng **USD**, theo số sàn báo.
+- Nếu trader dùng **tài khoản cent (USC)**, đổi sang USD trước khi chia (100 USC = 1 USD).
+- Khi rút, quy đổi **1 USD = 1 USDT** (xem mục 6).
+
+### 4.4. (mới) Làm tròn
+
+Mục tiêu: cộng 3 phần luôn khớp P, không lệch một xu nào.
+
+1. Tính và lưu **6 chữ số thập phân**.
+2. Phần của F1 (trước khi chia cho F2) = P × R1, **làm tròn xuống**. F0 nhận phần còn lại của P.
+3. Phần của F2 = phần của F1 × R2, **làm tròn xuống**. F1 nhận phần còn lại của mình.
+
+Người chia (F0, F1) nhận phần lẻ dư, nên tổng luôn khớp.
+
+> **Ví dụ:** P = 0.123457 USD, R1 = 70%, R2 = 33%
+>
+> - Bước 1: F0 giao cho F1 0.123457 × 70% = 0.0864199 → 0.086419, F0 giữ 0.123457 − 0.086419 = 0.037038
+> - Bước 2: F1 chia cho F2 0.086419 × 33% = 0.02851827 → 0.028518, F1 giữ 0.086419 − 0.028518 = 0.057901
+>
+> **Kết quả:** F0 = **0.037038**, F1 = **0.057901**, F2 = **0.028518**
+> Kiểm tra: 0.037038 + 0.057901 + 0.028518 = 0.123457 ✅
+
+### 4.5. (mới) Khi sàn thu hồi hoa hồng đã trả
+
+Sàn forex có thể **thu hồi hoa hồng** của lệnh đã trả trước đó, ví dụ lệnh giữ dưới vài phút (scalping) vi phạm điều kiện IB, hoặc tài khoản bị phát hiện gian lận. Khi đó:
+
+1. **Trừ cả 3 người (F0, F1, F2)**, theo đúng **tỷ lệ đã chia lúc đầu**.
+   - Dùng **% tại thời điểm lệnh gốc**, không dùng % hiện tại (dù sau đó % đã đổi).
+   - Sàn trừ một phần → mỗi người bị trừ phần tương ứng, làm tròn như mục 4.4.
+2. Tiền bị trừ vào số dư **Khả dụng**. Số dư này **có thể thành số âm** nếu user đã rút hết.
+3. Khi số dư Khả dụng **âm**:
+   - User **không rút tiền được**.
+   - Hoa hồng mới về sẽ **bù vào phần âm trước**, dương lại thì mới rút được.
+4. **Không động vào** tiền Đang xử lý của lệnh rút đang chạy.
+
+> **Ví dụ:** lệnh gốc P = 1,000 USD, lúc đó R1 = 70%, R2 = 40% → đã chia F0 = 300, F1 = 420, F2 = 280.
+> Sau đó F1 đổi R2 lên 50%, rồi sàn báo thu hồi **200 USD** của lệnh này.
+>
+> - Vẫn dùng % lúc đầu (70% / 40%), **không** dùng 50%.
+> - Phần của F1 bị thu: 200 × 70% = 140, phần của F2 trong đó: 140 × 40% = 56
+> - **Bị trừ:** F0 = 200 − 140 = **60**, F1 = 140 − 56 = **84**, F2 = **56**
+> - Nếu F2 đang có Khả dụng = 50 → còn **−6**. F2 không rút được cho tới khi có thêm ít nhất 6 USD hoa hồng mới.
+
+---
+
+## 5. Đăng ký ví rút tiền (xác thực bằng OTP email)
+
+- Chỉ hỗ trợ ví **EVM (địa chỉ `0x...`)** trên mạng **BNB Smart Chain (BEP-20)**.
+- Chỉ ví ở trạng thái **ACTIVE** mới rút tiền được.
+
+**Các bước:**
+
+1. User nhập địa chỉ ví `0x...` → ví chuyển sang **PENDING_OTP**.
+2. Hệ thống gửi OTP qua email. OTP có hiệu lực **15 phút**.
+3. User nhập đúng OTP → ví chuyển sang **ACTIVE**.
+4. Nhập sai **quá 5 lần** → OTP bị hủy, phải xin mã mới.
+
+---
+
+## 6. Rút tiền
+
+**Mỗi user có 3 loại số dư:**
+
+- **Khả dụng (Available):** số tiền có thể rút.
+- **Đang xử lý (Pending):** số tiền đang trong lệnh rút chưa xong.
+- **Đã rút (Total Withdrawn):** tổng số tiền đã rút thành công từ trước đến nay.
+
+**Đồng rút và phí:**
+
+- **(mới)** Hoa hồng tính bằng USD nhưng rút ra bằng **USDT** trên BNB Chain (BEP-20), quy đổi **1 USD = 1 USDT**.
+- Phí cố định **0.2 USDT**, trừ vào số tiền rút. User thực nhận = số tiền rút − 0.2.
+- **(mới)** Phí gas thực tế cao hay thấp hơn 0.2 USDT thì **nền tảng** chịu hoặc hưởng phần chênh lệch. User không bị ảnh hưởng.
+- Rút tối thiểu **10 USDT**.
+
+**Vòng đời một lệnh rút W:**
+
+| Bước                    | Điều kiện / Sự kiện                                                       | Số dư thay đổi                          |
+| :---------------------- | :------------------------------------------------------------------------ | :-------------------------------------- |
+| 1. Tạo lệnh             | W ≤ Khả dụng, ví đang ACTIVE, Khả dụng không âm                           | Khả dụng − W, Đang xử lý + W            |
+| 2. Đã gửi lên chain     | Giao dịch được gửi đi, có txHash                                          | Không đổi (vẫn Đang xử lý)              |
+| 3. Thành công           | **(mới)** Giao dịch được xác nhận trên chain, đủ **15 block**             | Đang xử lý − W, Đã rút + W              |
+| 4. Thất bại             | **(mới)** Chỉ khi **chắc chắn** tiền chưa đi (xem bên dưới)               | Đang xử lý − W, Khả dụng + W (hoàn lại) |
+
+**(mới) Chỉ hoàn tiền khi chắc chắn tiền chưa đi.**
+
+Có txHash **chưa** có nghĩa là thành công, và mất kết nối **chưa** có nghĩa là thất bại. Giao dịch có thể vẫn thành công vài phút sau. Nếu đã lỡ hoàn tiền thì user nhận tiền **2 lần**.
+
+- ✅ **Được hoàn tiền** khi:
+  - Lỗi xảy ra **trước khi** gửi lên chain (chưa có txHash).
+  - Chain xác nhận giao dịch **thất bại** (BscScan báo *Fail*).
+- ⛔ **Không được hoàn tiền** khi chưa rõ kết quả: hết thời gian chờ, mất kết nối, chưa thấy giao dịch trên chain…
+  - Lệnh giữ nguyên **Đang xử lý**, hệ thống tự kiểm tra lại theo txHash.
+  - Sau **2 giờ** vẫn chưa rõ → chuyển cho Admin kiểm tra thủ công rồi mới quyết định thành công hay hoàn tiền.
+
+> **Ví dụ:** rút W = 400 USDT. Ban đầu: Khả dụng = 1,000, Đang xử lý = 0, Đã rút = 500.
+>
+> - **Tạo lệnh:** Khả dụng = **600**, Đang xử lý = **400**. User sẽ nhận **399.8** USDT.
+> - **Nếu thành công:** Đang xử lý = **0**, Đã rút = **900** (500 + 400).
+> - **Nếu thất bại:** Đang xử lý = **0**, Khả dụng = **1,000** (được hoàn lại).
+
+---
+
+## 7. Các tình huống cần xử lý
+
+### Liên kết giới thiệu
+
+- ✅ **Bình thường:** nhập đúng mã của F1 → đã liên kết.
+- ❌ **Báo lỗi khi:**
+  - Mã sai hoặc không tồn tại.
+  - Nhập mã của chính mình hoặc của người tuyến dưới.
+  - **(mới)** F2 nhập mã của F0 hoặc của F2 khác (F2 chỉ được nhập mã F1).
+- ⚠️ **Trường hợp đặc biệt:**
+  - Đã liên kết rồi mà nhập mã khác → chặn, báo *"Không thể đổi tuyến"*.
+  - **(mới)** F2 chưa liên kết vẫn giao dịch → F0 giữ 100%.
+
+### Giao kèo %
+
+- ✅ **Bình thường:** % từ 0 đến 100 → lưu và áp dụng ngay.
+- ❌ **Báo lỗi khi:**
+  - % nhỏ hơn 0 hoặc lớn hơn 100.
+  - **(mới)** % có quá 2 chữ số thập phân.
+- ⚠️ **Trường hợp đặc biệt:** đổi % khi đang có giao dịch → % mới chỉ áp dụng cho lệnh đóng sau lúc lưu.
+
+### Xác thực ví bằng OTP
+
+- ✅ **Bình thường:** ví `0x...` hợp lệ + OTP đúng → ACTIVE.
+- ❌ **Báo lỗi khi:**
+  - Địa chỉ ví sai định dạng.
+  - Nhập sai OTP quá 5 lần → hủy OTP.
+- ⚠️ **Trường hợp đặc biệt:** OTP quá 15 phút → báo *"Mã đã hết hạn, bấm để nhận mã mới"*.
+
+### Rút tiền
+
+- ✅ **Bình thường:** W ≤ Khả dụng và ví ACTIVE → chuyển USDT qua BEP-20.
+- ❌ **Báo lỗi khi:**
+  - W lớn hơn số dư khả dụng.
+  - W nhỏ hơn 10 USDT.
+  - Ví chưa ACTIVE.
+  - **(mới)** Số dư khả dụng đang âm.
+- ⚠️ **Trường hợp đặc biệt:**
+  - User bấm rút 2 lần liên tiếp → khóa bản ghi trong DB, chỉ tạo 1 lệnh.
+  - **(mới)** Chain báo giao dịch thất bại, hoặc lỗi trước khi gửi → hoàn lại vào số dư khả dụng.
+  - **(mới)** Chưa rõ kết quả (mất kết nối, hết thời gian chờ) → **không hoàn**, giữ Đang xử lý và kiểm tra lại. Quá 2 giờ → Admin xử lý.
+
+### Điều chỉnh từ sàn
+
+- ✅ **Bình thường:** sàn kết toán đúng.
+- ❌ **Báo lỗi khi:** sàn gửi dữ liệu sai.
+- ⚠️ **Trường hợp đặc biệt:** sàn thu hồi hoa hồng đã trả trước đó → **(mới)** trừ cả F0, F1, F2 theo % lúc lệnh gốc, trừ vào số dư khả dụng (có thể âm). Chi tiết ở mục 4.5.
