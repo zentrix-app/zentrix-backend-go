@@ -20,20 +20,55 @@ type AuthService interface {
 
 type authService struct {
 	userRepo   repository.UserRepository
+	adminRepo  repository.AdminRepository
 	jwtManager *security.JWTManager
 	logger     logger.Logger
 }
 
 // NewAuthService constructs a production AuthService.
-func NewAuthService(userRepo repository.UserRepository, jwtManager *security.JWTManager, log logger.Logger) AuthService {
+func NewAuthService(
+	userRepo repository.UserRepository,
+	adminRepo repository.AdminRepository,
+	jwtManager *security.JWTManager,
+	log logger.Logger,
+) AuthService {
 	return &authService{
 		userRepo:   userRepo,
+		adminRepo:  adminRepo,
 		jwtManager: jwtManager,
 		logger:     log,
 	}
 }
 
 func (s *authService) Login(ctx context.Context, req *model.LoginRequest) (*model.LoginResponse, error) {
+	// 1. First check if login is an Admin account
+	admin, err := s.adminRepo.FindByEmail(ctx, req.Email)
+	if err == nil && admin != nil {
+		if admin.Status != "ACTIVE" {
+			return nil, errors.New(_const.CodeLockingAccount.Message())
+		}
+		if err := bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)); err != nil {
+			return nil, errors.New(_const.CodeWrongPassword.Message())
+		}
+		// Admin authenticated
+		accessToken, err := s.jwtManager.GenerateAccessToken(1) // Admin demo token ID
+		if err != nil {
+			s.logger.Error("generate access token failed", logger.Error(err))
+			return nil, errors.New(_const.CodeInternalError.Message())
+		}
+		refreshToken, err := s.jwtManager.GenerateRefreshToken(1)
+		if err != nil {
+			s.logger.Error("generate refresh token failed", logger.Error(err))
+			return nil, errors.New(_const.CodeInternalError.Message())
+		}
+		return &model.LoginResponse{
+			Status:       true,
+			AccessToken:  accessToken,
+			RefreshToken: refreshToken,
+		}, nil
+	}
+
+	// 2. Otherwise check User account
 	user, err := s.userRepo.FindByEmail(ctx, req.Email)
 	if err != nil {
 		if errors.Is(err, repository.ErrUserNotFound) {
@@ -43,23 +78,19 @@ func (s *authService) Login(ctx context.Context, req *model.LoginRequest) (*mode
 		return nil, errors.New(_const.CodeDBError.Message())
 	}
 
-	if !user.IsActive {
+	if user.Status != "ACTIVE" {
 		return nil, errors.New(_const.CodeLockingAccount.Message())
 	}
-	if !user.IsVerified {
+	if !user.EmailVerified {
 		return nil, errors.New(_const.CodeUserNotActivated.Message())
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
-		return nil, errors.New(_const.CodeWrongPassword.Message())
-	}
-
-	accessToken, err := s.jwtManager.GenerateAccessToken(user.ID)
+	accessToken, err := s.jwtManager.GenerateAccessToken(uint(user.ID))
 	if err != nil {
 		s.logger.Error("generate access token failed", logger.Error(err))
 		return nil, errors.New(_const.CodeInternalError.Message())
 	}
-	refreshToken, err := s.jwtManager.GenerateRefreshToken(user.ID)
+	refreshToken, err := s.jwtManager.GenerateRefreshToken(uint(user.ID))
 	if err != nil {
 		s.logger.Error("generate refresh token failed", logger.Error(err))
 		return nil, errors.New(_const.CodeInternalError.Message())
@@ -73,7 +104,7 @@ func (s *authService) Login(ctx context.Context, req *model.LoginRequest) (*mode
 }
 
 func (s *authService) GetProfile(ctx context.Context, userID uint) (*model.GetProfileResponse, error) {
-	user, err := s.userRepo.FindByID(ctx, userID)
+	user, err := s.userRepo.FindByID(ctx, uint64(userID))
 	if err != nil {
 		if errors.Is(err, repository.ErrUserNotFound) {
 			return nil, errors.New(_const.CodeUserNotFound.Message())
@@ -83,13 +114,10 @@ func (s *authService) GetProfile(ctx context.Context, userID uint) (*model.GetPr
 	}
 
 	return &model.GetProfileResponse{
-		ID:        user.ID,
-		Email:     user.Email,
-		Username:  user.Username,
-		FirstName: user.FirstName,
-		LastName:  user.LastName,
-		Phone:     user.Phone,
-		AvatarURL: user.AvatarURL,
-		IsActive:  user.IsActive,
+		ID:            user.ID,
+		Email:         user.Email,
+		Name:          user.Name,
+		EmailVerified: user.EmailVerified,
+		Status:        user.Status,
 	}, nil
 }

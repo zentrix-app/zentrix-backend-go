@@ -67,9 +67,7 @@ services:
       retries: 8
       start_period: 40s
     networks:
-      go-core:
-        aliases:
-          - kafka-bitzap
+      - go-core
 
 volumes:
   postgres_data:

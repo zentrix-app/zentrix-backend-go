@@ -1,438 +1,268 @@
--- Squashed schema. This service records identity, IB tree, and transactions
--- the exchange sends (orders, fills, withdrawals, commission). It does not
--- store deposits, wallets, pair rules, or venue API keys.
+-- Zentrix Affiliate Platform Foundation Schema
+-- Generated to match docs/database/schema.md and docs/business/affiliate-spec.md
+
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
-CREATE TABLE IF NOT EXISTS users (
-    id BIGSERIAL PRIMARY KEY,
-    email VARCHAR(255) NOT NULL,
-    username VARCHAR(50) NOT NULL,
-    password_hash VARCHAR(255) NOT NULL,
-    first_name VARCHAR(100) NOT NULL DEFAULT '',
-    last_name VARCHAR(100) NOT NULL DEFAULT '',
-    phone VARCHAR(30) NOT NULL DEFAULT '',
-    avatar_url VARCHAR(512) NOT NULL DEFAULT '',
-    is_active BOOLEAN NOT NULL DEFAULT TRUE,
-    is_verified BOOLEAN NOT NULL DEFAULT FALSE,
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    updated_by UUID,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    deleted_by_type VARCHAR(32),
-    deleted_by UUID,
-    deleted_at TIMESTAMPTZ,
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_users_row_version CHECK (row_version > 0),
-    CONSTRAINT ck_users_delete_audit CHECK (
-        (NOT is_deleted AND deleted_at IS NULL AND deleted_by_type IS NULL AND deleted_by IS NULL)
-        OR (is_deleted AND deleted_at IS NOT NULL AND deleted_by_type IS NOT NULL)
-    )
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email_active ON users (LOWER(email)) WHERE NOT is_deleted;
-CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username_active ON users (LOWER(username)) WHERE NOT is_deleted;
-
+-- 1. Tenant – Sàn forex (Exness, XM...)
 CREATE TABLE IF NOT EXISTS tenants (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     code VARCHAR(50) NOT NULL,
     name VARCHAR(200) NOT NULL,
-    slug VARCHAR(100) NOT NULL,
-    status VARCHAR(24) NOT NULL DEFAULT 'active',
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
+    status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
+    sso_issuer VARCHAR(255) NOT NULL DEFAULT '',
+    sso_client_id VARCHAR(255) NOT NULL DEFAULT '',
+    sso_client_secret_enc TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    updated_by UUID,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    deleted_by_type VARCHAR(32),
-    deleted_by UUID,
-    deleted_at TIMESTAMPTZ,
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_tenants_status CHECK (status IN ('active', 'suspended', 'disabled')),
-    CONSTRAINT ck_tenants_row_version CHECK (row_version > 0),
-    CONSTRAINT ck_tenants_delete_audit CHECK (
-        (NOT is_deleted AND deleted_at IS NULL AND deleted_by_type IS NULL AND deleted_by IS NULL)
-        OR (is_deleted AND deleted_at IS NOT NULL AND deleted_by_type IS NOT NULL)
-    )
+    CONSTRAINT ck_tenants_status CHECK (status IN ('ACTIVE', 'SUSPENDED', 'DISABLED'))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_tenants_code_active ON tenants (LOWER(code)) WHERE NOT is_deleted;
-CREATE UNIQUE INDEX IF NOT EXISTS ux_tenants_slug_active ON tenants (LOWER(slug)) WHERE NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_tenants_status ON tenants (status) WHERE NOT is_deleted;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tenants_code ON tenants (LOWER(code));
+CREATE INDEX IF NOT EXISTS ix_tenants_status ON tenants (status);
 
-CREATE TABLE IF NOT EXISTS levels (
+-- 2. User – Người dùng (Trader/IB đăng nhập qua SSO sàn, không mật khẩu)
+CREATE TABLE IF NOT EXISTS users (
+    id BIGSERIAL PRIMARY KEY,
+    name VARCHAR(200) NOT NULL DEFAULT '',
+    email VARCHAR(255) NOT NULL,
+    email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
+    last_login_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_users_status CHECK (status IN ('ACTIVE', 'LOCKED', 'DISABLED'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users (LOWER(email));
+CREATE INDEX IF NOT EXISTS ix_users_status ON users (status);
+
+-- 3. Admin – Quản trị viên (Đăng nhập riêng qua email + mật khẩu bcrypt + 2FA TOTP)
+CREATE TABLE IF NOT EXISTS admins (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id UUID NOT NULL REFERENCES tenants(id),
-    code VARCHAR(50) NOT NULL,
-    name VARCHAR(100) NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
+    email VARCHAR(255) NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    totp_secret_enc TEXT NOT NULL DEFAULT '',
+    role VARCHAR(24) NOT NULL DEFAULT 'OPERATOR',
+    status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
+    last_login_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    updated_by UUID,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    deleted_by_type VARCHAR(32),
-    deleted_by UUID,
-    deleted_at TIMESTAMPTZ,
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_levels_row_version CHECK (row_version > 0),
-    CONSTRAINT ck_levels_delete_audit CHECK (
-        (NOT is_deleted AND deleted_at IS NULL AND deleted_by_type IS NULL AND deleted_by IS NULL)
-        OR (is_deleted AND deleted_at IS NOT NULL AND deleted_by_type IS NOT NULL)
-    )
+    CONSTRAINT ck_admins_role CHECK (role IN ('SUPER_ADMIN', 'OPERATOR')),
+    CONSTRAINT ck_admins_status CHECK (status IN ('ACTIVE', 'DISABLED'))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_levels_code_active ON levels (tenant_id, LOWER(code)) WHERE NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_levels_tenant ON levels (tenant_id) WHERE NOT is_deleted;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_admins_email ON admins (LOWER(email));
 
+-- 4. TenantUser – Vị trí của user trong cây đại lý của một sàn (F0 / F1 / F2)
 CREATE TABLE IF NOT EXISTS tenant_users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id),
     user_id BIGINT NOT NULL REFERENCES users(id),
-    external_customer_id VARCHAR(100),
+    external_user_uuid VARCHAR(100) NOT NULL,
+    role VARCHAR(4) NOT NULL,
+    referral_code VARCHAR(20),
     parent_tenant_user_id UUID REFERENCES tenant_users(id),
-    level_id UUID REFERENCES levels(id),
-    kyc_status VARCHAR(24) NOT NULL DEFAULT 'pending',
-    kyc_level SMALLINT NOT NULL DEFAULT 0,
-    trading_status VARCHAR(24) NOT NULL DEFAULT 'enabled',
-    status VARCHAR(24) NOT NULL DEFAULT 'active',
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
+    tree_path VARCHAR(500) NOT NULL DEFAULT '',
+    linked_at TIMESTAMPTZ,
+    status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    updated_by UUID,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    deleted_by_type VARCHAR(32),
-    deleted_by UUID,
-    deleted_at TIMESTAMPTZ,
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_tenant_users_status CHECK (status IN ('invited', 'active', 'suspended', 'disabled')),
-    CONSTRAINT ck_tenant_users_row_version CHECK (row_version > 0),
-    CONSTRAINT ck_tenant_users_delete_audit CHECK (
-        (NOT is_deleted AND deleted_at IS NULL AND deleted_by_type IS NULL AND deleted_by IS NULL)
-        OR (is_deleted AND deleted_at IS NOT NULL AND deleted_by_type IS NOT NULL)
-    )
+    CONSTRAINT ck_tenant_users_role CHECK (role IN ('F0', 'F1', 'F2')),
+    CONSTRAINT ck_tenant_users_status CHECK (status IN ('ACTIVE', 'SUSPENDED', 'DISABLED'))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_tenant_users_membership_active ON tenant_users (tenant_id, user_id) WHERE NOT is_deleted;
-CREATE UNIQUE INDEX IF NOT EXISTS ux_tenant_users_external_customer_active
-    ON tenant_users (tenant_id, external_customer_id)
-    WHERE external_customer_id IS NOT NULL AND NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_tenant_users_user ON tenant_users (user_id) WHERE NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_tenant_users_level ON tenant_users (level_id) WHERE NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_tenant_users_parent ON tenant_users (parent_tenant_user_id) WHERE NOT is_deleted;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tenant_users_membership ON tenant_users (tenant_id, user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tenant_users_external_uuid ON tenant_users (tenant_id, external_user_uuid);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tenant_users_referral_code ON tenant_users (tenant_id, UPPER(referral_code)) WHERE referral_code IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_tenant_users_parent ON tenant_users (parent_tenant_user_id);
+CREATE INDEX IF NOT EXISTS ix_tenant_users_tree_path ON tenant_users (tenant_id, tree_path);
 
-CREATE TABLE IF NOT EXISTS api_clients (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id UUID NOT NULL REFERENCES tenants(id),
-    name VARCHAR(100) NOT NULL,
-    client_id VARCHAR(100) NOT NULL,
-    secret_hash VARCHAR(255) NOT NULL,
-    scopes JSONB NOT NULL DEFAULT '[]'::jsonb,
-    is_active BOOLEAN NOT NULL DEFAULT TRUE,
-    expires_at TIMESTAMPTZ,
-    last_used_at TIMESTAMPTZ,
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    updated_by UUID,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    deleted_by_type VARCHAR(32),
-    deleted_by UUID,
-    deleted_at TIMESTAMPTZ,
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_api_clients_scopes CHECK (jsonb_typeof(scopes) = 'array'),
-    CONSTRAINT ck_api_clients_row_version CHECK (row_version > 0),
-    CONSTRAINT ck_api_clients_delete_audit CHECK (
-        (NOT is_deleted AND deleted_at IS NULL AND deleted_by_type IS NULL AND deleted_by IS NULL)
-        OR (is_deleted AND deleted_at IS NOT NULL AND deleted_by_type IS NOT NULL)
-    )
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_api_clients_client_id_active ON api_clients (client_id) WHERE NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_api_clients_tenant ON api_clients (tenant_id) WHERE NOT is_deleted;
-
-CREATE TABLE IF NOT EXISTS assets (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    code VARCHAR(32) NOT NULL,
-    name VARCHAR(100) NOT NULL,
-    asset_type VARCHAR(24) NOT NULL,
-    precision SMALLINT NOT NULL DEFAULT 8,
-    is_active BOOLEAN NOT NULL DEFAULT TRUE,
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    updated_by UUID,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    deleted_by_type VARCHAR(32),
-    deleted_by UUID,
-    deleted_at TIMESTAMPTZ,
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_assets_precision CHECK (precision BETWEEN 0 AND 38),
-    CONSTRAINT ck_assets_row_version CHECK (row_version > 0),
-    CONSTRAINT ck_assets_delete_audit CHECK (
-        (NOT is_deleted AND deleted_at IS NULL AND deleted_by_type IS NULL AND deleted_by IS NULL)
-        OR (is_deleted AND deleted_at IS NOT NULL AND deleted_by_type IS NOT NULL)
-    )
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_assets_code_active ON assets (UPPER(code)) WHERE NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_assets_type ON assets (asset_type) WHERE NOT is_deleted;
-
-CREATE TABLE IF NOT EXISTS orders (
+-- 5. TradingAccount – Tài khoản giao dịch MT4/MT5
+CREATE TABLE IF NOT EXISTS trading_accounts (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id),
     tenant_user_id UUID NOT NULL REFERENCES tenant_users(id),
-    client_order_id VARCHAR(100) NOT NULL,
-    exchange_order_id VARCHAR(120) NOT NULL DEFAULT '',
-    market VARCHAR(40) NOT NULL,
-    side VARCHAR(8) NOT NULL,
-    order_type VARCHAR(16) NOT NULL,
-    asset VARCHAR(16) NOT NULL,
-    quantity NUMERIC(38,18) NOT NULL,
-    limit_price NUMERIC(38,18),
-    status VARCHAR(24) NOT NULL,
-    failure_reason VARCHAR(500) NOT NULL DEFAULT '',
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
+    account_number VARCHAR(50) NOT NULL,
+    platform VARCHAR(8) NOT NULL DEFAULT 'MT5',
+    account_type VARCHAR(16) NOT NULL DEFAULT 'STANDARD',
+    currency VARCHAR(8) NOT NULL DEFAULT 'USD',
+    status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    updated_by UUID,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    deleted_by_type VARCHAR(32),
-    deleted_by UUID,
-    deleted_at TIMESTAMPTZ,
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_orders_side CHECK (side IN ('BUY', 'SELL')),
-    CONSTRAINT ck_orders_status CHECK (status IN ('pending', 'submitted', 'rejected', 'filled', 'cancelled')),
-    CONSTRAINT ck_orders_quantity CHECK (quantity > 0),
-    CONSTRAINT ck_orders_row_version CHECK (row_version > 0),
-    CONSTRAINT ck_orders_delete_audit CHECK (
-        (NOT is_deleted AND deleted_at IS NULL AND deleted_by_type IS NULL AND deleted_by IS NULL)
-        OR (is_deleted AND deleted_at IS NOT NULL AND deleted_by_type IS NOT NULL)
-    )
+    CONSTRAINT ck_trading_accounts_platform CHECK (platform IN ('MT4', 'MT5')),
+    CONSTRAINT ck_trading_accounts_type CHECK (account_type IN ('STANDARD', 'CENT')),
+    CONSTRAINT ck_trading_accounts_status CHECK (status IN ('ACTIVE', 'ARCHIVED'))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_orders_tenant_client
-    ON orders (tenant_id, client_order_id) WHERE NOT is_deleted;
-CREATE UNIQUE INDEX IF NOT EXISTS ux_orders_tenant_exchange
-    ON orders (tenant_id, exchange_order_id)
-    WHERE exchange_order_id <> '' AND NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_orders_tenant_user ON orders (tenant_user_id) WHERE NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_orders_status ON orders (status) WHERE NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_orders_market ON orders (market) WHERE NOT is_deleted;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_trading_accounts_number ON trading_accounts (tenant_id, account_number);
+CREATE INDEX IF NOT EXISTS ix_trading_accounts_user ON trading_accounts (tenant_user_id);
 
-CREATE TABLE IF NOT EXISTS trade_fills (
+-- 6. CommissionAgreement – Giao kèo % (có lịch sử)
+CREATE TABLE IF NOT EXISTS commission_agreements (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id),
-    order_id UUID NOT NULL REFERENCES orders(id),
-    exchange_fill_id VARCHAR(120) NOT NULL,
-    asset VARCHAR(16) NOT NULL,
-    quantity NUMERIC(38,18) NOT NULL,
-    price NUMERIC(38,18) NOT NULL,
-    fee_asset VARCHAR(16) NOT NULL DEFAULT '',
-    fee_amount NUMERIC(38,18) NOT NULL DEFAULT 0,
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
+    parent_tenant_user_id UUID NOT NULL REFERENCES tenant_users(id),
+    child_tenant_user_id UUID REFERENCES tenant_users(id),
+    rate NUMERIC(5,2) NOT NULL,
+    effective_from TIMESTAMPTZ NOT NULL,
+    effective_to TIMESTAMPTZ,
+    created_by UUID NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_trade_fills_quantity CHECK (quantity > 0),
-    CONSTRAINT ck_trade_fills_price CHECK (price > 0),
-    CONSTRAINT ck_trade_fills_fee CHECK (fee_amount >= 0),
-    CONSTRAINT ck_trade_fills_row_version CHECK (row_version > 0)
+    CONSTRAINT ck_commission_agreements_rate CHECK (rate >= 0.00 AND rate <= 100.00),
+    CONSTRAINT ck_commission_agreements_window CHECK (effective_to IS NULL OR effective_to > effective_from)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_trade_fills_tenant_exchange
-    ON trade_fills (tenant_id, exchange_fill_id);
-CREATE INDEX IF NOT EXISTS ix_trade_fills_order ON trade_fills (order_id);
+CREATE INDEX IF NOT EXISTS ix_commission_agreements_lookup 
+    ON commission_agreements (tenant_id, parent_tenant_user_id, child_tenant_user_id, effective_from);
 
+-- 7. Transaction – Lệnh đã đóng (hoặc lệnh thu hồi clawback từ sàn)
+CREATE TABLE IF NOT EXISTS transactions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    tenant_user_id UUID NOT NULL REFERENCES tenant_users(id),
+    trading_account_id UUID NOT NULL REFERENCES trading_accounts(id),
+    external_transaction_id VARCHAR(120) NOT NULL,
+    type VARCHAR(16) NOT NULL DEFAULT 'TRADE',
+    original_transaction_id UUID REFERENCES transactions(id),
+    symbol VARCHAR(20) NOT NULL,
+    lots NUMERIC(12,2) NOT NULL DEFAULT 0.00,
+    open_time TIMESTAMPTZ,
+    close_time TIMESTAMPTZ NOT NULL,
+    rebate_amount NUMERIC(20,6) NOT NULL,
+    rebate_currency VARCHAR(8) NOT NULL DEFAULT 'USD',
+    rebate_usd NUMERIC(20,6) NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_transactions_type CHECK (type IN ('TRADE', 'CLAWBACK')),
+    CONSTRAINT ck_transactions_status CHECK (status IN ('PENDING', 'PROCESSED', 'FAILED'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_transactions_tenant_external ON transactions (tenant_id, external_transaction_id);
+CREATE INDEX IF NOT EXISTS ix_transactions_user ON transactions (tenant_user_id);
+CREATE INDEX IF NOT EXISTS ix_transactions_close_time ON transactions (close_time);
+CREATE INDEX IF NOT EXISTS ix_transactions_original ON transactions (original_transaction_id);
+
+-- 8. CommissionTransaction – Hoa hồng của từng người (F0 / F1 / F2)
+CREATE TABLE IF NOT EXISTS commission_transactions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    transaction_id UUID NOT NULL REFERENCES transactions(id),
+    beneficiary_tenant_user_id UUID NOT NULL REFERENCES tenant_users(id),
+    role VARCHAR(4) NOT NULL,
+    r1_agreement_id UUID REFERENCES commission_agreements(id),
+    r2_agreement_id UUID REFERENCES commission_agreements(id),
+    r1_used NUMERIC(5,2),
+    r2_used NUMERIC(5,2),
+    base_amount NUMERIC(20,6) NOT NULL,
+    commission_amount NUMERIC(20,6) NOT NULL,
+    currency VARCHAR(8) NOT NULL DEFAULT 'USD',
+    status VARCHAR(16) NOT NULL DEFAULT 'POSTED',
+    reversal_of_id UUID REFERENCES commission_transactions(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_commission_transactions_role CHECK (role IN ('F0', 'F1', 'F2')),
+    CONSTRAINT ck_commission_transactions_status CHECK (status IN ('POSTED', 'REVERSED'))
+);
+CREATE INDEX IF NOT EXISTS ix_commission_transactions_tx ON commission_transactions (transaction_id);
+CREATE INDEX IF NOT EXISTS ix_commission_transactions_beneficiary ON commission_transactions (beneficiary_tenant_user_id);
+
+-- 9. WalletAccount – Ví nội bộ (số dư Khả dụng, Đang xử lý, Đã rút)
+CREATE TABLE IF NOT EXISTS wallet_accounts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    tenant_user_id UUID NOT NULL REFERENCES tenant_users(id),
+    currency VARCHAR(8) NOT NULL DEFAULT 'USD',
+    available_balance NUMERIC(20,6) NOT NULL DEFAULT 0.000000,
+    pending_balance NUMERIC(20,6) NOT NULL DEFAULT 0.000000,
+    total_withdrawn NUMERIC(20,6) NOT NULL DEFAULT 0.000000,
+    row_version BIGINT NOT NULL DEFAULT 1,
+    status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_wallet_accounts_pending CHECK (pending_balance >= 0.000000),
+    CONSTRAINT ck_wallet_accounts_withdrawn CHECK (total_withdrawn >= 0.000000),
+    CONSTRAINT ck_wallet_accounts_row_version CHECK (row_version > 0),
+    CONSTRAINT ck_wallet_accounts_status CHECK (status IN ('ACTIVE', 'FROZEN'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_wallet_accounts_user_currency ON wallet_accounts (tenant_id, tenant_user_id, currency);
+
+-- 10. WalletLedger – Sổ cái (lịch sử thay đổi số dư bất biến)
+CREATE TABLE IF NOT EXISTS wallet_ledgers (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    wallet_account_id UUID NOT NULL REFERENCES wallet_accounts(id),
+    type VARCHAR(24) NOT NULL,
+    amount NUMERIC(20,6) NOT NULL,
+    available_before NUMERIC(20,6) NOT NULL,
+    available_after NUMERIC(20,6) NOT NULL,
+    pending_before NUMERIC(20,6) NOT NULL,
+    pending_after NUMERIC(20,6) NOT NULL,
+    reference_type VARCHAR(32) NOT NULL,
+    reference_id UUID NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_wallet_ledgers_amount CHECK (amount >= 0.000000),
+    CONSTRAINT ck_wallet_ledgers_type CHECK (type IN (
+        'COMMISSION', 'CLAWBACK', 'WITHDRAW_HOLD', 'WITHDRAW_SUCCESS', 'WITHDRAW_REFUND', 'ADJUSTMENT'
+    )),
+    CONSTRAINT ck_wallet_ledgers_ref_type CHECK (reference_type IN (
+        'COMMISSION_TRANSACTION', 'WITHDRAWAL', 'ADMIN'
+    ))
+);
+CREATE INDEX IF NOT EXISTS ix_wallet_ledgers_wallet ON wallet_ledgers (wallet_account_id);
+CREATE INDEX IF NOT EXISTS ix_wallet_ledgers_ref ON wallet_ledgers (reference_type, reference_id);
+
+-- 11. UserWallet – Ví crypto nhận tiền (BEP-20)
+CREATE TABLE IF NOT EXISTS user_wallets (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    tenant_user_id UUID NOT NULL REFERENCES tenant_users(id),
+    network VARCHAR(16) NOT NULL DEFAULT 'BEP20',
+    wallet_address VARCHAR(42) NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDING_OTP',
+    verified_at TIMESTAMPTZ,
+    is_default BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_user_wallets_network CHECK (network = 'BEP20'),
+    CONSTRAINT ck_user_wallets_status CHECK (status IN ('PENDING_OTP', 'ACTIVE', 'DISABLED'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_user_wallets_address ON user_wallets (tenant_id, tenant_user_id, network, LOWER(wallet_address));
+CREATE INDEX IF NOT EXISTS ix_user_wallets_user ON user_wallets (tenant_user_id);
+
+-- 12. WalletOtp – Mã OTP xác thực ví (hạn 15 phút, tối đa 5 lần sai)
+CREATE TABLE IF NOT EXISTS wallet_otps (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_wallet_id UUID NOT NULL REFERENCES user_wallets(id),
+    otp_hash VARCHAR(255) NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    failed_attempts INT NOT NULL DEFAULT 0,
+    used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_wallet_otps_wallet ON wallet_otps (user_wallet_id);
+
+-- 13. Withdrawals – Lệnh rút tiền USDT (BEP-20)
 CREATE TABLE IF NOT EXISTS withdrawals (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id),
     tenant_user_id UUID NOT NULL REFERENCES tenant_users(id),
-    client_withdrawal_id VARCHAR(100) NOT NULL,
-    exchange_withdrawal_id VARCHAR(120) NOT NULL DEFAULT '',
-    asset VARCHAR(16) NOT NULL,
-    amount NUMERIC(38,18) NOT NULL,
-    destination VARCHAR(255) NOT NULL,
-    network VARCHAR(50) NOT NULL DEFAULT '',
-    status VARCHAR(24) NOT NULL,
-    failure_reason VARCHAR(500) NOT NULL DEFAULT '',
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    updated_by UUID,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    deleted_by_type VARCHAR(32),
-    deleted_by UUID,
-    deleted_at TIMESTAMPTZ,
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_withdrawals_amount CHECK (amount > 0),
-    CONSTRAINT ck_withdrawals_status CHECK (status IN ('pending', 'submitted', 'completed', 'rejected', 'cancelled')),
-    CONSTRAINT ck_withdrawals_row_version CHECK (row_version > 0),
-    CONSTRAINT ck_withdrawals_delete_audit CHECK (
-        (NOT is_deleted AND deleted_at IS NULL AND deleted_by_type IS NULL AND deleted_by IS NULL)
-        OR (is_deleted AND deleted_at IS NOT NULL AND deleted_by_type IS NOT NULL)
-    )
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_withdrawals_tenant_client
-    ON withdrawals (tenant_id, client_withdrawal_id) WHERE NOT is_deleted;
-CREATE UNIQUE INDEX IF NOT EXISTS ux_withdrawals_tenant_exchange
-    ON withdrawals (tenant_id, exchange_withdrawal_id)
-    WHERE exchange_withdrawal_id <> '' AND NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_withdrawals_tenant_user ON withdrawals (tenant_user_id) WHERE NOT is_deleted;
-CREATE INDEX IF NOT EXISTS ix_withdrawals_status ON withdrawals (status) WHERE NOT is_deleted;
-
-CREATE TABLE IF NOT EXISTS commission_agreements (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    agreement_key VARCHAR(100) NOT NULL,
-    version INTEGER NOT NULL,
-    beneficiary_id UUID NOT NULL REFERENCES tenant_users(id),
-    currency VARCHAR(16) NOT NULL,
-    rate_basis_points BIGINT NOT NULL DEFAULT 0,
-    fixed_amount_minor BIGINT NOT NULL DEFAULT 0,
-    effective_from TIMESTAMPTZ NOT NULL,
-    effective_to TIMESTAMPTZ,
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_commission_agreements_terms CHECK (rate_basis_points >= 0 AND fixed_amount_minor >= 0),
-    CONSTRAINT ck_commission_agreements_window CHECK (effective_to IS NULL OR effective_to > effective_from),
-    CONSTRAINT ck_commission_agreements_row_version CHECK (row_version > 0)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_commission_agreement_version
-    ON commission_agreements (agreement_key, version);
-CREATE INDEX IF NOT EXISTS ix_commission_agreements_effective
-    ON commission_agreements (agreement_key, effective_from);
-CREATE INDEX IF NOT EXISTS ix_commission_agreements_beneficiary
-    ON commission_agreements (beneficiary_id);
-
-CREATE TABLE IF NOT EXISTS commission_transactions (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    agreement_id UUID NOT NULL REFERENCES commission_agreements(id),
-    fill_id VARCHAR(120) NOT NULL,
-    beneficiary_id UUID NOT NULL REFERENCES tenant_users(id),
-    gross_amount_minor BIGINT NOT NULL,
-    commission_amount_minor BIGINT NOT NULL,
-    currency VARCHAR(16) NOT NULL,
-    occurred_at TIMESTAMPTZ NOT NULL,
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_commission_transactions_amounts CHECK (
-        gross_amount_minor >= 0 AND commission_amount_minor >= 0
-    ),
-    CONSTRAINT ck_commission_transactions_row_version CHECK (row_version > 0)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_commission_fill_beneficiary
-    ON commission_transactions (fill_id, beneficiary_id);
-CREATE INDEX IF NOT EXISTS ix_commission_transactions_occurred
-    ON commission_transactions (occurred_at);
-
-CREATE TABLE IF NOT EXISTS reconciliation_runs (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    source VARCHAR(100) NOT NULL,
-    as_of TIMESTAMPTZ NOT NULL,
-    status VARCHAR(32) NOT NULL,
-    total_count INTEGER NOT NULL,
-    match_count INTEGER NOT NULL,
-    mismatch_count INTEGER NOT NULL,
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_reconciliation_runs_counts CHECK (
-        total_count >= 0 AND match_count >= 0 AND mismatch_count >= 0
-        AND match_count + mismatch_count = total_count
-    ),
-    CONSTRAINT ck_reconciliation_runs_row_version CHECK (row_version > 0)
-);
-CREATE INDEX IF NOT EXISTS ix_reconciliation_runs_as_of ON reconciliation_runs (as_of);
-
-CREATE TABLE IF NOT EXISTS reconciliation_items (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    run_id UUID NOT NULL REFERENCES reconciliation_runs(id),
-    account_id VARCHAR(100) NOT NULL,
-    currency VARCHAR(16) NOT NULL,
-    internal_amount_minor BIGINT NOT NULL,
-    external_amount_minor BIGINT NOT NULL,
-    difference_minor BIGINT NOT NULL,
-    reason VARCHAR(100) NOT NULL,
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_reconciliation_items_row_version CHECK (row_version > 0)
-);
-CREATE INDEX IF NOT EXISTS ix_reconciliation_items_run ON reconciliation_items (run_id);
-CREATE INDEX IF NOT EXISTS ix_reconciliation_items_account ON reconciliation_items (account_id);
-
-CREATE TABLE IF NOT EXISTS integration_events (
-    id CHAR(36) PRIMARY KEY,
-    direction VARCHAR(6) NOT NULL,
-    external_event_id VARCHAR(255) NOT NULL,
-    event_type VARCHAR(255) NOT NULL,
-    aggregate_id VARCHAR(255),
-    payload JSONB NOT NULL,
-    status VARCHAR(16) NOT NULL,
-    retry_count INTEGER NOT NULL DEFAULT 0,
-    last_error TEXT,
-    last_error_at TIMESTAMPTZ,
-    next_retry_at TIMESTAMPTZ,
-    claimed_at TIMESTAMPTZ,
+    wallet_account_id UUID NOT NULL REFERENCES wallet_accounts(id),
+    user_wallet_id UUID NOT NULL REFERENCES user_wallets(id),
+    amount NUMERIC(20,6) NOT NULL,
+    fee NUMERIC(20,6) NOT NULL DEFAULT 0.200000,
+    receive_amount NUMERIC(20,6) NOT NULL,
+    network VARCHAR(16) NOT NULL DEFAULT 'BEP20',
+    wallet_address VARCHAR(42) NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+    tx_hash VARCHAR(66),
+    idempotency_key VARCHAR(64) NOT NULL,
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    broadcast_at TIMESTAMPTZ,
+    confirmed_block BIGINT,
     completed_at TIMESTAMPTZ,
+    failure_reason VARCHAR(500),
+    reviewed_by UUID REFERENCES admins(id),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT ck_integration_events_direction CHECK (direction IN ('INBOX', 'OUTBOX')),
-    CONSTRAINT ck_integration_events_status CHECK (status IN ('PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'))
+    CONSTRAINT ck_withdrawals_status CHECK (status IN ('PENDING', 'BROADCAST', 'CONFIRMED', 'FAILED', 'NEEDS_REVIEW')),
+    CONSTRAINT ck_withdrawals_amount CHECK (amount >= 10.000000),
+    CONSTRAINT ck_withdrawals_fee CHECK (fee >= 0.000000),
+    CONSTRAINT ck_withdrawals_receive CHECK (receive_amount > 0.000000)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_integration_events_external
-    ON integration_events (direction, external_event_id);
-CREATE INDEX IF NOT EXISTS ix_integration_events_claim
-    ON integration_events (direction, status, next_retry_at, created_at);
-CREATE INDEX IF NOT EXISTS ix_integration_events_type ON integration_events (event_type);
-
-CREATE TABLE IF NOT EXISTS audit_logs (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    actor_type VARCHAR(32) NOT NULL,
-    actor_id VARCHAR(100) NOT NULL,
-    action VARCHAR(100) NOT NULL,
-    resource_type VARCHAR(100) NOT NULL,
-    resource_id VARCHAR(100) NOT NULL,
-    before_json JSONB,
-    after_json JSONB,
-    changed_fields JSONB,
-    result VARCHAR(32) NOT NULL,
-    reason VARCHAR(500),
-    request_id VARCHAR(100),
-    correlation_id VARCHAR(100),
-    trace_id VARCHAR(100),
-    idempotency_key VARCHAR(100),
-    ip_address VARCHAR(64),
-    device_id VARCHAR(100),
-    user_agent VARCHAR(512),
-    service VARCHAR(100) NOT NULL,
-    channel VARCHAR(50),
-    occurred_at TIMESTAMPTZ NOT NULL,
-    prev_hash VARCHAR(64) NOT NULL,
-    event_hash VARCHAR(64) NOT NULL,
-    created_by_type VARCHAR(32) NOT NULL DEFAULT 'system',
-    created_by UUID,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    row_version BIGINT NOT NULL DEFAULT 1,
-    CONSTRAINT ck_audit_logs_row_version CHECK (row_version > 0)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_audit_logs_event_hash ON audit_logs (event_hash);
-CREATE INDEX IF NOT EXISTS ix_audit_logs_actor ON audit_logs (actor_id);
-CREATE INDEX IF NOT EXISTS ix_audit_logs_action ON audit_logs (action);
-CREATE INDEX IF NOT EXISTS ix_audit_logs_resource ON audit_logs (resource_type, resource_id);
-CREATE INDEX IF NOT EXISTS ix_audit_logs_occurred ON audit_logs (occurred_at);
-CREATE INDEX IF NOT EXISTS ix_audit_logs_service ON audit_logs (service);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_withdrawals_tenant_idempotency ON withdrawals (tenant_id, idempotency_key);
+CREATE INDEX IF NOT EXISTS ix_withdrawals_user ON withdrawals (tenant_user_id);
+CREATE INDEX IF NOT EXISTS ix_withdrawals_status ON withdrawals (status);

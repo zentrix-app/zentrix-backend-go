@@ -31,6 +31,7 @@ var InfrastructureSet = wire.NewSet(
 
 var RepositorySet = wire.NewSet(
 	repository.NewUserRepository,
+	repository.NewAdminRepository,
 )
 
 var ServiceSet = wire.NewSet(

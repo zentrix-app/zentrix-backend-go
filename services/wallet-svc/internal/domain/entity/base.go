@@ -10,7 +10,7 @@ import (
 // fields shared by mutable domain entities. Timestamps are stored as UTC by
 // convention at application and database boundaries.
 type BaseEntity struct {
-	ID            uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ID            uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
 	CreatedByType string     `gorm:"column:created_by_type;size:32;not null;default:system" json:"created_by_type"`
 	CreatedBy     *uuid.UUID `gorm:"column:created_by;type:uuid" json:"created_by,omitempty"`
 	CreatedAt     time.Time  `gorm:"column:created_at;type:timestamptz;not null;autoCreateTime" json:"created_at"`
@@ -26,7 +26,7 @@ type BaseEntity struct {
 
 // ImmutableEntity is the reduced audit shape for append-only/reference data.
 type ImmutableEntity struct {
-	ID            uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ID            uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
 	CreatedByType string     `gorm:"column:created_by_type;size:32;not null;default:system" json:"created_by_type"`
 	CreatedBy     *uuid.UUID `gorm:"column:created_by;type:uuid" json:"created_by,omitempty"`
 	CreatedAt     time.Time  `gorm:"column:created_at;type:timestamptz;not null;autoCreateTime" json:"created_at"`

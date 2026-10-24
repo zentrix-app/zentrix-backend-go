@@ -4,17 +4,21 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/domain/entity"
 	"gorm.io/gorm"
 )
 
 // ErrUserNotFound is returned when no user matches the query.
-var ErrUserNotFound = errors.New("user not found")
+var (
+	ErrUserNotFound  = errors.New("user not found")
+	ErrAdminNotFound = errors.New("admin not found")
+)
 
 // UserRepository defines persistence operations for User.
 type UserRepository interface {
 	FindByEmail(ctx context.Context, email string) (*entity.User, error)
-	FindByID(ctx context.Context, id uint) (*entity.User, error)
+	FindByID(ctx context.Context, id uint64) (*entity.User, error)
 	Create(ctx context.Context, user *entity.User) error
 }
 
@@ -29,7 +33,7 @@ func NewUserRepository(db *gorm.DB) UserRepository {
 
 func (r *userRepository) FindByEmail(ctx context.Context, email string) (*entity.User, error) {
 	var user entity.User
-	err := r.db.WithContext(ctx).Where("email = ? AND is_deleted = FALSE", email).First(&user).Error
+	err := r.db.WithContext(ctx).Where("LOWER(email) = LOWER(?) AND status = 'ACTIVE'", email).First(&user).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrUserNotFound
@@ -39,9 +43,9 @@ func (r *userRepository) FindByEmail(ctx context.Context, email string) (*entity
 	return &user, nil
 }
 
-func (r *userRepository) FindByID(ctx context.Context, id uint) (*entity.User, error) {
+func (r *userRepository) FindByID(ctx context.Context, id uint64) (*entity.User, error) {
 	var user entity.User
-	err := r.db.WithContext(ctx).Where("id = ? AND is_deleted = FALSE", id).First(&user).Error
+	err := r.db.WithContext(ctx).Where("id = ? AND status = 'ACTIVE'", id).First(&user).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrUserNotFound
@@ -53,4 +57,47 @@ func (r *userRepository) FindByID(ctx context.Context, id uint) (*entity.User, e
 
 func (r *userRepository) Create(ctx context.Context, user *entity.User) error {
 	return r.db.WithContext(ctx).Create(user).Error
+}
+
+// AdminRepository defines persistence operations for Admin operators.
+type AdminRepository interface {
+	FindByEmail(ctx context.Context, email string) (*entity.Admin, error)
+	FindByID(ctx context.Context, id uuid.UUID) (*entity.Admin, error)
+	Create(ctx context.Context, admin *entity.Admin) error
+}
+
+type adminRepository struct {
+	db *gorm.DB
+}
+
+func NewAdminRepository(db *gorm.DB) AdminRepository {
+	return &adminRepository{db: db}
+}
+
+func (r *adminRepository) FindByEmail(ctx context.Context, email string) (*entity.Admin, error) {
+	var admin entity.Admin
+	err := r.db.WithContext(ctx).Where("LOWER(email) = LOWER(?) AND status = 'ACTIVE'", email).First(&admin).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrAdminNotFound
+		}
+		return nil, err
+	}
+	return &admin, nil
+}
+
+func (r *adminRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Admin, error) {
+	var admin entity.Admin
+	err := r.db.WithContext(ctx).Where("id = ? AND status = 'ACTIVE'", id).First(&admin).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrAdminNotFound
+		}
+		return nil, err
+	}
+	return &admin, nil
+}
+
+func (r *adminRepository) Create(ctx context.Context, admin *entity.Admin) error {
+	return r.db.WithContext(ctx).Create(admin).Error
 }

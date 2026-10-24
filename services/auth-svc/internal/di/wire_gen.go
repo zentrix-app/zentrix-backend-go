@@ -25,7 +25,8 @@ func InitializeApp(cfg *config.Config) (*App, func(), error) {
 		return nil, nil, err
 	}
 	userRepository := repository.NewUserRepository(db)
-	authService := service.NewAuthService(userRepository, jwtManager, logger)
+	adminRepository := repository.NewAdminRepository(db)
+	authService := service.NewAuthService(userRepository, adminRepository, jwtManager, logger)
 	authController := auth.NewAuthController(logger, authService)
 	controllers := provideControllers(authController)
 	app := provideFiberApp(logger, metrics, jwtManager, controllers)

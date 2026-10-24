@@ -1,45 +1,64 @@
 package repository
 
 import (
+	"context"
 	"errors"
 
+	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/domain/entity"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
-// SeedDemoUser inserts a demo account if it does not already exist.
-//
-//	email:    demo@example.com
-//	password: Demo@123
-func SeedDemoUser(db *gorm.DB) error {
-	const email = "demo@example.com"
+// SeedDemoData inserts a demo Admin and User matching schema.md if they do not exist.
+func SeedDemoData(db *gorm.DB) error {
+	ctx := context.Background()
 
-	var count int64
-	if err := db.Model(&entity.User{}).Where("email = ? AND is_deleted = FALSE", email).Count(&count).Error; err != nil {
+	// Seed Admin: ops@zentrix.io / Admin@123
+	const adminEmail = "ops@zentrix.io"
+	var adminCount int64
+	if err := db.WithContext(ctx).Model(&entity.Admin{}).Where("LOWER(email) = LOWER(?)", adminEmail).Count(&adminCount).Error; err != nil {
 		return err
 	}
-	if count > 0 {
-		return nil
+	if adminCount == 0 {
+		hash, err := bcrypt.GenerateFromPassword([]byte("Admin@123"), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+		admin := &entity.Admin{
+			ID:           uuid.New(),
+			Email:        adminEmail,
+			PasswordHash: string(hash),
+			Role:         "SUPER_ADMIN",
+			Status:       "ACTIVE",
+		}
+		if err := db.WithContext(ctx).Create(admin).Error; err != nil {
+			return errors.New("seed admin: " + err.Error())
+		}
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte("Demo@123"), bcrypt.DefaultCost)
-	if err != nil {
+	// Seed Demo User: hung@gmail.com (Trần Văn Hùng)
+	const userEmail = "hung@gmail.com"
+	var userCount int64
+	if err := db.WithContext(ctx).Model(&entity.User{}).Where("LOWER(email) = LOWER(?)", userEmail).Count(&userCount).Error; err != nil {
 		return err
 	}
-
-	user := &entity.User{
-		Email:        email,
-		Username:     "demo",
-		PasswordHash: string(hash),
-		FirstName:    "Demo",
-		LastName:     "User",
-		IsActive:     true,
-		IsVerified:   true,
+	if userCount == 0 {
+		user := &entity.User{
+			Name:          "Trần Văn Hùng",
+			Email:         userEmail,
+			EmailVerified: true,
+			Status:        "ACTIVE",
+		}
+		if err := db.WithContext(ctx).Create(user).Error; err != nil {
+			return errors.New("seed demo user: " + err.Error())
+		}
 	}
 
-	if err := db.Create(user).Error; err != nil {
-		return errors.New("seed demo user: " + err.Error())
-	}
 	return nil
+}
+
+// SeedDemoUser backwards compatibility wrapper.
+func SeedDemoUser(db *gorm.DB) error {
+	return SeedDemoData(db)
 }

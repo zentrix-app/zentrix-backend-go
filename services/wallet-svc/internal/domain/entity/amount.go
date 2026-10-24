@@ -1,66 +1,35 @@
 package entity
 
 import (
-	"database/sql/driver"
-	"errors"
-	"fmt"
-	"math/big"
-	"regexp"
+	"github.com/shopspring/decimal"
 )
 
-var amountPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]{1,18})?$`)
+// Amount represents monetary values with arbitrary precision, backed by shopspring/decimal.
+// It directly supports PostgreSQL NUMERIC(20,6) and allows negative values (e.g. for clawbacks).
+type Amount = decimal.Decimal
 
-// Amount is an exact, non-negative decimal amount. It intentionally stores
-// the decimal representation and never converts money through float64.
-type Amount string
+var (
+	// ZeroAmount represents 0.000000
+	ZeroAmount = decimal.Zero
+	// Hundred represents 100 for percentage calculations
+	Hundred = decimal.NewFromInt(100)
+)
 
-func NewAmount(value string) (Amount, error) {
-	amount := Amount(value)
-	if err := amount.Validate(); err != nil {
-		return "", err
-	}
-	return amount, nil
+// Truncate6 truncates a decimal to exactly 6 decimal places (round down / floor).
+func Truncate6(d decimal.Decimal) decimal.Decimal {
+	return d.Truncate(6)
 }
 
-func (a Amount) Validate() error {
-	if !amountPattern.MatchString(string(a)) {
-		return fmt.Errorf("invalid monetary amount %q", a)
-	}
-	if _, ok := new(big.Rat).SetString(string(a)); !ok {
-		return fmt.Errorf("invalid monetary amount %q", a)
-	}
-	return nil
+// ParseAmount parses a string representation into Amount.
+func ParseAmount(value string) (Amount, error) {
+	return decimal.NewFromString(value)
 }
 
-func (a Amount) IsPositive() bool {
-	value, ok := new(big.Rat).SetString(string(a))
-	return ok && value.Sign() > 0
-}
-
-func (a Amount) Value() (driver.Value, error) {
-	if err := a.Validate(); err != nil {
-		return nil, err
-	}
-	return string(a), nil
-}
-
-func (a *Amount) Scan(value any) error {
-	if a == nil {
-		return errors.New("cannot scan Amount into nil receiver")
-	}
-	var raw string
-	switch value := value.(type) {
-	case string:
-		raw = value
-	case []byte:
-		raw = string(value)
-	default:
-		return fmt.Errorf("cannot scan Amount from %T", value)
-	}
-	parsed, err := NewAmount(raw)
+// MustParseAmount parses a string or panics, useful in tests and seed data.
+func MustParseAmount(value string) Amount {
+	d, err := decimal.NewFromString(value)
 	if err != nil {
-		return err
+		panic("invalid amount string: " + value)
 	}
-	*a = parsed
-	return nil
+	return d
 }
