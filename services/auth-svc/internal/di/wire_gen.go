@@ -7,30 +7,30 @@
 package di
 
 import (
-	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/config"
-	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/controller/auth"
-	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/domain/repository/repository_impl"
-	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/logic"
-	"github.com/khuongphamduyme-commits/go-core/auth-svc/internal/service"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/config"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/controller/auth"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/domain/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
 )
 
-// InitializeApp wires application dependencies.
+// Injectors from wire.go:
+
+// Chạy: go run github.com/google/wire/cmd/wire@latest gen ./internal/di/
 func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	logger := provideLogger(cfg)
-	appLogger := provideAppLogger(logger)
-
+	metrics := provideMetrics()
+	jwtManager := provideJWTManager(cfg)
 	db, cleanup, err := provideDatabase(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	userRepository := repository_impl.NewUserRepository(db)
-	authLogicInterface := logic.NewAuthLogic(userRepository, appLogger)
-	authServiceInterface := service.NewAuthService(authLogicInterface)
-	authControllerInterface := auth.NewAuthController(appLogger, authServiceInterface)
-
-	controllers := provideControllers(authControllerInterface)
-	fiberApp := provideFiberApp(appLogger, controllers)
-	app := NewApp(cfg, fiberApp)
-	return app, cleanup, nil
+	userRepository := repository.NewUserRepository(db)
+	authService := service.NewAuthService(userRepository, jwtManager, logger)
+	authController := auth.NewAuthController(logger, authService)
+	controllers := provideControllers(authController)
+	app := provideFiberApp(logger, metrics, jwtManager, controllers)
+	diApp := NewApp(cfg, app)
+	return diApp, func() {
+		cleanup()
+	}, nil
 }

@@ -71,14 +71,4 @@ auth:
   accessTokenExpireMinute: 60
   refreshTokenExpireMinute: 1440
 
-binance:
-  base_url: "https://testnet.binance.vision"
-  recv_window: 5000
-  timeout_seconds: 10
 
-email:
-  mailjet_api_key: ${MAILJET_API_KEY}
-  mailjet_secret_key: ${MAILJET_SECRET_KEY}
-  from_email: bitzapofficial@gmail.com
-  from_name: Bitzap Official
-  app_url: https://api.z.online

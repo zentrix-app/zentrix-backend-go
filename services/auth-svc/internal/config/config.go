@@ -3,7 +3,6 @@ package config
 import (
 	"log"
 	"os"
-	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -18,9 +17,6 @@ type Config struct {
 	Kafka       KafkaConfig    `yaml:"kafka"`
 	Redis       RedisConfig    `yaml:"redis"`
 	Auth        AuthConfig     `yaml:"auth"`
-	Binance     BinanceConfig  `yaml:"binance"`
-	Security    SecurityConfig `yaml:"security"`
-	Email       EmailConfig    `yaml:"email"`
 }
 
 // ServerConfig holds server configuration
@@ -108,21 +104,6 @@ type KafkaConfig struct {
 	Topics       KafkaTopicsConfig `yaml:"topics"`
 }
 
-// BinanceConfig contains non-secret exchange settings. Credentials are only
-// accepted through environment variables and encrypted at rest.
-type BinanceConfig struct {
-	BaseURL    string `yaml:"base_url"`
-	APIKey     string `yaml:"-"`
-	APISecret  string `yaml:"-"`
-	RecvWindow int64  `yaml:"recv_window"`
-	TimeoutSec int    `yaml:"timeout_seconds"`
-}
-
-// SecurityConfig contains key material supplied by a secret manager.
-type SecurityConfig struct {
-	EncryptionKey string `yaml:"-"`
-}
-
 // AuthConfig holds authentication configuration
 type AuthConfig struct {
 	SecretKey                string `yaml:"secretKey"`
@@ -147,7 +128,6 @@ func LoadConfig() *Config {
 	// Set derived values
 	config.Server.LogLevel = config.Logger.Level
 	if config.Server.Port == "" {
-		// Extract port from address if not set separately
 		if config.Server.Address != "" {
 			config.Server.Port = config.Server.Address[1:]
 		}
@@ -167,21 +147,11 @@ func LoadConfig() *Config {
 		config.Kafka.Brokers = splitNonEmpty(brokers)
 	}
 
-	// Secrets are overlaid from the process environment (Kubernetes Secret,
-	// Vault agent or another secret manager).
-	config.Email.MailjetAPIKey = getEnv("MAILJET_API_KEY", config.Email.MailjetAPIKey)
-	config.Email.MailjetSecretKey = getEnv("MAILJET_SECRET_KEY", config.Email.MailjetSecretKey)
 	config.Auth.SecretKey = getEnv("AUTH_JWT_SECRET", config.Auth.SecretKey)
-	config.Binance.APIKey = os.Getenv("BINANCE_API_KEY")
-	config.Binance.APISecret = os.Getenv("BINANCE_API_SECRET")
-	config.Security.EncryptionKey = os.Getenv("DATA_ENCRYPTION_KEY")
-	config.Binance.BaseURL = getEnv("BINANCE_BASE_URL", defaultString(config.Binance.BaseURL, "https://api.binance.com"))
-	config.Binance.RecvWindow = getEnvInt64("BINANCE_RECV_WINDOW", config.Binance.RecvWindow, 5000)
-	config.Binance.TimeoutSec = int(getEnvInt64("BINANCE_TIMEOUT_SECONDS", int64(config.Binance.TimeoutSec), 10))
 
 	if strings.EqualFold(config.Environment, "production") {
-		if config.Auth.SecretKey == "" || config.Database.Password == "" || config.Security.EncryptionKey == "" {
-			log.Fatal("production requires AUTH_JWT_SECRET, DB_PASSWORD and DATA_ENCRYPTION_KEY")
+		if config.Auth.SecretKey == "" || config.Database.Password == "" {
+			log.Fatal("production requires AUTH_JWT_SECRET and DB_PASSWORD")
 		}
 	}
 
@@ -191,27 +161,11 @@ func LoadConfig() *Config {
 
 var globalConfig *Config
 
-// getEnv gets environment variable with fallback default value
 func getEnv(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {
 		return value
 	}
 	return defaultValue
-}
-
-func getEnvInt64(key string, current, fallback int64) int64 {
-	value := os.Getenv(key)
-	if value == "" {
-		if current != 0 {
-			return current
-		}
-		return fallback
-	}
-	parsed, err := strconv.ParseInt(value, 10, 64)
-	if err != nil {
-		log.Fatalf("invalid %s: %v", key, err)
-	}
-	return parsed
 }
 
 func defaultString(value, fallback string) string {

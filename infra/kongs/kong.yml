@@ -329,6 +329,32 @@ services:
 # It does not need Kong routing
 # ==============================================================
 
+  # ==============================================================
+  # Wallet Service - Balances, Commissions, Trades & Money
+  # ==============================================================
+  - name: wallet-service
+    url: http://wallet-svc:8081
+    routes:
+      - name: wallet-health
+        paths:
+          - /api/v1/wallet/health
+        methods:
+          - GET
+        strip_path: false
+
+      - name: wallet-routes
+        paths:
+          - /api/v1/public/wallet
+        methods:
+          - GET
+          - POST
+        strip_path: false
+        plugins:
+          - name: jwt
+            config:
+              secret_is_base64: false
+              algorithm: HS256
+
 consumers:
   - username: bitzap-app
     jwt_secrets:
