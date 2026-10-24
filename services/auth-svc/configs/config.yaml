@@ -67,7 +67,7 @@ redis:
 
 auth:
   secretKey: +hd>PywO8jrAnIewJvK7U[bU1;*28m
-  jwtKeyId: z-key # Kong credential key (iss); override secret via AUTH_JWT_SECRET for Kong
+  jwtKeyId: zentrix-key # Kong consumer key (iss claim), see infra/kongs/kong.yml
   accessTokenExpireMinute: 60
   refreshTokenExpireMinute: 1440
 

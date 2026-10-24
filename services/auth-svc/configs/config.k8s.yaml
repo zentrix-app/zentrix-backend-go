@@ -68,7 +68,7 @@ redis:
 
 auth:
   secretKey: ""
-  jwtKeyId: bitzap-key
+  jwtKeyId: zentrix-key # Kong consumer key (iss claim), see infra/kongs/kong.yml
   accessTokenExpireMinute: 60
   refreshTokenExpireMinute: 1440
 

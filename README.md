@@ -8,7 +8,7 @@ flowchart TD
     
     subgraph Services ["Microservices Layer"]
         Kong -->|/api/v1/auth| AuthSvc["Auth Service (:8080)<br/><i>User, RBAC, JWT</i>"]
-        Kong -->|/api/v1/wallet| WalletSvc["Wallet Service (:8081)<br/><i>Ledger, Binance, Audit</i>"]
+        Kong -->|/api/v1/wallet| WalletSvc["Wallet Service (:8081)<br/><i>Ledger, Commission, Withdrawals</i>"]
     end
 
     subgraph Core ["Shared Platform Core"]
@@ -56,9 +56,9 @@ zentrix-backend-go/
     │   ├── cmd/main.go    # Entrypoint service (:8080)
     │   ├── configs/       # Cấu hình đa môi trường (dev, k8s, prod)
     │   └── internal/      # Clean Architecture: controller, service, domain, di
-    └── wallet-svc/        # Microservice Quản lý Ví, Đối soát & Binance
+    └── wallet-svc/        # Microservice Quản lý Ví, Hoa hồng & Rút tiền
         ├── cmd/main.go    # Entrypoint service (:8081)
-        ├── configs/       # Cấu hình ví & tích hợp sàn Binance
+        ├── configs/       # Cấu hình ví & rút tiền
         └── internal/      # Domain tài chính, sổ cái, reconciliation
 ```
 

@@ -58,20 +58,6 @@ groups:
   - name: go-core-trading-and-accounting
     interval: 30s
     rules:
-      - alert: BinanceApiErrorRateHigh
-        expr: |
-          (
-            sum by (service) (rate(binance_api_requests_total{result="error"}[5m]))
-            /
-            clamp_min(sum by (service) (rate(binance_api_requests_total[5m])), 0.001)
-          ) > 0.05
-        for: 10m
-        labels:
-          severity: critical
-        annotations:
-          summary: "{{ $labels.service }} Binance API errors are elevated"
-          description: "More than 5% of Binance requests failed for 10 minutes."
-
       - alert: ReconciliationMismatchDetected
         expr: reconciliation_mismatch_count > 0
         for: 5m

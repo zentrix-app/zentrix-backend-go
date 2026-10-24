@@ -68,7 +68,7 @@ redis:
 # JWT: auth-svc signs tokens, Kong verifies. Use same secret as Kong consumer (bitzap-app).
 auth:
   secretKey: ""
-  jwtKeyId: bitzap-key # Kong credential key (iss claim)
+  jwtKeyId: zentrix-key # Kong consumer key (iss claim), see infra/kongs/kong.yml
   accessTokenExpireMinute: 60
   refreshTokenExpireMinute: 1440
 
