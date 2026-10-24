@@ -55,7 +55,7 @@ flowchart TD
 
 ```text
 zentrix-backend-go/
-├── go.work                # Quản lý liên kết 3 Go modules độc lập (Go 1.27.2+)
+├── go.work                # Quản lý liên kết 6 Go modules độc lập (Go 1.27.2+)
 ├── Makefile               # Bộ lệnh tự động hóa: test, build, lint, tidy, infra
 ├── docker-compose.yml     # Khởi tạo hạ tầng: PostgreSQL 16, Redis 7, Kafka KRaft
 ├── docs/                  # Tài liệu đặc tả chuẩn (Single Source of Truth)
@@ -74,13 +74,16 @@ zentrix-backend-go/
 │       ├── security/      # AES-256 cipher, JWTManager (HMAC-SHA256), Bcrypt hasher
 │       └── telemetry/     # Prometheus metrics collector (/metrics)
 └── services/
-    ├── auth-svc/          # Microservice Quản lý Định danh & Phân quyền (:8080)
-    │   ├── cmd/main.go    # Entrypoint service
-    │   ├── configs/       # Cấu hình YAML đa môi trường (dev, k8s, prod)
-    │   └── internal/      # controller, di, dto, entity, middleware, migration, repository, service
-    └── wallet-svc/        # Microservice Quản lý Cây, Hoa hồng, Ví & Rút tiền (:8081)
-        ├── cmd/main.go    # Entrypoint service (nạp cấu hình từ Environment Variables)
-        └── internal/      # controller, di, dto, entity, middleware, repository, service, worker
+    ├── auth-svc/          # Microservice Định danh & Phân quyền (:8080)
+    │   └── internal/      # controller, di, entity, middleware, migration, repository, service
+    ├── wallet-svc/        # Microservice Cây F0-F2, Sổ cái & Ví (:8081)
+    │   └── internal/      # controller, di, entity, middleware, repository, service, worker
+    ├── broker-svc/        # Microservice Ingestion & Adapter tiếp nhận báo cáo sàn (:8082)
+    │   └── internal/      # controller, domain, parser (CSV MT4/MT5), service (account resolution)
+    ├── payout-svc/        # Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT (:8083)
+    │   └── internal/      # blockchain (EVM/BSC), domain, service, worker (15 block confirmations)
+    └── notification-svc/  # Microservice Gửi OTP Email, Biên lai rút tiền & Alert (:8084)
+        └── internal/      # domain, service (SMTP/Mailjet/Mock), template, worker
 ```
 
 ---
@@ -126,7 +129,10 @@ Mở 2 cửa sổ terminal riêng biệt:
 | **Kafka KRaft** | `9094` | `9092` | Chế độ KRaft không ZooKeeper | Transactional Outbox & Event Streaming |
 | **Kong Gateway** | `8000` | `8000` | `infra/kong/kong.yml` | API Gateway định tuyến và xác thực JWT |
 | **auth-svc** | `8080` | `8080` | File YAML `services/auth-svc/configs/config.yaml` | Định danh User (SSO) & Quản trị viên (Admin) |
-| **wallet-svc** | `8081` | `8081` | Biến môi trường (`PORT`, `DB_HOST`, `DB_PORT`, `AUTH_JWT_SECRET`...) | Quản lý cây, chia hoa hồng, ví & rút tiền |
+| **wallet-svc** | `8081` | `8081` | Biến môi trường (`PORT`, `DB_HOST`, `DB_PORT`, `AUTH_JWT_SECRET`...) | Quản lý cây F0-F2, sổ cái hoa hồng, ví & rút tiền |
+| **broker-svc** | `8082` | `8082` | Biến môi trường (`PORT`, `DB_HOST`, `KAFKA_BROKERS`...) | Ingestion Webhook/CSV từ Exness, XM, phân giải MT4/MT5 |
+| **payout-svc** | `8083` | `8083` | Biến môi trường (`PORT`, `CHAIN_MODE`, `BSC_RPC_URL`...) | Ký giao dịch USDT BEP-20 ví nóng, xác nhận 15 block |
+| **notification-svc** | `8084` | `8084` | Biến môi trường (`PORT`, `EMAIL_PROVIDER`, `SMTP_HOST`...) | Gửi Email OTP kích hoạt ví, biên lai rút tiền & Alert Admin |
 
 ---
 

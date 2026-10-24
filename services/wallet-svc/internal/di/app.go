@@ -22,7 +22,7 @@ type App struct {
 	Fiber            *fiber.App
 	OutboxWorker     *database.OutboxWorker
 	TradeWorker      *worker.TradeIngestionWorker
-	WithdrawalWorker *worker.WithdrawalMonitorWorker
+	WithdrawalWorker *worker.WithdrawalStatusWorker
 }
 
 func (a *App) Stop() {
@@ -64,13 +64,14 @@ func InitApp(
 		withdrawalRepo := repository.NewWithdrawalRepository(db)
 		userWalletRepo := repository.NewUserWalletRepository(db)
 		walletOtpRepo := repository.NewWalletOtpRepository(db)
+		userRepo := repository.NewUserRepository(db)
 
 		// Services
 		affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo)
-		walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo)
+		walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, tenantUserRepo, userRepo, pub)
 		treeSvc := service.NewTreeService(txManager, tenantUserRepo)
 		agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
-		payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo)
+		payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub)
 
 		// Controllers
 		c := controller.Controllers{
@@ -91,8 +92,8 @@ func InitApp(
 		tradeWorker := worker.NewTradeIngestionWorker(sub, affiliateSvc, appLogger)
 		_ = tradeWorker.Start(context.Background())
 
-		withdrawalWorker := worker.NewWithdrawalMonitorWorker(db, walletSvc, nil, appLogger, 10*time.Second)
-		withdrawalWorker.Start(context.Background())
+		withdrawalWorker := worker.NewWithdrawalStatusWorker(sub, walletSvc, db, appLogger)
+		_ = withdrawalWorker.Start(context.Background())
 
 		return &App{
 			Fiber:            app,

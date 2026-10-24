@@ -2,12 +2,14 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
@@ -37,17 +39,26 @@ type walletService struct {
 	txManager      repository.TransactionManager
 	walletRepo     repository.WalletRepository
 	withdrawalRepo repository.WithdrawalRepository
+	tenantUserRepo repository.TenantUserRepository
+	userRepo       repository.UserRepository
+	publisher      messaging.Publisher
 }
 
 func NewWalletService(
 	txManager repository.TransactionManager,
 	walletRepo repository.WalletRepository,
 	withdrawalRepo repository.WithdrawalRepository,
+	tenantUserRepo repository.TenantUserRepository,
+	userRepo repository.UserRepository,
+	publisher messaging.Publisher,
 ) WalletService {
 	return &walletService{
 		txManager:      txManager,
 		walletRepo:     walletRepo,
 		withdrawalRepo: withdrawalRepo,
+		tenantUserRepo: tenantUserRepo,
+		userRepo:       userRepo,
+		publisher:      publisher,
 	}
 }
 
@@ -146,6 +157,34 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 		}
 		return s.walletRepo.CreateLedger(txCtx, ledger)
 	})
+
+	// Publish withdrawal requested event to Kafka for payout-svc
+	if err == nil && withdrawal != nil && s.publisher != nil {
+		var recipientEmail string
+		if s.tenantUserRepo != nil && s.userRepo != nil {
+			tu, errFind := s.tenantUserRepo.FindByID(ctx, cmd.TenantUserID)
+			if errFind == nil && tu != nil {
+				u, errUser := s.userRepo.FindByID(ctx, tu.UserID)
+				if errUser == nil && u != nil {
+					recipientEmail = u.Email
+				}
+			}
+		}
+
+		reqEvent, _ := json.Marshal(map[string]interface{}{
+			"withdrawal_id":   withdrawal.ID,
+			"tenant_id":       withdrawal.TenantID,
+			"tenant_user_id":  withdrawal.TenantUserID,
+			"recipient_email": recipientEmail,
+			"to_address":      withdrawal.WalletAddress,
+			"amount":          withdrawal.Amount,
+			"fee":             withdrawal.Fee,
+			"receive_amount":  withdrawal.ReceiveAmount,
+			"network":         withdrawal.Network,
+			"idempotency_key": withdrawal.IdempotencyKey,
+		})
+		_ = s.publisher.Publish(ctx, "withdrawals-requested", withdrawal.TenantUserID.String(), reqEvent)
+	}
 
 	return withdrawal, err
 }

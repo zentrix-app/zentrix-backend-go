@@ -84,3 +84,7 @@ type WalletOtpRepository interface {
 	Create(ctx context.Context, otp *entity.WalletOtp) error
 	Update(ctx context.Context, otp *entity.WalletOtp) error
 }
+
+type UserRepository interface {
+	FindByID(ctx context.Context, id uint64) (*entity.User, error)
+}

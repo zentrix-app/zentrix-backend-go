@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"os"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -70,10 +72,14 @@ func (c *WalletController) RegisterPayoutWallet(ctx *fiber.Ctx) error {
 		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
 	}
 
-	return response.Success(ctx, fiber.StatusCreated, "payout wallet registered, OTP sent", fiber.Map{
-		"wallet":   wallet,
-		"otp_code": otpCode, // Included for local dev / testing verification
-	})
+	respData := fiber.Map{
+		"wallet": wallet,
+	}
+	if env := os.Getenv("APP_ENV"); env == "local" || env == "development" {
+		respData["otp_code"] = otpCode
+	}
+
+	return response.Success(ctx, fiber.StatusCreated, "payout wallet registered, OTP sent to email", respData)
 }
 
 // VerifyPayoutWalletOtp handles POST /api/v1/wallet/payout-wallets/verify-otp.

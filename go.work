@@ -3,5 +3,8 @@ go 1.27.2
 use (
 	./pkg/core
 	./services/auth-svc
+	./services/broker-svc
+	./services/notification-svc
+	./services/payout-svc
 	./services/wallet-svc
 )

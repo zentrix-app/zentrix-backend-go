@@ -2,123 +2,137 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 	"gorm.io/gorm"
 )
 
-// ChainClient defines the contract to query blockchain node for transaction confirmation.
-type ChainClient interface {
-	GetTransactionReceipt(ctx context.Context, txHash string) (success bool, blockNumber int64, currentBlock int64, err error)
+const (
+	WithdrawalStatusTopic = "withdrawals-status-updated"
+	WithdrawalStatusGroup = "wallet-withdrawal-status-group"
+)
+
+type WithdrawalStatusUpdateEvent struct {
+	WithdrawalID  uuid.UUID  `json:"withdrawal_id"`
+	Status        string     `json:"status"` // BROADCAST, CONFIRMED, FAILED, NEEDS_REVIEW
+	TxHash        *string    `json:"tx_hash,omitempty"`
+	BlockNumber   *int64     `json:"block_number,omitempty"`
+	FailureReason *string    `json:"failure_reason,omitempty"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
-// WithdrawalMonitorWorker enforces Section 6 rules:
-// - 15 block confirmation before marking CONFIRMED
-// - Immediate refund to AvailableBalance if transaction reverted/failed
-// - 2-hour timeout transitioning unresolved BROADCAST to NEEDS_REVIEW
-type WithdrawalMonitorWorker struct {
-	db          *gorm.DB
-	walletSvc   service.WalletService
-	chainClient ChainClient
-	logger      logger.Logger
-	interval    time.Duration
-	stopCh      chan struct{}
+// WithdrawalStatusWorker consumes asynchronous status events published by payout-svc.
+type WithdrawalStatusWorker struct {
+	subscriber messaging.Subscriber
+	walletSvc  service.WalletService
+	db         *gorm.DB
+	logger     logger.Logger
 }
 
-// NewWithdrawalMonitorWorker constructs a WithdrawalMonitorWorker.
-func NewWithdrawalMonitorWorker(
-	db *gorm.DB,
+// NewWithdrawalStatusWorker constructs a WithdrawalStatusWorker.
+func NewWithdrawalStatusWorker(
+	sub messaging.Subscriber,
 	walletSvc service.WalletService,
-	chainClient ChainClient,
+	db *gorm.DB,
 	log logger.Logger,
-	interval time.Duration,
-) *WithdrawalMonitorWorker {
-	if interval <= 0 {
-		interval = 5 * time.Second
-	}
-	return &WithdrawalMonitorWorker{
-		db:          db,
-		walletSvc:   walletSvc,
-		chainClient: chainClient,
-		logger:      log,
-		interval:    interval,
-		stopCh:      make(chan struct{}),
+) *WithdrawalStatusWorker {
+	return &WithdrawalStatusWorker{
+		subscriber: sub,
+		walletSvc:  walletSvc,
+		db:         db,
+		logger:     log,
 	}
 }
 
-// Start runs the periodic monitor loop in background.
-func (w *WithdrawalMonitorWorker) Start(ctx context.Context) {
-	go func() {
-		ticker := time.NewTicker(w.interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-w.stopCh:
-				return
-			case <-ticker.C:
-				w.CheckBroadcastedWithdrawals(ctx)
+// Start begins listening to the withdrawals-status-updated topic.
+func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
+	if w.subscriber == nil {
+		return nil
+	}
+
+	return w.subscriber.Subscribe(ctx, WithdrawalStatusTopic, WithdrawalStatusGroup, func(msgCtx context.Context, key string, payload []byte) error {
+		var event WithdrawalStatusUpdateEvent
+		if err := json.Unmarshal(payload, &event); err != nil {
+			if w.logger != nil {
+				w.logger.Error("failed to unmarshal withdrawal status update event", logger.Error(err))
+			}
+			return nil
+		}
+
+		if w.logger != nil {
+			w.logger.Info("received withdrawal status update from payout-svc",
+				logger.String("withdrawal_id", event.WithdrawalID.String()),
+				logger.String("status", event.Status),
+			)
+		}
+
+		switch event.Status {
+		case entity.WithdrawalStatusBroadcast:
+			now := time.Now().UTC()
+			if w.db != nil {
+				_ = w.db.WithContext(msgCtx).Model(&entity.Withdrawal{}).
+					Where("id = ? AND status = ?", event.WithdrawalID, entity.WithdrawalStatusPending).
+					Updates(map[string]interface{}{
+						"status":       entity.WithdrawalStatusBroadcast,
+						"tx_hash":      event.TxHash,
+						"broadcast_at": &now,
+					}).Error
+			}
+
+		case entity.WithdrawalStatusConfirmed:
+			blockNum := int64(0)
+			if event.BlockNumber != nil {
+				blockNum = *event.BlockNumber
+			}
+			txHash := ""
+			if event.TxHash != nil {
+				txHash = *event.TxHash
+			}
+			_, err := w.walletSvc.ConfirmWithdrawal(msgCtx, event.WithdrawalID, blockNum, txHash)
+			if err != nil {
+				if w.logger != nil {
+					w.logger.Error("failed to confirm withdrawal", logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()))
+				}
+				return err
+			}
+
+		case entity.WithdrawalStatusFailed:
+			reason := "blockchain transaction failed or reverted"
+			if event.FailureReason != nil && *event.FailureReason != "" {
+				reason = *event.FailureReason
+			}
+			_, err := w.walletSvc.FailWithdrawal(msgCtx, event.WithdrawalID, reason)
+			if err != nil {
+				if w.logger != nil {
+					w.logger.Error("failed to fail withdrawal", logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()))
+				}
+				return err
+			}
+
+		case entity.WithdrawalStatusNeedsReview:
+			reason := "transaction timeout or requires manual review"
+			if event.FailureReason != nil && *event.FailureReason != "" {
+				reason = *event.FailureReason
+			}
+			if w.db != nil {
+				_ = w.db.WithContext(msgCtx).Model(&entity.Withdrawal{}).
+					Where("id = ?", event.WithdrawalID).
+					Updates(map[string]interface{}{
+						"status":         entity.WithdrawalStatusNeedsReview,
+						"failure_reason": &reason,
+					}).Error
 			}
 		}
-	}()
+
+		return nil
+	})
 }
 
-// Stop terminates the worker loop.
-func (w *WithdrawalMonitorWorker) Stop() {
-	close(w.stopCh)
-}
-
-// CheckBroadcastedWithdrawals scans all BROADCAST withdrawals and applies verification logic.
-func (w *WithdrawalMonitorWorker) CheckBroadcastedWithdrawals(ctx context.Context) {
-	var withdrawals []*entity.Withdrawal
-	err := w.db.WithContext(ctx).
-		Where("status = ? AND tx_hash IS NOT NULL", entity.WithdrawalStatusBroadcast).
-		Find(&withdrawals).Error
-	if err != nil {
-		if w.logger != nil {
-			w.logger.Error("failed to query broadcast withdrawals", logger.Error(err))
-		}
-		return
-	}
-
-	for _, item := range withdrawals {
-		// 1. Timeout check: if > 2 hours in BROADCAST status, flag as NEEDS_REVIEW
-		if item.BroadcastAt != nil && time.Since(*item.BroadcastAt) > 2*time.Hour {
-			reason := "timeout waiting for 15-block confirmation (>2h)"
-			_ = w.db.WithContext(ctx).
-				Model(&entity.Withdrawal{}).
-				Where("id = ? AND status = ?", item.ID, entity.WithdrawalStatusBroadcast).
-				Updates(map[string]any{
-					"status":         entity.WithdrawalStatusNeedsReview,
-					"failure_reason": &reason,
-				}).Error
-			continue
-		}
-
-		if w.chainClient == nil || item.TxHash == nil {
-			continue
-		}
-
-		// 2. Query blockchain receipt
-		success, blockNum, currentBlock, queryErr := w.chainClient.GetTransactionReceipt(ctx, *item.TxHash)
-		if queryErr != nil {
-			// RPC error or reorg pending, keep pending without refunding per Section 6
-			continue
-		}
-
-		if !success {
-			// On-chain failure verified: refund to available balance
-			_, _ = w.walletSvc.FailWithdrawal(ctx, item.ID, "on-chain transaction failed/reverted")
-			continue
-		}
-
-		// 3. Check 15 blocks requirement
-		if currentBlock-blockNum >= 15 {
-			_, _ = w.walletSvc.ConfirmWithdrawal(ctx, item.ID, blockNum, *item.TxHash)
-		}
-	}
-}
+// Stop terminates the worker.
+func (w *WithdrawalStatusWorker) Stop() {}

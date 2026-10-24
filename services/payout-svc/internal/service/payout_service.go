@@ -1,0 +1,289 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/domain"
+	"gorm.io/gorm"
+)
+
+type PayoutService interface {
+	ProcessWithdrawalRequest(ctx context.Context, req *domain.WithdrawalRequestEvent) error
+	CheckPendingConfirmations(ctx context.Context)
+	GetTrackedCount() int
+}
+
+type payoutService struct {
+	db                    *gorm.DB
+	chainClient           blockchain.ChainClient
+	publisher             messaging.Publisher
+	statusTopic           string
+	notifTopic            string
+	requiredConfirmations int64
+	timeoutDuration       time.Duration
+	logger                logger.Logger
+
+	mu      sync.RWMutex
+	tracked map[uuid.UUID]*domain.TrackedPayout
+}
+
+func NewPayoutService(
+	db *gorm.DB,
+	client blockchain.ChainClient,
+	pub messaging.Publisher,
+	statusTopic string,
+	notifTopic string,
+	requiredConfs int64,
+	timeout time.Duration,
+	log logger.Logger,
+) PayoutService {
+	s := &payoutService{
+		db:                    db,
+		chainClient:           client,
+		publisher:             pub,
+		statusTopic:           statusTopic,
+		notifTopic:            notifTopic,
+		requiredConfirmations: requiredConfs,
+		timeoutDuration:       timeout,
+		logger:                log,
+		tracked:               make(map[uuid.UUID]*domain.TrackedPayout),
+	}
+
+	// Auto-migrate and recover pending BROADCAST transactions from database on startup
+	if db != nil {
+		_ = db.AutoMigrate(&domain.TrackedPayout{})
+		var pending []*domain.TrackedPayout
+		if err := db.Where("status = ?", "BROADCAST").Find(&pending).Error; err == nil {
+			for _, p := range pending {
+				s.tracked[p.WithdrawalID] = p
+			}
+			if log != nil && len(pending) > 0 {
+				log.Info("recovered pending payout transactions from database", logger.Int("count", len(pending)))
+			}
+		}
+	}
+
+	return s
+}
+
+func (s *payoutService) ProcessWithdrawalRequest(ctx context.Context, req *domain.WithdrawalRequestEvent) error {
+	if req == nil {
+		return fmt.Errorf("nil withdrawal request")
+	}
+
+	if s.logger != nil {
+		s.logger.Info("processing withdrawal payout request",
+			logger.String("withdrawal_id", req.WithdrawalID.String()),
+			logger.String("to_address", req.ToAddress),
+			logger.String("amount", req.ReceiveAmount.String()),
+		)
+	}
+
+	// 1. Send BEP-20 transaction via ChainClient
+	txHash, err := s.chainClient.SendToken(ctx, req.ToAddress, req.ReceiveAmount)
+	now := time.Now().UTC()
+	if err != nil {
+		reason := fmt.Sprintf("failed to broadcast transaction: %v", err)
+		s.publishStatusUpdate(ctx, req.WithdrawalID, "FAILED", nil, nil, &reason)
+		return err
+	}
+
+	// 2. Publish BROADCAST status update to Kafka
+	s.publishStatusUpdate(ctx, req.WithdrawalID, "BROADCAST", &txHash, nil, nil)
+
+	// 3. Register into database and in-memory tracking queue for block confirmation
+	tracked := &domain.TrackedPayout{
+		WithdrawalID:   req.WithdrawalID,
+		TenantID:       req.TenantID,
+		TenantUserID:   req.TenantUserID,
+		RecipientEmail: req.RecipientEmail,
+		ToAddress:      req.ToAddress,
+		ReceiveAmount:  req.ReceiveAmount,
+		TxHash:         txHash,
+		Status:         "BROADCAST",
+		BroadcastAt:    now,
+		UpdatedAt:      now,
+	}
+
+	if s.db != nil {
+		if err := s.db.Create(tracked).Error; err != nil && s.logger != nil {
+			s.logger.Error("failed to persist broadcast payout", logger.Error(err))
+		}
+	}
+
+	s.mu.Lock()
+	s.tracked[req.WithdrawalID] = tracked
+	s.mu.Unlock()
+
+	return nil
+}
+
+func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
+	s.mu.RLock()
+	items := make([]*domain.TrackedPayout, 0, len(s.tracked))
+	for _, item := range s.tracked {
+		items = append(items, item)
+	}
+	s.mu.RUnlock()
+
+	for _, item := range items {
+		now := time.Now().UTC()
+
+		// 1. Timeout Check (> 2 hours per user-spec.md Section 6)
+		if now.Sub(item.BroadcastAt) > s.timeoutDuration {
+			reason := "unconfirmed transaction exceeded 2-hour timeout"
+			s.publishStatusUpdate(ctx, item.WithdrawalID, "NEEDS_REVIEW", &item.TxHash, nil, &reason)
+			s.publishAdminAlert(ctx, item.WithdrawalID, item.TxHash, reason)
+
+			if s.db != nil {
+				_ = s.db.Model(&domain.TrackedPayout{}).
+					Where("withdrawal_id = ?", item.WithdrawalID).
+					Updates(map[string]interface{}{
+						"status":         "NEEDS_REVIEW",
+						"failure_reason": &reason,
+						"updated_at":     now,
+					}).Error
+			}
+
+			s.mu.Lock()
+			delete(s.tracked, item.WithdrawalID)
+			s.mu.Unlock()
+			continue
+		}
+
+		// 2. Query receipt from chain
+		confirmed, success, blockNum, _, err := s.chainClient.GetTransactionReceipt(ctx, item.TxHash)
+		if err != nil {
+			continue // Wait next poll cycle
+		}
+
+		if confirmed {
+			if success {
+				// CONFIRMED (15 blocks reached)
+				s.publishStatusUpdate(ctx, item.WithdrawalID, "CONFIRMED", &item.TxHash, &blockNum, nil)
+				s.publishPayoutReceipt(ctx, item)
+
+				if s.db != nil {
+					_ = s.db.Model(&domain.TrackedPayout{}).
+						Where("withdrawal_id = ?", item.WithdrawalID).
+						Updates(map[string]interface{}{
+							"status":          "CONFIRMED",
+							"confirmed_block": &blockNum,
+							"updated_at":      now,
+						}).Error
+				}
+			} else {
+				// FAILED (reverted on-chain)
+				reason := "transaction failed or reverted on BNB Smart Chain"
+				s.publishStatusUpdate(ctx, item.WithdrawalID, "FAILED", &item.TxHash, &blockNum, &reason)
+
+				if s.db != nil {
+					_ = s.db.Model(&domain.TrackedPayout{}).
+						Where("withdrawal_id = ?", item.WithdrawalID).
+						Updates(map[string]interface{}{
+							"status":          "FAILED",
+							"confirmed_block": &blockNum,
+							"failure_reason":  &reason,
+							"updated_at":      now,
+						}).Error
+				}
+			}
+
+			s.mu.Lock()
+			delete(s.tracked, item.WithdrawalID)
+			s.mu.Unlock()
+		}
+	}
+}
+func (s *payoutService) GetTrackedCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.tracked)
+}
+
+func (s *payoutService) publishStatusUpdate(
+	ctx context.Context,
+	withdrawalID uuid.UUID,
+	status string,
+	txHash *string,
+	blockNum *int64,
+	failureReason *string,
+) {
+	if s.publisher == nil {
+		return
+	}
+
+	event := domain.WithdrawalStatusUpdateEvent{
+		WithdrawalID:  withdrawalID,
+		Status:        status,
+		TxHash:        txHash,
+		BlockNumber:   blockNum,
+		FailureReason: failureReason,
+		UpdatedAt:     time.Now().UTC(),
+	}
+
+	payload, err := json.Marshal(event)
+	if err == nil {
+		_ = s.publisher.Publish(ctx, s.statusTopic, withdrawalID.String(), payload)
+	}
+}
+
+func (s *payoutService) publishPayoutReceipt(ctx context.Context, item *domain.TrackedPayout) {
+	if s.publisher == nil {
+		return
+	}
+
+	recipient := item.RecipientEmail
+	if recipient == "" {
+		recipient = "trader@gmail.com"
+	}
+
+	notifPayload, err := json.Marshal(map[string]interface{}{
+		"id":        uuid.New().String(),
+		"channel":   "EMAIL",
+		"template":  "PAYOUT_RECEIPT",
+		"recipient": recipient,
+		"data": map[string]interface{}{
+			"amount":         item.ReceiveAmount.String(),
+			"fee":            "0.200000",
+			"receive_amount": item.ReceiveAmount.String(),
+			"wallet_address": item.ToAddress,
+			"tx_hash":        item.TxHash,
+		},
+		"created_at": time.Now().UTC().Format(time.RFC3339),
+	})
+	if err == nil {
+		_ = s.publisher.Publish(ctx, s.notifTopic, item.WithdrawalID.String(), notifPayload)
+	}
+}
+
+func (s *payoutService) publishAdminAlert(ctx context.Context, withdrawalID uuid.UUID, txHash, reason string) {
+	if s.publisher == nil {
+		return
+	}
+
+	alertPayload, err := json.Marshal(map[string]interface{}{
+		"id":        uuid.New().String(),
+		"channel":   "TELEGRAM",
+		"template":  "ADMIN_ALERT",
+		"recipient": "admin-alert-group",
+		"data": map[string]interface{}{
+			"withdrawal_id": withdrawalID.String(),
+			"tx_hash":       txHash,
+			"reason":        reason,
+			"severity":      "HIGH",
+		},
+		"created_at": time.Now().UTC().Format(time.RFC3339),
+	})
+	if err == nil {
+		_ = s.publisher.Publish(ctx, s.notifTopic, withdrawalID.String(), alertPayload)
+	}
+}

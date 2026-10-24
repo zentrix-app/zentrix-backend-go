@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -11,20 +12,23 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"golang.org/x/crypto/bcrypt"
 )
 
 var (
-	ErrInvalidWalletAddress       = errors.New("invalid EVM wallet address: must be 42 characters starting with 0x")
-	ErrOtpExpired                 = errors.New("Mã đã hết hạn, bấm để nhận mã mới")
-	ErrOtpTooManyFailedAttempts   = errors.New("OTP bị hủy do nhập sai quá 5 lần, phải xin mã mới")
-	ErrInvalidOtp                 = errors.New("Mã OTP không chính xác")
-	ErrWalletNotFoundOrNotOwned   = errors.New("wallet not found or not owned by user")
+	ErrInvalidWalletAddress     = errors.New("invalid EVM wallet address: must be 42 characters starting with 0x")
+	ErrOtpExpired               = errors.New("Mã đã hết hạn, bấm để nhận mã mới")
+	ErrOtpTooManyFailedAttempts = errors.New("OTP bị hủy do nhập sai quá 5 lần, phải xin mã mới")
+	ErrInvalidOtp               = errors.New("Mã OTP không chính xác")
+	ErrWalletNotFoundOrNotOwned = errors.New("wallet not found or not owned by user")
 )
 
 var evmAddressRegex = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
+
+const NotificationTopic = "notification-events"
 
 type PayoutWalletService interface {
 	RegisterWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID, walletAddress string) (*entity.UserWallet, string, error)
@@ -36,17 +40,26 @@ type payoutWalletService struct {
 	txManager      repository.TransactionManager
 	userWalletRepo repository.UserWalletRepository
 	walletOtpRepo  repository.WalletOtpRepository
+	tenantUserRepo repository.TenantUserRepository
+	userRepo       repository.UserRepository
+	publisher      messaging.Publisher
 }
 
 func NewPayoutWalletService(
 	txManager repository.TransactionManager,
 	userWalletRepo repository.UserWalletRepository,
 	walletOtpRepo repository.WalletOtpRepository,
+	tenantUserRepo repository.TenantUserRepository,
+	userRepo repository.UserRepository,
+	publisher messaging.Publisher,
 ) PayoutWalletService {
 	return &payoutWalletService{
 		txManager:      txManager,
 		userWalletRepo: userWalletRepo,
 		walletOtpRepo:  walletOtpRepo,
+		tenantUserRepo: tenantUserRepo,
+		userRepo:       userRepo,
+		publisher:      publisher,
 	}
 }
 
@@ -54,6 +67,7 @@ func NewPayoutWalletService(
 // 1. Validates EVM address (0x... lowercase, BEP-20)
 // 2. Sets status to PENDING_OTP
 // 3. Generates 6-digit OTP valid for 15 minutes, hashed with bcrypt
+// 4. Emits NotificationEvent via Kafka for async email dispatch
 func (s *payoutWalletService) RegisterWallet(
 	ctx context.Context,
 	tenantID, tenantUserID uuid.UUID,
@@ -67,6 +81,7 @@ func (s *payoutWalletService) RegisterWallet(
 
 	var userWallet *entity.UserWallet
 	var plaintextOtp string
+	var recipientEmail string
 
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
 		existing, err := s.userWalletRepo.FindByAddress(txCtx, tenantID, tenantUserID, normalizedAddr)
@@ -118,8 +133,39 @@ func (s *payoutWalletService) RegisterWallet(
 			CreatedAt:      now,
 		}
 
-		return s.walletOtpRepo.Create(txCtx, otp)
+		if err := s.walletOtpRepo.Create(txCtx, otp); err != nil {
+			return err
+		}
+
+		// Lookup user email for notification
+		if s.tenantUserRepo != nil && s.userRepo != nil {
+			tu, err := s.tenantUserRepo.FindByID(txCtx, tenantUserID)
+			if err == nil && tu != nil {
+				u, err := s.userRepo.FindByID(txCtx, tu.UserID)
+				if err == nil && u != nil && u.Email != "" {
+					recipientEmail = u.Email
+				}
+			}
+		}
+
+		return nil
 	})
+
+	// Dispatch notification event asynchronously via Kafka
+	if err == nil && s.publisher != nil && recipientEmail != "" {
+		eventPayload, _ := json.Marshal(map[string]interface{}{
+			"id":        uuid.New().String(),
+			"channel":   "EMAIL",
+			"template":  "WALLET_OTP",
+			"recipient": recipientEmail,
+			"data": map[string]interface{}{
+				"otp_code":        plaintextOtp,
+				"expired_minutes": 15,
+			},
+			"created_at": time.Now().UTC().Format(time.RFC3339),
+		})
+		_ = s.publisher.Publish(ctx, NotificationTopic, userWallet.ID.String(), eventPayload)
+	}
 
 	return userWallet, plaintextOtp, err
 }

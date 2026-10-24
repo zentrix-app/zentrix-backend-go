@@ -522,3 +522,20 @@ func (r *walletOtpRepository) Create(ctx context.Context, otp *entity.WalletOtp)
 func (r *walletOtpRepository) Update(ctx context.Context, otp *entity.WalletOtp) error {
 	return dbFor(ctx, r.db).Save(otp).Error
 }
+
+// --- UserRepository ---
+type userRepository struct {
+	db *gorm.DB
+}
+
+func NewUserRepository(db *gorm.DB) UserRepository {
+	return &userRepository{db: db}
+}
+
+func (r *userRepository) FindByID(ctx context.Context, id uint64) (*entity.User, error) {
+	var user entity.User
+	if err := dbFor(ctx, r.db).First(&user, id).Error; err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
