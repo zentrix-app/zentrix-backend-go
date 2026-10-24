@@ -46,7 +46,7 @@ database:
 
 kafka:
   brokers:
-    - "kafka-bitzap:9092"
+    - "kafka:9092"
   required_acks: 1
   max_retry: 3
   topics:
@@ -65,7 +65,7 @@ redis:
     writeTimeout: "30s"
     maxActive: 10000
 
-# JWT: auth-svc signs tokens, Kong verifies. Use same secret as Kong consumer (bitzap-app).
+# JWT: auth-svc signs tokens, Kong verifies. Use same secret as Kong consumer (zentrix-app).
 auth:
   secretKey: ""
   jwtKeyId: zentrix-key # Kong consumer key (iss claim), see infra/kongs/kong.yml

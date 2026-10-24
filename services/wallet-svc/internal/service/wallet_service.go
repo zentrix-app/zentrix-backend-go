@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
-	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/domain/entity"
-	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/domain/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
 
 var (

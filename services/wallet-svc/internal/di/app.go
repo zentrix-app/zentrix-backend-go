@@ -1,0 +1,106 @@
+package di
+
+import (
+	"context"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/controller"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/worker"
+	"gorm.io/gorm"
+)
+
+type App struct {
+	Fiber            *fiber.App
+	OutboxWorker     *database.OutboxWorker
+	TradeWorker      *worker.TradeIngestionWorker
+	WithdrawalWorker *worker.WithdrawalMonitorWorker
+}
+
+func (a *App) Stop() {
+	if a.OutboxWorker != nil {
+		a.OutboxWorker.Stop()
+	}
+	if a.WithdrawalWorker != nil {
+		a.WithdrawalWorker.Stop()
+	}
+}
+
+func InitApp(
+	db *gorm.DB,
+	appLogger logger.Logger,
+	metrics *telemetry.Metrics,
+	jwtManager *security.JWTManager,
+	pub messaging.Publisher,
+	sub messaging.Subscriber,
+) *App {
+	app := fiber.New()
+	app.Use(
+		middleware.RequestID(),
+		middleware.Logger(appLogger),
+		middleware.ErrorLogger(appLogger),
+		middleware.Context(),
+	)
+	if metrics != nil {
+		app.Use(metrics.Middleware())
+	}
+
+	if db != nil {
+		// Repositories
+		txManager := repository.NewTransactionManager(db)
+		tenantUserRepo := repository.NewTenantUserRepository(db)
+		agreementRepo := repository.NewAgreementRepository(db)
+		txRepo := repository.NewTransactionRepository(db)
+		commRepo := repository.NewCommissionRepository(db)
+		walletRepo := repository.NewWalletRepository(db)
+		withdrawalRepo := repository.NewWithdrawalRepository(db)
+		userWalletRepo := repository.NewUserWalletRepository(db)
+		walletOtpRepo := repository.NewWalletOtpRepository(db)
+
+		// Services
+		affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo)
+		walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo)
+		treeSvc := service.NewTreeService(txManager, tenantUserRepo)
+		agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
+		payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo)
+
+		// Controllers
+		c := controller.Controllers{
+			TradeController:      controller.NewTradeController(appLogger, affiliateSvc),
+			TreeController:       controller.NewTreeController(appLogger, treeSvc),
+			AgreementController:  controller.NewAgreementController(appLogger, agreementSvc),
+			WalletController:     controller.NewWalletController(appLogger, walletSvc, payoutWalletSvc),
+			WithdrawalController: controller.NewWithdrawalController(appLogger, walletSvc),
+		}
+
+		controller.SetupRoutes(app, c, metrics, jwtManager, tenantUserRepo)
+
+		// Start background workers
+		outboxRepo := database.NewOutboxRepository(db)
+		outboxWorker := database.NewOutboxWorker("wallet_svc", outboxRepo, pub, metrics, appLogger, 3*time.Second)
+		outboxWorker.Start(context.Background())
+
+		tradeWorker := worker.NewTradeIngestionWorker(sub, affiliateSvc, appLogger)
+		_ = tradeWorker.Start(context.Background())
+
+		withdrawalWorker := worker.NewWithdrawalMonitorWorker(db, walletSvc, nil, appLogger, 10*time.Second)
+		withdrawalWorker.Start(context.Background())
+
+		return &App{
+			Fiber:            app,
+			OutboxWorker:     outboxWorker,
+			TradeWorker:      tradeWorker,
+			WithdrawalWorker: withdrawalWorker,
+		}
+	}
+
+	return &App{Fiber: app}
+}

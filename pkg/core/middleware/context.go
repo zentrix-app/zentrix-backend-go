@@ -15,6 +15,7 @@ const (
 	UserAgentKey   contextKey = "user_agent"
 	AccessTokenKey contextKey = "access_token"
 	UserIDKey      contextKey = "user_id"
+	CallerKey      contextKey = "caller_claims"
 )
 
 // Context extracts IP, timezone, user-agent, and access token into locals and user context
@@ -97,4 +98,15 @@ func WithUserID(ctx context.Context, userID uint) context.Context {
 func GetUserID(ctx context.Context) (uint, bool) {
 	v, ok := ctx.Value(UserIDKey).(uint)
 	return v, ok
+}
+
+// WithCaller binds CallerClaims to context
+func WithCaller(ctx context.Context, caller any) context.Context {
+	return context.WithValue(ctx, CallerKey, caller)
+}
+
+// GetCaller retrieves CallerClaims from context
+func GetCaller(ctx context.Context) (any, bool) {
+	v := ctx.Value(CallerKey)
+	return v, v != nil
 }

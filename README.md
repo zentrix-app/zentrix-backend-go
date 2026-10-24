@@ -55,11 +55,11 @@ zentrix-backend-go/
     ├── auth-svc/          # Microservice Quản lý Định danh & Tài khoản
     │   ├── cmd/main.go    # Entrypoint service (:8080)
     │   ├── configs/       # Cấu hình đa môi trường (dev, k8s, prod)
-    │   └── internal/      # Clean Architecture: controller, service, domain, di
+│   └── internal/      # Controller, Service, Repository, Entity, DI thuần Go
     └── wallet-svc/        # Microservice Quản lý Ví, Hoa hồng & Rút tiền
         ├── cmd/main.go    # Entrypoint service (:8081)
         ├── configs/       # Cấu hình ví & rút tiền
-        └── internal/      # Domain tài chính, sổ cái, reconciliation
+        └── internal/      # Controller, Service, Repository, Entity, Workers, DI
 ```
 
 ---
@@ -155,7 +155,6 @@ curl -X GET http://localhost:8080/api/v1/auth/me \
 | `make run-wallet` | Khởi chạy trực tiếp `services/wallet-svc` trên cổng `8081`. |
 | `make build` | Biên dịch toàn bộ các microservices ra nhị phân tại thư mục `bin/`. |
 | `make lint` | Chạy `go vet` kiểm tra lỗi cú pháp và type safety trên toàn bộ workspace. |
-| `make wire` | Sinh lại mã Dependency Injection cho `auth-svc` (`internal/di/wire_gen.go`). |
 | `make tidy` | Tự động đồng bộ và dọn dẹp `go.mod`, `go.sum` của cả 3 modules. |
 | `make clean` | Dọn dẹp thư mục chứa file build (`bin/`). |
 
@@ -166,7 +165,7 @@ curl -X GET http://localhost:8080/api/v1/auth/me \
 1. **Kiến Trúc Go Tinh Gọn (Idiomatic Clean Architecture):**
    - **Controller** (`internal/controller`): Tiếp nhận HTTP request, parse body, gọi Service, trả về response envelope qua `pkg/core/response`. Không đặt logic nghiệp vụ ở Controller.
    - **Service** (`internal/service`): Chứa toàn bộ business logic. Nhận interface Repository và các helper core.
-   - **Domain Repository** (`internal/domain/repository`): Thao tác với cơ sở dữ liệu qua GORM. Trả về Domain Entity hoặc Domain Error.
+   - **Repository** (`internal/repository`): Thao tác với cơ sở dữ liệu qua GORM. Trả về Entity hoặc Domain Error.
 2. **Nguyên Tắc Dùng Chung Core (`pkg/core`):**
    - Không tự viết lại logger, mã hóa JWT, hash mật khẩu, hoặc middleware wrapper. Luôn tái sử dụng các package đã được kiểm định từ `pkg/core`.
 ---
@@ -180,10 +179,9 @@ Kiểm tra xem máy bạn có đang chạy service PostgreSQL hoặc Redis local
 </details>
 
 <details>
-<summary><b>2. Khi nào cần chạy <code>make wire</code>?</b></summary>
-Khi bạn thêm mới một Repository, Service hoặc Controller vào <code>services/auth-svc/internal/di/providers.go</code>, hãy chạy <code>make wire</code> để Google Wire tự động cập nhật lại file <code>wire_gen.go</code>.
+<summary><b>2. Cơ chế Dependency Injection trong Monorepo?</b></summary>
+Dự án sử dụng Manual Dependency Injection thuần Go (Pure Go Factory pattern) tại <code>internal/di/app.go</code>, không phụ thuộc vào code generation của Google Wire, giúp code trực quan, dễ debug và tốc độ build cao.
 </details>
-
 <details>
 <summary><b>3. Thêm một microservice mới vào Monorepo như thế nào?</b></summary>
 Tạo thư mục trong <code>services/ten-svc-moi</code>, khởi tạo <code>go mod init</code>, sau đó đăng ký service vào workspace ở file root bằng lệnh: <code>go work use ./services/ten-svc-moi</code>.

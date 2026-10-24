@@ -25,7 +25,7 @@ func main() {
 	cfg := config.LoadConfig()
 
 	// Initialize app with dependency injection
-	app, cleanup, err := di.InitializeApp(cfg)
+	app, cleanup, err := di.InitApp(cfg)
 	if err != nil {
 		log.Fatalf("Failed to initialize application: %v", err)
 	}

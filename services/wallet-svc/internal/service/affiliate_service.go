@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
-	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/domain/entity"
-	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/domain/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
 
 var (
@@ -266,7 +266,7 @@ func (s *affiliateService) calculateTradeSplit(
 
 	// Case 3: Trader is F2 (Standard 3-tier)
 	// Rule: If trader is not linked or trade closed BEFORE LinkedAt -> F0 keeps 100%
-	if trader.LinkedAt == nil || trader.ParentTenantUserID == nil || closeTime.Before(*trader.LinkedAt) {
+	if trader.LinkedAt == nil || trader.ParentTenantUserID == nil || closeTime.Before(trader.LinkedAt.Truncate(time.Second)) {
 		f0ID, err := s.findF0Ancestor(ctx, trader)
 		if err != nil {
 			return nil, err
@@ -344,17 +344,33 @@ func (s *affiliateService) postCommissionToWallet(
 	amount decimal.Decimal,
 	commTxID uuid.UUID,
 ) error {
-	wallet, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, "USD")
-	if err != nil {
+	var wallet *entity.WalletAccount
+	var updatedWallet *entity.WalletAccount
+	var lastErr error
+
+	for attempt := range 5 {
+		w, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, "USD")
+		if err != nil {
+			return err
+		}
+		wallet = w
+
+		// Update balance atomically: AvailableBalance += amount
+		updatedWallet, err = s.walletRepo.UpdateBalances(ctx, wallet.ID, wallet.RowVersion, amount, decimal.Zero, decimal.Zero)
+		if err == nil {
+			lastErr = nil
+			break
+		}
+		if errors.Is(err, repository.ErrOptimisticLockFailed) {
+			lastErr = err
+			time.Sleep(time.Duration(10*(attempt+1)) * time.Millisecond)
+			continue
+		}
 		return err
 	}
-
-	// Update balance atomically: AvailableBalance += amount
-	updatedWallet, err := s.walletRepo.UpdateBalances(ctx, wallet.ID, wallet.RowVersion, amount, decimal.Zero, decimal.Zero)
-	if err != nil {
-		return err
+	if lastErr != nil {
+		return fmt.Errorf("post commission to wallet failed after retries: %w", lastErr)
 	}
-
 	// Write immutable ledger entry
 	ledger := &entity.WalletLedger{
 		ID:              uuid.New(),
@@ -577,17 +593,33 @@ func (s *affiliateService) postClawbackToWallet(
 	deductAmount decimal.Decimal,
 	commTxID uuid.UUID,
 ) error {
-	wallet, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, "USD")
-	if err != nil {
+	var wallet *entity.WalletAccount
+	var updatedWallet *entity.WalletAccount
+	var lastErr error
+
+	for attempt := range 5 {
+		w, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, "USD")
+		if err != nil {
+			return err
+		}
+		wallet = w
+
+		// Update balance: AvailableBalance -= deductAmount (can go negative!)
+		updatedWallet, err = s.walletRepo.UpdateBalances(ctx, wallet.ID, wallet.RowVersion, deductAmount.Neg(), decimal.Zero, decimal.Zero)
+		if err == nil {
+			lastErr = nil
+			break
+		}
+		if errors.Is(err, repository.ErrOptimisticLockFailed) {
+			lastErr = err
+			time.Sleep(time.Duration(10*(attempt+1)) * time.Millisecond)
+			continue
+		}
 		return err
 	}
-
-	// Update balance: AvailableBalance -= deductAmount (can go negative!)
-	updatedWallet, err := s.walletRepo.UpdateBalances(ctx, wallet.ID, wallet.RowVersion, deductAmount.Neg(), decimal.Zero, decimal.Zero)
-	if err != nil {
-		return err
+	if lastErr != nil {
+		return fmt.Errorf("post clawback to wallet failed after retries: %w", lastErr)
 	}
-
 	// Write immutable ledger entry
 	ledger := &entity.WalletLedger{
 		ID:              uuid.New(),

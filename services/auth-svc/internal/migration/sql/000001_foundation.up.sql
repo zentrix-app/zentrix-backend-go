@@ -266,3 +266,18 @@ CREATE TABLE IF NOT EXISTS withdrawals (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_withdrawals_tenant_idempotency ON withdrawals (tenant_id, idempotency_key);
 CREATE INDEX IF NOT EXISTS ix_withdrawals_user ON withdrawals (tenant_user_id);
 CREATE INDEX IF NOT EXISTS ix_withdrawals_status ON withdrawals (status);
+
+-- 14. OutboxMessage – Transactional Outbox (bảo đảm xuất bản sự kiện tài chính đáng tin cậy)
+CREATE TABLE IF NOT EXISTS outbox_messages (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    service VARCHAR(64) NOT NULL,
+    topic VARCHAR(120) NOT NULL,
+    key VARCHAR(120) NOT NULL,
+    payload BYTEA NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'PENDING',
+    retry_count INT NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    published_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS ix_outbox_messages_fetch ON outbox_messages (service, status, created_at);

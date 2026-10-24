@@ -1,4 +1,4 @@
-.PHONY: all test build lint wire tidy clean run-infra stop-infra run-auth run-wallet
+.PHONY: all test build lint tidy clean run-infra stop-infra run-auth run-wallet
 
 # Default target
 all: build
@@ -49,11 +49,6 @@ tidy:
 	@cd services/wallet-svc && go mod tidy
 	@echo "==> Modules tidied!"
 
-# Regenerate Wire dependency injection
-wire:
-	@echo "==> Generating Wire for auth-svc..."
-	@cd services/auth-svc/internal/di && wire
-	@echo "==> Wire generation complete!"
 
 # Start local infrastructure (Postgres, Redis, Kafka)
 run-infra:

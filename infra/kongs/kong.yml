@@ -71,7 +71,7 @@ services:
       - name: wallet-sensitive
         paths:
           - /api/v1/wallet/withdrawals
-          - /api/v1/wallet/addresses
+          - /api/v1/wallet/payout-wallets
         methods:
           - POST
         strip_path: false

@@ -109,6 +109,18 @@ func (m *Metrics) SetGauge(name, help string, val int64) {
 	cg.Value.Store(val)
 }
 
+// SetRawGauge sets an exact metric name with labels directly without prefixing.
+func (m *Metrics) SetRawGauge(fullName, help string, val int64) {
+	m.mu.Lock()
+	cg, ok := m.customGauges[fullName]
+	if !ok {
+		cg = &customGauge{Help: help}
+		m.customGauges[fullName] = cg
+	}
+	m.mu.Unlock()
+	cg.Value.Store(val)
+}
+
 // Handler outputs metrics in Prometheus exposition text format
 func (m *Metrics) Handler(c *fiber.Ctx) error {
 	var b strings.Builder
@@ -135,7 +147,11 @@ func (m *Metrics) Handler(c *fiber.Ctx) error {
 	sort.Strings(gaugeNames)
 	for _, k := range gaugeNames {
 		cg := m.customGauges[k]
-		writeGauge(&b, fmt.Sprintf("%s_%s", m.servicePrefix, k), cg.Help, cg.Value.Load())
+		if strings.Contains(k, "{") {
+			fmt.Fprintf(&b, "%s %d\n", k, cg.Value.Load())
+		} else {
+			writeGauge(&b, fmt.Sprintf("%s_%s", m.servicePrefix, k), cg.Help, cg.Value.Load())
+		}
 	}
 
 	// HTTP request durations
