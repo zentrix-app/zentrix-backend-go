@@ -1,0 +1,30 @@
+environment: development
+
+server:
+  port: "8084"
+  readBufferSize: 16384
+
+logger:
+  level: "info"
+  stdout: true
+
+kafka:
+  brokers:
+    - "localhost:9094"
+  topic: "notification-events"
+  group_id: "notification-service-group"
+
+email:
+  provider: "mock" # "mock" hoặc "smtp"
+  from:
+    email: "no-reply@zentrix.io"
+    name: "Zentrix Official"
+  smtp:
+    host: "in-v3.mailjet.com"
+    port: "587"
+    user: ""
+    password: ""
+
+telegram:
+  bot_token: ""
+  admin_chat_id: ""

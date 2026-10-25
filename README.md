@@ -93,6 +93,7 @@ zentrix-backend-go/
     │   └── internal/      # blockchain (EVM/BSC), domain, service, worker (15 block confirmations)
     └── notification-svc/  # Microservice Gửi OTP Email, Biên lai rút tiền & Alert (:8084)
         ├── cmd/main.go    # Entrypoint service
+        ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
         └── internal/      # domain, service (SMTP/Mailjet/Mock), template, worker
 ```
 
@@ -142,7 +143,7 @@ Mở 2 cửa sổ terminal riêng biệt:
 | **wallet-svc** | `8081` | `8081` | File YAML `services/wallet-svc/configs/config.yaml` (buffer: 16KB) | Quản lý cây, chia hoa hồng, ví & rút tiền |
 | **broker-svc** | `8082` | `8082` | File YAML `services/broker-svc/configs/config.yaml` (buffer: 16KB) | Ingestion Webhook/CSV từ Exness, XM, phân giải MT4/MT5 |
 | **payout-svc** | `8083` | `8083` | Biến môi trường (`PORT`, `CHAIN_MODE`, `BSC_RPC_URL`...) | Ký giao dịch USDT BEP-20 ví nóng, xác nhận 15 block |
-| **notification-svc** | `8084` | `8084` | Biến môi trường (`PORT`, `EMAIL_PROVIDER`, `SMTP_HOST`...) | Gửi Email OTP kích hoạt ví, biên lai rút tiền & Alert Admin |
+| **notification-svc** | `8084` | `8084` | File YAML `services/notification-svc/configs/config.yaml` (buffer: 16KB) | Gửi Email OTP kích hoạt ví, biên lai rút tiền & Alert Admin |
 
 ---
 

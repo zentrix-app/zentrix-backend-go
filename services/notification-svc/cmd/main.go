@@ -18,32 +18,33 @@ import (
 )
 
 func main() {
-	cfg := config.Load()
+	cfg := config.LoadConfig()
 
 	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
-		Level:  "info",
-		Stdout: true,
+		Level:  cfg.Logger.Level,
+		Stdout: cfg.Logger.Stdout,
 		StSkip: 1,
 	}))
 
 	appLogger.Info("starting notification service",
-		logger.String("port", cfg.Port),
-		logger.String("email_provider", cfg.EmailProvider),
+		logger.String("port", cfg.Server.Port),
+		logger.String("email_provider", cfg.Email.Provider),
+		logger.String("env", cfg.Environment),
 	)
 
 	// 1. Initialize Email Sender
 	var emailSender service.EmailSender
-	if cfg.EmailProvider == "smtp" && cfg.SMTPHost != "" && cfg.SMTPUser != "" {
+	if cfg.Email.Provider == "smtp" && cfg.Email.SMTP.Host != "" && cfg.Email.SMTP.User != "" {
 		emailSender = service.NewSMTPEmailSender(
-			cfg.SMTPHost,
-			cfg.SMTPPort,
-			cfg.SMTPUser,
-			cfg.SMTPPassword,
-			cfg.FromEmail,
-			cfg.FromName,
+			cfg.Email.SMTP.Host,
+			cfg.Email.SMTP.Port,
+			cfg.Email.SMTP.User,
+			cfg.Email.SMTP.Password,
+			cfg.Email.From.Email,
+			cfg.Email.From.Name,
 			appLogger,
 		)
-		appLogger.Info("using SMTP email sender", logger.String("host", cfg.SMTPHost))
+		appLogger.Info("using SMTP email sender", logger.String("host", cfg.Email.SMTP.Host))
 	} else {
 		emailSender = service.NewMockEmailSender(appLogger)
 		appLogger.Info("using Mock in-memory email sender (local/test mode)")
@@ -54,11 +55,11 @@ func main() {
 
 	// 3. Initialize Kafka Subscriber & Worker
 	var sub messaging.Subscriber
-	if len(cfg.KafkaBrokers) > 0 {
-		sub = messaging.NewKafkaSubscriber(cfg.KafkaBrokers)
+	if len(cfg.Kafka.Brokers) > 0 {
+		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers)
 	}
 
-	notifWorker := worker.NewNotificationWorker(sub, notifSvc, cfg.KafkaTopic, cfg.KafkaGroupID, appLogger)
+	notifWorker := worker.NewNotificationWorker(sub, notifSvc, cfg.Kafka.Topic, cfg.Kafka.GroupID, appLogger)
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	defer cancelWorker()
 
@@ -66,13 +67,15 @@ func main() {
 		appLogger.Warn("failed to start notification worker (Kafka might be offline)", logger.Error(err))
 	} else {
 		appLogger.Info("notification worker subscribed to Kafka",
-			logger.String("topic", cfg.KafkaTopic),
-			logger.String("group", cfg.KafkaGroupID),
+			logger.String("topic", cfg.Kafka.Topic),
+			logger.String("group", cfg.Kafka.GroupID),
 		)
 	}
 
 	// 4. Setup HTTP Server for Healthchecks and Metrics
-	app := fiber.New()
+	app := fiber.New(fiber.Config{
+		ReadBufferSize: cfg.Server.ReadBufferSize,
+	})
 	app.Use(
 		middleware.RequestID(),
 		middleware.Logger(appLogger),
@@ -84,7 +87,7 @@ func main() {
 		return response.Success(c, fiber.StatusOK, "notification service is healthy", fiber.Map{
 			"status":    "UP",
 			"timestamp": time.Now().UTC().Format(time.RFC3339),
-			"provider":  cfg.EmailProvider,
+			"provider":  cfg.Email.Provider,
 		})
 	})
 
@@ -93,7 +96,7 @@ func main() {
 	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
-		if err := app.Listen(":" + cfg.Port); err != nil {
+		if err := app.Listen(":" + cfg.Server.Port); err != nil {
 			appLogger.Info("HTTP server stopped", logger.Error(err))
 		}
 	}()
