@@ -10,6 +10,8 @@ swagger:
 	@cd services/broker-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
 	@echo "==> Generating Swagger docs for payout-svc..."
 	@cd services/payout-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
+	@echo "==> Generating Swagger docs for notification-svc..."
+	@cd services/notification-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
 	@echo "==> Swagger docs successfully generated!"
 
 # Default target

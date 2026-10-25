@@ -7,9 +7,9 @@ import (
 )
 
 type RenderedEmail struct {
-	Subject  string
-	HTMLBody string
-	TextBody string
+	Subject  string `json:"subject" example:"Mã xác thực OTP đăng ký ví rút tiền - Zentrix"`
+	HTMLBody string `json:"html_body" example:"<!DOCTYPE html><html>...</html>"`
+	TextBody string `json:"text_body" example:"Mã OTP xác thực đăng ký ví Zentrix của bạn là: 888999 (Hết hạn trong 15 phút)."`
 }
 
 const walletOtpHtmlTmpl = `<!DOCTYPE html>

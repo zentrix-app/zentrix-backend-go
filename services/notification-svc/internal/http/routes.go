@@ -2,8 +2,10 @@ package http
 
 import (
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
+	_ "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/docs"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
 )
 
@@ -18,6 +20,9 @@ func SetupRoutes(app *fiber.App, notifSvc service.NotificationService, provider 
 		middleware.ErrorLogger(appLogger),
 		middleware.Context(),
 	)
+
+	// Swagger UI documentation
+	app.Get("/swagger/*", swagger.HandlerDefault)
 
 	handler := NewNotificationHandler(notifSvc, provider, appLogger)
 

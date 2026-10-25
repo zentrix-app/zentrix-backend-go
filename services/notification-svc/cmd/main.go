@@ -1,3 +1,8 @@
+// @title Zentrix Notification & Alert Service API
+// @version 1.0
+// @description Microservice Gửi OTP Email, Biên lai rút tiền on-chain & Alert cảnh báo cho hệ thống Zentrix Affiliate.
+// @host localhost:8084
+// @BasePath /api/v1
 package main
 
 import (
