@@ -7,6 +7,7 @@ server:
   errorStack: false
   errorLogEnabled: false
   errorLogPattern: "error-{Ymd}.log"
+  readBufferSize: 16384
 
 logger:
   path: "./log/"

@@ -94,7 +94,14 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 		AuthController: authCtrl,
 	}
 
-	app := fiber.New()
+	readBufferSize := cfg.Server.ReadBufferSize
+	if readBufferSize <= 0 {
+		readBufferSize = 16 * 1024
+	}
+
+	app := fiber.New(fiber.Config{
+		ReadBufferSize: readBufferSize,
+	})
 	app.Use(
 		middleware.RequestID(),
 		metrics.Middleware(),

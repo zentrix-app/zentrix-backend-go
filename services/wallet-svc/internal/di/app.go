@@ -2,6 +2,8 @@ package di
 
 import (
 	"context"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -42,7 +44,16 @@ func InitApp(
 	pub messaging.Publisher,
 	sub messaging.Subscriber,
 ) *App {
-	app := fiber.New()
+	readBufferSize := 16 * 1024
+	if rbs := os.Getenv("READ_BUFFER_SIZE"); rbs != "" {
+		if val, err := strconv.Atoi(rbs); err == nil && val > 0 {
+			readBufferSize = val
+		}
+	}
+
+	app := fiber.New(fiber.Config{
+		ReadBufferSize: readBufferSize,
+	})
 	app.Use(
 		middleware.RequestID(),
 		middleware.Logger(appLogger),

@@ -3,6 +3,7 @@ package config
 import (
 	"log"
 	"os"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -29,6 +30,7 @@ type ServerConfig struct {
 	ErrorLogEnabled bool   `yaml:"errorLogEnabled"`
 	ErrorLogPattern string `yaml:"errorLogPattern"`
 	LogLevel        string // Derived from logger config
+	ReadBufferSize  int    `yaml:"readBufferSize"`
 }
 
 // LoggerConfig holds logger configuration
@@ -135,6 +137,14 @@ func LoadConfig() *Config {
 
 	config.Environment = getEnv("APP_ENV", defaultString(config.Environment, "development"))
 	config.Server.Address = getEnv("SERVER_ADDRESS", config.Server.Address)
+	if rbs := os.Getenv("READ_BUFFER_SIZE"); rbs != "" {
+		if val, err := strconv.Atoi(rbs); err == nil && val > 0 {
+			config.Server.ReadBufferSize = val
+		}
+	}
+	if config.Server.ReadBufferSize <= 0 {
+		config.Server.ReadBufferSize = 16384
+	}
 	config.Database.Host = getEnv("DB_HOST", config.Database.Host)
 	config.Database.Port = getEnv("DB_PORT", config.Database.Port)
 	config.Database.User = getEnv("DB_USER", config.Database.User)
