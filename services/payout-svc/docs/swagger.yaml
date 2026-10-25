@@ -1,0 +1,199 @@
+basePath: /api/v1
+definitions:
+  domain.HotWalletBalanceResponse:
+    properties:
+      native_gas_bnb:
+        example: "3.500000"
+        type: string
+      network:
+        example: BNB Smart Chain (BEP-20)
+        type: string
+      token_usdt:
+        example: "50000.000000"
+        type: string
+      tracked_count:
+        example: 5
+        type: integer
+    type: object
+  domain.PayoutHealthResponse:
+    properties:
+      chain_mode:
+        example: mock
+        type: string
+      service:
+        example: payout-svc
+        type: string
+      status:
+        example: UP
+        type: string
+      timestamp:
+        example: "2026-10-26T00:00:00Z"
+        type: string
+      tracked_payout:
+        example: 0
+        type: integer
+    type: object
+  domain.RetryPayoutResponse:
+    properties:
+      status:
+        example: BROADCAST
+        type: string
+      withdrawal_id:
+        example: a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11
+        type: string
+    type: object
+  domain.TrackedPayout:
+    properties:
+      broadcast_at:
+        type: string
+      confirmed_block:
+        type: integer
+      failure_reason:
+        type: string
+      receive_amount:
+        type: number
+      recipient_email:
+        type: string
+      status:
+        type: string
+      tenant_id:
+        type: string
+      tenant_user_id:
+        type: string
+      to_address:
+        type: string
+      tx_hash:
+        type: string
+      updated_at:
+        type: string
+      withdrawal_id:
+        type: string
+    type: object
+  response.ResponseModel:
+    properties:
+      data: {}
+      error:
+        type: string
+      message:
+        type: string
+      status_code:
+        type: integer
+    type: object
+host: localhost:8083
+info:
+  contact: {}
+  description: Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT và Đối soát
+    xác nhận 15 block BNB Smart Chain.
+  title: Zentrix Blockchain Payout Service API
+  version: "1.0"
+paths:
+  /health:
+    get:
+      description: Health check and service readiness probe for the payout service
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: payout service is healthy
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.PayoutHealthResponse'
+              type: object
+      summary: Payout Service Health
+      tags:
+      - System
+  /payouts/{withdrawal_id}:
+    get:
+      description: Query on-chain broadcast and confirmation status for a withdrawal
+        transaction.
+      parameters:
+      - default: a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11
+        description: Withdrawal UUID
+        in: path
+        name: withdrawal_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: payout transaction status retrieved
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.TrackedPayout'
+              type: object
+        "400":
+          description: Invalid withdrawal_id
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Payout transaction not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Get Payout Transaction Status
+      tags:
+      - Payouts
+  /payouts/{withdrawal_id}/retry:
+    post:
+      description: Manually re-broadcast a failed or stuck payout transaction to the
+        blockchain.
+      parameters:
+      - default: a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11
+        description: Withdrawal UUID
+        in: path
+        name: withdrawal_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: payout re-broadcast initiated
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.RetryPayoutResponse'
+              type: object
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Payout transaction not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Retry Payout Broadcast
+      tags:
+      - Payouts
+  /payouts/hot-wallet/balance:
+    get:
+      description: Query current native gas (BNB) and USDT liquidity in the BSC hot
+        wallet.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: hot wallet balance retrieved
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.HotWalletBalanceResponse'
+              type: object
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Get Hot Wallet Balance
+      tags:
+      - Payouts
+swagger: "2.0"

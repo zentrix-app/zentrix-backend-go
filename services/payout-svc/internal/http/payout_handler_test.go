@@ -111,3 +111,17 @@ func TestGetPayoutStatusAndRetry(t *testing.T) {
 		t.Errorf("expected 404 Not Found, got %d", respNotFound.StatusCode)
 	}
 }
+
+func TestSwaggerEndpoint(t *testing.T) {
+	app, _ := setupTestApp()
+
+	req := httptest.NewRequest("GET", "/swagger/index.html", nil)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+
+	if resp.StatusCode != fiber.StatusOK {
+		t.Errorf("expected 200 OK for swagger UI, got %d", resp.StatusCode)
+	}
+}

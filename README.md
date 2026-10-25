@@ -92,6 +92,7 @@ zentrix-backend-go/
     ├── payout-svc/        # Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT (:8083)
     │   ├── cmd/main.go    # Entrypoint service
     │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
+    │   ├── docs/          # Tài liệu Swagger UI sinh tự động (swagger.json, docs.go)
     │   └── internal/      # blockchain (EVM/BSC), domain, http, service, worker (15 block confirmations)
     └── notification-svc/  # Microservice Gửi OTP Email, Biên lai rút tiền & Alert (:8084)
         ├── cmd/main.go    # Entrypoint service
@@ -317,6 +318,7 @@ curl -X POST http://localhost:8081/api/v1/wallet/withdrawals/request \
 | **Auth Service** | [http://localhost:8080/swagger/](http://localhost:8080/swagger/) | [`services/auth-svc/docs/swagger.json`](services/auth-svc/docs/swagger.json) |
 | **Wallet Service** | [http://localhost:8081/swagger/](http://localhost:8081/swagger/) | [`services/wallet-svc/docs/swagger.json`](services/wallet-svc/docs/swagger.json) |
 | **Broker Service** | [http://localhost:8082/swagger/](http://localhost:8082/swagger/) | [`services/broker-svc/docs/swagger.json`](services/broker-svc/docs/swagger.json) |
+| **Payout Service** | [http://localhost:8083/swagger/](http://localhost:8083/swagger/) | [`services/payout-svc/docs/swagger.json`](services/payout-svc/docs/swagger.json) |
 
 ### Đặc Tả Nghiệp Vụ & Thiết Kế CSDL
 Mọi quy tắc nghiệp vụ và lược đồ dữ liệu đều tuân thủ chặt chẽ theo hai tài liệu nguồn:

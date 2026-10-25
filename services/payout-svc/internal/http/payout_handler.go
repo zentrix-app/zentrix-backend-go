@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	_ "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/domain"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
 )
 
@@ -25,6 +26,12 @@ func NewPayoutHandler(svc service.PayoutService, chainMode string, log logger.Lo
 }
 
 // HealthCheck handles GET /health and /api/v1/payouts/health
+// @Summary Payout Service Health
+// @Description Health check and service readiness probe for the payout service
+// @Tags System
+// @Produce json
+// @Success 200 {object} response.ResponseModel{data=domain.PayoutHealthResponse} "payout service is healthy"
+// @Router /health [get]
 func (h *PayoutHandler) HealthCheck(c *fiber.Ctx) error {
 	return response.Success(c, fiber.StatusOK, "payout service is healthy", fiber.Map{
 		"service":        "payout-svc",
@@ -36,6 +43,13 @@ func (h *PayoutHandler) HealthCheck(c *fiber.Ctx) error {
 }
 
 // GetHotWalletBalance handles GET /api/v1/payouts/hot-wallet/balance
+// @Summary Get Hot Wallet Balance
+// @Description Query current native gas (BNB) and USDT liquidity in the BSC hot wallet.
+// @Tags Payouts
+// @Produce json
+// @Success 200 {object} response.ResponseModel{data=domain.HotWalletBalanceResponse} "hot wallet balance retrieved"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /payouts/hot-wallet/balance [get]
 func (h *PayoutHandler) GetHotWalletBalance(c *fiber.Ctx) error {
 	balance, err := h.payoutSvc.GetHotWalletBalance(c.UserContext())
 	if err != nil {
@@ -45,6 +59,15 @@ func (h *PayoutHandler) GetHotWalletBalance(c *fiber.Ctx) error {
 }
 
 // GetPayoutStatus handles GET /api/v1/payouts/:withdrawal_id
+// @Summary Get Payout Transaction Status
+// @Description Query on-chain broadcast and confirmation status for a withdrawal transaction.
+// @Tags Payouts
+// @Produce json
+// @Param withdrawal_id path string true "Withdrawal UUID" default(a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11)
+// @Success 200 {object} response.ResponseModel{data=domain.TrackedPayout} "payout transaction status retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid withdrawal_id"
+// @Failure 404 {object} response.ResponseModel "Payout transaction not found"
+// @Router /payouts/{withdrawal_id} [get]
 func (h *PayoutHandler) GetPayoutStatus(c *fiber.Ctx) error {
 	idStr := c.Params("withdrawal_id")
 	withdrawalID, err := uuid.Parse(idStr)
@@ -61,6 +84,15 @@ func (h *PayoutHandler) GetPayoutStatus(c *fiber.Ctx) error {
 }
 
 // RetryPayout handles POST /api/v1/payouts/:withdrawal_id/retry
+// @Summary Retry Payout Broadcast
+// @Description Manually re-broadcast a failed or stuck payout transaction to the blockchain.
+// @Tags Payouts
+// @Produce json
+// @Param withdrawal_id path string true "Withdrawal UUID" default(a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11)
+// @Success 200 {object} response.ResponseModel{data=domain.RetryPayoutResponse} "payout re-broadcast initiated"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 404 {object} response.ResponseModel "Payout transaction not found"
+// @Router /payouts/{withdrawal_id}/retry [post]
 func (h *PayoutHandler) RetryPayout(c *fiber.Ctx) error {
 	idStr := c.Params("withdrawal_id")
 	withdrawalID, err := uuid.Parse(idStr)

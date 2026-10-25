@@ -2,8 +2,10 @@ package http
 
 import (
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
+	_ "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/docs"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
 )
 
@@ -18,6 +20,9 @@ func SetupRoutes(app *fiber.App, payoutSvc service.PayoutService, chainMode stri
 		middleware.ErrorLogger(appLogger),
 		middleware.Context(),
 	)
+
+	// Swagger UI documentation
+	app.Get("/swagger/*", swagger.HandlerDefault)
 
 	handler := NewPayoutHandler(payoutSvc, chainMode, appLogger)
 
