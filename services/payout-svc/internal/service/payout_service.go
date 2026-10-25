@@ -19,6 +19,9 @@ type PayoutService interface {
 	ProcessWithdrawalRequest(ctx context.Context, req *domain.WithdrawalRequestEvent) error
 	CheckPendingConfirmations(ctx context.Context)
 	GetTrackedCount() int
+	GetPayoutStatus(ctx context.Context, withdrawalID uuid.UUID) (*domain.TrackedPayout, error)
+	GetHotWalletBalance(ctx context.Context) (map[string]interface{}, error)
+	RetryPayout(ctx context.Context, withdrawalID uuid.UUID) error
 }
 
 type payoutService struct {
@@ -203,10 +206,63 @@ func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
 		}
 	}
 }
+
 func (s *payoutService) GetTrackedCount() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.tracked)
+}
+
+func (s *payoutService) GetPayoutStatus(ctx context.Context, withdrawalID uuid.UUID) (*domain.TrackedPayout, error) {
+	s.mu.RLock()
+	if item, ok := s.tracked[withdrawalID]; ok {
+		s.mu.RUnlock()
+		return item, nil
+	}
+	s.mu.RUnlock()
+
+	if s.db != nil {
+		var item domain.TrackedPayout
+		if err := s.db.WithContext(ctx).Where("withdrawal_id = ?", withdrawalID).First(&item).Error; err == nil {
+			return &item, nil
+		}
+	}
+
+	return nil, fmt.Errorf("payout transaction not found")
+}
+
+func (s *payoutService) GetHotWalletBalance(ctx context.Context) (map[string]interface{}, error) {
+	nativeGas, usdt, err := s.chainClient.GetHotWalletBalance(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]interface{}{
+		"network":        "BNB Smart Chain (BEP-20)",
+		"native_gas_bnb": nativeGas.String(),
+		"token_usdt":     usdt.String(),
+		"tracked_count":  s.GetTrackedCount(),
+	}, nil
+}
+
+func (s *payoutService) RetryPayout(ctx context.Context, withdrawalID uuid.UUID) error {
+	payout, err := s.GetPayoutStatus(ctx, withdrawalID)
+	if err != nil {
+		return err
+	}
+	if payout.Status == "CONFIRMED" {
+		return fmt.Errorf("payout is already confirmed")
+	}
+
+	req := &domain.WithdrawalRequestEvent{
+		WithdrawalID:   payout.WithdrawalID,
+		TenantID:       payout.TenantID,
+		TenantUserID:   payout.TenantUserID,
+		RecipientEmail: payout.RecipientEmail,
+		ToAddress:      payout.ToAddress,
+		ReceiveAmount:  payout.ReceiveAmount,
+		Network:        "BEP20",
+	}
+	return s.ProcessWithdrawalRequest(ctx, req)
 }
 
 func (s *payoutService) publishStatusUpdate(

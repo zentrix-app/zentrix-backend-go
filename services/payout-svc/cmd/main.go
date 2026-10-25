@@ -11,10 +11,9 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/config"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/worker"
 )
@@ -105,25 +104,11 @@ func main() {
 	confWorker.Start(workerCtx)
 	defer confWorker.Stop()
 
-	// 6. Setup HTTP Server for Internal Health
+	// 6. Setup HTTP Server with routes from internal/http
 	app := fiber.New(fiber.Config{
 		ReadBufferSize: cfg.Server.ReadBufferSize,
 	})
-	app.Use(
-		middleware.RequestID(),
-		middleware.Logger(appLogger),
-		middleware.ErrorLogger(appLogger),
-		middleware.Context(),
-	)
-
-	app.Get("/health", func(c *fiber.Ctx) error {
-		return response.Success(c, fiber.StatusOK, "payout service is healthy", fiber.Map{
-			"status":         "UP",
-			"timestamp":      time.Now().UTC().Format(time.RFC3339),
-			"chain_mode":     cfg.Blockchain.Mode,
-			"tracked_payout": payoutSvc.GetTrackedCount(),
-		})
-	})
+	http.SetupRoutes(app, payoutSvc, cfg.Blockchain.Mode, appLogger)
 
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)

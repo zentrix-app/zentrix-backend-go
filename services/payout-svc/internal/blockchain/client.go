@@ -14,6 +14,7 @@ import (
 type ChainClient interface {
 	SendToken(ctx context.Context, toAddress string, amount decimal.Decimal) (txHash string, err error)
 	GetTransactionReceipt(ctx context.Context, txHash string) (confirmed bool, success bool, blockNumber int64, currentBlock int64, err error)
+	GetHotWalletBalance(ctx context.Context) (nativeGas decimal.Decimal, usdtBalance decimal.Decimal, err error)
 }
 
 // MockChainClient simulates blockchain interaction for testing and dev environments.
@@ -71,6 +72,13 @@ func (m *MockChainClient) GetTransactionReceipt(ctx context.Context, txHash stri
 	}
 
 	return false, true, txBlock, m.currentHeight, nil
+}
+
+func (m *MockChainClient) GetHotWalletBalance(ctx context.Context) (decimal.Decimal, decimal.Decimal, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	// Simulated balance: 3.5 BNB gas and 50,000 USDT liquidity
+	return decimal.NewFromFloat(3.500000), decimal.NewFromFloat(50000.000000), nil
 }
 
 // AdvanceBlocks simulates passage of blocks for fast unit testing.

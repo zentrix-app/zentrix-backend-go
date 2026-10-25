@@ -91,7 +91,7 @@ zentrix-backend-go/
     ├── payout-svc/        # Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT (:8083)
     │   ├── cmd/main.go    # Entrypoint service
     │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
-    │   └── internal/      # blockchain (EVM/BSC), domain, service, worker (15 block confirmations)
+    │   └── internal/      # blockchain (EVM/BSC), domain, http, service, worker (15 block confirmations)
     └── notification-svc/  # Microservice Gửi OTP Email, Biên lai rút tiền & Alert (:8084)
         ├── cmd/main.go    # Entrypoint service
         ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
