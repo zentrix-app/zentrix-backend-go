@@ -43,16 +43,19 @@ func InitApp(
 	jwtManager *security.JWTManager,
 	pub messaging.Publisher,
 	sub messaging.Subscriber,
+	readBufferSize ...int,
 ) *App {
-	readBufferSize := 16 * 1024
-	if rbs := os.Getenv("READ_BUFFER_SIZE"); rbs != "" {
+	bufferSize := 16 * 1024
+	if len(readBufferSize) > 0 && readBufferSize[0] > 0 {
+		bufferSize = readBufferSize[0]
+	} else if rbs := os.Getenv("READ_BUFFER_SIZE"); rbs != "" {
 		if val, err := strconv.Atoi(rbs); err == nil && val > 0 {
-			readBufferSize = val
+			bufferSize = val
 		}
 	}
 
 	app := fiber.New(fiber.Config{
-		ReadBufferSize: readBufferSize,
+		ReadBufferSize: bufferSize,
 	})
 	app.Use(
 		middleware.RequestID(),

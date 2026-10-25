@@ -76,11 +76,12 @@ zentrix-backend-go/
 └── services/
     ├── auth-svc/          # Microservice Quản lý Định danh & Phân quyền (:8080)
     │   ├── cmd/main.go    # Entrypoint service
-    │   ├── configs/       # Cấu hình YAML đa môi trường (dev, k8s, prod)
+    │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
     │   ├── docs/          # Tài liệu Swagger UI sinh tự động (swagger.json, docs.go)
     │   └── internal/      # controller, di, dto, entity, middleware, migration, repository, service
     └── wallet-svc/        # Microservice Quản lý Cây, Hoa hồng, Ví & Rút tiền (:8081)
-        ├── cmd/main.go    # Entrypoint service (nạp cấu hình từ Environment Variables)
+        ├── cmd/main.go    # Entrypoint service
+        ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
         ├── docs/          # Tài liệu Swagger UI sinh tự động (swagger.json, docs.go)
         └── internal/      # controller, di, dto, entity, middleware, repository, service, worker
 ```
@@ -128,7 +129,7 @@ Mở 2 cửa sổ terminal riêng biệt:
 | **Kafka KRaft** | `9094` | `9092` | Chế độ KRaft không ZooKeeper | Transactional Outbox & Event Streaming |
 | **Kong Gateway** | `8000` | `8000` | `infra/kong/kong.yml` | API Gateway định tuyến và xác thực JWT |
 | **auth-svc** | `8080` | `8080` | File YAML `services/auth-svc/configs/config.yaml` (buffer: 16KB) | Định danh User (SSO) & Quản trị viên (Admin) |
-| **wallet-svc** | `8081` | `8081` | Biến môi trường (`PORT`, `DB_HOST`, `DB_PORT`, `READ_BUFFER_SIZE`...) | Quản lý cây, chia hoa hồng, ví & rút tiền |
+| **wallet-svc** | `8081` | `8081` | File YAML `services/wallet-svc/configs/config.yaml` (buffer: 16KB) | Quản lý cây, chia hoa hồng, ví & rút tiền |
 
 ---
 
