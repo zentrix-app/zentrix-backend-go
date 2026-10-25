@@ -2,9 +2,11 @@ package controller
 
 import (
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
+	_ "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/docs"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/middleware"
 )
 
@@ -15,6 +17,7 @@ type Controllers struct {
 
 // SetupRoutes registers production API routes under /api/v1 and metrics.
 func SetupRoutes(app *fiber.App, controllers Controllers, metrics *telemetry.Metrics, jwtManager *security.JWTManager) {
+	app.Get("/swagger/*", swagger.HandlerDefault)
 	app.Get("/health", healthCheck)
 	if metrics != nil {
 		app.Get("/metrics", metrics.Handler)

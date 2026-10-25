@@ -2,6 +2,8 @@ package controller
 
 import (
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/swagger"
+	_ "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/docs"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
@@ -24,6 +26,7 @@ func SetupRoutes(
 	jwtManager *security.JWTManager,
 	tenantUserRepo repository.TenantUserRepository,
 ) {
+	app.Get("/swagger/*", swagger.HandlerDefault)
 	app.Get("/health", healthCheck)
 	if metrics != nil {
 		app.Get("/metrics", metrics.Handler)

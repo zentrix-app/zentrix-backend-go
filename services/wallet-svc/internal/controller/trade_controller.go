@@ -8,6 +8,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -23,19 +24,19 @@ func NewTradeController(log logger.Logger, affiliateSvc service.AffiliateService
 	}
 }
 
-// IngestTrade handles POST /api/v1/wallet/trades/ingest.
+// IngestTrade godoc
+// @Summary Ingest Trade Settlement (Admin / Broker)
+// @Description Ingests a closed trade to calculate and distribute multi-tier affiliate rebates.
+// @Tags Trades
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body dto.IngestTradeRequest true "Trade Ingestion Payload"
+// @Success 200 {object} response.ResponseModel "Trade processed"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /trades/ingest [post]
 func (c *TradeController) IngestTrade(ctx *fiber.Ctx) error {
-	var body struct {
-		TenantID              string  `json:"tenant_id"`
-		TenantUserID          string  `json:"tenant_user_id"`
-		TradingAccountID      string  `json:"trading_account_id"`
-		ExternalTransactionID string  `json:"external_transaction_id"`
-		Symbol                string  `json:"symbol"`
-		Lots                  float64 `json:"lots"`
-		CloseTime             string  `json:"close_time"`
-		RebateAmount          string  `json:"rebate_amount"`
-		RebateCurrency        string  `json:"rebate_currency"`
-	}
+	var body dto.IngestTradeRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -79,16 +80,19 @@ func (c *TradeController) IngestTrade(ctx *fiber.Ctx) error {
 	})
 }
 
-// IngestClawback handles POST /api/v1/wallet/trades/clawback.
+// IngestClawback godoc
+// @Summary Clawback Trade Commission (Admin / Broker)
+// @Description Recalls commission previously distributed for an aborted/cancelled trade.
+// @Tags Trades
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body dto.ClawbackTradeRequest true "Clawback Payload"
+// @Success 200 {object} response.ResponseModel "Clawback processed"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /trades/clawback [post]
 func (c *TradeController) IngestClawback(ctx *fiber.Ctx) error {
-	var body struct {
-		TenantID                      string `json:"tenant_id"`
-		ExternalTransactionID         string `json:"external_transaction_id"`
-		OriginalExternalTransactionID string `json:"original_external_transaction_id"`
-		CloseTime                     string `json:"close_time"`
-		RecallAmount                  string `json:"recall_amount"`
-		Currency                      string `json:"currency"`
-	}
+	var body dto.ClawbackTradeRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}

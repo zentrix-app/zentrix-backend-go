@@ -5,6 +5,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -20,14 +21,19 @@ func NewTreeController(log logger.Logger, treeService service.TreeService) *Tree
 	}
 }
 
-// CreateF0 handles POST /api/v1/wallet/tree/f0 (Admin creates master F0 for a broker).
+// CreateF0 godoc
+// @Summary Create Master IB (F0)
+// @Description Admin endpoint to initialize a top-level IB under a tenant.
+// @Tags Tree & Referrals
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body dto.CreateF0Request true "F0 Creation Payload"
+// @Success 201 {object} response.ResponseModel "F0 created"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /tree/f0 [post]
 func (c *TreeController) CreateF0(ctx *fiber.Ctx) error {
-	var body struct {
-		TenantID     string `json:"tenant_id"`
-		UserID       uint64 `json:"user_id"`
-		ExternalUUID string `json:"external_uuid"`
-		ReferralCode string `json:"referral_code"`
-	}
+	var body dto.CreateF0Request
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -48,13 +54,19 @@ func (c *TreeController) CreateF0(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusCreated, "F0 master IB created", f0)
 }
 
-// RegisterTrader handles POST /api/v1/wallet/tree/register-trader.
+// RegisterTrader godoc
+// @Summary Register Trader in Tenant
+// @Description Registers a trader under a broker tenant.
+// @Tags Tree & Referrals
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body dto.RegisterTraderRequest true "Register Trader Payload"
+// @Success 200 {object} response.ResponseModel "Trader registered"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /tree/register-trader [post]
 func (c *TreeController) RegisterTrader(ctx *fiber.Ctx) error {
-	var body struct {
-		TenantID     string `json:"tenant_id"`
-		UserID       uint64 `json:"user_id"`
-		ExternalUUID string `json:"external_uuid"`
-	}
+	var body dto.RegisterTraderRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -72,13 +84,19 @@ func (c *TreeController) RegisterTrader(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, "trader registered in tenant", tu)
 }
 
-// LinkReferral handles POST /api/v1/wallet/tree/link.
+// LinkReferral godoc
+// @Summary Link User to Referral Code
+// @Description Binds a trader or IB to an upline using a referral code.
+// @Tags Tree & Referrals
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body dto.LinkReferralRequest true "Link Referral Payload"
+// @Success 200 {object} response.ResponseModel "Referral linked"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /tree/link [post]
 func (c *TreeController) LinkReferral(ctx *fiber.Ctx) error {
-	var body struct {
-		TenantID     string `json:"tenant_id"`
-		TenantUserID string `json:"tenant_user_id"`
-		ReferralCode string `json:"referral_code"`
-	}
+	var body dto.LinkReferralRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -100,7 +118,17 @@ func (c *TreeController) LinkReferral(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, "referral link successful", linkedUser)
 }
 
-// GetDownline handles GET /api/v1/wallet/tree/:tenantId/:tenantUserId.
+// GetDownline godoc
+// @Summary Get Downline Tree
+// @Description Retrieves downline tree hierarchy (transparent downwards, hiding upline).
+// @Tags Tree & Referrals
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param tenantUserId path string true "Tenant User UUID"
+// @Success 200 {object} response.ResponseModel "Downline retrieved"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /tree/{tenantId}/{tenantUserId} [get]
 func (c *TreeController) GetDownline(ctx *fiber.Ctx) error {
 	tID, err := uuid.Parse(ctx.Params("tenantId"))
 	if err != nil {

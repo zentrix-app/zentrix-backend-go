@@ -9,7 +9,7 @@ import (
 
 	_const "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/const"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/model"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"golang.org/x/crypto/bcrypt"
@@ -17,10 +17,10 @@ import (
 
 // AuthService defines the business operations for authentication and user accounts.
 type AuthService interface {
-	AdminLogin(ctx context.Context, req *model.AdminLoginRequest) (*model.AdminLoginResponse, error)
-	SSOLogin(ctx context.Context, req *model.SSOLoginRequest) (*model.SSOLoginResponse, error)
-	Login(ctx context.Context, req *model.LoginRequest) (*model.LoginResponse, error)
-	GetProfile(ctx context.Context, userID uint) (*model.GetProfileResponse, error)
+	AdminLogin(ctx context.Context, req *dto.AdminLoginRequest) (*dto.AdminLoginResponse, error)
+	SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*dto.SSOLoginResponse, error)
+	Login(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error)
+	GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error)
 }
 
 type authService struct {
@@ -45,7 +45,7 @@ func NewAuthService(
 	}
 }
 
-func (s *authService) AdminLogin(ctx context.Context, req *model.AdminLoginRequest) (*model.AdminLoginResponse, error) {
+func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest) (*dto.AdminLoginResponse, error) {
 	admin, err := s.adminRepo.FindByEmail(ctx, req.Email)
 	if err != nil {
 		if errors.Is(err, repository.ErrAdminNotFound) {
@@ -79,7 +79,7 @@ func (s *authService) AdminLogin(ctx context.Context, req *model.AdminLoginReque
 		return nil, errors.New(_const.CodeInternalError.Message())
 	}
 
-	return &model.AdminLoginResponse{
+	return &dto.AdminLoginResponse{
 		Status:       true,
 		AdminID:      admin.ID,
 		Role:         admin.Role,
@@ -88,7 +88,7 @@ func (s *authService) AdminLogin(ctx context.Context, req *model.AdminLoginReque
 	}, nil
 }
 
-func (s *authService) SSOLogin(ctx context.Context, req *model.SSOLoginRequest) (*model.SSOLoginResponse, error) {
+func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*dto.SSOLoginResponse, error) {
 	user, err := s.userRepo.FindByEmail(ctx, req.Email)
 	if err != nil && !errors.Is(err, repository.ErrUserNotFound) {
 		s.logger.Error("find user by email failed", logger.Error(err))
@@ -134,7 +134,7 @@ func (s *authService) SSOLogin(ctx context.Context, req *model.SSOLoginRequest) 
 		return nil, errors.New(_const.CodeInternalError.Message())
 	}
 
-	return &model.SSOLoginResponse{
+	return &dto.SSOLoginResponse{
 		Status:       true,
 		UserID:       user.ID,
 		Email:        user.Email,
@@ -144,15 +144,15 @@ func (s *authService) SSOLogin(ctx context.Context, req *model.SSOLoginRequest) 
 }
 
 // Login handles legacy logins: routes admins to AdminLogin, and explicitly rejects passwordless bypass for users.
-func (s *authService) Login(ctx context.Context, req *model.LoginRequest) (*model.LoginResponse, error) {
-	adminRes, err := s.AdminLogin(ctx, &model.AdminLoginRequest{
+func (s *authService) Login(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error) {
+	adminRes, err := s.AdminLogin(ctx, &dto.AdminLoginRequest{
 		Email:     req.Email,
 		Password:  req.Password,
 		IPAddress: req.IPAddress,
 		UserAgent: req.UserAgent,
 	})
 	if err == nil && adminRes != nil {
-		return &model.LoginResponse{
+		return &dto.LoginResponse{
 			Status:       true,
 			AccessToken:  adminRes.AccessToken,
 			RefreshToken: adminRes.RefreshToken,
@@ -167,7 +167,7 @@ func (s *authService) Login(ctx context.Context, req *model.LoginRequest) (*mode
 
 	return nil, errors.New(_const.CodeUserNotFound.Message())
 }
-func (s *authService) GetProfile(ctx context.Context, userID uint) (*model.GetProfileResponse, error) {
+func (s *authService) GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error) {
 	user, err := s.userRepo.FindByID(ctx, uint64(userID))
 	if err != nil {
 		if errors.Is(err, repository.ErrUserNotFound) {
@@ -177,7 +177,7 @@ func (s *authService) GetProfile(ctx context.Context, userID uint) (*model.GetPr
 		return nil, errors.New(_const.CodeDBError.Message())
 	}
 
-	return &model.GetProfileResponse{
+	return &dto.GetProfileResponse{
 		ID:            user.ID,
 		Email:         user.Email,
 		Name:          user.Name,

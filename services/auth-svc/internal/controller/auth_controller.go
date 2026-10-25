@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gofiber/fiber/v2"
 	_const "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/const"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/model"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
@@ -28,9 +28,19 @@ func NewAuthController(log logger.Logger, authService service.AuthService) *Auth
 	}
 }
 
-// Login handles POST /api/v1/auth/login.
+// Login godoc
+// @Summary Legacy Login (User/Admin)
+// @Description Deprecated login endpoint. Admins will be authenticated; normal users must use SSO.
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param request body dto.LoginRequest true "Login Credentials"
+// @Success 200 {object} response.ResponseModel "Login success"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Router /auth/login [post]
 func (c *AuthController) Login(ctx *fiber.Ctx) error {
-	var req model.LoginRequest
+	var req dto.LoginRequest
 	if err := ctx.BodyParser(&req); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -52,9 +62,19 @@ func (c *AuthController) Login(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), result)
 }
 
-// AdminLogin handles POST /api/v1/auth/admin/login.
+// AdminLogin godoc
+// @Summary Internal Admin Login with 2FA
+// @Description Authenticates system administrators and operators.
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param request body dto.AdminLoginRequest true "Admin Credentials"
+// @Success 200 {object} response.ResponseModel "Admin login success"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Router /auth/admin/login [post]
 func (c *AuthController) AdminLogin(ctx *fiber.Ctx) error {
-	var req model.AdminLoginRequest
+	var req dto.AdminLoginRequest
 	if err := ctx.BodyParser(&req); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -76,9 +96,18 @@ func (c *AuthController) AdminLogin(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), result)
 }
 
-// SSOLogin handles POST /api/v1/auth/sso/callback (or exchange).
+// SSOLogin godoc
+// @Summary Broker SSO / OIDC Login
+// @Description Authenticates or provisions traders and IBs via Broker SSO callback.
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param request body dto.SSOLoginRequest true "SSO Callback Payload"
+// @Success 200 {object} response.ResponseModel "SSO login success"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /auth/sso/callback [post]
 func (c *AuthController) SSOLogin(ctx *fiber.Ctx) error {
-	var req model.SSOLoginRequest
+	var req dto.SSOLoginRequest
 	if err := ctx.BodyParser(&req); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -97,7 +126,15 @@ func (c *AuthController) SSOLogin(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), result)
 }
 
-// GetProfile handles GET /api/v1/auth/me (requires AuthMiddleware).
+// GetProfile godoc
+// @Summary Get Current Authenticated User Profile
+// @Description Retrieves profile information of the authenticated user from JWT token.
+// @Tags Auth
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.ResponseModel "Profile retrieved"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Router /auth/me [get]
 func (c *AuthController) GetProfile(ctx *fiber.Ctx) error {
 	userID, ok := middleware.GetUserID(ctx.UserContext())
 	if !ok {

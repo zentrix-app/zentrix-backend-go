@@ -1,0 +1,173 @@
+basePath: /api/v1
+definitions:
+  dto.AdminLoginRequest:
+    properties:
+      email:
+        type: string
+      password:
+        type: string
+      totp_code:
+        type: string
+    required:
+    - email
+    - password
+    type: object
+  dto.LoginRequest:
+    properties:
+      email:
+        type: string
+      password:
+        type: string
+    required:
+    - email
+    - password
+    type: object
+  dto.SSOLoginRequest:
+    properties:
+      email:
+        type: string
+      email_verified:
+        type: boolean
+      external_user_uuid:
+        type: string
+      name:
+        type: string
+      tenant_id:
+        type: string
+    required:
+    - email
+    - external_user_uuid
+    - tenant_id
+    type: object
+  response.ResponseModel:
+    properties:
+      data: {}
+      error:
+        type: string
+      message:
+        type: string
+      status_code:
+        type: integer
+    type: object
+host: localhost:8080
+info:
+  contact: {}
+  description: Service Quản lý Định danh, Phân quyền (Broker SSO & Admin 2FA) cho
+    hệ thống Zentrix Affiliate.
+  title: Zentrix Auth Service API
+  version: "1.0"
+paths:
+  /auth/admin/login:
+    post:
+      consumes:
+      - application/json
+      description: Authenticates system administrators and operators.
+      parameters:
+      - description: Admin Credentials
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AdminLoginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Admin login success
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Internal Admin Login with 2FA
+      tags:
+      - Auth
+  /auth/login:
+    post:
+      consumes:
+      - application/json
+      description: Deprecated login endpoint. Admins will be authenticated; normal
+        users must use SSO.
+      parameters:
+      - description: Login Credentials
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.LoginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Login success
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Legacy Login (User/Admin)
+      tags:
+      - Auth
+  /auth/me:
+    get:
+      description: Retrieves profile information of the authenticated user from JWT
+        token.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Profile retrieved
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get Current Authenticated User Profile
+      tags:
+      - Auth
+  /auth/sso/callback:
+    post:
+      consumes:
+      - application/json
+      description: Authenticates or provisions traders and IBs via Broker SSO callback.
+      parameters:
+      - description: SSO Callback Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.SSOLoginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: SSO login success
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Broker SSO / OIDC Login
+      tags:
+      - Auth
+securityDefinitions:
+  BearerAuth:
+    description: Type "Bearer" followed by a space and JWT token.
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"
