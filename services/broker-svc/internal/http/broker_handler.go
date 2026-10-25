@@ -25,7 +25,33 @@ func NewBrokerHandler(svc service.IngestionService, log logger.Logger) *BrokerHa
 	}
 }
 
+// HealthCheck handles GET /health and /api/v1/brokers/health
+// @Summary Broker Service Health
+// @Description Health check and service readiness probe
+// @Tags System
+// @Produce json
+// @Success 200 {object} response.ResponseModel "broker adapter service is healthy"
+// @Router /health [get]
+func (h *BrokerHandler) HealthCheck(c *fiber.Ctx) error {
+	return response.Success(c, fiber.StatusOK, "broker adapter service is healthy", fiber.Map{
+		"service":   "broker-svc",
+		"status":    "UP",
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
 // UploadCSVReport handles POST /api/v1/brokers/reports/csv
+// @Summary Upload Broker CSV Report
+// @Description Upload CSV report from MT4/MT5 brokers (Exness, XM, etc.) to ingest trades and resolve IB accounts.
+// @Tags Brokers
+// @Accept mpfd
+// @Produce json
+// @Param tenant_id formData string true "Tenant UUID" default(00000000-0000-0000-0000-000000000001)
+// @Param file formData file true "Broker Trade CSV File (.csv)"
+// @Success 200 {object} response.ResponseModel{data=service.IngestionSummary} "broker CSV report processed successfully"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /brokers/reports/csv [post]
 func (h *BrokerHandler) UploadCSVReport(ctx *fiber.Ctx) error {
 	tenantIDStr := ctx.FormValue("tenant_id")
 	if tenantIDStr == "" {
@@ -60,20 +86,33 @@ func (h *BrokerHandler) UploadCSVReport(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, "broker CSV report processed successfully", summary)
 }
 
-type WebhookPayload struct {
-	TenantID string `json:"tenant_id"`
-	Trades   []struct {
-		AccountNumber  string  `json:"account_number"`
-		TicketID       string  `json:"ticket_id"`
-		Symbol         string  `json:"symbol"`
-		Lots           float64 `json:"lots"`
-		CloseTime      string  `json:"close_time"`
-		RebateAmount   string  `json:"rebate_amount"`
-		RebateCurrency string  `json:"rebate_currency"`
-	} `json:"trades"`
+type WebhookTradeItem struct {
+	AccountNumber  string  `json:"account_number" example:"1002345"`
+	TicketID       string  `json:"ticket_id" example:"98765432"`
+	Symbol         string  `json:"symbol" example:"EURUSD"`
+	Lots           float64 `json:"lots" example:"1.50"`
+	CloseTime      string  `json:"close_time" example:"2026-10-25T14:30:00Z"`
+	RebateAmount   string  `json:"rebate_amount" example:"15.00"`
+	RebateCurrency string  `json:"rebate_currency" example:"USD"`
 }
 
-// WebhookIngest handles POST /api/v1/brokers/webhooks/:broker
+type WebhookPayload struct {
+	TenantID string             `json:"tenant_id" example:"00000000-0000-0000-0000-000000000001"`
+	Trades   []WebhookTradeItem `json:"trades"`
+}
+
+// WebhookIngest handles POST /api/v1/brokers/webhooks/{broker}
+// @Summary Ingest Broker Webhook Trades
+// @Description Webhook endpoint for direct broker trade notifications (JSON format).
+// @Tags Brokers
+// @Accept json
+// @Produce json
+// @Param broker path string true "Broker Identifier (e.g. exness, xm)" default(exness)
+// @Param request body WebhookPayload true "Broker Trades Payload"
+// @Success 200 {object} response.ResponseModel{data=service.IngestionSummary} "broker webhook trades ingested"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /brokers/webhooks/{broker} [post]
 func (h *BrokerHandler) WebhookIngest(ctx *fiber.Ctx) error {
 	var payload WebhookPayload
 	if err := ctx.BodyParser(&payload); err != nil {

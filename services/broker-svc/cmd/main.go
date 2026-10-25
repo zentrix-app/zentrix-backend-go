@@ -1,3 +1,8 @@
+// @title Zentrix Broker Ingestion Service API
+// @version 1.0
+// @description Microservice Ingestion & Adapter tiếp nhận báo cáo sàn (MT4/MT5 CSV & Webhooks) cho hệ thống Zentrix Affiliate.
+// @host localhost:8082
+// @BasePath /api/v1
 package main
 
 import (
@@ -10,8 +15,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/service"
@@ -64,28 +67,13 @@ func main() {
 	// 3. Initialize Services and Handlers
 	ingestionSvc := service.NewIngestionService(db, pub, cfg.Kafka.Topics.Trade, cfg.Kafka.Topics.Clawback, appLogger)
 	brokerHandler := http.NewBrokerHandler(ingestionSvc, appLogger)
+
 	// 4. Setup Fiber Server
 	app := fiber.New(fiber.Config{
 		ReadBufferSize: cfg.Server.ReadBufferSize,
 		BodyLimit:      cfg.Server.BodyLimit,
 	})
-	app.Use(
-		middleware.RequestID(),
-		middleware.Logger(appLogger),
-		middleware.ErrorLogger(appLogger),
-		middleware.Context(),
-	)
-
-	api := app.Group("/api/v1/brokers")
-	api.Post("/reports/csv", brokerHandler.UploadCSVReport)
-	api.Post("/webhooks/:broker", brokerHandler.WebhookIngest)
-
-	app.Get("/health", func(c *fiber.Ctx) error {
-		return response.Success(c, fiber.StatusOK, "broker adapter service is healthy", fiber.Map{
-			"status":    "UP",
-			"timestamp": time.Now().UTC().Format(time.RFC3339),
-		})
-	})
+	http.SetupRoutes(app, brokerHandler, appLogger)
 
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)

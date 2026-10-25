@@ -6,6 +6,8 @@ swagger:
 	@cd services/auth-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
 	@echo "==> Generating Swagger docs for wallet-svc..."
 	@cd services/wallet-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
+	@echo "==> Generating Swagger docs for broker-svc..."
+	@cd services/broker-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
 	@echo "==> Swagger docs successfully generated!"
 
 # Default target

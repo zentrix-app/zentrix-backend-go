@@ -1,0 +1,248 @@
+{
+    "swagger": "2.0",
+    "info": {
+        "description": "Microservice Ingestion \u0026 Adapter tiếp nhận báo cáo sàn (MT4/MT5 CSV \u0026 Webhooks) cho hệ thống Zentrix Affiliate.",
+        "title": "Zentrix Broker Ingestion Service API",
+        "contact": {},
+        "version": "1.0"
+    },
+    "host": "localhost:8082",
+    "basePath": "/api/v1",
+    "paths": {
+        "/brokers/reports/csv": {
+            "post": {
+                "description": "Upload CSV report from MT4/MT5 brokers (Exness, XM, etc.) to ingest trades and resolve IB accounts.",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Brokers"
+                ],
+                "summary": "Upload Broker CSV Report",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "default": "00000000-0000-0000-0000-000000000001",
+                        "description": "Tenant UUID",
+                        "name": "tenant_id",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
+                        "type": "file",
+                        "description": "Broker Trade CSV File (.csv)",
+                        "name": "file",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "broker CSV report processed successfully",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.IngestionSummary"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/brokers/webhooks/{broker}": {
+            "post": {
+                "description": "Webhook endpoint for direct broker trade notifications (JSON format).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Brokers"
+                ],
+                "summary": "Ingest Broker Webhook Trades",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "default": "exness",
+                        "description": "Broker Identifier (e.g. exness, xm)",
+                        "name": "broker",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Broker Trades Payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.WebhookPayload"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "broker webhook trades ingested",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.IngestionSummary"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/health": {
+            "get": {
+                "description": "Health check and service readiness probe",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "System"
+                ],
+                "summary": "Broker Service Health",
+                "responses": {
+                    "200": {
+                        "description": "broker adapter service is healthy",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "definitions": {
+        "http.WebhookPayload": {
+            "type": "object",
+            "properties": {
+                "tenant_id": {
+                    "type": "string",
+                    "example": "00000000-0000-0000-0000-000000000001"
+                },
+                "trades": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.WebhookTradeItem"
+                    }
+                }
+            }
+        },
+        "http.WebhookTradeItem": {
+            "type": "object",
+            "properties": {
+                "account_number": {
+                    "type": "string",
+                    "example": "1002345"
+                },
+                "close_time": {
+                    "type": "string",
+                    "example": "2026-10-25T14:30:00Z"
+                },
+                "lots": {
+                    "type": "number",
+                    "example": 1.5
+                },
+                "rebate_amount": {
+                    "type": "string",
+                    "example": "15.00"
+                },
+                "rebate_currency": {
+                    "type": "string",
+                    "example": "USD"
+                },
+                "symbol": {
+                    "type": "string",
+                    "example": "EURUSD"
+                },
+                "ticket_id": {
+                    "type": "string",
+                    "example": "98765432"
+                }
+            }
+        },
+        "response.ResponseModel": {
+            "type": "object",
+            "properties": {
+                "data": {},
+                "error": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "status_code": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.IngestionSummary": {
+            "type": "object",
+            "properties": {
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "total_processed": {
+                    "type": "integer"
+                },
+                "total_published": {
+                    "type": "integer"
+                },
+                "total_skipped": {
+                    "type": "integer"
+                }
+            }
+        }
+    }
+}

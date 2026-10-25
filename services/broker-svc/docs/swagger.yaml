@@ -1,0 +1,163 @@
+basePath: /api/v1
+definitions:
+  http.WebhookPayload:
+    properties:
+      tenant_id:
+        example: 00000000-0000-0000-0000-000000000001
+        type: string
+      trades:
+        items:
+          $ref: '#/definitions/http.WebhookTradeItem'
+        type: array
+    type: object
+  http.WebhookTradeItem:
+    properties:
+      account_number:
+        example: "1002345"
+        type: string
+      close_time:
+        example: "2026-10-25T14:30:00Z"
+        type: string
+      lots:
+        example: 1.5
+        type: number
+      rebate_amount:
+        example: "15.00"
+        type: string
+      rebate_currency:
+        example: USD
+        type: string
+      symbol:
+        example: EURUSD
+        type: string
+      ticket_id:
+        example: "98765432"
+        type: string
+    type: object
+  response.ResponseModel:
+    properties:
+      data: {}
+      error:
+        type: string
+      message:
+        type: string
+      status_code:
+        type: integer
+    type: object
+  service.IngestionSummary:
+    properties:
+      errors:
+        items:
+          type: string
+        type: array
+      total_processed:
+        type: integer
+      total_published:
+        type: integer
+      total_skipped:
+        type: integer
+    type: object
+host: localhost:8082
+info:
+  contact: {}
+  description: Microservice Ingestion & Adapter tiếp nhận báo cáo sàn (MT4/MT5 CSV
+    & Webhooks) cho hệ thống Zentrix Affiliate.
+  title: Zentrix Broker Ingestion Service API
+  version: "1.0"
+paths:
+  /brokers/reports/csv:
+    post:
+      consumes:
+      - multipart/form-data
+      description: Upload CSV report from MT4/MT5 brokers (Exness, XM, etc.) to ingest
+        trades and resolve IB accounts.
+      parameters:
+      - default: 00000000-0000-0000-0000-000000000001
+        description: Tenant UUID
+        in: formData
+        name: tenant_id
+        required: true
+        type: string
+      - description: Broker Trade CSV File (.csv)
+        in: formData
+        name: file
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: broker CSV report processed successfully
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.IngestionSummary'
+              type: object
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Upload Broker CSV Report
+      tags:
+      - Brokers
+  /brokers/webhooks/{broker}:
+    post:
+      consumes:
+      - application/json
+      description: Webhook endpoint for direct broker trade notifications (JSON format).
+      parameters:
+      - default: exness
+        description: Broker Identifier (e.g. exness, xm)
+        in: path
+        name: broker
+        required: true
+        type: string
+      - description: Broker Trades Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.WebhookPayload'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: broker webhook trades ingested
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.IngestionSummary'
+              type: object
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Ingest Broker Webhook Trades
+      tags:
+      - Brokers
+  /health:
+    get:
+      description: Health check and service readiness probe
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: broker adapter service is healthy
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Broker Service Health
+      tags:
+      - System
+swagger: "2.0"
