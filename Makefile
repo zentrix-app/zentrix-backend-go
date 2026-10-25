@@ -1,4 +1,12 @@
-.PHONY: all test build lint tidy clean run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif
+.PHONY: all test build lint tidy clean run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger
+
+# Generate Swagger documentation for all services
+swagger:
+	@echo "==> Generating Swagger docs for auth-svc..."
+	@cd services/auth-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
+	@echo "==> Generating Swagger docs for wallet-svc..."
+	@cd services/wallet-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
+	@echo "==> Swagger docs successfully generated!"
 
 # Default target
 all: build

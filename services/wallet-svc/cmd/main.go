@@ -1,3 +1,12 @@
+// @title Zentrix Wallet & Affiliate Service API
+// @version 1.0
+// @description Microservice Quản lý Sổ cái, Cây Affiliate F0/F1/F2, Giao kèo hoa hồng R1/R2 và Rút tiền BEP-20.
+// @host localhost:8081
+// @BasePath /api/v1/wallet
+// @securityDefinitions.apikey BearerAuth
+// @in header
+// @name Authorization
+// @description Type "Bearer" followed by a space and JWT token.
 package main
 
 import (
@@ -14,18 +23,17 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/di"
 )
 
 func main() {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8081"
-	}
+	cfg := config.LoadConfig()
+	port := cfg.Server.Port
 
 	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
-		Level:  "info",
-		Stdout: true,
+		Level:  cfg.Logger.Level,
+		Stdout: cfg.Logger.Stdout,
 		StSkip: 1,
 	}))
 
@@ -33,15 +41,15 @@ func main() {
 
 	// Connect to Database
 	dbConfig := database.DatabaseConfig{
-		Host:            getEnv("DB_HOST", "localhost"),
-		Port:            getEnv("DB_PORT", "5433"),
-		User:            getEnv("DB_USER", "admin"),
-		Password:        getEnv("DB_PASSWORD", "admin123"),
-		DBName:          getEnv("DB_NAME", "auth-service"),
-		SSLMode:         getEnv("DB_SSLMODE", "disable"),
-		MaxOpenConns:    25,
-		MaxIdleConns:    5,
-		ConnMaxLifetime: 5 * time.Minute,
+		Host:            cfg.Database.Host,
+		Port:            cfg.Database.Port,
+		User:            cfg.Database.User,
+		Password:        cfg.Database.Password,
+		DBName:          cfg.Database.DBName,
+		SSLMode:         cfg.Database.SSLMode,
+		MaxOpenConns:    cfg.Database.MaxOpenConns,
+		MaxIdleConns:    cfg.Database.MaxIdleConns,
+		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
 	}
 
 	db, err := database.InitDatabase(dbConfig)
@@ -52,25 +60,22 @@ func main() {
 		defer func() { _ = database.CloseDatabase(db) }()
 	}
 
-	jwtSecret := os.Getenv("AUTH_JWT_SECRET")
 	var jwtManager *security.JWTManager
-	if jwtSecret != "" {
+	if cfg.Auth.SecretKey != "" {
 		jwtManager = security.NewJWTManager(security.JWTConfig{
-			SecretKey: jwtSecret,
-			KeyID:     getEnv("AUTH_JWT_KEY_ID", "zentrix-key"),
+			SecretKey: cfg.Auth.SecretKey,
+			KeyID:     cfg.Auth.JwtKeyId,
 		})
 	}
 
-	kafkaBrokers := getEnv("KAFKA_BROKERS", "")
 	var pub messaging.Publisher
 	var sub messaging.Subscriber
-	if kafkaBrokers != "" {
-		brokers := strings.Split(kafkaBrokers, ",")
+	if len(cfg.Kafka.Brokers) > 0 {
 		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{
-			Brokers: brokers,
+			Brokers: cfg.Kafka.Brokers,
 		})
-		sub = messaging.NewKafkaSubscriber(brokers)
-		appLogger.Info("connected to Kafka broker", logger.String("brokers", kafkaBrokers))
+		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers)
+		appLogger.Info("connected to Kafka broker", logger.String("brokers", strings.Join(cfg.Kafka.Brokers, ",")))
 	} else {
 		bus := messaging.NewMemoryBus()
 		pub = bus
@@ -86,8 +91,11 @@ func main() {
 		}
 	}()
 
-	appContainer := di.InitApp(db, appLogger, metrics, jwtManager, pub, sub)
+	appContainer := di.InitApp(db, appLogger, metrics, jwtManager, pub, sub, cfg.Server.ReadBufferSize)
 	app := appContainer.Fiber
+
+	swaggerURL := "http://localhost:" + port + "/swagger/"
+	log.Printf(" Swagger documentation available at: %s", swaggerURL)
 
 	serverErrors := make(chan error, 1)
 	go func() {

@@ -2,6 +2,8 @@ package di
 
 import (
 	"context"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -41,8 +43,20 @@ func InitApp(
 	jwtManager *security.JWTManager,
 	pub messaging.Publisher,
 	sub messaging.Subscriber,
+	readBufferSize ...int,
 ) *App {
-	app := fiber.New()
+	bufferSize := 16 * 1024
+	if len(readBufferSize) > 0 && readBufferSize[0] > 0 {
+		bufferSize = readBufferSize[0]
+	} else if rbs := os.Getenv("READ_BUFFER_SIZE"); rbs != "" {
+		if val, err := strconv.Atoi(rbs); err == nil && val > 0 {
+			bufferSize = val
+		}
+	}
+
+	app := fiber.New(fiber.Config{
+		ReadBufferSize: bufferSize,
+	})
 	app.Use(
 		middleware.RequestID(),
 		middleware.Logger(appLogger),

@@ -2,11 +2,8 @@ environment: development
 
 server:
   address: ":8080"
-  openapiPath: "/api.json"
   swaggerPath: "/swagger"
-  errorStack: false
-  errorLogEnabled: false
-  errorLogPattern: "error-{Ymd}.log"
+  readBufferSize: 16384
 
 logger:
   path: "./log/"

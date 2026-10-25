@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -28,7 +29,17 @@ func NewWalletController(
 	}
 }
 
-// GetBalance handles GET /api/v1/wallet/balances/:tenantId/:tenantUserId.
+// GetBalance godoc
+// @Summary Get User Wallet Balances
+// @Description Retrieves Available, Pending, and Withdrawn balances.
+// @Tags Wallet
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param tenantUserId path string true "Tenant User UUID"
+// @Success 200 {object} response.ResponseModel "Wallet balance retrieved"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /balances/{tenantId}/{tenantUserId} [get]
 func (c *WalletController) GetBalance(ctx *fiber.Ctx) error {
 	tID, err := uuid.Parse(ctx.Params("tenantId"))
 	if err != nil {
@@ -47,13 +58,19 @@ func (c *WalletController) GetBalance(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, "wallet balance retrieved", wallet)
 }
 
-// RegisterPayoutWallet handles POST /api/v1/wallet/payout-wallets.
+// RegisterPayoutWallet godoc
+// @Summary Register EVM Payout Wallet (BEP-20)
+// @Description Registers a new EVM wallet address and sends 15-minute OTP.
+// @Tags Wallet
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body dto.RegisterPayoutWalletRequest true "Payout Wallet Payload"
+// @Success 201 {object} response.ResponseModel "Wallet registered, OTP sent"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /payout-wallets [post]
 func (c *WalletController) RegisterPayoutWallet(ctx *fiber.Ctx) error {
-	var body struct {
-		TenantID      string `json:"tenant_id"`
-		TenantUserID  string `json:"tenant_user_id"`
-		WalletAddress string `json:"wallet_address"`
-	}
+	var body dto.RegisterPayoutWalletRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -82,14 +99,19 @@ func (c *WalletController) RegisterPayoutWallet(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusCreated, "payout wallet registered, OTP sent to email", respData)
 }
 
-// VerifyPayoutWalletOtp handles POST /api/v1/wallet/payout-wallets/verify-otp.
+// VerifyPayoutWalletOtp godoc
+// @Summary Verify Payout Wallet OTP
+// @Description Activates a registered payout wallet after OTP verification.
+// @Tags Wallet
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body dto.VerifyPayoutWalletOtpRequest true "OTP Verification Payload"
+// @Success 200 {object} response.ResponseModel "Wallet verified and activated"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /payout-wallets/verify-otp [post]
 func (c *WalletController) VerifyPayoutWalletOtp(ctx *fiber.Ctx) error {
-	var body struct {
-		TenantID     string `json:"tenant_id"`
-		TenantUserID string `json:"tenant_user_id"`
-		UserWalletID string `json:"user_wallet_id"`
-		OtpCode      string `json:"otp_code"`
-	}
+	var body dto.VerifyPayoutWalletOtpRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -115,7 +137,16 @@ func (c *WalletController) VerifyPayoutWalletOtp(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, "payout wallet verified and activated", wallet)
 }
 
-// ListPayoutWallets handles GET /api/v1/wallet/payout-wallets/:tenantId/:tenantUserId.
+// ListPayoutWallets godoc
+// @Summary List User Payout Wallets
+// @Tags Wallet
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param tenantUserId path string true "Tenant User UUID"
+// @Success 200 {object} response.ResponseModel "Payout wallets retrieved"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /payout-wallets/{tenantId}/{tenantUserId} [get]
 func (c *WalletController) ListPayoutWallets(ctx *fiber.Ctx) error {
 	tID, err := uuid.Parse(ctx.Params("tenantId"))
 	if err != nil {

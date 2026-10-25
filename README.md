@@ -74,15 +74,24 @@ zentrix-backend-go/
 │       ├── security/      # AES-256 cipher, JWTManager (HMAC-SHA256), Bcrypt hasher
 │       └── telemetry/     # Prometheus metrics collector (/metrics)
 └── services/
-    ├── auth-svc/          # Microservice Định danh & Phân quyền (:8080)
-    │   └── internal/      # controller, di, entity, middleware, migration, repository, service
-    ├── wallet-svc/        # Microservice Cây F0-F2, Sổ cái & Ví (:8081)
-    │   └── internal/      # controller, di, entity, middleware, repository, service, worker
+    ├── auth-svc/          # Microservice Quản lý Định danh & Phân quyền (:8080)
+    │   ├── cmd/main.go    # Entrypoint service
+    │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
+    │   ├── docs/          # Tài liệu Swagger UI sinh tự động (swagger.json, docs.go)
+    │   └── internal/      # controller, di, dto, entity, middleware, migration, repository, service
+    ├── wallet-svc/        # Microservice Quản lý Cây, Hoa hồng, Ví & Rút tiền (:8081)
+    │   ├── cmd/main.go    # Entrypoint service
+    │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
+    │   ├── docs/          # Tài liệu Swagger UI sinh tự động (swagger.json, docs.go)
+    │   └── internal/      # controller, di, dto, entity, middleware, repository, service, worker
     ├── broker-svc/        # Microservice Ingestion & Adapter tiếp nhận báo cáo sàn (:8082)
+    │   ├── cmd/main.go    # Entrypoint service
     │   └── internal/      # controller, domain, parser (CSV MT4/MT5), service (account resolution)
     ├── payout-svc/        # Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT (:8083)
+    │   ├── cmd/main.go    # Entrypoint service
     │   └── internal/      # blockchain (EVM/BSC), domain, service, worker (15 block confirmations)
     └── notification-svc/  # Microservice Gửi OTP Email, Biên lai rút tiền & Alert (:8084)
+        ├── cmd/main.go    # Entrypoint service
         └── internal/      # domain, service (SMTP/Mailjet/Mock), template, worker
 ```
 
@@ -128,8 +137,8 @@ Mở 2 cửa sổ terminal riêng biệt:
 | **Redis 7** | `6379` | `6379` | Password: `redispass` | Cache session, rate limiting |
 | **Kafka KRaft** | `9094` | `9092` | Chế độ KRaft không ZooKeeper | Transactional Outbox & Event Streaming |
 | **Kong Gateway** | `8000` | `8000` | `infra/kong/kong.yml` | API Gateway định tuyến và xác thực JWT |
-| **auth-svc** | `8080` | `8080` | File YAML `services/auth-svc/configs/config.yaml` | Định danh User (SSO) & Quản trị viên (Admin) |
-| **wallet-svc** | `8081` | `8081` | Biến môi trường (`PORT`, `DB_HOST`, `DB_PORT`, `AUTH_JWT_SECRET`...) | Quản lý cây F0-F2, sổ cái hoa hồng, ví & rút tiền |
+| **auth-svc** | `8080` | `8080` | File YAML `services/auth-svc/configs/config.yaml` (buffer: 16KB) | Định danh User (SSO) & Quản trị viên (Admin) |
+| **wallet-svc** | `8081` | `8081` | File YAML `services/wallet-svc/configs/config.yaml` (buffer: 16KB) | Quản lý cây, chia hoa hồng, ví & rút tiền |
 | **broker-svc** | `8082` | `8082` | Biến môi trường (`PORT`, `DB_HOST`, `KAFKA_BROKERS`...) | Ingestion Webhook/CSV từ Exness, XM, phân giải MT4/MT5 |
 | **payout-svc** | `8083` | `8083` | Biến môi trường (`PORT`, `CHAIN_MODE`, `BSC_RPC_URL`...) | Ký giao dịch USDT BEP-20 ví nóng, xác nhận 15 block |
 | **notification-svc** | `8084` | `8084` | Biến môi trường (`PORT`, `EMAIL_PROVIDER`, `SMTP_HOST`...) | Gửi Email OTP kích hoạt ví, biên lai rút tiền & Alert Admin |
@@ -139,6 +148,8 @@ Mở 2 cửa sổ terminal riêng biệt:
 ## 🧪 Kiểm Thử Từng Dịch Vụ (Service-by-Service Sanity Check)
 
 ### 5.1. Auth Service (`auth-svc`)
+
+> 📖 **Swagger UI Trực Quan**: Mở trình duyệt tại [http://localhost:8080/swagger/](http://localhost:8080/swagger/) để tra cứu schema và test trực tiếp các endpoint xác thực.
 
 Hệ thống phân định rõ 2 phương thức xác thực theo [`docs/business/user-spec.md`](docs/business/user-spec.md):
 - **User (Trader / IB)**: Đăng nhập hoàn toàn qua **Broker SSO** (không có mật khẩu).
@@ -186,6 +197,8 @@ curl -X POST http://localhost:8080/api/v1/auth/admin/login \
 ---
 
 ### 5.2. Wallet Service (`wallet-svc`)
+
+> 📖 **Swagger UI Trực Quan**: Mở trình duyệt tại [http://localhost:8081/swagger/](http://localhost:8081/swagger/) để tra cứu đầy đủ 17 endpoints Affiliate, Sổ cái, Giao kèo và Rút tiền.
 
 #### a. Kiểm tra Health & Metrics
 ```bash
@@ -294,6 +307,13 @@ curl -X POST http://localhost:8081/api/v1/wallet/withdrawals/request \
 
 ## 📚 Tài Liệu Đặc Tả & Cơ Sở Dữ Liệu (Deep Links)
 
+### Giao Diện API Documentation (Swagger / OpenAPI UI)
+| Dịch vụ | Đường dẫn Swagger UI Trực quan | File Đặc tả OpenAPI (Import Postman) |
+| :--- | :--- | :--- |
+| **Auth Service** | [http://localhost:8080/swagger/](http://localhost:8080/swagger/) | [`services/auth-svc/docs/swagger.json`](services/auth-svc/docs/swagger.json) |
+| **Wallet Service** | [http://localhost:8081/swagger/](http://localhost:8081/swagger/) | [`services/wallet-svc/docs/swagger.json`](services/wallet-svc/docs/swagger.json) |
+
+### Đặc Tả Nghiệp Vụ & Thiết Kế CSDL
 Mọi quy tắc nghiệp vụ và lược đồ dữ liệu đều tuân thủ chặt chẽ theo hai tài liệu nguồn:
 
 | Tài liệu | Đường dẫn | Nội dung tóm lược |
@@ -312,6 +332,7 @@ Mọi quy tắc nghiệp vụ và lược đồ dữ liệu đều tuân thủ c
 | `make stop-infra` | Dừng và hạ toàn bộ containers hạ tầng local. |
 | `make run-auth` | Khởi chạy trực tiếp `services/auth-svc` trên cổng `8080`. |
 | `make run-wallet` | Khởi chạy trực tiếp `services/wallet-svc` trên cổng `8081`. |
+| `make swagger` | Tự động quét annotations và biên dịch lại Swagger UI (OpenAPI) cho cả 2 services. |
 | `make test` | Chạy bộ kiểm thử tự động với cờ kiểm tra Race condition (`go test -race`) trên cả 3 modules. |
 | `make build` | Biên dịch toàn bộ các microservices ra file nhị phân tại thư mục `bin/`. |
 | `make lint` | Chạy `go vet` kiểm tra lỗi cú pháp và type safety trên toàn bộ Go workspace. |
@@ -342,4 +363,12 @@ Khác với <code>auth-svc</code> dùng file cấu hình YAML, <code>wallet-svc<
 <details>
 <summary><b>4. Khi số dư Khả dụng bị âm do sàn thu hồi hoa hồng (Clawback) thì xử lý thế nào?</b></summary>
 Khi số dư Khả dụng âm, hệ thống sẽ tự động chặn mọi yêu cầu rút tiền mới. Khi có hoa hồng giao dịch phát sinh tiếp theo, tiền sẽ tự động được bù trừ vào phần dư âm cho đến khi số dư khả dụng lớn hơn hoặc bằng 0.
+</details>
+
+<details>
+<summary><b>5. Lỗi <code>Request Header Fields Too Large</code> (HTTP 431) khi mở trên trình duyệt?</b></summary>
+<b>Nguyên nhân</b>: Trình duyệt gửi kèm toàn bộ cookies cũ đã lưu trên domain <code>localhost</code> (từ các dự án khác), làm tổng dung lượng headers vượt quá giới hạn đệm ban đầu.<br/>
+<b>Cách xử lý</b>:
+1. Mở cửa sổ ẩn danh (Incognito) hoặc mở DevTools (<code>F12</code>) &gt; chọn <b>Application</b> &gt; <b>Cookies</b> &gt; chuột phải vào <code>http://localhost</code> và chọn <b>Clear</b>.
+2. Hệ thống hiện tại đã nâng cấu hình <code>ReadBufferSize</code> lên <b>16KB (16384 bytes)</b> theo chuẩn Microservices, có thể tùy chỉnh thêm qua biến môi trường <code>READ_BUFFER_SIZE</code>.
 </details>

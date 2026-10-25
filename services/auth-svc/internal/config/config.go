@@ -3,6 +3,7 @@ package config
 import (
 	"log"
 	"os"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -21,14 +22,11 @@ type Config struct {
 
 // ServerConfig holds server configuration
 type ServerConfig struct {
-	Address         string `yaml:"address"`
-	Port            string `yaml:"port"`
-	OpenAPIPath     string `yaml:"openapiPath"`
-	SwaggerPath     string `yaml:"swaggerPath"`
-	ErrorStack      bool   `yaml:"errorStack"`
-	ErrorLogEnabled bool   `yaml:"errorLogEnabled"`
-	ErrorLogPattern string `yaml:"errorLogPattern"`
-	LogLevel        string // Derived from logger config
+	Address        string `yaml:"address"`
+	Port           string `yaml:"port"`
+	SwaggerPath    string `yaml:"swaggerPath"`
+	LogLevel       string // Derived from logger config
+	ReadBufferSize int    `yaml:"readBufferSize"`
 }
 
 // LoggerConfig holds logger configuration
@@ -112,37 +110,50 @@ type AuthConfig struct {
 	RefreshTokenExpireMinute int    `yaml:"refreshTokenExpireMinute"`
 }
 
-// LoadConfig loads configuration from YAML file
+// LoadConfig loads configuration from YAML file with fallback to environment variables
 func LoadConfig() *Config {
+	var config Config
 	configPath := getEnv("CONFIG_PATH", "configs/config.yaml")
 	data, err := os.ReadFile(configPath)
 	if err != nil {
-		log.Fatalf("Failed to read config file: %v", err)
+		log.Printf("Notice: config file not loaded (%s): %v, falling back to environment variables", configPath, err)
+	} else if len(data) > 0 {
+		if err := yaml.Unmarshal(data, &config); err != nil {
+			log.Fatalf("Failed to parse config file: %v", err)
+		}
 	}
 
-	var config Config
-	if err := yaml.Unmarshal(data, &config); err != nil {
-		log.Fatalf("Failed to parse config file: %v", err)
-	}
-
-	// Set derived values
+	// Set derived and default values
 	config.Server.LogLevel = config.Logger.Level
+	if config.Server.Address == "" {
+		config.Server.Address = ":8080"
+	}
 	if config.Server.Port == "" {
-		if config.Server.Address != "" {
+		if strings.HasPrefix(config.Server.Address, ":") {
 			config.Server.Port = config.Server.Address[1:]
+		} else {
+			config.Server.Port = "8080"
 		}
 	}
 
 	config.Environment = getEnv("APP_ENV", defaultString(config.Environment, "development"))
 	config.Server.Address = getEnv("SERVER_ADDRESS", config.Server.Address)
-	config.Database.Host = getEnv("DB_HOST", config.Database.Host)
-	config.Database.Port = getEnv("DB_PORT", config.Database.Port)
-	config.Database.User = getEnv("DB_USER", config.Database.User)
-	config.Database.Password = getEnv("DB_PASSWORD", config.Database.Password)
-	config.Database.DBName = getEnv("DB_NAME", config.Database.DBName)
-	config.Database.SSLMode = getEnv("DB_SSLMODE", config.Database.SSLMode)
-	config.Redis.Default.Address = getEnv("REDIS_ADDRESS", config.Redis.Default.Address)
-	config.Redis.Default.Password = getEnv("REDIS_PASSWORD", config.Redis.Default.Password)
+	if rbs := os.Getenv("READ_BUFFER_SIZE"); rbs != "" {
+		if val, err := strconv.Atoi(rbs); err == nil && val > 0 {
+			config.Server.ReadBufferSize = val
+		}
+	}
+	if config.Server.ReadBufferSize <= 0 {
+		config.Server.ReadBufferSize = 16384
+	}
+	config.Database.Host = getEnv("DB_HOST", defaultString(config.Database.Host, "127.0.0.1"))
+	config.Database.Port = getEnv("DB_PORT", defaultString(config.Database.Port, "5433"))
+	config.Database.User = getEnv("DB_USER", defaultString(config.Database.User, "admin"))
+	config.Database.Password = getEnv("DB_PASSWORD", defaultString(config.Database.Password, "admin123"))
+	config.Database.DBName = getEnv("DB_NAME", defaultString(config.Database.DBName, "auth-service"))
+	config.Database.SSLMode = getEnv("DB_SSLMODE", defaultString(config.Database.SSLMode, "disable"))
+	config.Redis.Default.Address = getEnv("REDIS_ADDRESS", defaultString(config.Redis.Default.Address, "127.0.0.1:6379"))
+	config.Redis.Default.Password = getEnv("REDIS_PASSWORD", defaultString(config.Redis.Default.Password, "redispass"))
 	if brokers := os.Getenv("KAFKA_BROKERS"); brokers != "" {
 		config.Kafka.Brokers = splitNonEmpty(brokers)
 	}

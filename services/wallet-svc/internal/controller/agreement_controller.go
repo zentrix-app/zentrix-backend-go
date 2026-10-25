@@ -6,6 +6,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -23,12 +24,7 @@ func NewAgreementController(log logger.Logger, agreementSvc service.AgreementSer
 
 // SetR1 handles POST /api/v1/wallet/agreements/r1 (F0 sets % for F1).
 func (c *AgreementController) SetR1(ctx *fiber.Ctx) error {
-	var body struct {
-		TenantID       string `json:"tenant_id"`
-		F0TenantUserID string `json:"f0_tenant_user_id"`
-		F1TenantUserID string `json:"f1_tenant_user_id"`
-		Rate           string `json:"rate"` // e.g. "70.00"
-	}
+	var body dto.SetR1Request
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -58,13 +54,19 @@ func (c *AgreementController) SetR1(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, "R1 agreement set successfully", ag)
 }
 
-// SetR2 handles POST /api/v1/wallet/agreements/r2 (F1 sets common % for all F2s).
+// SetR2 godoc
+// @Summary Set R2 Commission Agreement (F1 -> F2)
+// @Description F1 sets common commission percentage for all downline F2s.
+// @Tags Agreements
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body dto.SetR2Request true "R2 Agreement Payload"
+// @Success 200 {object} response.ResponseModel "R2 set successfully"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /agreements/r2 [post]
 func (c *AgreementController) SetR2(ctx *fiber.Ctx) error {
-	var body struct {
-		TenantID       string `json:"tenant_id"`
-		F1TenantUserID string `json:"f1_tenant_user_id"`
-		Rate           string `json:"rate"` // e.g. "40.00"
-	}
+	var body dto.SetR2Request
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -90,7 +92,17 @@ func (c *AgreementController) SetR2(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, "R2 agreement set successfully", ag)
 }
 
-// GetCurrentR1 handles GET /api/v1/wallet/agreements/r1/:tenantId/:f0Id/:f1Id.
+// GetCurrentR1 godoc
+// @Summary Get Current R1 Agreement
+// @Tags Agreements
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param f0Id path string true "F0 Tenant User UUID"
+// @Param f1Id path string true "F1 Tenant User UUID"
+// @Success 200 {object} response.ResponseModel "Current R1 agreement"
+// @Failure 404 {object} response.ResponseModel "Not found"
+// @Router /agreements/r1/{tenantId}/{f0Id}/{f1Id} [get]
 func (c *AgreementController) GetCurrentR1(ctx *fiber.Ctx) error {
 	tID, err := uuid.Parse(ctx.Params("tenantId"))
 	if err != nil {
@@ -113,7 +125,16 @@ func (c *AgreementController) GetCurrentR1(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, "current R1 agreement", ag)
 }
 
-// GetCurrentR2 handles GET /api/v1/wallet/agreements/r2/:tenantId/:f1Id.
+// GetCurrentR2 godoc
+// @Summary Get Current R2 Agreement
+// @Tags Agreements
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param f1Id path string true "F1 Tenant User UUID"
+// @Success 200 {object} response.ResponseModel "Current R2 agreement"
+// @Failure 404 {object} response.ResponseModel "Not found"
+// @Router /agreements/r2/{tenantId}/{f1Id} [get]
 func (c *AgreementController) GetCurrentR2(ctx *fiber.Ctx) error {
 	tID, err := uuid.Parse(ctx.Params("tenantId"))
 	if err != nil {
@@ -132,7 +153,16 @@ func (c *AgreementController) GetCurrentR2(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, "current R2 agreement", ag)
 }
 
-// ListHistory handles GET /api/v1/wallet/agreements/history/:tenantId/:parentTenantUserId.
+// ListHistory godoc
+// @Summary List Agreement Rate History
+// @Tags Agreements
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param parentTenantUserId path string true "Parent Tenant User UUID"
+// @Success 200 {object} response.ResponseModel "Agreement history retrieved"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /agreements/history/{tenantId}/{parentTenantUserId} [get]
 func (c *AgreementController) ListHistory(ctx *fiber.Ctx) error {
 	tID, err := uuid.Parse(ctx.Params("tenantId"))
 	if err != nil {

@@ -1,0 +1,29 @@
+environment: development
+
+server:
+  port: "8081"
+  swaggerPath: "/swagger"
+  readBufferSize: 16384
+
+logger:
+  level: "info"
+  stdout: true
+
+database:
+  host: "localhost"
+  port: "5433"
+  user: "admin"
+  password: "admin123"
+  dbname: "auth-service"
+  sslmode: "disable"
+  max_open_conns: 25
+  max_idle_conns: 5
+  conn_max_lifetime_minute: 5
+
+kafka:
+  brokers:
+    - "localhost:9094"
+
+auth:
+  secretKey: "+hd>PywO8jrAnIewJvK7U[bU1;*28m"
+  jwtKeyId: "zentrix-key"

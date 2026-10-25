@@ -6,6 +6,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -21,16 +22,19 @@ func NewWithdrawalController(log logger.Logger, walletSvc service.WalletService)
 	}
 }
 
-// RequestWithdrawal handles POST /api/v1/wallet/withdrawals/request.
+// RequestWithdrawal godoc
+// @Summary Request USDT Withdrawal (BEP-20)
+// @Description Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee 0.2 USDT).
+// @Tags Withdrawals
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body dto.RequestWithdrawalRequest true "Withdrawal Request Payload"
+// @Success 201 {object} response.ResponseModel "Withdrawal requested"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /withdrawals/request [post]
 func (c *WithdrawalController) RequestWithdrawal(ctx *fiber.Ctx) error {
-	var body struct {
-		TenantID       string `json:"tenant_id"`
-		TenantUserID   string `json:"tenant_user_id"`
-		UserWalletID   string `json:"user_wallet_id"`
-		Amount         string `json:"amount"` // min 10
-		IdempotencyKey string `json:"idempotency_key"`
-		WalletAddress  string `json:"wallet_address"`
-	}
+	var body dto.RequestWithdrawalRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -67,17 +71,24 @@ func (c *WithdrawalController) RequestWithdrawal(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusCreated, "withdrawal requested", w)
 }
 
-// ConfirmWithdrawal handles POST /api/v1/wallet/withdrawals/:id/confirm.
+// ConfirmWithdrawal godoc
+// @Summary Confirm On-Chain Withdrawal (Admin)
+// @Tags Withdrawals
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Withdrawal UUID"
+// @Param request body dto.ConfirmWithdrawalRequest true "On-chain Confirmation Details"
+// @Success 200 {object} response.ResponseModel "Withdrawal confirmed"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /withdrawals/{id}/confirm [post]
 func (c *WithdrawalController) ConfirmWithdrawal(ctx *fiber.Ctx) error {
 	wID, err := uuid.Parse(ctx.Params("id"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid withdrawal id")
 	}
 
-	var body struct {
-		BlockNumber int64  `json:"block_number"`
-		TxHash      string `json:"tx_hash"`
-	}
+	var body dto.ConfirmWithdrawalRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
@@ -90,16 +101,24 @@ func (c *WithdrawalController) ConfirmWithdrawal(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, "withdrawal confirmed", w)
 }
 
-// FailWithdrawal handles POST /api/v1/wallet/withdrawals/:id/fail.
+// FailWithdrawal godoc
+// @Summary Fail and Refund Withdrawal (Admin)
+// @Tags Withdrawals
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Withdrawal UUID"
+// @Param request body dto.FailWithdrawalRequest true "Failure Reason"
+// @Success 200 {object} response.ResponseModel "Withdrawal failed and refunded"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /withdrawals/{id}/fail [post]
 func (c *WithdrawalController) FailWithdrawal(ctx *fiber.Ctx) error {
 	wID, err := uuid.Parse(ctx.Params("id"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid withdrawal id")
 	}
 
-	var body struct {
-		Reason string `json:"reason"`
-	}
+	var body dto.FailWithdrawalRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
