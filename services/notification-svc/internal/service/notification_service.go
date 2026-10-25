@@ -11,6 +11,8 @@ import (
 
 type NotificationService interface {
 	ProcessNotification(ctx context.Context, event *domain.NotificationEvent) error
+	SendCustomEmail(ctx context.Context, recipient, subject, htmlBody, textBody string) error
+	RenderPreview(templateID domain.TemplateID, data map[string]interface{}) (*template.RenderedEmail, error)
 }
 
 type notificationService struct {
@@ -38,6 +40,29 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *do
 			s.logger.Warn("unsupported notification channel", logger.String("channel", string(event.Channel)))
 		}
 		return nil
+	}
+}
+
+func (s *notificationService) SendCustomEmail(ctx context.Context, recipient, subject, htmlBody, textBody string) error {
+	return s.emailSender.SendEmail(ctx, recipient, subject, htmlBody, textBody)
+}
+
+func (s *notificationService) RenderPreview(templateID domain.TemplateID, data map[string]interface{}) (*template.RenderedEmail, error) {
+	switch templateID {
+	case domain.TemplateWalletOtp:
+		return template.RenderWalletOtp(data)
+	case domain.TemplatePayoutReceipt:
+		return template.RenderPayoutReceipt(data)
+	default:
+		message := "Thông báo mẫu Zentrix"
+		if m, ok := data["message"].(string); ok && m != "" {
+			message = m
+		}
+		return &template.RenderedEmail{
+			Subject:  "Thông báo mẫu Zentrix",
+			HTMLBody: fmt.Sprintf("<p>%s</p>", message),
+			TextBody: message,
+		}, nil
 	}
 }
 

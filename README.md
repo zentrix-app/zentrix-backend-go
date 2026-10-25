@@ -95,7 +95,7 @@ zentrix-backend-go/
     └── notification-svc/  # Microservice Gửi OTP Email, Biên lai rút tiền & Alert (:8084)
         ├── cmd/main.go    # Entrypoint service
         ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
-        └── internal/      # domain, service (SMTP/Mailjet/Mock), template, worker
+        └── internal/      # domain, http, service (SMTP/Mailjet/Mock), template, worker
 ```
 
 ---

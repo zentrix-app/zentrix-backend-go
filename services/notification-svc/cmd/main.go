@@ -10,9 +10,8 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/config"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/worker"
 )
@@ -72,24 +71,11 @@ func main() {
 		)
 	}
 
-	// 4. Setup HTTP Server for Healthchecks and Metrics
+	// 4. Setup HTTP Server with routes from internal/http
 	app := fiber.New(fiber.Config{
 		ReadBufferSize: cfg.Server.ReadBufferSize,
 	})
-	app.Use(
-		middleware.RequestID(),
-		middleware.Logger(appLogger),
-		middleware.ErrorLogger(appLogger),
-		middleware.Context(),
-	)
-
-	app.Get("/health", func(c *fiber.Ctx) error {
-		return response.Success(c, fiber.StatusOK, "notification service is healthy", fiber.Map{
-			"status":    "UP",
-			"timestamp": time.Now().UTC().Format(time.RFC3339),
-			"provider":  cfg.Email.Provider,
-		})
-	})
+	http.SetupRoutes(app, notifSvc, cfg.Email.Provider, appLogger)
 
 	// Graceful shutdown channel
 	shutdown := make(chan os.Signal, 1)
