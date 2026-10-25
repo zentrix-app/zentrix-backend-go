@@ -18,29 +18,30 @@ import (
 )
 
 func main() {
-	cfg := config.Load()
+	cfg := config.LoadConfig()
 
 	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
-		Level:  "info",
-		Stdout: true,
+		Level:  cfg.Logger.Level,
+		Stdout: cfg.Logger.Stdout,
 		StSkip: 1,
 	}))
 
 	appLogger.Info("starting broker adapter service",
-		logger.String("port", cfg.Port),
+		logger.String("port", cfg.Server.Port),
+		logger.String("env", cfg.Environment),
 	)
 
 	// 1. Connect to Database (for TradingAccount resolution)
 	dbConfig := database.DatabaseConfig{
-		Host:            cfg.DBHost,
-		Port:            cfg.DBPort,
-		User:            cfg.DBUser,
-		Password:        cfg.DBPassword,
-		DBName:          cfg.DBName,
-		SSLMode:         cfg.DBSSLMode,
-		MaxOpenConns:    20,
-		MaxIdleConns:    5,
-		ConnMaxLifetime: time.Hour,
+		Host:            cfg.Database.Host,
+		Port:            cfg.Database.Port,
+		User:            cfg.Database.User,
+		Password:        cfg.Database.Password,
+		DBName:          cfg.Database.DBName,
+		SSLMode:         cfg.Database.SSLMode,
+		MaxOpenConns:    cfg.Database.MaxOpenConns,
+		MaxIdleConns:    cfg.Database.MaxIdleConns,
+		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
 	}
 
 	db, err := database.InitDatabase(dbConfig)
@@ -53,19 +54,22 @@ func main() {
 
 	// 2. Initialize Kafka Publisher
 	var pub messaging.Publisher
-	if len(cfg.KafkaBrokers) > 0 {
+	if len(cfg.Kafka.Brokers) > 0 {
 		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{
-			Brokers: cfg.KafkaBrokers,
+			Brokers: cfg.Kafka.Brokers,
 		})
 		defer func() { _ = pub.Close() }()
 	}
 
 	// 3. Initialize Services and Controllers
-	ingestionSvc := service.NewIngestionService(db, pub, cfg.TradeTopic, cfg.ClawbackTopic, appLogger)
+	ingestionSvc := service.NewIngestionService(db, pub, cfg.Kafka.Topics.Trade, cfg.Kafka.Topics.Clawback, appLogger)
 	brokerCtrl := controller.NewBrokerController(ingestionSvc, appLogger)
 
 	// 4. Setup Fiber Server
-	app := fiber.New()
+	app := fiber.New(fiber.Config{
+		ReadBufferSize: cfg.Server.ReadBufferSize,
+		BodyLimit:      cfg.Server.BodyLimit,
+	})
 	app.Use(
 		middleware.RequestID(),
 		middleware.Logger(appLogger),
@@ -88,7 +92,7 @@ func main() {
 	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
-		if err := app.Listen(":" + cfg.Port); err != nil {
+		if err := app.Listen(":" + cfg.Server.Port); err != nil {
 			appLogger.Info("HTTP server stopped", logger.Error(err))
 		}
 	}()

@@ -86,6 +86,7 @@ zentrix-backend-go/
     │   └── internal/      # controller, di, dto, entity, middleware, repository, service, worker
     ├── broker-svc/        # Microservice Ingestion & Adapter tiếp nhận báo cáo sàn (:8082)
     │   ├── cmd/main.go    # Entrypoint service
+    │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
     │   └── internal/      # controller, domain, parser (CSV MT4/MT5), service (account resolution)
     ├── payout-svc/        # Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT (:8083)
     │   ├── cmd/main.go    # Entrypoint service
@@ -139,7 +140,7 @@ Mở 2 cửa sổ terminal riêng biệt:
 | **Kong Gateway** | `8000` | `8000` | `infra/kong/kong.yml` | API Gateway định tuyến và xác thực JWT |
 | **auth-svc** | `8080` | `8080` | File YAML `services/auth-svc/configs/config.yaml` (buffer: 16KB) | Định danh User (SSO) & Quản trị viên (Admin) |
 | **wallet-svc** | `8081` | `8081` | File YAML `services/wallet-svc/configs/config.yaml` (buffer: 16KB) | Quản lý cây, chia hoa hồng, ví & rút tiền |
-| **broker-svc** | `8082` | `8082` | Biến môi trường (`PORT`, `DB_HOST`, `KAFKA_BROKERS`...) | Ingestion Webhook/CSV từ Exness, XM, phân giải MT4/MT5 |
+| **broker-svc** | `8082` | `8082` | File YAML `services/broker-svc/configs/config.yaml` (buffer: 16KB) | Ingestion Webhook/CSV từ Exness, XM, phân giải MT4/MT5 |
 | **payout-svc** | `8083` | `8083` | Biến môi trường (`PORT`, `CHAIN_MODE`, `BSC_RPC_URL`...) | Ký giao dịch USDT BEP-20 ví nóng, xác nhận 15 block |
 | **notification-svc** | `8084` | `8084` | Biến môi trường (`PORT`, `EMAIL_PROVIDER`, `SMTP_HOST`...) | Gửi Email OTP kích hoạt ví, biên lai rút tiền & Alert Admin |
 
