@@ -20,29 +20,31 @@ import (
 )
 
 func main() {
-	cfg := config.Load()
+	cfg := config.LoadConfig()
 
 	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
-		Level:  "info",
-		Stdout: true,
+		Level:  cfg.Logger.Level,
+		Stdout: cfg.Logger.Stdout,
 		StSkip: 1,
 	}))
 
 	appLogger.Info("starting blockchain payout service",
-		logger.String("port", cfg.Port),
-		logger.String("chain_mode", cfg.ChainMode),
+		logger.String("port", cfg.Server.Port),
+		logger.String("chain_mode", cfg.Blockchain.Mode),
+		logger.String("env", cfg.Environment),
 	)
+
 	// 1. Connect to Database for persistent payout transaction tracking
 	dbConfig := database.DatabaseConfig{
-		Host:            cfg.DBHost,
-		Port:            cfg.DBPort,
-		User:            cfg.DBUser,
-		Password:        cfg.DBPassword,
-		DBName:          cfg.DBName,
-		SSLMode:         cfg.DBSSLMode,
-		MaxOpenConns:    20,
-		MaxIdleConns:    5,
-		ConnMaxLifetime: 15 * time.Minute,
+		Host:            cfg.Database.Host,
+		Port:            cfg.Database.Port,
+		User:            cfg.Database.User,
+		Password:        cfg.Database.Password,
+		DBName:          cfg.Database.DBName,
+		SSLMode:         cfg.Database.SSLMode,
+		MaxOpenConns:    cfg.Database.MaxOpenConns,
+		MaxIdleConns:    cfg.Database.MaxIdleConns,
+		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
 	}
 
 	db, err := database.InitDatabase(dbConfig)
@@ -54,22 +56,23 @@ func main() {
 
 	// 2. Initialize Chain Client
 	var chainClient blockchain.ChainClient
-	if cfg.ChainMode == "bsc" && cfg.BSCRPCURL != "" && cfg.HotWalletPrivateKey != "" {
+	if cfg.Blockchain.Mode == "bsc" && cfg.Blockchain.BSCRPCURL != "" && cfg.Blockchain.HotWalletPrivateKey != "" {
 		// In production BSC mode with RPC
 		chainClient = blockchain.NewMockChainClient(appLogger)
-		appLogger.Info("initialized BSC blockchain client", logger.String("rpc", cfg.BSCRPCURL))
+		appLogger.Info("initialized BSC blockchain client", logger.String("rpc", cfg.Blockchain.BSCRPCURL))
 	} else {
 		chainClient = blockchain.NewMockChainClient(appLogger)
 		appLogger.Info("using Mock EVM Chain Client (dev/simulation mode)")
 	}
-	// 2. Initialize Kafka Producer & Consumer
+
+	// 3. Initialize Kafka Producer & Consumer
 	var pub messaging.Publisher
 	var sub messaging.Subscriber
-	if len(cfg.KafkaBrokers) > 0 {
+	if len(cfg.Kafka.Brokers) > 0 {
 		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{
-			Brokers: cfg.KafkaBrokers,
+			Brokers: cfg.Kafka.Brokers,
 		})
-		sub = messaging.NewKafkaSubscriber(cfg.KafkaBrokers)
+		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers)
 	}
 
 	// 4. Initialize Payout Service
@@ -77,23 +80,24 @@ func main() {
 		db,
 		chainClient,
 		pub,
-		cfg.StatusTopic,
-		cfg.NotificationTopic,
-		cfg.RequiredConfirmations,
-		cfg.TimeoutDuration,
+		cfg.Kafka.Topics.Status,
+		cfg.Kafka.Topics.Notification,
+		cfg.Blockchain.RequiredConfirmations,
+		cfg.Blockchain.TimeoutDuration(),
 		appLogger,
 	)
-	// 4. Start Background Workers
+
+	// 5. Start Background Workers
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	defer cancelWorker()
 
-	payoutWorker := worker.NewPayoutWorker(sub, payoutSvc, cfg.RequestTopic, cfg.GroupID, appLogger)
+	payoutWorker := worker.NewPayoutWorker(sub, payoutSvc, cfg.Kafka.Topics.Request, cfg.Kafka.GroupID, appLogger)
 	if err := payoutWorker.Start(workerCtx); err != nil {
 		appLogger.Warn("failed to start payout worker", logger.Error(err))
 	} else {
 		appLogger.Info("payout worker subscribed to Kafka",
-			logger.String("topic", cfg.RequestTopic),
-			logger.String("group", cfg.GroupID),
+			logger.String("topic", cfg.Kafka.Topics.Request),
+			logger.String("group", cfg.Kafka.GroupID),
 		)
 	}
 
@@ -101,8 +105,10 @@ func main() {
 	confWorker.Start(workerCtx)
 	defer confWorker.Stop()
 
-	// 5. Setup HTTP Server for Internal Health
-	app := fiber.New()
+	// 6. Setup HTTP Server for Internal Health
+	app := fiber.New(fiber.Config{
+		ReadBufferSize: cfg.Server.ReadBufferSize,
+	})
 	app.Use(
 		middleware.RequestID(),
 		middleware.Logger(appLogger),
@@ -114,7 +120,7 @@ func main() {
 		return response.Success(c, fiber.StatusOK, "payout service is healthy", fiber.Map{
 			"status":         "UP",
 			"timestamp":      time.Now().UTC().Format(time.RFC3339),
-			"chain_mode":     cfg.ChainMode,
+			"chain_mode":     cfg.Blockchain.Mode,
 			"tracked_payout": payoutSvc.GetTrackedCount(),
 		})
 	})
@@ -123,7 +129,7 @@ func main() {
 	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
-		if err := app.Listen(":" + cfg.Port); err != nil {
+		if err := app.Listen(":" + cfg.Server.Port); err != nil {
 			appLogger.Info("HTTP server stopped", logger.Error(err))
 		}
 	}()

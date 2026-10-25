@@ -1,4 +1,4 @@
-package controller
+package http
 
 import (
 	"github.com/gofiber/fiber/v2"
@@ -10,13 +10,13 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
-type WithdrawalController struct {
+type WithdrawalHandler struct {
 	logger    logger.Logger
 	walletSvc service.WalletService
 }
 
-func NewWithdrawalController(log logger.Logger, walletSvc service.WalletService) *WithdrawalController {
-	return &WithdrawalController{
+func NewWithdrawalHandler(log logger.Logger, walletSvc service.WalletService) *WithdrawalHandler {
+	return &WithdrawalHandler{
 		logger:    log,
 		walletSvc: walletSvc,
 	}
@@ -33,7 +33,7 @@ func NewWithdrawalController(log logger.Logger, walletSvc service.WalletService)
 // @Success 201 {object} response.ResponseModel "Withdrawal requested"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /withdrawals/request [post]
-func (c *WithdrawalController) RequestWithdrawal(ctx *fiber.Ctx) error {
+func (h *WithdrawalHandler) RequestWithdrawal(ctx *fiber.Ctx) error {
 	var body dto.RequestWithdrawalRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
@@ -56,7 +56,7 @@ func (c *WithdrawalController) RequestWithdrawal(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid amount")
 	}
 
-	w, err := c.walletSvc.RequestWithdrawal(ctx.UserContext(), service.RequestWithdrawalCommand{
+	w, err := h.walletSvc.RequestWithdrawal(ctx.UserContext(), service.RequestWithdrawalCommand{
 		TenantID:       tID,
 		TenantUserID:   tuID,
 		UserWalletID:   uwID,
@@ -82,7 +82,7 @@ func (c *WithdrawalController) RequestWithdrawal(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Withdrawal confirmed"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /withdrawals/{id}/confirm [post]
-func (c *WithdrawalController) ConfirmWithdrawal(ctx *fiber.Ctx) error {
+func (h *WithdrawalHandler) ConfirmWithdrawal(ctx *fiber.Ctx) error {
 	wID, err := uuid.Parse(ctx.Params("id"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid withdrawal id")
@@ -93,7 +93,7 @@ func (c *WithdrawalController) ConfirmWithdrawal(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
-	w, err := c.walletSvc.ConfirmWithdrawal(ctx.UserContext(), wID, body.BlockNumber, body.TxHash)
+	w, err := h.walletSvc.ConfirmWithdrawal(ctx.UserContext(), wID, body.BlockNumber, body.TxHash)
 	if err != nil {
 		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
 	}
@@ -112,7 +112,7 @@ func (c *WithdrawalController) ConfirmWithdrawal(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Withdrawal failed and refunded"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /withdrawals/{id}/fail [post]
-func (c *WithdrawalController) FailWithdrawal(ctx *fiber.Ctx) error {
+func (h *WithdrawalHandler) FailWithdrawal(ctx *fiber.Ctx) error {
 	wID, err := uuid.Parse(ctx.Params("id"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid withdrawal id")
@@ -123,7 +123,7 @@ func (c *WithdrawalController) FailWithdrawal(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
-	w, err := c.walletSvc.FailWithdrawal(ctx.UserContext(), wID, body.Reason)
+	w, err := h.walletSvc.FailWithdrawal(ctx.UserContext(), wID, body.Reason)
 	if err != nil {
 		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
 	}

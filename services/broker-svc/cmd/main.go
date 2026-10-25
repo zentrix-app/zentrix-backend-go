@@ -13,7 +13,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/config"
-	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/controller"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/service"
 )
 
@@ -61,10 +61,9 @@ func main() {
 		defer func() { _ = pub.Close() }()
 	}
 
-	// 3. Initialize Services and Controllers
+	// 3. Initialize Services and Handlers
 	ingestionSvc := service.NewIngestionService(db, pub, cfg.Kafka.Topics.Trade, cfg.Kafka.Topics.Clawback, appLogger)
-	brokerCtrl := controller.NewBrokerController(ingestionSvc, appLogger)
-
+	brokerHandler := http.NewBrokerHandler(ingestionSvc, appLogger)
 	// 4. Setup Fiber Server
 	app := fiber.New(fiber.Config{
 		ReadBufferSize: cfg.Server.ReadBufferSize,
@@ -78,8 +77,8 @@ func main() {
 	)
 
 	api := app.Group("/api/v1/brokers")
-	api.Post("/reports/csv", brokerCtrl.UploadCSVReport)
-	api.Post("/webhooks/:broker", brokerCtrl.WebhookIngest)
+	api.Post("/reports/csv", brokerHandler.UploadCSVReport)
+	api.Post("/webhooks/:broker", brokerHandler.WebhookIngest)
 
 	app.Get("/health", func(c *fiber.Ctx) error {
 		return response.Success(c, fiber.StatusOK, "broker adapter service is healthy", fiber.Map{

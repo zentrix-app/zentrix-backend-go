@@ -13,7 +13,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
-	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/controller"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/worker"
@@ -87,16 +87,16 @@ func InitApp(
 		agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
 		payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub)
 
-		// Controllers
-		c := controller.Controllers{
-			TradeController:      controller.NewTradeController(appLogger, affiliateSvc),
-			TreeController:       controller.NewTreeController(appLogger, treeSvc),
-			AgreementController:  controller.NewAgreementController(appLogger, agreementSvc),
-			WalletController:     controller.NewWalletController(appLogger, walletSvc, payoutWalletSvc),
-			WithdrawalController: controller.NewWithdrawalController(appLogger, walletSvc),
+		// Handlers
+		h := http.Handlers{
+			TradeHandler:      http.NewTradeHandler(appLogger, affiliateSvc),
+			TreeHandler:       http.NewTreeHandler(appLogger, treeSvc),
+			AgreementHandler:  http.NewAgreementHandler(appLogger, agreementSvc),
+			WalletHandler:     http.NewWalletHandler(appLogger, walletSvc, payoutWalletSvc),
+			WithdrawalHandler: http.NewWithdrawalHandler(appLogger, walletSvc),
 		}
 
-		controller.SetupRoutes(app, c, metrics, jwtManager, tenantUserRepo)
+		http.SetupRoutes(app, h, metrics, jwtManager, tenantUserRepo)
 
 		// Start background workers
 		outboxRepo := database.NewOutboxRepository(db)

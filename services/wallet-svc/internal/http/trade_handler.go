@@ -1,4 +1,4 @@
-package controller
+package http
 
 import (
 	"time"
@@ -12,13 +12,13 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
-type TradeController struct {
+type TradeHandler struct {
 	logger       logger.Logger
 	affiliateSvc service.AffiliateService
 }
 
-func NewTradeController(log logger.Logger, affiliateSvc service.AffiliateService) *TradeController {
-	return &TradeController{
+func NewTradeHandler(log logger.Logger, affiliateSvc service.AffiliateService) *TradeHandler {
+	return &TradeHandler{
 		logger:       log,
 		affiliateSvc: affiliateSvc,
 	}
@@ -35,7 +35,7 @@ func NewTradeController(log logger.Logger, affiliateSvc service.AffiliateService
 // @Success 200 {object} response.ResponseModel "Trade processed"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /trades/ingest [post]
-func (c *TradeController) IngestTrade(ctx *fiber.Ctx) error {
+func (h *TradeHandler) IngestTrade(ctx *fiber.Ctx) error {
 	var body dto.IngestTradeRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
@@ -59,7 +59,7 @@ func (c *TradeController) IngestTrade(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid rebate_amount")
 	}
 
-	tx, comms, err := c.affiliateSvc.ProcessTrade(ctx.UserContext(), service.IngestTradeCommand{
+	tx, comms, err := h.affiliateSvc.ProcessTrade(ctx.UserContext(), service.IngestTradeCommand{
 		TenantID:              tID,
 		TenantUserID:          tuID,
 		TradingAccountID:      taID,
@@ -91,7 +91,7 @@ func (c *TradeController) IngestTrade(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Clawback processed"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /trades/clawback [post]
-func (c *TradeController) IngestClawback(ctx *fiber.Ctx) error {
+func (h *TradeHandler) IngestClawback(ctx *fiber.Ctx) error {
 	var body dto.ClawbackTradeRequest
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
@@ -107,7 +107,7 @@ func (c *TradeController) IngestClawback(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid recall_amount")
 	}
 
-	tx, comms, err := c.affiliateSvc.ProcessClawback(ctx.UserContext(), service.IngestClawbackCommand{
+	tx, comms, err := h.affiliateSvc.ProcessClawback(ctx.UserContext(), service.IngestClawbackCommand{
 		TenantID:                      tID,
 		ExternalTransactionID:         body.ExternalTransactionID,
 		OriginalExternalTransactionID: body.OriginalExternalTransactionID,

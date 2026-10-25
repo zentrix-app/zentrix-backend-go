@@ -1,0 +1,37 @@
+environment: development
+
+server:
+  port: "8083"
+  readBufferSize: 16384
+
+logger:
+  level: "info"
+  stdout: true
+
+database:
+  host: "127.0.0.1"
+  port: "5433"
+  user: "admin"
+  password: "admin123"
+  dbname: "auth-service"
+  sslmode: "disable"
+  max_open_conns: 20
+  max_idle_conns: 5
+  conn_max_lifetime_minute: 15
+
+kafka:
+  brokers:
+    - "localhost:9094"
+  group_id: "payout-service-group"
+  topics:
+    request: "withdrawals-requested"
+    status: "withdrawals-status-updated"
+    notification: "notification-events"
+
+blockchain:
+  mode: "mock" # "mock" hoặc "bsc"
+  bsc_rpc_url: "https://data-seed-prebsc-1-s1.binance.org:8545/"
+  hot_wallet_private_key: "" # Nạp qua biến môi trường HOT_WALLET_PRIVATE_KEY
+  usdt_contract_address: "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd"
+  required_confirmations: 15
+  timeout_minute: 120

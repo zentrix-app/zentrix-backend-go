@@ -1,4 +1,4 @@
-package controller
+package http
 
 import (
 	"time"
@@ -13,20 +13,20 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/service"
 )
 
-type BrokerController struct {
+type BrokerHandler struct {
 	ingestionSvc service.IngestionService
 	logger       logger.Logger
 }
 
-func NewBrokerController(svc service.IngestionService, log logger.Logger) *BrokerController {
-	return &BrokerController{
+func NewBrokerHandler(svc service.IngestionService, log logger.Logger) *BrokerHandler {
+	return &BrokerHandler{
 		ingestionSvc: svc,
 		logger:       log,
 	}
 }
 
 // UploadCSVReport handles POST /api/v1/brokers/reports/csv
-func (c *BrokerController) UploadCSVReport(ctx *fiber.Ctx) error {
+func (h *BrokerHandler) UploadCSVReport(ctx *fiber.Ctx) error {
 	tenantIDStr := ctx.FormValue("tenant_id")
 	if tenantIDStr == "" {
 		return response.BadRequest(ctx, "tenant_id form field is required")
@@ -52,7 +52,7 @@ func (c *BrokerController) UploadCSVReport(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "CSV parsing failed: "+err.Error())
 	}
 
-	summary, err := c.ingestionSvc.IngestTrades(ctx.UserContext(), tenantID, trades)
+	summary, err := h.ingestionSvc.IngestTrades(ctx.UserContext(), tenantID, trades)
 	if err != nil {
 		return response.InternalError(ctx, "trade ingestion failed", err)
 	}
@@ -74,7 +74,7 @@ type WebhookPayload struct {
 }
 
 // WebhookIngest handles POST /api/v1/brokers/webhooks/:broker
-func (c *BrokerController) WebhookIngest(ctx *fiber.Ctx) error {
+func (h *BrokerHandler) WebhookIngest(ctx *fiber.Ctx) error {
 	var payload WebhookPayload
 	if err := ctx.BodyParser(&payload); err != nil {
 		return response.BadRequest(ctx, "invalid JSON payload")
@@ -112,7 +112,7 @@ func (c *BrokerController) WebhookIngest(ctx *fiber.Ctx) error {
 		})
 	}
 
-	summary, err := c.ingestionSvc.IngestTrades(ctx.UserContext(), tenantID, rawTrades)
+	summary, err := h.ingestionSvc.IngestTrades(ctx.UserContext(), tenantID, rawTrades)
 	if err != nil {
 		return response.InternalError(ctx, "webhook ingestion failed", err)
 	}

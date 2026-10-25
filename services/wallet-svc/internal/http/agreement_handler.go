@@ -1,4 +1,4 @@
-package controller
+package http
 
 import (
 	"github.com/gofiber/fiber/v2"
@@ -10,20 +10,20 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
-type AgreementController struct {
+type AgreementHandler struct {
 	logger       logger.Logger
 	agreementSvc service.AgreementService
 }
 
-func NewAgreementController(log logger.Logger, agreementSvc service.AgreementService) *AgreementController {
-	return &AgreementController{
+func NewAgreementHandler(log logger.Logger, agreementSvc service.AgreementService) *AgreementHandler {
+	return &AgreementHandler{
 		logger:       log,
 		agreementSvc: agreementSvc,
 	}
 }
 
 // SetR1 handles POST /api/v1/wallet/agreements/r1 (F0 sets % for F1).
-func (c *AgreementController) SetR1(ctx *fiber.Ctx) error {
+func (h *AgreementHandler) SetR1(ctx *fiber.Ctx) error {
 	var body dto.SetR1Request
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
@@ -46,7 +46,7 @@ func (c *AgreementController) SetR1(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid rate")
 	}
 
-	ag, err := c.agreementSvc.SetR1(ctx.UserContext(), tID, f0ID, f1ID, rate)
+	ag, err := h.agreementSvc.SetR1(ctx.UserContext(), tID, f0ID, f1ID, rate)
 	if err != nil {
 		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
 	}
@@ -65,7 +65,7 @@ func (c *AgreementController) SetR1(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "R2 set successfully"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /agreements/r2 [post]
-func (c *AgreementController) SetR2(ctx *fiber.Ctx) error {
+func (h *AgreementHandler) SetR2(ctx *fiber.Ctx) error {
 	var body dto.SetR2Request
 	if err := ctx.BodyParser(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
@@ -84,7 +84,7 @@ func (c *AgreementController) SetR2(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid rate")
 	}
 
-	ag, err := c.agreementSvc.SetR2(ctx.UserContext(), tID, f1ID, rate)
+	ag, err := h.agreementSvc.SetR2(ctx.UserContext(), tID, f1ID, rate)
 	if err != nil {
 		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
 	}
@@ -103,7 +103,7 @@ func (c *AgreementController) SetR2(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Current R1 agreement"
 // @Failure 404 {object} response.ResponseModel "Not found"
 // @Router /agreements/r1/{tenantId}/{f0Id}/{f1Id} [get]
-func (c *AgreementController) GetCurrentR1(ctx *fiber.Ctx) error {
+func (h *AgreementHandler) GetCurrentR1(ctx *fiber.Ctx) error {
 	tID, err := uuid.Parse(ctx.Params("tenantId"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenantId")
@@ -117,7 +117,7 @@ func (c *AgreementController) GetCurrentR1(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid f1Id")
 	}
 
-	ag, err := c.agreementSvc.GetCurrentR1(ctx.UserContext(), tID, f0ID, f1ID)
+	ag, err := h.agreementSvc.GetCurrentR1(ctx.UserContext(), tID, f0ID, f1ID)
 	if err != nil {
 		return response.Error(ctx, fiber.StatusNotFound, err.Error(), err)
 	}
@@ -135,7 +135,7 @@ func (c *AgreementController) GetCurrentR1(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Current R2 agreement"
 // @Failure 404 {object} response.ResponseModel "Not found"
 // @Router /agreements/r2/{tenantId}/{f1Id} [get]
-func (c *AgreementController) GetCurrentR2(ctx *fiber.Ctx) error {
+func (h *AgreementHandler) GetCurrentR2(ctx *fiber.Ctx) error {
 	tID, err := uuid.Parse(ctx.Params("tenantId"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenantId")
@@ -145,7 +145,7 @@ func (c *AgreementController) GetCurrentR2(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid f1Id")
 	}
 
-	ag, err := c.agreementSvc.GetCurrentR2(ctx.UserContext(), tID, f1ID)
+	ag, err := h.agreementSvc.GetCurrentR2(ctx.UserContext(), tID, f1ID)
 	if err != nil {
 		return response.Error(ctx, fiber.StatusNotFound, err.Error(), err)
 	}
@@ -163,7 +163,7 @@ func (c *AgreementController) GetCurrentR2(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Agreement history retrieved"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /agreements/history/{tenantId}/{parentTenantUserId} [get]
-func (c *AgreementController) ListHistory(ctx *fiber.Ctx) error {
+func (h *AgreementHandler) ListHistory(ctx *fiber.Ctx) error {
 	tID, err := uuid.Parse(ctx.Params("tenantId"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenantId")
@@ -173,7 +173,7 @@ func (c *AgreementController) ListHistory(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid parentTenantUserId")
 	}
 
-	list, err := c.agreementSvc.ListAgreementHistory(ctx.UserContext(), tID, parentID)
+	list, err := h.agreementSvc.ListAgreementHistory(ctx.UserContext(), tID, parentID)
 	if err != nil {
 		return response.InternalError(ctx, "list agreement history failed", err)
 	}
