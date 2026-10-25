@@ -22,15 +22,11 @@ type Config struct {
 
 // ServerConfig holds server configuration
 type ServerConfig struct {
-	Address         string `yaml:"address"`
-	Port            string `yaml:"port"`
-	OpenAPIPath     string `yaml:"openapiPath"`
-	SwaggerPath     string `yaml:"swaggerPath"`
-	ErrorStack      bool   `yaml:"errorStack"`
-	ErrorLogEnabled bool   `yaml:"errorLogEnabled"`
-	ErrorLogPattern string `yaml:"errorLogPattern"`
-	LogLevel        string // Derived from logger config
-	ReadBufferSize  int    `yaml:"readBufferSize"`
+	Address        string `yaml:"address"`
+	Port           string `yaml:"port"`
+	SwaggerPath    string `yaml:"swaggerPath"`
+	LogLevel       string // Derived from logger config
+	ReadBufferSize int    `yaml:"readBufferSize"`
 }
 
 // LoggerConfig holds logger configuration
