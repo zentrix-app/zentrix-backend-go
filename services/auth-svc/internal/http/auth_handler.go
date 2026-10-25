@@ -1,28 +1,28 @@
-package controller
+package http
 
 import (
 	"strconv"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/gofiber/fiber/v2"
-	_const "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/const"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
+	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	_const "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/const"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
 )
 
-// AuthController handles HTTP endpoints for authentication.
-type AuthController struct {
+// AuthHandler handles HTTP endpoints for authentication.
+type AuthHandler struct {
 	logger      logger.Logger
 	authService service.AuthService
 }
 
-// NewAuthController constructs an AuthController.
-func NewAuthController(log logger.Logger, authService service.AuthService) *AuthController {
-	return &AuthController{
+// NewAuthHandler constructs an AuthHandler.
+func NewAuthHandler(log logger.Logger, authService service.AuthService) *AuthHandler {
+	return &AuthHandler{
 		logger:      log,
 		authService: authService,
 	}
@@ -39,7 +39,7 @@ func NewAuthController(log logger.Logger, authService service.AuthService) *Auth
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "Unauthorized"
 // @Router /auth/login [post]
-func (c *AuthController) Login(ctx *fiber.Ctx) error {
+func (h *AuthHandler) Login(ctx *fiber.Ctx) error {
 	var req dto.LoginRequest
 	if err := ctx.BodyParser(&req); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
@@ -53,9 +53,9 @@ func (c *AuthController) Login(ctx *fiber.Ctx) error {
 	req.IPAddress = middleware.GetIPAddress(ctx)
 	req.UserAgent = middleware.GetUserAgent(ctx)
 
-	result, err := c.authService.Login(ctx.UserContext(), &req)
+	result, err := h.authService.Login(ctx.UserContext(), &req)
 	if err != nil {
-		c.logger.Warn("login failed", logger.Error(err), logger.String("email", req.Email))
+		h.logger.Warn("login failed", logger.Error(err), logger.String("email", req.Email))
 		return mapAuthError(ctx, err)
 	}
 
@@ -73,7 +73,7 @@ func (c *AuthController) Login(ctx *fiber.Ctx) error {
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "Unauthorized"
 // @Router /auth/admin/login [post]
-func (c *AuthController) AdminLogin(ctx *fiber.Ctx) error {
+func (h *AuthHandler) AdminLogin(ctx *fiber.Ctx) error {
 	var req dto.AdminLoginRequest
 	if err := ctx.BodyParser(&req); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
@@ -87,9 +87,9 @@ func (c *AuthController) AdminLogin(ctx *fiber.Ctx) error {
 	req.IPAddress = middleware.GetIPAddress(ctx)
 	req.UserAgent = middleware.GetUserAgent(ctx)
 
-	result, err := c.authService.AdminLogin(ctx.UserContext(), &req)
+	result, err := h.authService.AdminLogin(ctx.UserContext(), &req)
 	if err != nil {
-		c.logger.Warn("admin login failed", logger.Error(err), logger.String("email", req.Email))
+		h.logger.Warn("admin login failed", logger.Error(err), logger.String("email", req.Email))
 		return mapAuthError(ctx, err)
 	}
 
@@ -106,7 +106,7 @@ func (c *AuthController) AdminLogin(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "SSO login success"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /auth/sso/callback [post]
-func (c *AuthController) SSOLogin(ctx *fiber.Ctx) error {
+func (h *AuthHandler) SSOLogin(ctx *fiber.Ctx) error {
 	var req dto.SSOLoginRequest
 	if err := ctx.BodyParser(&req); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
@@ -117,9 +117,9 @@ func (c *AuthController) SSOLogin(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "tenant_id, external_user_uuid and email are required")
 	}
 
-	result, err := c.authService.SSOLogin(ctx.UserContext(), &req)
+	result, err := h.authService.SSOLogin(ctx.UserContext(), &req)
 	if err != nil {
-		c.logger.Warn("sso login failed", logger.Error(err), logger.String("email", req.Email))
+		h.logger.Warn("sso login failed", logger.Error(err), logger.String("email", req.Email))
 		return mapAuthError(ctx, err)
 	}
 
@@ -135,7 +135,7 @@ func (c *AuthController) SSOLogin(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Profile retrieved"
 // @Failure 401 {object} response.ResponseModel "Unauthorized"
 // @Router /auth/me [get]
-func (c *AuthController) GetProfile(ctx *fiber.Ctx) error {
+func (h *AuthHandler) GetProfile(ctx *fiber.Ctx) error {
 	userID, ok := middleware.GetUserID(ctx.UserContext())
 	if !ok {
 		if id, exists := ctx.Locals("userID").(uint); exists {
@@ -147,9 +147,9 @@ func (c *AuthController) GetProfile(ctx *fiber.Ctx) error {
 		return response.Unauthorized(ctx, _const.CodeUnauthorized.Message())
 	}
 
-	profile, err := c.authService.GetProfile(ctx.UserContext(), userID)
+	profile, err := h.authService.GetProfile(ctx.UserContext(), userID)
 	if err != nil {
-		c.logger.Warn("get profile failed", logger.Error(err), logger.UserID(strconv.FormatUint(uint64(userID), 10)))
+		h.logger.Warn("get profile failed", logger.Error(err), logger.UserID(strconv.FormatUint(uint64(userID), 10)))
 		return mapAuthError(ctx, err)
 	}
 

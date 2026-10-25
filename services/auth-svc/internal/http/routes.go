@@ -1,4 +1,4 @@
-package controller
+package http
 
 import (
 	"github.com/gofiber/fiber/v2"
@@ -10,13 +10,13 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/middleware"
 )
 
-// Controllers aggregates all HTTP controllers for route registration.
-type Controllers struct {
-	AuthController *AuthController
+// Handlers aggregates all HTTP handlers for route registration.
+type Handlers struct {
+	AuthHandler *AuthHandler
 }
 
 // SetupRoutes registers production API routes under /api/v1 and metrics.
-func SetupRoutes(app *fiber.App, controllers Controllers, metrics *telemetry.Metrics, jwtManager *security.JWTManager) {
+func SetupRoutes(app *fiber.App, handlers Handlers, metrics *telemetry.Metrics, jwtManager *security.JWTManager) {
 	app.Get("/swagger/*", swagger.HandlerDefault)
 	app.Get("/health", healthCheck)
 	if metrics != nil {
@@ -31,13 +31,13 @@ func SetupRoutes(app *fiber.App, controllers Controllers, metrics *telemetry.Met
 
 	// Auth routes
 	authGroup := api.Group("/auth")
-	authGroup.Post("/login", controllers.AuthController.Login)
-	authGroup.Post("/admin/login", controllers.AuthController.AdminLogin)
-	authGroup.Post("/sso/callback", controllers.AuthController.SSOLogin)
-	authGroup.Post("/sso/exchange", controllers.AuthController.SSOLogin)
+	authGroup.Post("/login", handlers.AuthHandler.Login)
+	authGroup.Post("/admin/login", handlers.AuthHandler.AdminLogin)
+	authGroup.Post("/sso/callback", handlers.AuthHandler.SSOLogin)
+	authGroup.Post("/sso/exchange", handlers.AuthHandler.SSOLogin)
 
 	protected := authGroup.Group("", middleware.AuthMiddleware(jwtManager))
-	protected.Get("/me", controllers.AuthController.GetProfile)
+	protected.Get("/me", handlers.AuthHandler.GetProfile)
 }
 
 func healthCheck(c *fiber.Ctx) error {

@@ -12,7 +12,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/config"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/controller"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/migration"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
@@ -88,10 +88,10 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 	adminRepo := repository.NewAdminRepository(db)
 	authService := service.NewAuthService(userRepo, adminRepo, jwtManager, appLogger)
 
-	// 7. Controllers & HTTP App
-	authCtrl := controller.NewAuthController(appLogger, authService)
-	controllers := controller.Controllers{
-		AuthController: authCtrl,
+	// 7. Handlers & HTTP App
+	authHandler := http.NewAuthHandler(appLogger, authService)
+	handlers := http.Handlers{
+		AuthHandler: authHandler,
 	}
 
 	readBufferSize := cfg.Server.ReadBufferSize
@@ -110,7 +110,7 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 		middleware.Context(),
 	)
 
-	controller.SetupRoutes(app, controllers, metrics, jwtManager)
+	http.SetupRoutes(app, handlers, metrics, jwtManager)
 
 	cleanup := func() {
 		_ = database.CloseDatabase(db)
