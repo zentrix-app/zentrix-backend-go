@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 var migrationNamePattern = regexp.MustCompile(`^([0-9]{6})_([a-z0-9][a-z0-9_]*)\.up\.sql$`)
@@ -131,6 +132,12 @@ func LoadMigrations(files fs.FS, sqlDir string) ([]MigrationItem, error) {
 		}
 		version, name, ok := ParseMigrationName(entry.Name())
 		if !ok {
+			// Down migrations are not applied by this runner. Any other .sql
+			// file is almost certainly a misnamed up migration, so fail loudly
+			// instead of silently skipping it.
+			if strings.HasSuffix(entry.Name(), ".sql") && !strings.HasSuffix(entry.Name(), ".down.sql") {
+				return nil, fmt.Errorf("migration: %s does not match NNNNNN_name.up.sql", entry.Name())
+			}
 			continue
 		}
 		if _, exists := versions[version]; exists {

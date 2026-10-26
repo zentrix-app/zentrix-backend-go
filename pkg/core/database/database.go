@@ -1,7 +1,10 @@
 package database
 
 import (
+	"context"
 	"fmt"
+	"net"
+	"net/url"
 	"time"
 
 	"gorm.io/driver/postgres"
@@ -22,14 +25,27 @@ type DatabaseConfig struct {
 	ConnMaxLifetime time.Duration `yaml:"connMaxLifetime" json:"connMaxLifetime"`
 }
 
+// pingTimeout bounds the startup connectivity check.
+const pingTimeout = 5 * time.Second
+
+// DSN builds a postgres:// URL. Credentials and database name are escaped, so
+// passwords containing spaces, quotes or '@' are passed through intact.
+func (c DatabaseConfig) DSN() string {
+	u := url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(c.User, c.Password),
+		Host:   net.JoinHostPort(c.Host, c.Port),
+		Path:   "/" + c.DBName,
+	}
+	if c.SSLMode != "" {
+		u.RawQuery = url.Values{"sslmode": {c.SSLMode}}.Encode()
+	}
+	return u.String()
+}
+
 // InitDatabase initializes a GORM PostgreSQL connection with connection pooling
 func InitDatabase(config DatabaseConfig) (*gorm.DB, error) {
-	dsn := fmt.Sprintf(
-		"host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
-		config.Host, config.Port, config.User, config.Password, config.DBName, config.SSLMode,
-	)
-
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+	db, err := gorm.Open(postgres.Open(config.DSN()), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Warn),
 	})
 	if err != nil {
@@ -51,7 +67,9 @@ func InitDatabase(config DatabaseConfig) (*gorm.DB, error) {
 		sqlDB.SetConnMaxLifetime(config.ConnMaxLifetime)
 	}
 
-	if err := sqlDB.Ping(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), pingTimeout)
+	defer cancel()
+	if err := sqlDB.PingContext(ctx); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
