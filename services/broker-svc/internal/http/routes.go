@@ -17,6 +17,7 @@ func SetupRoutes(app *fiber.App, handler *BrokerHandler, appLogger logger.Logger
 		middleware.RequestID(),
 		middleware.Logger(appLogger),
 		middleware.ErrorLogger(appLogger),
+		middleware.Recover(appLogger),
 		middleware.Context(),
 	)
 

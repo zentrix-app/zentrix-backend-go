@@ -24,6 +24,25 @@ type LoggerConfig struct {
 	RotateExpire         int    `yaml:"rotateExpire" json:"rotateExpire"`
 	RotateBackupLimit    int    `yaml:"rotateBackupLimit" json:"rotateBackupLimit"`
 	RotateBackupCompress int    `yaml:"rotateBackupCompress" json:"rotateBackupCompress"`
+	// Format of the stdout output: "console" (default) or "json". Files are always JSON.
+	Format string `yaml:"format" json:"format"`
+}
+
+type requestIDKey struct{}
+
+// ContextWithRequestID stores the request ID so loggers derived with
+// WithContext tag every line with it.
+func ContextWithRequestID(ctx context.Context, requestID string) context.Context {
+	return context.WithValue(ctx, requestIDKey{}, requestID)
+}
+
+// RequestIDFromContext returns the request ID stored by ContextWithRequestID.
+func RequestIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
 }
 
 // Logger interface defines uniform logging operations
@@ -70,12 +89,15 @@ func InitLogger(config LoggerConfig) *zap.Logger {
 	encoderConfig.EncodeCaller = zapcore.ShortCallerEncoder
 
 	var cores []zapcore.Core
+	var setupErr error
 
 	// File rotation via lumberjack
-	if config.File != "" {
-		if config.Path != "" {
-			_ = os.MkdirAll(config.Path, 0755)
+	if config.File != "" && config.Path != "" {
+		if err := os.MkdirAll(config.Path, 0755); err != nil {
+			setupErr = err
 		}
+	}
+	if config.File != "" && setupErr == nil {
 		filePath := filepath.Join(config.Path, config.File)
 		fileCore := zapcore.NewCore(
 			zapcore.NewJSONEncoder(encoderConfig),
@@ -93,8 +115,12 @@ func InitLogger(config LoggerConfig) *zap.Logger {
 
 	// Stdout output
 	if config.Stdout || len(cores) == 0 {
+		encoder := zapcore.NewConsoleEncoder(encoderConfig)
+		if config.Format == "json" {
+			encoder = zapcore.NewJSONEncoder(encoderConfig)
+		}
 		stdoutCore := zapcore.NewCore(
-			zapcore.NewConsoleEncoder(encoderConfig),
+			encoder,
 			zapcore.AddSync(os.Stdout),
 			level,
 		)
@@ -102,7 +128,11 @@ func InitLogger(config LoggerConfig) *zap.Logger {
 	}
 
 	core := zapcore.NewTee(cores...)
-	return zap.New(core, zap.AddCaller(), zap.AddCallerSkip(config.StSkip))
+	l := zap.New(core, zap.AddCaller(), zap.AddCallerSkip(config.StSkip))
+	if setupErr != nil {
+		l.Warn("log directory unavailable, file logging disabled", zap.String("path", config.Path), zap.Error(setupErr))
+	}
+	return l
 }
 
 func (l *ZapLogger) Debug(msg string, fields ...zap.Field) { l.logger.Debug(msg, fields...) }
@@ -127,7 +157,11 @@ func (l *ZapLogger) Fatalf(template string, args ...interface{}) {
 	l.logger.Sugar().Fatalf(template, args...)
 }
 
+// WithContext returns a logger tagged with the request ID carried by ctx, if any.
 func (l *ZapLogger) WithContext(ctx context.Context) Logger {
+	if id := RequestIDFromContext(ctx); id != "" {
+		return &ZapLogger{logger: l.logger.With(RequestID(id))}
+	}
 	return l
 }
 
@@ -140,16 +174,16 @@ func (l *ZapLogger) Zap() *zap.Logger {
 }
 
 // Field helper functions
-func String(key, val string) zap.Field           { return zap.String(key, val) }
-func Int(key string, val int) zap.Field          { return zap.Int(key, val) }
-func Int64(key string, val int64) zap.Field      { return zap.Int64(key, val) }
-func Float64(key string, val float64) zap.Field  { return zap.Float64(key, val) }
-func Bool(key string, val bool) zap.Field        { return zap.Bool(key, val) }
-func Any(key string, val interface{}) zap.Field  { return zap.Any(key, val) }
-func Error(err error) zap.Field                  { return zap.Error(err) }
-func RequestID(id string) zap.Field              { return zap.String("request_id", id) }
-func UserID(id string) zap.Field                 { return zap.String("user_id", id) }
-func Method(method string) zap.Field             { return zap.String("method", method) }
-func Path(path string) zap.Field                 { return zap.String("path", path) }
-func StatusCode(code int) zap.Field              { return zap.Int("status_code", code) }
-func Duration(duration interface{}) zap.Field    { return zap.Any("duration", duration) }
+func String(key, val string) zap.Field          { return zap.String(key, val) }
+func Int(key string, val int) zap.Field         { return zap.Int(key, val) }
+func Int64(key string, val int64) zap.Field     { return zap.Int64(key, val) }
+func Float64(key string, val float64) zap.Field { return zap.Float64(key, val) }
+func Bool(key string, val bool) zap.Field       { return zap.Bool(key, val) }
+func Any(key string, val interface{}) zap.Field { return zap.Any(key, val) }
+func Error(err error) zap.Field                 { return zap.Error(err) }
+func RequestID(id string) zap.Field             { return zap.String("request_id", id) }
+func UserID(id string) zap.Field                { return zap.String("user_id", id) }
+func Method(method string) zap.Field            { return zap.String("method", method) }
+func Path(path string) zap.Field                { return zap.String("path", path) }
+func StatusCode(code int) zap.Field             { return zap.Int("status_code", code) }
+func Duration(duration interface{}) zap.Field   { return zap.Any("duration", duration) }

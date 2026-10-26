@@ -107,6 +107,7 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 		metrics.Middleware(),
 		middleware.Logger(appLogger),
 		middleware.ErrorLogger(appLogger),
+		middleware.Recover(appLogger),
 		middleware.Context(),
 	)
 

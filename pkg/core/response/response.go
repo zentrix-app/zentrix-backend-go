@@ -6,6 +6,15 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+// ErrorLocalsKey is the fiber.Ctx Locals key under which Error stores the
+// underlying error, so request logging can record it even when it is hidden
+// from the client.
+const ErrorLocalsKey = "response_error"
+
+// internalErrorMessage replaces the error detail of 5xx responses so database
+// and infrastructure errors are never leaked to clients.
+const internalErrorMessage = "internal server error"
+
 // ResponseModel represents the standardized API JSON envelope
 type ResponseModel struct {
 	StatusCode int         `json:"status_code"`
@@ -49,11 +58,17 @@ func SuccessPagination(c *fiber.Ctx, statusCode int, message string, pagination 
 	})
 }
 
-// Error returns a standardized error response
+// Error returns a standardized error response. For 5xx statuses the error
+// detail is replaced with a generic message; the real error is kept in
+// c.Locals(ErrorLocalsKey) for logging.
 func Error(c *fiber.Ctx, statusCode int, message string, err error) error {
 	var errStr *string
 	if err != nil {
+		c.Locals(ErrorLocalsKey, err)
 		s := err.Error()
+		if statusCode >= fiber.StatusInternalServerError {
+			s = internalErrorMessage
+		}
 		errStr = &s
 	}
 	return c.Status(statusCode).JSON(ResponseModel{
@@ -64,62 +79,57 @@ func Error(c *fiber.Ctx, statusCode int, message string, err error) error {
 	})
 }
 
-// BadRequest (400)
-func BadRequest(c *fiber.Ctx, message string, err ...error) error {
+// clientError builds a 4xx response whose error defaults to the message.
+func clientError(c *fiber.Ctx, statusCode int, message string, err []error) error {
 	var e error
 	if len(err) > 0 {
 		e = err[0]
 	} else if message != "" {
 		e = errors.New(message)
 	}
-	return Error(c, fiber.StatusBadRequest, message, e)
+	return Error(c, statusCode, message, e)
+}
+
+// BadRequest (400)
+func BadRequest(c *fiber.Ctx, message string, err ...error) error {
+	return clientError(c, fiber.StatusBadRequest, message, err)
 }
 
 // Unauthorized (401)
 func Unauthorized(c *fiber.Ctx, message string, err ...error) error {
-	var e error
-	if len(err) > 0 {
-		e = err[0]
-	} else if message != "" {
-		e = errors.New(message)
-	}
-	return Error(c, fiber.StatusUnauthorized, message, e)
+	return clientError(c, fiber.StatusUnauthorized, message, err)
 }
 
 // Forbidden (403)
 func Forbidden(c *fiber.Ctx, message string, err ...error) error {
-	var e error
-	if len(err) > 0 {
-		e = err[0]
-	} else if message != "" {
-		e = errors.New(message)
-	}
-	return Error(c, fiber.StatusForbidden, message, e)
+	return clientError(c, fiber.StatusForbidden, message, err)
 }
 
 // NotFound (404)
 func NotFound(c *fiber.Ctx, message string, err ...error) error {
-	var e error
-	if len(err) > 0 {
-		e = err[0]
-	} else if message != "" {
-		e = errors.New(message)
-	}
-	return Error(c, fiber.StatusNotFound, message, e)
+	return clientError(c, fiber.StatusNotFound, message, err)
 }
 
 // Conflict (409)
 func Conflict(c *fiber.Ctx, message string, err ...error) error {
-	var e error
-	if len(err) > 0 {
-		e = err[0]
-	} else if message != "" {
-		e = errors.New(message)
-	}
-	return Error(c, fiber.StatusConflict, message, e)
+	return clientError(c, fiber.StatusConflict, message, err)
 }
 
 // InternalError (500)
 func InternalError(c *fiber.Ctx, message string, err error) error {
 	return Error(c, fiber.StatusInternalServerError, message, err)
+}
+
+// StatusFor returns the HTTP status a request will end with once Fiber's error
+// handler has run: the code of a returned *fiber.Error, 500 for any other
+// returned error, otherwise the status already written to the response.
+func StatusFor(c *fiber.Ctx, err error) int {
+	if err == nil {
+		return c.Response().StatusCode()
+	}
+	var fe *fiber.Error
+	if errors.As(err, &fe) {
+		return fe.Code
+	}
+	return fiber.StatusInternalServerError
 }

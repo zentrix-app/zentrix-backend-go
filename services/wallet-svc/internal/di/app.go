@@ -61,6 +61,7 @@ func InitApp(
 		middleware.RequestID(),
 		middleware.Logger(appLogger),
 		middleware.ErrorLogger(appLogger),
+		middleware.Recover(appLogger),
 		middleware.Context(),
 	)
 	if metrics != nil {

@@ -18,6 +18,7 @@ func SetupRoutes(app *fiber.App, notifSvc service.NotificationService, provider 
 		middleware.RequestID(),
 		middleware.Logger(appLogger),
 		middleware.ErrorLogger(appLogger),
+		middleware.Recover(appLogger),
 		middleware.Context(),
 	)
 
