@@ -15,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
@@ -80,7 +81,11 @@ func main() {
 	app := fiber.New(fiber.Config{
 		ReadBufferSize: cfg.Server.ReadBufferSize,
 	})
-	http.SetupRoutes(app, notifSvc, cfg.Email.Provider, appLogger)
+	jwtManager, err := security.NewVerifierFromEnv()
+	if err != nil {
+		appLogger.Fatal("init jwt verifier failed", logger.Error(err))
+	}
+	http.SetupRoutes(app, notifSvc, cfg.Email.Provider, appLogger, jwtManager)
 
 	// Graceful shutdown channel
 	shutdown := make(chan os.Signal, 1)

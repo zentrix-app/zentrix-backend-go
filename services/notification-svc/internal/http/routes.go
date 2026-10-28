@@ -5,6 +5,7 @@ import (
 	"github.com/gofiber/swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	_ "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/docs"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
 )
@@ -13,7 +14,9 @@ type Handlers struct {
 	NotificationHandler *NotificationHandler
 }
 
-func SetupRoutes(app *fiber.App, notifSvc service.NotificationService, provider string, appLogger logger.Logger) {
+// SetupRoutes registers notification routes. test-send and preview are admin-only:
+// test-send mails an arbitrary address, so an open endpoint is a spam relay.
+func SetupRoutes(app *fiber.App, notifSvc service.NotificationService, provider string, appLogger logger.Logger, jwtManager *security.JWTManager) {
 	app.Use(
 		middleware.RequestID(),
 		middleware.Logger(appLogger),
@@ -33,6 +36,7 @@ func SetupRoutes(app *fiber.App, notifSvc service.NotificationService, provider 
 	// Operational and testing APIs under /api/v1/notifications
 	api := app.Group("/api/v1/notifications")
 	api.Get("/health", handler.HealthCheck)
-	api.Post("/test-send", handler.SendTestEmail)
-	api.Post("/preview", handler.PreviewTemplate)
+	admin := middleware.RequireAdminToken(jwtManager)
+	api.Post("/test-send", admin, handler.SendTestEmail)
+	api.Post("/preview", admin, handler.PreviewTemplate)
 }

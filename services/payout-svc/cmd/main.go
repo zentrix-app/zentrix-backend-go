@@ -16,6 +16,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/http"
@@ -113,7 +114,11 @@ func main() {
 	app := fiber.New(fiber.Config{
 		ReadBufferSize: cfg.Server.ReadBufferSize,
 	})
-	http.SetupRoutes(app, payoutSvc, cfg.Blockchain.Mode, appLogger)
+	jwtManager, err := security.NewVerifierFromEnv()
+	if err != nil {
+		appLogger.Fatal("init jwt verifier failed", logger.Error(err))
+	}
+	http.SetupRoutes(app, payoutSvc, cfg.Blockchain.Mode, appLogger, jwtManager)
 
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)

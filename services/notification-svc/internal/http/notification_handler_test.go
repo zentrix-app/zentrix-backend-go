@@ -9,21 +9,25 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
 )
 
-func setupTestApp() (*fiber.App, service.NotificationService) {
+var testKeys *jwttest.Pair
+
+func setupTestApp(t *testing.T) (*fiber.App, service.NotificationService) {
 	app := fiber.New()
+	testKeys = jwttest.NewPair(t)
 	log := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "info", Stdout: false}))
 	mockSender := service.NewMockEmailSender(log)
 	notifSvc := service.NewNotificationService(mockSender, log)
 
-	SetupRoutes(app, notifSvc, "mock", log)
+	SetupRoutes(app, notifSvc, "mock", log, testKeys.Verifier)
 	return app, notifSvc
 }
 
 func TestHealthCheck(t *testing.T) {
-	app, _ := setupTestApp()
+	app, _ := setupTestApp(t)
 
 	req := httptest.NewRequest("GET", "/health", nil)
 	resp, err := app.Test(req)
@@ -46,7 +50,7 @@ func TestHealthCheck(t *testing.T) {
 }
 
 func TestSendTestEmail(t *testing.T) {
-	app, _ := setupTestApp()
+	app, _ := setupTestApp(t)
 
 	payload := map[string]interface{}{
 		"recipient": "test@example.com",
@@ -59,6 +63,7 @@ func TestSendTestEmail(t *testing.T) {
 	body, _ := json.Marshal(payload)
 
 	req := httptest.NewRequest("POST", "/api/v1/notifications/test-send", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+testKeys.AdminToken(t))
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := app.Test(req)
@@ -72,7 +77,7 @@ func TestSendTestEmail(t *testing.T) {
 }
 
 func TestPreviewTemplate(t *testing.T) {
-	app, _ := setupTestApp()
+	app, _ := setupTestApp(t)
 
 	payload := map[string]interface{}{
 		"template": "PAYOUT_RECEIPT",
@@ -87,6 +92,7 @@ func TestPreviewTemplate(t *testing.T) {
 	body, _ := json.Marshal(payload)
 
 	req := httptest.NewRequest("POST", "/api/v1/notifications/preview", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+testKeys.AdminToken(t))
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := app.Test(req)
@@ -100,7 +106,7 @@ func TestPreviewTemplate(t *testing.T) {
 }
 
 func TestSwaggerEndpoint(t *testing.T) {
-	app, _ := setupTestApp()
+	app, _ := setupTestApp(t)
 
 	req := httptest.NewRequest("GET", "/swagger/index.html", nil)
 	resp, err := app.Test(req)
@@ -110,5 +116,22 @@ func TestSwaggerEndpoint(t *testing.T) {
 
 	if resp.StatusCode != fiber.StatusOK {
 		t.Errorf("expected 200 OK for swagger UI, got %d", resp.StatusCode)
+	}
+}
+
+func TestNotificationRoutesRequireAdmin(t *testing.T) {
+	app, _ := setupTestApp(t)
+	for _, path := range []string{"/api/v1/notifications/test-send", "/api/v1/notifications/preview"} {
+		for name, token := range map[string]string{"no token": "", "user token": testKeys.UserToken(t)} {
+			req := httptest.NewRequest("POST", path, bytes.NewReader([]byte(`{"to":"victim@example.com"}`)))
+			req.Header.Set("Content-Type", "application/json")
+			if token != "" {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			resp, _ := app.Test(req)
+			if resp.StatusCode != fiber.StatusUnauthorized && resp.StatusCode != fiber.StatusForbidden {
+				t.Errorf("%s with %s: status %d", path, name, resp.StatusCode)
+			}
+		}
 	}
 }
