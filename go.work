@@ -7,4 +7,5 @@ use (
 	./services/notification-svc
 	./services/payout-svc
 	./services/wallet-svc
+	./tools/broker-sim
 )
