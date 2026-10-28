@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"gopkg.in/yaml.v3"
 )
 
@@ -104,10 +105,24 @@ type KafkaConfig struct {
 
 // AuthConfig holds authentication configuration
 type AuthConfig struct {
-	SecretKey                string `yaml:"secretKey"`
+	// JwtPrivateKeyPEM is the RS256 signing key, from AUTH_JWT_PRIVATE_KEY (PEM,
+	// "\n" allowed) or the file at AUTH_JWT_PRIVATE_KEY_FILE. Never from YAML.
+	JwtPrivateKeyPEM         string `yaml:"-"`
 	JwtKeyId                 string `yaml:"jwtKeyId"` // Kong credential key (iss claim), e.g. zentrix-key
 	AccessTokenExpireMinute  int    `yaml:"accessTokenExpireMinute"`
 	RefreshTokenExpireMinute int    `yaml:"refreshTokenExpireMinute"`
+	// DataEncryptionKey is a base64 32-byte AES key. It decrypts Tenant.SsoClientSecretEnc
+	// and seals SSO login tickets. Only from env DATA_ENCRYPTION_KEY, never from YAML.
+	DataEncryptionKey string    `yaml:"-"`
+	SSO               SSOConfig `yaml:"sso"`
+}
+
+// SSOConfig holds broker OIDC login configuration
+type SSOConfig struct {
+	// AllowedRedirectURIs is the exact-match allowlist of frontend SSO callback URLs.
+	AllowedRedirectURIs []string `yaml:"allowedRedirectURIs"`
+	TicketTTLMinute     int      `yaml:"ticketTTLMinute"`
+	HTTPTimeoutSecond   int      `yaml:"httpTimeoutSecond"`
 }
 
 // LoadConfig loads configuration from YAML file with fallback to environment variables
@@ -158,11 +173,22 @@ func LoadConfig() *Config {
 		config.Kafka.Brokers = splitNonEmpty(brokers)
 	}
 
-	config.Auth.SecretKey = getEnv("AUTH_JWT_SECRET", config.Auth.SecretKey)
+	privateKey, err := security.LoadPEM(os.Getenv("AUTH_JWT_PRIVATE_KEY"), os.Getenv("AUTH_JWT_PRIVATE_KEY_FILE"))
+	if err != nil {
+		log.Fatalf("AUTH_JWT_PRIVATE_KEY_FILE: %v", err)
+	}
+	config.Auth.JwtPrivateKeyPEM = privateKey
+	config.Auth.DataEncryptionKey = os.Getenv("DATA_ENCRYPTION_KEY")
+	if uris := os.Getenv("AUTH_SSO_REDIRECT_URIS"); uris != "" {
+		config.Auth.SSO.AllowedRedirectURIs = splitNonEmpty(uris)
+	}
 
+	if config.Auth.JwtPrivateKeyPEM == "" {
+		log.Fatal("AUTH_JWT_PRIVATE_KEY_FILE (or AUTH_JWT_PRIVATE_KEY) is required, see `make jwt-keys`")
+	}
 	if strings.EqualFold(config.Environment, "production") {
-		if config.Auth.SecretKey == "" || config.Database.Password == "" {
-			log.Fatal("production requires AUTH_JWT_SECRET and DB_PASSWORD")
+		if config.Database.Password == "" || config.Auth.DataEncryptionKey == "" {
+			log.Fatal("production requires DB_PASSWORD and DATA_ENCRYPTION_KEY")
 		}
 	}
 
@@ -195,13 +221,6 @@ func splitNonEmpty(value string) []string {
 		}
 	}
 	return result
-}
-
-func GetSecretKey() string {
-	if globalConfig != nil {
-		return globalConfig.Auth.SecretKey
-	}
-	return ""
 }
 
 func GetJwtKeyId() string {

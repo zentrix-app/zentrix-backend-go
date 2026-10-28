@@ -30,4 +30,12 @@ var (
 	CodeLockingAccount   = customCode{code: 304, message: "Account is locked", httpStatus: http.StatusForbidden}
 	CodeDBError          = customCode{code: 500, message: "Database cannot execute", httpStatus: http.StatusInternalServerError}
 	CodeInternalError    = customCode{code: 501, message: "Internal server error", httpStatus: http.StatusInternalServerError}
+
+	CodeSSOTenantNotFound     = customCode{code: 310, message: "Broker not found or SSO not enabled", httpStatus: http.StatusBadRequest}
+	CodeSSORedirectNotAllowed = customCode{code: 311, message: "redirect_uri is not allowed", httpStatus: http.StatusBadRequest}
+	CodeSSOFailed             = customCode{code: 312, message: "SSO login failed, please try again", httpStatus: http.StatusUnauthorized}
+	CodeSSOEmailRequired      = customCode{code: 313, message: "Broker did not provide an email address", httpStatus: http.StatusForbidden}
+	CodeSSOEmailNotVerified   = customCode{code: 314, message: "Email is not verified by the broker", httpStatus: http.StatusForbidden}
+	CodeSSOConflict           = customCode{code: 315, message: "Account is already linked to another broker identity", httpStatus: http.StatusConflict}
+	CodeSSOProviderError      = customCode{code: 316, message: "Broker SSO is unavailable", httpStatus: http.StatusBadGateway}
 )

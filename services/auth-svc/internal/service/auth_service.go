@@ -5,43 +5,53 @@ import (
 	"errors"
 	"time"
 
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
-
-	_const "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/const"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	_const "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/const"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/sso"
 	"golang.org/x/crypto/bcrypt"
 )
 
 // AuthService defines the business operations for authentication and user accounts.
 type AuthService interface {
 	AdminLogin(ctx context.Context, req *dto.AdminLoginRequest) (*dto.AdminLoginResponse, error)
+	SSOAuthorize(ctx context.Context, req *dto.SSOAuthorizeRequest) (*dto.SSOAuthorizeResponse, error)
 	SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*dto.SSOLoginResponse, error)
+	RefreshToken(ctx context.Context, req *dto.RefreshTokenRequest) (*dto.RefreshTokenResponse, error)
 	Login(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error)
 	GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error)
 }
 
 type authService struct {
-	userRepo   repository.UserRepository
-	adminRepo  repository.AdminRepository
-	jwtManager *security.JWTManager
-	logger     logger.Logger
+	userRepo     repository.UserRepository
+	adminRepo    repository.AdminRepository
+	ssoRepo      repository.SSORepository
+	ssoClient    *sso.Client
+	secretCipher *security.Cipher
+	jwtManager   *security.JWTManager
+	logger       logger.Logger
 }
 
 // NewAuthService constructs a production AuthService.
 func NewAuthService(
 	userRepo repository.UserRepository,
 	adminRepo repository.AdminRepository,
+	ssoRepo repository.SSORepository,
+	ssoClient *sso.Client,
+	secretCipher *security.Cipher,
 	jwtManager *security.JWTManager,
 	log logger.Logger,
 ) AuthService {
 	return &authService{
-		userRepo:   userRepo,
-		adminRepo:  adminRepo,
-		jwtManager: jwtManager,
-		logger:     log,
+		userRepo:     userRepo,
+		adminRepo:    adminRepo,
+		ssoRepo:      ssoRepo,
+		ssoClient:    ssoClient,
+		secretCipher: secretCipher,
+		jwtManager:   jwtManager,
+		logger:       log,
 	}
 }
 
@@ -83,61 +93,6 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 		Status:       true,
 		AdminID:      admin.ID,
 		Role:         admin.Role,
-		AccessToken:  accessToken,
-		RefreshToken: refreshToken,
-	}, nil
-}
-
-func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*dto.SSOLoginResponse, error) {
-	user, err := s.userRepo.FindByEmail(ctx, req.Email)
-	if err != nil && !errors.Is(err, repository.ErrUserNotFound) {
-		s.logger.Error("find user by email failed", logger.Error(err))
-		return nil, errors.New(_const.CodeDBError.Message())
-	}
-
-	now := time.Now().UTC()
-	if user == nil {
-		// User does not exist, provision according to broker SSO
-		user = &entity.User{
-			Name:          req.Name,
-			Email:         req.Email,
-			EmailVerified: req.EmailVerified,
-			Status:        "ACTIVE",
-			LastLoginAt:   &now,
-		}
-		if err := s.userRepo.Create(ctx, user); err != nil {
-			s.logger.Error("create sso user failed", logger.Error(err))
-			return nil, errors.New(_const.CodeDBError.Message())
-		}
-	} else {
-		if user.Status != "ACTIVE" {
-			return nil, errors.New(_const.CodeLockingAccount.Message())
-		}
-		user.LastLoginAt = &now
-		if req.EmailVerified && !user.EmailVerified {
-			user.EmailVerified = true
-		}
-		if req.Name != "" && user.Name != req.Name {
-			user.Name = req.Name
-		}
-		_ = s.userRepo.Update(ctx, user)
-	}
-
-	accessToken, err := s.jwtManager.GenerateAccessToken(uint(user.ID))
-	if err != nil {
-		s.logger.Error("generate user access token failed", logger.Error(err))
-		return nil, errors.New(_const.CodeInternalError.Message())
-	}
-	refreshToken, err := s.jwtManager.GenerateRefreshToken(uint(user.ID))
-	if err != nil {
-		s.logger.Error("generate user refresh token failed", logger.Error(err))
-		return nil, errors.New(_const.CodeInternalError.Message())
-	}
-
-	return &dto.SSOLoginResponse{
-		Status:       true,
-		UserID:       user.ID,
-		Email:        user.Email,
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
 	}, nil

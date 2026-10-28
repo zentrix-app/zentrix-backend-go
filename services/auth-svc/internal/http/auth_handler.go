@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
@@ -96,15 +95,46 @@ func (h *AuthHandler) AdminLogin(ctx *fiber.Ctx) error {
 	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), result)
 }
 
-// SSOLogin godoc
-// @Summary Broker SSO / OIDC Login
-// @Description Authenticates or provisions traders and IBs via Broker SSO callback.
+// SSOAuthorize godoc
+// @Summary Start Broker SSO / OIDC Login
+// @Description Returns the broker authorization URL (Authorization Code + PKCE) and an encrypted login ticket. Redirect the browser to authorization_url and keep login_ticket until the callback.
 // @Tags Auth
 // @Accept json
 // @Produce json
-// @Param request body dto.SSOLoginRequest true "SSO Callback Payload"
+// @Param request body dto.SSOAuthorizeRequest true "Tenant and frontend callback URL"
+// @Success 200 {object} response.ResponseModel "Authorization URL created"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /auth/sso/authorize [post]
+func (h *AuthHandler) SSOAuthorize(ctx *fiber.Ctx) error {
+	var req dto.SSOAuthorizeRequest
+	if err := ctx.BodyParser(&req); err != nil {
+		return response.BadRequest(ctx, "invalid request body")
+	}
+
+	req.TenantCode = strings.TrimSpace(req.TenantCode)
+	req.RedirectURI = strings.TrimSpace(req.RedirectURI)
+	if req.TenantCode == "" || req.RedirectURI == "" {
+		return response.BadRequest(ctx, "tenant_code and redirect_uri are required")
+	}
+
+	result, err := h.authService.SSOAuthorize(ctx.UserContext(), &req)
+	if err != nil {
+		return mapAuthError(ctx, err)
+	}
+
+	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), result)
+}
+
+// SSOLogin godoc
+// @Summary Complete Broker SSO / OIDC Login
+// @Description Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only.
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param request body dto.SSOLoginRequest true "Code, state and login ticket from the SSO redirect"
 // @Success 200 {object} response.ResponseModel "SSO login success"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 401 {object} response.ResponseModel "SSO verification failed"
 // @Router /auth/sso/callback [post]
 func (h *AuthHandler) SSOLogin(ctx *fiber.Ctx) error {
 	var req dto.SSOLoginRequest
@@ -112,14 +142,42 @@ func (h *AuthHandler) SSOLogin(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
-	req.Email = strings.TrimSpace(strings.ToLower(req.Email))
-	if req.Email == "" || req.TenantID == uuid.Nil || req.ExternalUserUUID == "" {
-		return response.BadRequest(ctx, "tenant_id, external_user_uuid and email are required")
+	req.TenantCode = strings.TrimSpace(req.TenantCode)
+	if req.TenantCode == "" || req.Code == "" || req.State == "" || req.LoginTicket == "" {
+		return response.BadRequest(ctx, "tenant_code, code, state and login_ticket are required")
 	}
 
 	result, err := h.authService.SSOLogin(ctx.UserContext(), &req)
 	if err != nil {
-		h.logger.Warn("sso login failed", logger.Error(err), logger.String("email", req.Email))
+		return mapAuthError(ctx, err)
+	}
+
+	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), result)
+}
+
+// RefreshToken godoc
+// @Summary Refresh Access Token
+// @Description Exchanges a user or admin refresh token for a new token pair. Account, membership and tenant status and the F0/F1/F2 role are re-read from the database.
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param request body dto.RefreshTokenRequest true "Refresh token"
+// @Success 200 {object} response.ResponseModel "New token pair"
+// @Failure 401 {object} response.ResponseModel "Invalid or expired refresh token"
+// @Failure 403 {object} response.ResponseModel "Account locked"
+// @Router /auth/token/refresh [post]
+func (h *AuthHandler) RefreshToken(ctx *fiber.Ctx) error {
+	var req dto.RefreshTokenRequest
+	if err := ctx.BodyParser(&req); err != nil {
+		return response.BadRequest(ctx, "invalid request body")
+	}
+	req.RefreshToken = strings.TrimSpace(req.RefreshToken)
+	if req.RefreshToken == "" {
+		return response.BadRequest(ctx, "refresh_token is required")
+	}
+
+	result, err := h.authService.RefreshToken(ctx.UserContext(), &req)
+	if err != nil {
 		return mapAuthError(ctx, err)
 	}
 
@@ -163,8 +221,17 @@ func mapAuthError(ctx *fiber.Ctx, err error) error {
 		_const.CodeUserNotFound.Message():
 		return response.Unauthorized(ctx, msg)
 	case _const.CodeUserNotActivated.Message(),
-		_const.CodeLockingAccount.Message():
+		_const.CodeLockingAccount.Message(),
+		_const.CodeSSOEmailRequired.Message(),
+		_const.CodeSSOEmailNotVerified.Message():
 		return response.Error(ctx, fiber.StatusForbidden, msg, err)
+	case _const.CodeSSOFailed.Message(),
+		_const.CodeUnauthorized.Message():
+		return response.Unauthorized(ctx, msg)
+	case _const.CodeSSOConflict.Message():
+		return response.Error(ctx, fiber.StatusConflict, msg, err)
+	case _const.CodeSSOProviderError.Message():
+		return response.Error(ctx, fiber.StatusBadGateway, msg, err)
 	case _const.CodeDBError.Message(),
 		_const.CodeInternalError.Message():
 		return response.InternalError(ctx, msg, err)

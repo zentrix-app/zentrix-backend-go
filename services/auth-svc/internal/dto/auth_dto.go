@@ -20,20 +20,48 @@ type AdminLoginResponse struct {
 	RefreshToken string    `json:"refresh_token"`
 }
 
-// SSOLoginRequest represents user identity received from a broker's SSO / OIDC callback.
+// SSOAuthorizeRequest starts a broker SSO login.
+type SSOAuthorizeRequest struct {
+	TenantCode  string `json:"tenant_code" validate:"required"`
+	RedirectURI string `json:"redirect_uri" validate:"required"`
+}
+
+// SSOAuthorizeResponse carries the broker login URL and an opaque, encrypted
+// login ticket. The frontend keeps the ticket (e.g. in sessionStorage) and sends
+// it back with the code and state on the callback.
+type SSOAuthorizeResponse struct {
+	AuthorizationURL string `json:"authorization_url"`
+	LoginTicket      string `json:"login_ticket"`
+}
+
+// SSOLoginRequest is what the frontend received on its redirect_uri from the broker.
+// The identity is never taken from the request: it comes from the verified id_token.
 type SSOLoginRequest struct {
-	TenantID         uuid.UUID `json:"tenant_id" validate:"required"`
-	ExternalUserUUID string    `json:"external_user_uuid" validate:"required"`
-	Email            string    `json:"email" validate:"required,email"`
-	Name             string    `json:"name"`
-	EmailVerified    bool      `json:"email_verified"`
+	TenantCode  string `json:"tenant_code" validate:"required"`
+	Code        string `json:"code" validate:"required"`
+	State       string `json:"state" validate:"required"`
+	LoginTicket string `json:"login_ticket" validate:"required"`
 }
 
 // SSOLoginResponse represents JWT tokens issued to a trader / IB logging in via SSO.
 type SSOLoginResponse struct {
+	Status       bool      `json:"status"`
+	UserID       uint64    `json:"user_id"`
+	Email        string    `json:"email"`
+	TenantID     uuid.UUID `json:"tenant_id"`
+	TenantUserID uuid.UUID `json:"tenant_user_id"`
+	AccessToken  string    `json:"access_token"`
+	RefreshToken string    `json:"refresh_token"`
+}
+
+// RefreshTokenRequest exchanges a refresh token (user or admin) for a new token pair.
+type RefreshTokenRequest struct {
+	RefreshToken string `json:"refresh_token" validate:"required"`
+}
+
+// RefreshTokenResponse is a freshly issued token pair.
+type RefreshTokenResponse struct {
 	Status       bool   `json:"status"`
-	UserID       uint64 `json:"user_id"`
-	Email        string `json:"email"`
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 }

@@ -132,9 +132,9 @@
                 }
             }
         },
-        "/auth/sso/callback": {
+        "/auth/sso/authorize": {
             "post": {
-                "description": "Authenticates or provisions traders and IBs via Broker SSO callback.",
+                "description": "Returns the broker authorization URL (Authorization Code + PKCE) and an encrypted login ticket. Redirect the browser to authorization_url and keep login_ticket until the callback.",
                 "consumes": [
                     "application/json"
                 ],
@@ -144,10 +144,50 @@
                 "tags": [
                     "Auth"
                 ],
-                "summary": "Broker SSO / OIDC Login",
+                "summary": "Start Broker SSO / OIDC Login",
                 "parameters": [
                     {
-                        "description": "SSO Callback Payload",
+                        "description": "Tenant and frontend callback URL",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.SSOAuthorizeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Authorization URL created",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/sso/callback": {
+            "post": {
+                "description": "Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Complete Broker SSO / OIDC Login",
+                "parameters": [
+                    {
+                        "description": "Code, state and login ticket from the SSO redirect",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -165,6 +205,58 @@
                     },
                     "400": {
                         "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "SSO verification failed",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/token/refresh": {
+            "post": {
+                "description": "Exchanges a user or admin refresh token for a new token pair. Account, membership and tenant status and the F0/F1/F2 role are re-read from the database.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Refresh Access Token",
+                "parameters": [
+                    {
+                        "description": "Refresh token",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.RefreshTokenRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "New token pair",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Invalid or expired refresh token",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Account locked",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -207,27 +299,51 @@
                 }
             }
         },
+        "dto.RefreshTokenRequest": {
+            "type": "object",
+            "required": [
+                "refresh_token"
+            ],
+            "properties": {
+                "refresh_token": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SSOAuthorizeRequest": {
+            "type": "object",
+            "required": [
+                "redirect_uri",
+                "tenant_code"
+            ],
+            "properties": {
+                "redirect_uri": {
+                    "type": "string"
+                },
+                "tenant_code": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.SSOLoginRequest": {
             "type": "object",
             "required": [
-                "email",
-                "external_user_uuid",
-                "tenant_id"
+                "code",
+                "login_ticket",
+                "state",
+                "tenant_code"
             ],
             "properties": {
-                "email": {
+                "code": {
                     "type": "string"
                 },
-                "email_verified": {
-                    "type": "boolean"
-                },
-                "external_user_uuid": {
+                "login_ticket": {
                     "type": "string"
                 },
-                "name": {
+                "state": {
                     "type": "string"
                 },
-                "tenant_id": {
+                "tenant_code": {
                     "type": "string"
                 }
             }

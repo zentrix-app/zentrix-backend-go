@@ -22,22 +22,38 @@ definitions:
     - email
     - password
     type: object
-  dto.SSOLoginRequest:
+  dto.RefreshTokenRequest:
     properties:
-      email:
-        type: string
-      email_verified:
-        type: boolean
-      external_user_uuid:
-        type: string
-      name:
-        type: string
-      tenant_id:
+      refresh_token:
         type: string
     required:
-    - email
-    - external_user_uuid
-    - tenant_id
+    - refresh_token
+    type: object
+  dto.SSOAuthorizeRequest:
+    properties:
+      redirect_uri:
+        type: string
+      tenant_code:
+        type: string
+    required:
+    - redirect_uri
+    - tenant_code
+    type: object
+  dto.SSOLoginRequest:
+    properties:
+      code:
+        type: string
+      login_ticket:
+        type: string
+      state:
+        type: string
+      tenant_code:
+        type: string
+    required:
+    - code
+    - login_ticket
+    - state
+    - tenant_code
     type: object
   response.ResponseModel:
     properties:
@@ -138,13 +154,42 @@ paths:
       summary: Get Current Authenticated User Profile
       tags:
       - Auth
+  /auth/sso/authorize:
+    post:
+      consumes:
+      - application/json
+      description: Returns the broker authorization URL (Authorization Code + PKCE)
+        and an encrypted login ticket. Redirect the browser to authorization_url and
+        keep login_ticket until the callback.
+      parameters:
+      - description: Tenant and frontend callback URL
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.SSOAuthorizeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Authorization URL created
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Start Broker SSO / OIDC Login
+      tags:
+      - Auth
   /auth/sso/callback:
     post:
       consumes:
       - application/json
-      description: Authenticates or provisions traders and IBs via Broker SSO callback.
+      description: Exchanges the authorization code returned by the broker. The user
+        is identified from the verified id_token only.
       parameters:
-      - description: SSO Callback Payload
+      - description: Code, state and login ticket from the SSO redirect
         in: body
         name: request
         required: true
@@ -161,7 +206,42 @@ paths:
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
-      summary: Broker SSO / OIDC Login
+        "401":
+          description: SSO verification failed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Complete Broker SSO / OIDC Login
+      tags:
+      - Auth
+  /auth/token/refresh:
+    post:
+      consumes:
+      - application/json
+      description: Exchanges a user or admin refresh token for a new token pair. Account,
+        membership and tenant status and the F0/F1/F2 role are re-read from the database.
+      parameters:
+      - description: Refresh token
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.RefreshTokenRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: New token pair
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Invalid or expired refresh token
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Account locked
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Refresh Access Token
       tags:
       - Auth
 securityDefinitions:

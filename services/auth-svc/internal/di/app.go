@@ -2,6 +2,7 @@ package di
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/migration"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/sso"
 )
 
 // App holds all application dependencies and the HTTP server.
@@ -46,12 +48,15 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 	metrics := telemetry.NewMetrics("auth_svc")
 
 	// 3. JWT Manager
-	jwtManager := security.NewJWTManager(security.JWTConfig{
-		SecretKey:     cfg.Auth.SecretKey,
+	jwtManager, err := security.NewJWTManager(security.JWTConfig{
+		PrivateKeyPEM: cfg.Auth.JwtPrivateKeyPEM,
 		KeyID:         cfg.Auth.JwtKeyId,
 		AccessExpiry:  time.Duration(cfg.Auth.AccessTokenExpireMinute) * time.Minute,
 		RefreshExpiry: time.Duration(cfg.Auth.RefreshTokenExpireMinute) * time.Minute,
 	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("jwt manager: %w", err)
+	}
 
 	// 4. Database
 	dbConfig := database.DatabaseConfig{
@@ -83,12 +88,25 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 		return nil, nil, fmt.Errorf("auto migrate: %w", err)
 	}
 
-	// 6. Repositories & Services
+	// 6. Broker SSO (OIDC)
+	secretCipher, ticketCipher, err := newSSOCiphers(cfg, appLogger)
+	if err != nil {
+		_ = database.CloseDatabase(db)
+		return nil, nil, err
+	}
+	ssoClient := sso.NewClient(ticketCipher, sso.Config{
+		AllowedRedirectURIs: cfg.Auth.SSO.AllowedRedirectURIs,
+		TicketTTL:           time.Duration(cfg.Auth.SSO.TicketTTLMinute) * time.Minute,
+		HTTPTimeout:         time.Duration(cfg.Auth.SSO.HTTPTimeoutSecond) * time.Second,
+	})
+
+	// 7. Repositories & Services
 	userRepo := repository.NewUserRepository(db)
 	adminRepo := repository.NewAdminRepository(db)
-	authService := service.NewAuthService(userRepo, adminRepo, jwtManager, appLogger)
+	ssoRepo := repository.NewSSORepository(db)
+	authService := service.NewAuthService(userRepo, adminRepo, ssoRepo, ssoClient, secretCipher, jwtManager, appLogger)
 
-	// 7. Handlers & HTTP App
+	// 8. Handlers & HTTP App
 	authHandler := http.NewAuthHandler(appLogger, authService)
 	handlers := http.Handlers{
 		AuthHandler: authHandler,
@@ -121,4 +139,26 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 		Config:   cfg,
 		FiberApp: app,
 	}, cleanup, nil
+}
+
+// newSSOCiphers returns the cipher for tenant SSO secrets (nil without
+// DATA_ENCRYPTION_KEY) and the cipher sealing login tickets.
+func newSSOCiphers(cfg *config.Config, log logger.Logger) (secretCipher, ticketCipher *security.Cipher, err error) {
+	if cfg.Auth.DataEncryptionKey != "" {
+		c, err := security.NewCipherFromBase64(cfg.Auth.DataEncryptionKey)
+		if err != nil {
+			return nil, nil, fmt.Errorf("DATA_ENCRYPTION_KEY: %w", err)
+		}
+		return c, c, nil
+	}
+
+	// Dev only: production refuses to start without the key (see config).
+	// Restarting the service invalidates logins that are in progress.
+	log.Warn("DATA_ENCRYPTION_KEY not set: using an ephemeral ticket key; encrypted tenant SSO secrets cannot be read")
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, nil, fmt.Errorf("generate ephemeral key: %w", err)
+	}
+	c, err := security.NewCipher(key)
+	return nil, c, err
 }

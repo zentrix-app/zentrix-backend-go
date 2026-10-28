@@ -63,9 +63,15 @@ redis:
     maxActive: 10000
 
 auth:
-  secretKey: +hd>PywO8jrAnIewJvK7U[bU1;*28m
+  # JWT keys are never set here: auth-svc uses AUTH_JWT_PRIVATE_KEY_FILE, wallet-svc AUTH_JWT_PUBLIC_KEY_FILE (make jwt-keys).
   jwtKeyId: zentrix-key # Kong consumer key (iss claim), see infra/kongs/kong.yml
   accessTokenExpireMinute: 60
   refreshTokenExpireMinute: 1440
+  sso:
+    # Exact frontend callback URLs; override with AUTH_SSO_REDIRECT_URIS (comma separated).
+    allowedRedirectURIs:
+      - "http://localhost:3000/auth/sso/callback"
+    ticketTTLMinute: 10
+    httpTimeoutSecond: 10
 
 

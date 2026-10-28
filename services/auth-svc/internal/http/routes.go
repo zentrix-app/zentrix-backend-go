@@ -33,8 +33,9 @@ func SetupRoutes(app *fiber.App, handlers Handlers, metrics *telemetry.Metrics, 
 	authGroup := api.Group("/auth")
 	authGroup.Post("/login", handlers.AuthHandler.Login)
 	authGroup.Post("/admin/login", handlers.AuthHandler.AdminLogin)
+	authGroup.Post("/sso/authorize", handlers.AuthHandler.SSOAuthorize)
 	authGroup.Post("/sso/callback", handlers.AuthHandler.SSOLogin)
-	authGroup.Post("/sso/exchange", handlers.AuthHandler.SSOLogin)
+	authGroup.Post("/token/refresh", handlers.AuthHandler.RefreshToken)
 
 	protected := authGroup.Group("", middleware.AuthMiddleware(jwtManager))
 	protected.Get("/me", handlers.AuthHandler.GetProfile)
