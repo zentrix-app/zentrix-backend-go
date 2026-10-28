@@ -1,11 +1,14 @@
 package http
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
-	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/domain"
@@ -13,25 +16,19 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/service"
 )
 
+// BrokerHandler serves the broker data contract v1 (docs/business/broker-data-contract.md).
 type BrokerHandler struct {
-	ingestionSvc service.IngestionService
-	logger       logger.Logger
+	processor *service.Processor
+	puller    *service.StatementPuller
+	tenants   map[string]uuid.UUID // broker code -> tenant
+	logger    logger.Logger
 }
 
-func NewBrokerHandler(svc service.IngestionService, log logger.Logger) *BrokerHandler {
-	return &BrokerHandler{
-		ingestionSvc: svc,
-		logger:       log,
-	}
+func NewBrokerHandler(processor *service.Processor, puller *service.StatementPuller, tenants map[string]uuid.UUID, log logger.Logger) *BrokerHandler {
+	return &BrokerHandler{processor: processor, puller: puller, tenants: tenants, logger: log}
 }
 
 // HealthCheck handles GET /health and /api/v1/brokers/health
-// @Summary Broker Service Health
-// @Description Health check and service readiness probe
-// @Tags System
-// @Produce json
-// @Success 200 {object} response.ResponseModel "broker adapter service is healthy"
-// @Router /health [get]
 func (h *BrokerHandler) HealthCheck(c *fiber.Ctx) error {
 	return response.Success(c, fiber.StatusOK, "broker adapter service is healthy", fiber.Map{
 		"service":   "broker-svc",
@@ -42,31 +39,28 @@ func (h *BrokerHandler) HealthCheck(c *fiber.Ctx) error {
 
 // UploadCSVReport handles POST /api/v1/brokers/reports/csv
 // @Summary Upload Broker CSV Report
-// @Description Upload CSV report from MT4/MT5 brokers (Exness, XM, etc.) to ingest trades and resolve IB accounts.
+// @Description Admin upload of a trade report. Required columns: account, ticket, symbol, lots, close_time (UTC), rebate; optional currency (default USD).
 // @Tags Brokers
 // @Accept mpfd
 // @Produce json
 // @Param tenant_id formData string true "Tenant UUID" default(00000000-0000-0000-0000-000000000001)
 // @Param file formData file true "Broker Trade CSV File (.csv)"
-// @Success 200 {object} response.ResponseModel{data=service.IngestionSummary} "broker CSV report processed successfully"
+// @Success 200 {object} response.ResponseModel{data=service.Result} "broker CSV report processed"
 // @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Failure 503 {object} response.ResponseModel "Database or Kafka unavailable, retry"
+// @Security BearerAuth
+// @Failure 401 {object} response.ResponseModel "Admin token required"
 // @Router /brokers/reports/csv [post]
 func (h *BrokerHandler) UploadCSVReport(ctx *fiber.Ctx) error {
-	tenantIDStr := ctx.FormValue("tenant_id")
-	if tenantIDStr == "" {
-		return response.BadRequest(ctx, "tenant_id form field is required")
-	}
-	tenantID, err := uuid.Parse(tenantIDStr)
+	tenantID, err := uuid.Parse(ctx.FormValue("tenant_id"))
 	if err != nil {
-		return response.BadRequest(ctx, "invalid tenant_id")
+		return response.BadRequest(ctx, "tenant_id form field must be a tenant UUID")
 	}
 
 	fileHeader, err := ctx.FormFile("file")
 	if err != nil {
 		return response.BadRequest(ctx, "CSV file is required in 'file' form-data")
 	}
-
 	file, err := fileHeader.Open()
 	if err != nil {
 		return response.InternalError(ctx, "failed to open uploaded file", err)
@@ -78,83 +72,139 @@ func (h *BrokerHandler) UploadCSVReport(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "CSV parsing failed: "+err.Error())
 	}
 
-	summary, err := h.ingestionSvc.IngestTrades(ctx.UserContext(), tenantID, trades)
+	res, err := h.processor.IngestTrades(ctx.UserContext(), tenantID, trades)
 	if err != nil {
-		return response.InternalError(ctx, "trade ingestion failed", err)
+		return h.fail(ctx, err)
 	}
-
-	return response.Success(ctx, fiber.StatusOK, "broker CSV report processed successfully", summary)
-}
-
-type WebhookTradeItem struct {
-	AccountNumber  string  `json:"account_number" example:"1002345"`
-	TicketID       string  `json:"ticket_id" example:"98765432"`
-	Symbol         string  `json:"symbol" example:"EURUSD"`
-	Lots           float64 `json:"lots" example:"1.50"`
-	CloseTime      string  `json:"close_time" example:"2026-10-25T14:30:00Z"`
-	RebateAmount   string  `json:"rebate_amount" example:"15.00"`
-	RebateCurrency string  `json:"rebate_currency" example:"USD"`
-}
-
-type WebhookPayload struct {
-	TenantID string             `json:"tenant_id" example:"00000000-0000-0000-0000-000000000001"`
-	Trades   []WebhookTradeItem `json:"trades"`
+	return response.Success(ctx, fiber.StatusOK, "broker CSV report processed", res)
 }
 
 // WebhookIngest handles POST /api/v1/brokers/webhooks/{broker}
-// @Summary Ingest Broker Webhook Trades
-// @Description Webhook endpoint for direct broker trade notifications (JSON format).
+// @Summary Broker Webhook (push)
+// @Description Broker pushes CLIENT_UPSERT, ACCOUNT_UPSERT and TRADE_CLOSED events. The tenant comes from the verified signature. Clawbacks are only accepted on the daily statement.
 // @Tags Brokers
 // @Accept json
 // @Produce json
 // @Param broker path string true "Broker Identifier (e.g. exness, xm)" default(exness)
-// @Param request body WebhookPayload true "Broker Trades Payload"
-// @Success 200 {object} response.ResponseModel{data=service.IngestionSummary} "broker webhook trades ingested"
-// @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Param X-Zentrix-Timestamp header string true "Unix seconds; rejected when more than 5 minutes off"
+// @Param X-Zentrix-Signature header string true "sha256=hex(HMAC-SHA256(broker secret, timestamp + \".\" + raw body))"
+// @Param request body domain.WebhookEnvelope true "Webhook events"
+// @Success 200 {object} response.ResponseModel{data=service.Result} "accepted / rejected per event"
+// @Failure 400 {object} response.ResponseModel "Invalid envelope"
+// @Failure 401 {object} response.ResponseModel "Invalid signature"
+// @Failure 503 {object} response.ResponseModel "Database or Kafka unavailable, retry"
 // @Router /brokers/webhooks/{broker} [post]
 func (h *BrokerHandler) WebhookIngest(ctx *fiber.Ctx) error {
-	var payload WebhookPayload
-	if err := ctx.BodyParser(&payload); err != nil {
-		return response.BadRequest(ctx, "invalid JSON payload")
+	tenantID, ok := webhookTenant(ctx)
+	if !ok {
+		return response.Unauthorized(ctx, "webhook not authenticated")
 	}
 
-	tenantID, err := uuid.Parse(payload.TenantID)
+	var env domain.WebhookEnvelope
+	if err := decodeBody(ctx.Body(), &env); err != nil {
+		return response.BadRequest(ctx, "invalid JSON envelope: "+err.Error())
+	}
+
+	res, err := h.processor.ProcessWebhook(ctx.UserContext(), tenantID, &env)
 	if err != nil {
-		return response.BadRequest(ctx, "invalid tenant_id")
+		return h.fail(ctx, err)
+	}
+	return response.Success(ctx, fiber.StatusOK, "webhook processed", res)
+}
+
+// UploadStatement handles POST /api/v1/brokers/{broker}/statements
+// @Summary Upload Daily Statement (push)
+// @Description Admin uploads a broker's daily statement. Lines are idempotent, so re-uploading a day is safe. Totals must match the lines or nothing is applied.
+// @Tags Brokers
+// @Accept json
+// @Produce json
+// @Param broker path string true "Broker Identifier" default(exness)
+// @Param request body domain.Statement true "Daily statement"
+// @Success 200 {object} response.ResponseModel{data=service.Result} "statement processed"
+// @Failure 400 {object} response.ResponseModel "Invalid statement or totals mismatch"
+// @Failure 404 {object} response.ResponseModel "Unknown broker"
+// @Security BearerAuth
+// @Router /brokers/{broker}/statements [post]
+func (h *BrokerHandler) UploadStatement(ctx *fiber.Ctx) error {
+	tenantID, ok := h.tenants[strings.ToLower(ctx.Params("broker"))]
+	if !ok {
+		return response.NotFound(ctx, "unknown broker")
 	}
 
-	var rawTrades []domain.RawBrokerTrade
-	for _, t := range payload.Trades {
-		lots := decimal.NewFromFloat(t.Lots)
-		rebate, err := decimal.NewFromString(t.RebateAmount)
-		if err != nil {
-			continue
-		}
-		closeTime, err := time.Parse(time.RFC3339, t.CloseTime)
-		if err != nil {
-			closeTime = time.Now().UTC()
-		}
-		curr := t.RebateCurrency
-		if curr == "" {
-			curr = "USD"
-		}
-
-		rawTrades = append(rawTrades, domain.RawBrokerTrade{
-			AccountNumber:  t.AccountNumber,
-			TicketID:       t.TicketID,
-			Symbol:         t.Symbol,
-			Lots:           lots,
-			CloseTime:      closeTime,
-			RebateAmount:   rebate,
-			RebateCurrency: curr,
-		})
+	var st domain.Statement
+	if err := decodeBody(ctx.Body(), &st); err != nil {
+		return response.BadRequest(ctx, "invalid JSON statement: "+err.Error())
 	}
 
-	summary, err := h.ingestionSvc.IngestTrades(ctx.UserContext(), tenantID, rawTrades)
+	res, err := h.processor.ProcessStatement(ctx.UserContext(), tenantID, &st, domain.StatementSourceUpload)
 	if err != nil {
-		return response.InternalError(ctx, "webhook ingestion failed", err)
+		return h.fail(ctx, err)
 	}
+	return response.Success(ctx, fiber.StatusOK, "statement processed", res)
+}
 
-	return response.Success(ctx, fiber.StatusOK, "broker webhook trades ingested", summary)
+// PullStatement handles POST /api/v1/brokers/{broker}/statements/pull
+// @Summary Pull Daily Statement Now (pull)
+// @Description Admin triggers a pull of one day's statement from the broker's statement endpoint (normally done daily by the scheduler).
+// @Tags Brokers
+// @Produce json
+// @Param broker path string true "Broker Identifier" default(exness)
+// @Param date query string true "Statement date YYYY-MM-DD"
+// @Success 200 {object} response.ResponseModel{data=service.Result} "statement pulled and processed"
+// @Failure 400 {object} response.ResponseModel "Invalid date or statement"
+// @Failure 404 {object} response.ResponseModel "No statement source for this broker"
+// @Failure 503 {object} response.ResponseModel "Broker endpoint, database or Kafka unavailable"
+// @Security BearerAuth
+// @Router /brokers/{broker}/statements/pull [post]
+func (h *BrokerHandler) PullStatement(ctx *fiber.Ctx) error {
+	res, err := h.puller.PullNow(ctx.UserContext(), strings.ToLower(ctx.Params("broker")), ctx.Query("date"))
+	if err != nil {
+		return h.fail(ctx, err)
+	}
+	return response.Success(ctx, fiber.StatusOK, "statement pulled and processed", res)
+}
+
+// ListPartners handles GET /api/v1/brokers/{broker}/partners
+// @Summary List Broker Partners (F0 candidates)
+// @Description Clients the broker reports as partner / IB, with their Zentrix membership if they have logged in. A hint for creating the tenant's F0; it never changes the tree.
+// @Tags Brokers
+// @Produce json
+// @Param broker path string true "Broker Identifier" default(exness)
+// @Success 200 {object} response.ResponseModel{data=[]domain.PartnerView} "partners"
+// @Failure 404 {object} response.ResponseModel "Unknown broker"
+// @Security BearerAuth
+// @Router /brokers/{broker}/partners [get]
+func (h *BrokerHandler) ListPartners(ctx *fiber.Ctx) error {
+	tenantID, ok := h.tenants[strings.ToLower(ctx.Params("broker"))]
+	if !ok {
+		return response.NotFound(ctx, "unknown broker")
+	}
+	partners, err := h.processor.ListPartners(ctx.UserContext(), tenantID)
+	if err != nil {
+		return h.fail(ctx, err)
+	}
+	return response.Success(ctx, fiber.StatusOK, "broker partners", partners)
+}
+
+func (h *BrokerHandler) fail(ctx *fiber.Ctx, err error) error {
+	switch {
+	case errors.Is(err, service.ErrInvalidEnvelope):
+		return response.BadRequest(ctx, err.Error())
+	case errors.Is(err, service.ErrUnknownSource):
+		return response.NotFound(ctx, err.Error())
+	default:
+		if h.logger != nil {
+			h.logger.Error("broker ingestion failed", logger.Error(err))
+		}
+		// Infrastructure failure: nothing is lost, the sender retries.
+		return response.Error(ctx, fiber.StatusServiceUnavailable, "temporarily unavailable, retry later", nil)
+	}
+}
+
+// decodeBody rejects unknown fields so a misspelled field is reported instead
+// of silently arriving as an empty value.
+func decodeBody(body []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
 }

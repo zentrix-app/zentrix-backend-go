@@ -11,7 +11,12 @@
     "paths": {
         "/brokers/reports/csv": {
             "post": {
-                "description": "Upload CSV report from MT4/MT5 brokers (Exness, XM, etc.) to ingest trades and resolve IB accounts.",
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Admin upload of a trade report. Required columns: account, ticket, symbol, lots, close_time (UTC), rebate; optional currency (default USD).",
                 "consumes": [
                     "multipart/form-data"
                 ],
@@ -41,7 +46,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "broker CSV report processed successfully",
+                        "description": "broker CSV report processed",
                         "schema": {
                             "allOf": [
                                 {
@@ -51,7 +56,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/service.IngestionSummary"
+                                            "$ref": "#/definitions/service.Result"
                                         }
                                     }
                                 }
@@ -64,8 +69,14 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
-                    "500": {
-                        "description": "Internal server error",
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "503": {
+                        "description": "Database or Kafka unavailable, retry",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -75,7 +86,7 @@
         },
         "/brokers/webhooks/{broker}": {
             "post": {
-                "description": "Webhook endpoint for direct broker trade notifications (JSON format).",
+                "description": "Broker pushes CLIENT_UPSERT, ACCOUNT_UPSERT and TRADE_CLOSED events. The tenant comes from the verified signature. Clawbacks are only accepted on the daily statement.",
                 "consumes": [
                     "application/json"
                 ],
@@ -85,7 +96,7 @@
                 "tags": [
                     "Brokers"
                 ],
-                "summary": "Ingest Broker Webhook Trades",
+                "summary": "Broker Webhook (push)",
                 "parameters": [
                     {
                         "type": "string",
@@ -96,18 +107,32 @@
                         "required": true
                     },
                     {
-                        "description": "Broker Trades Payload",
+                        "type": "string",
+                        "description": "Unix seconds; rejected when more than 5 minutes off",
+                        "name": "X-Zentrix-Timestamp",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "sha256=hex(HMAC-SHA256(broker secret, timestamp + \\",
+                        "name": "X-Zentrix-Signature",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Webhook events",
                         "name": "request",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/http.WebhookPayload"
+                            "$ref": "#/definitions/domain.WebhookEnvelope"
                         }
                     }
                 ],
                 "responses": {
                     "200": {
-                        "description": "broker webhook trades ingested",
+                        "description": "accepted / rejected per event",
                         "schema": {
                             "allOf": [
                                 {
@@ -117,7 +142,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/service.IngestionSummary"
+                                            "$ref": "#/definitions/service.Result"
                                         }
                                     }
                                 }
@@ -125,13 +150,19 @@
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Invalid envelope",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
-                    "500": {
-                        "description": "Internal server error",
+                    "401": {
+                        "description": "Invalid signature",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "503": {
+                        "description": "Database or Kafka unavailable, retry",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -139,19 +170,198 @@
                 }
             }
         },
-        "/health": {
+        "/brokers/{broker}/partners": {
             "get": {
-                "description": "Health check and service readiness probe",
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Clients the broker reports as partner / IB, with their Zentrix membership if they have logged in. A hint for creating the tenant's F0; it never changes the tree.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "System"
+                    "Brokers"
                 ],
-                "summary": "Broker Service Health",
+                "summary": "List Broker Partners (F0 candidates)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "default": "exness",
+                        "description": "Broker Identifier",
+                        "name": "broker",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
                 "responses": {
                     "200": {
-                        "description": "broker adapter service is healthy",
+                        "description": "partners",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/domain.PartnerView"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown broker",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/brokers/{broker}/statements": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Admin uploads a broker's daily statement. Lines are idempotent, so re-uploading a day is safe. Totals must match the lines or nothing is applied.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Brokers"
+                ],
+                "summary": "Upload Daily Statement (push)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "default": "exness",
+                        "description": "Broker Identifier",
+                        "name": "broker",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Daily statement",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.Statement"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "statement processed",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.Result"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid statement or totals mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown broker",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/brokers/{broker}/statements/pull": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Admin triggers a pull of one day's statement from the broker's statement endpoint (normally done daily by the scheduler).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Brokers"
+                ],
+                "summary": "Pull Daily Statement Now (pull)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "default": "exness",
+                        "description": "Broker Identifier",
+                        "name": "broker",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Statement date YYYY-MM-DD",
+                        "name": "date",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "statement pulled and processed",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/service.Result"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid date or statement",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "No statement source for this broker",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "503": {
+                        "description": "Broker endpoint, database or Kafka unavailable",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -161,53 +371,183 @@
         }
     },
     "definitions": {
-        "http.WebhookPayload": {
+        "domain.AccountUpsert": {
             "type": "object",
             "properties": {
-                "tenant_id": {
-                    "type": "string",
-                    "example": "00000000-0000-0000-0000-000000000001"
+                "account_number": {
+                    "type": "string"
+                },
+                "account_type": {
+                    "type": "string"
+                },
+                "client_id": {
+                    "type": "string"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "opened_at": {
+                    "type": "string"
+                },
+                "platform": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.ClawbackLine": {
+            "type": "object",
+            "properties": {
+                "account_number": {
+                    "type": "string"
+                },
+                "amount": {
+                    "type": "number"
+                },
+                "clawback_id": {
+                    "description": "ClawbackID is optional; without it the line is identified by statement\ndate + original ticket (one recall per order per statement).",
+                    "type": "string"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "original_ticket": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.ClientUpsert": {
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "type": "string"
+                },
+                "is_partner": {
+                    "type": "boolean"
+                },
+                "partner_code": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.PartnerView": {
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "type": "string"
+                },
+                "linked": {
+                    "type": "boolean"
+                },
+                "partner_code": {
+                    "type": "string"
+                },
+                "reported_at": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.Statement": {
+            "type": "object",
+            "properties": {
+                "accounts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.AccountUpsert"
+                    }
+                },
+                "clawbacks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.ClawbackLine"
+                    }
+                },
+                "clients": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.ClientUpsert"
+                    }
+                },
+                "schema_version": {
+                    "type": "string"
+                },
+                "statement_date": {
+                    "description": "YYYY-MM-DD",
+                    "type": "string"
+                },
+                "totals": {
+                    "$ref": "#/definitions/domain.StatementTotals"
                 },
                 "trades": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/http.WebhookTradeItem"
+                        "$ref": "#/definitions/domain.TradeLine"
                     }
                 }
             }
         },
-        "http.WebhookTradeItem": {
+        "domain.StatementTotals": {
+            "type": "object",
+            "properties": {
+                "clawback_count": {
+                    "type": "integer"
+                },
+                "clawback_total_usd": {
+                    "type": "number"
+                },
+                "rebate_total_usd": {
+                    "type": "number"
+                },
+                "trade_count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.TradeLine": {
             "type": "object",
             "properties": {
                 "account_number": {
-                    "type": "string",
-                    "example": "1002345"
+                    "type": "string"
                 },
                 "close_time": {
-                    "type": "string",
-                    "example": "2026-10-25T14:30:00Z"
+                    "type": "string"
                 },
                 "lots": {
-                    "type": "number",
-                    "example": 1.5
+                    "type": "number"
+                },
+                "open_time": {
+                    "type": "string"
                 },
                 "rebate_amount": {
-                    "type": "string",
-                    "example": "15.00"
+                    "type": "number"
                 },
                 "rebate_currency": {
-                    "type": "string",
-                    "example": "USD"
+                    "type": "string"
                 },
                 "symbol": {
-                    "type": "string",
-                    "example": "EURUSD"
+                    "type": "string"
                 },
-                "ticket_id": {
-                    "type": "string",
-                    "example": "98765432"
+                "ticket": {
+                    "type": "string"
                 }
             }
+        },
+        "domain.WebhookEnvelope": {
+            "type": "object"
         },
         "response.ResponseModel": {
             "type": "object",
@@ -224,22 +564,33 @@
                 }
             }
         },
-        "service.IngestionSummary": {
+        "service.LineResult": {
             "type": "object",
             "properties": {
+                "kind": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.Result": {
+            "type": "object",
+            "properties": {
+                "accepted": {
+                    "type": "integer"
+                },
                 "errors": {
                     "type": "array",
                     "items": {
-                        "type": "string"
+                        "$ref": "#/definitions/service.LineResult"
                     }
                 },
-                "total_processed": {
-                    "type": "integer"
-                },
-                "total_published": {
-                    "type": "integer"
-                },
-                "total_skipped": {
+                "rejected": {
                     "type": "integer"
                 }
             }

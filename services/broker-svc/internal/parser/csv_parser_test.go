@@ -21,7 +21,7 @@ func TestParseBrokerCSV_Standard(t *testing.T) {
 		t.Fatalf("expected 2 trades, got: %d", len(trades))
 	}
 
-	if trades[0].AccountNumber != "51234567" || trades[0].TicketID != "tx-001" {
+	if trades[0].AccountNumber != "51234567" || trades[0].Ticket != "tx-001" {
 		t.Errorf("unexpected trade 0: %+v", trades[0])
 	}
 	if trades[0].RebateAmount.String() != "10" {
@@ -54,5 +54,20 @@ func TestParseBrokerCSV_WithDollarPrefix(t *testing.T) {
 
 	if trades[0].RebateAmount.String() != "15.5" {
 		t.Errorf("expected rebate 15.5, got: %s", trades[0].RebateAmount.String())
+	}
+}
+
+func TestParseBrokerCSV_NeverInventsValues(t *testing.T) {
+	cases := map[string]string{
+		"missing close_time column": "account_number,ticket,symbol,lots,rebate\n51234567,tx-1,XAUUSD,1.25,10\n",
+		"missing lots column":       "account_number,ticket,symbol,close_time,rebate\n51234567,tx-1,XAUUSD,2026-10-10 14:30:00,10\n",
+		"empty close_time value":    "account_number,ticket,symbol,lots,close_time,rebate\n51234567,tx-1,XAUUSD,1.25,,10\n",
+		"unparseable close_time":    "account_number,ticket,symbol,lots,close_time,rebate\n51234567,tx-1,XAUUSD,1.25,yesterday,10\n",
+		"empty lots value":          "account_number,ticket,symbol,lots,close_time,rebate\n51234567,tx-1,XAUUSD,,2026-10-10 14:30:00,10\n",
+	}
+	for name, data := range cases {
+		if _, err := parser.ParseBrokerCSV(strings.NewReader(data)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

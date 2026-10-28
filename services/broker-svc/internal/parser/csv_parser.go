@@ -19,8 +19,12 @@ var timeFormats = []string{
 	"02/01/2006 15:04:05",
 }
 
-// ParseBrokerCSV parses a standard Forex Broker IB CSV report into RawBrokerTrade records.
-func ParseBrokerCSV(r io.Reader) ([]domain.RawBrokerTrade, error) {
+// ParseBrokerCSV parses an admin-uploaded trade report into trade lines.
+// Account, ticket, symbol, lots, close time and rebate columns are required:
+// a missing value is an error, never a default, because the close time decides
+// the commission % and the lots/symbol are shown to users. Times without a
+// zone are read as UTC.
+func ParseBrokerCSV(r io.Reader) ([]domain.TradeLine, error) {
 	reader := csv.NewReader(r)
 	reader.TrimLeadingSpace = true
 
@@ -40,15 +44,15 @@ func ParseBrokerCSV(r io.Reader) ([]domain.RawBrokerTrade, error) {
 	ticketIdx := getFirstIndex(colMap, "ticket", "ticket_id", "order_id", "position_id", "deal")
 	symbolIdx := getFirstIndex(colMap, "symbol", "pair", "instrument")
 	lotsIdx := getFirstIndex(colMap, "lots", "lot", "volume")
-	closeTimeIdx := getFirstIndex(colMap, "close_time", "closetime", "time", "date")
+	closeTimeIdx := getFirstIndex(colMap, "close_time", "closetime", "close")
 	rebateIdx := getFirstIndex(colMap, "rebate", "rebate_amount", "commission", "payout")
 	currencyIdx := getFirstIndex(colMap, "currency", "rebate_currency")
 
-	if accountIdx == -1 || ticketIdx == -1 || rebateIdx == -1 {
-		return nil, fmt.Errorf("CSV missing required columns: requires account, ticket and rebate columns")
+	if accountIdx == -1 || ticketIdx == -1 || symbolIdx == -1 || lotsIdx == -1 || closeTimeIdx == -1 || rebateIdx == -1 {
+		return nil, fmt.Errorf("CSV missing required columns: requires account, ticket, symbol, lots, close_time and rebate columns")
 	}
 
-	var results []domain.RawBrokerTrade
+	var results []domain.TradeLine
 	lineNum := 1
 
 	for {
@@ -60,57 +64,48 @@ func ParseBrokerCSV(r io.Reader) ([]domain.RawBrokerTrade, error) {
 		if err != nil {
 			return nil, fmt.Errorf("error reading CSV line %d: %w", lineNum, err)
 		}
-
-		account := strings.TrimSpace(record[accountIdx])
-		ticket := strings.TrimSpace(record[ticketIdx])
-		if account == "" || ticket == "" {
-			continue // Skip blank lines
-		}
-
-		symbol := "XAUUSD"
-		if symbolIdx != -1 && symbolIdx < len(record) {
-			symbol = strings.ToUpper(strings.TrimSpace(record[symbolIdx]))
-		}
-
-		lots := decimal.NewFromFloat(1.0)
-		if lotsIdx != -1 && lotsIdx < len(record) {
-			if l, err := decimal.NewFromString(strings.TrimSpace(record[lotsIdx])); err == nil {
-				lots = l
+		field := func(idx int) string {
+			if idx < 0 || idx >= len(record) {
+				return ""
 			}
+			return strings.TrimSpace(record[idx])
+		}
+
+		account, ticket := field(accountIdx), field(ticketIdx)
+		if account == "" && ticket == "" {
+			continue // blank line
+		}
+
+		lots, err := decimal.NewFromString(field(lotsIdx))
+		if err != nil {
+			return nil, fmt.Errorf("invalid lots at line %d", lineNum)
 		}
 
 		var closeTime time.Time
-		if closeTimeIdx != -1 && closeTimeIdx < len(record) {
-			tStr := strings.TrimSpace(record[closeTimeIdx])
-			for _, layout := range timeFormats {
-				if t, err := time.Parse(layout, tStr); err == nil {
-					closeTime = t
-					break
-				}
+		for _, layout := range timeFormats {
+			if t, err := time.Parse(layout, field(closeTimeIdx)); err == nil {
+				closeTime = t.UTC()
+				break
 			}
 		}
 		if closeTime.IsZero() {
-			closeTime = time.Now().UTC()
+			return nil, fmt.Errorf("invalid or missing close_time at line %d", lineNum)
 		}
 
-		rawRebate := strings.TrimPrefix(strings.TrimSpace(record[rebateIdx]), "$")
-		rebate, err := decimal.NewFromString(rawRebate)
+		rebate, err := decimal.NewFromString(strings.TrimPrefix(field(rebateIdx), "$"))
 		if err != nil {
 			return nil, fmt.Errorf("invalid rebate amount at line %d: %w", lineNum, err)
 		}
 
-		currency := "USD"
-		if currencyIdx != -1 && currencyIdx < len(record) {
-			c := strings.ToUpper(strings.TrimSpace(record[currencyIdx]))
-			if c != "" {
-				currency = c
-			}
+		currency := strings.ToUpper(field(currencyIdx))
+		if currency == "" {
+			currency = "USD"
 		}
 
-		results = append(results, domain.RawBrokerTrade{
+		results = append(results, domain.TradeLine{
 			AccountNumber:  account,
-			TicketID:       ticket,
-			Symbol:         symbol,
+			Ticket:         ticket,
+			Symbol:         strings.ToUpper(field(symbolIdx)),
 			Lots:           lots,
 			CloseTime:      closeTime,
 			RebateAmount:   rebate,

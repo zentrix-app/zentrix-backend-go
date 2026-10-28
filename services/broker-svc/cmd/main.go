@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,8 +16,10 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/http"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/service"
 )
 
@@ -47,13 +50,13 @@ func main() {
 		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
 	}
 
+	// Without the database no account can be resolved, so do not start half-working.
 	db, err := database.InitDatabase(dbConfig)
 	if err != nil {
-		appLogger.Warn("database connection failed (starting in degraded mode)", logger.Error(err))
-	} else {
-		appLogger.Info("database connected successfully")
-		defer func() { _ = database.CloseDatabase(db) }()
+		appLogger.Fatal("database connection failed", logger.Error(err))
 	}
+	appLogger.Info("database connected successfully")
+	defer func() { _ = database.CloseDatabase(db) }()
 
 	// 2. Initialize Kafka Publisher
 	var pub messaging.Publisher
@@ -65,15 +68,42 @@ func main() {
 	}
 
 	// 3. Initialize Services and Handlers
-	ingestionSvc := service.NewIngestionService(db, pub, cfg.Kafka.Topics.Trade, cfg.Kafka.Topics.Clawback, appLogger)
-	brokerHandler := http.NewBrokerHandler(ingestionSvc, appLogger)
+	processor := service.NewProcessor(repository.NewStore(db), pub, appLogger)
+
+	sources := make(map[string]service.StatementSource, len(cfg.Statements))
+	for code, s := range cfg.Statements {
+		sources[code] = service.StatementSource{Code: code, TenantID: s.TenantID, URL: s.URL, Token: s.Token}
+	}
+	puller := &service.StatementPuller{
+		Sources:     sources,
+		Fetcher:     service.HTTPFetcher{},
+		Processor:   processor,
+		PullHourUTC: cfg.StatementPullHourUTC,
+		Logger:      appLogger,
+	}
+	brokerHandler := http.NewBrokerHandler(processor, puller, cfg.Tenants, appLogger)
+
+	// Pull direction: yesterday's statement of every source, once a day.
+	pullCtx, stopPull := context.WithCancel(context.Background())
+	defer stopPull()
+	if len(sources) == 0 {
+		appLogger.Warn("BROKER_STATEMENT_SOURCES is empty: no daily statement will be pulled")
+	}
+	go puller.Run(pullCtx, 15*time.Minute)
 
 	// 4. Setup Fiber Server
 	app := fiber.New(fiber.Config{
 		ReadBufferSize: cfg.Server.ReadBufferSize,
 		BodyLimit:      cfg.Server.BodyLimit,
 	})
-	http.SetupRoutes(app, brokerHandler, appLogger)
+	jwtManager, err := security.NewVerifierFromEnv()
+	if err != nil {
+		appLogger.Fatal("init jwt verifier failed", logger.Error(err))
+	}
+	if len(cfg.Webhooks) == 0 {
+		appLogger.Warn("BROKER_WEBHOOK_SECRETS is empty: every broker webhook will be rejected")
+	}
+	http.SetupRoutes(app, brokerHandler, appLogger, jwtManager, cfg.Webhooks)
 
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
@@ -86,6 +116,7 @@ func main() {
 
 	<-shutdown
 	appLogger.Info("shutting down broker adapter service...")
+	stopPull()
 	_ = app.ShutdownWithTimeout(5 * time.Second)
 	appLogger.Info("broker adapter service gracefully exited")
 }

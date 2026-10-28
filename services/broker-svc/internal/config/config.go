@@ -1,11 +1,15 @@
 package config
 
 import (
+	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 )
 
@@ -16,6 +20,16 @@ type Config struct {
 	Logger      LoggerConfig   `yaml:"logger"`
 	Database    DatabaseConfig `yaml:"database"`
 	Kafka       KafkaConfig    `yaml:"kafka"`
+	// Webhooks maps a broker code (the :broker path segment) to its tenant and
+	// HMAC secret. Loaded only from env BROKER_WEBHOOK_SECRETS, never from YAML.
+	Webhooks map[string]WebhookSource `yaml:"-"`
+	// Statements maps a broker code to the endpoint its daily statement is pulled
+	// from. Loaded only from env BROKER_STATEMENT_SOURCES.
+	Statements map[string]StatementSourceConfig `yaml:"-"`
+	// StatementPullHourUTC is the hour (0-23) after which yesterday's statement is pulled.
+	StatementPullHourUTC int `yaml:"statementPullHourUTC"`
+	// Tenants maps every configured broker code to its tenant.
+	Tenants map[string]uuid.UUID `yaml:"-"`
 }
 
 type ServerConfig struct {
@@ -41,14 +55,9 @@ type DatabaseConfig struct {
 	ConnMaxLifetimeMinutes int    `yaml:"conn_max_lifetime_minute"`
 }
 
+// KafkaConfig: events go to contracts.TopicRebateEvents.
 type KafkaConfig struct {
-	Brokers []string    `yaml:"brokers"`
-	Topics  KafkaTopics `yaml:"topics"`
-}
-
-type KafkaTopics struct {
-	Trade    string `yaml:"trade"`
-	Clawback string `yaml:"clawback"`
+	Brokers []string `yaml:"brokers"`
 }
 
 // LoadConfig loads configuration from YAML file with fallback to environment variables.
@@ -129,10 +138,133 @@ func LoadConfig() *Config {
 		config.Kafka.Brokers = []string{"localhost:9094"}
 	}
 
-	config.Kafka.Topics.Trade = getEnv("KAFKA_TRADE_TOPIC", defaultString(config.Kafka.Topics.Trade, "trades-ingestion"))
-	config.Kafka.Topics.Clawback = getEnv("KAFKA_CLAWBACK_TOPIC", defaultString(config.Kafka.Topics.Clawback, "trades-clawback"))
+	webhooks, err := ParseWebhookSources(os.Getenv("BROKER_WEBHOOK_SECRETS"))
+	if err != nil {
+		log.Fatalf("BROKER_WEBHOOK_SECRETS: %v", err)
+	}
+	config.Webhooks = webhooks
+
+	statements, err := ParseStatementSources(os.Getenv("BROKER_STATEMENT_SOURCES"))
+	if err != nil {
+		log.Fatalf("BROKER_STATEMENT_SOURCES: %v", err)
+	}
+	config.Statements = statements
+
+	if h := os.Getenv("BROKER_STATEMENT_PULL_HOUR_UTC"); h != "" {
+		val, err := strconv.Atoi(h)
+		if err != nil || val < 0 || val > 23 {
+			log.Fatal("BROKER_STATEMENT_PULL_HOUR_UTC must be 0..23")
+		}
+		config.StatementPullHourUTC = val
+	} else if config.StatementPullHourUTC == 0 {
+		config.StatementPullHourUTC = 2
+	}
+
+	tenants, err := BrokerTenants(webhooks, statements)
+	if err != nil {
+		log.Fatalf("broker config: %v", err)
+	}
+	config.Tenants = tenants
 
 	return &config
+}
+
+// WebhookSource is the tenant a broker's webhook is bound to and the shared
+// HMAC secret the broker signs with.
+type WebhookSource struct {
+	TenantID uuid.UUID
+	Secret   []byte
+}
+
+// minWebhookSecretLen keeps secrets out of brute-force range.
+const minWebhookSecretLen = 32
+
+// ParseWebhookSources parses "code:tenant-uuid:secret" entries separated by
+// commas, e.g. "exness:9b1d...:<secret>,xm:7c2e...:<secret>". Secrets must not
+// contain commas (use hex or base64url).
+func ParseWebhookSources(value string) (map[string]WebhookSource, error) {
+	sources := map[string]WebhookSource{}
+	for _, entry := range splitNonEmpty(value) {
+		parts := strings.SplitN(entry, ":", 3)
+		if len(parts) != 3 {
+			return nil, fmt.Errorf("entry %q must be code:tenant-uuid:secret", strings.SplitN(entry, ":", 2)[0])
+		}
+		code := strings.ToLower(strings.TrimSpace(parts[0]))
+		tenantID, err := uuid.Parse(strings.TrimSpace(parts[1]))
+		if err != nil || code == "" {
+			return nil, fmt.Errorf("entry for %q has an invalid code or tenant uuid", code)
+		}
+		secret := strings.TrimSpace(parts[2])
+		if len(secret) < minWebhookSecretLen {
+			return nil, fmt.Errorf("secret for %q must be at least %d characters", code, minWebhookSecretLen)
+		}
+		if _, dup := sources[code]; dup {
+			return nil, fmt.Errorf("duplicate entry for %q", code)
+		}
+		sources[code] = WebhookSource{TenantID: tenantID, Secret: []byte(secret)}
+	}
+	return sources, nil
+}
+
+// StatementSourceConfig is where a broker's daily statement is pulled from.
+type StatementSourceConfig struct {
+	TenantID uuid.UUID
+	URL      string
+	Token    string
+}
+
+// ParseStatementSources parses "code|tenant-uuid|https-url|token" entries
+// separated by commas ("|" because URLs contain ":").
+func ParseStatementSources(value string) (map[string]StatementSourceConfig, error) {
+	sources := map[string]StatementSourceConfig{}
+	for _, entry := range splitNonEmpty(value) {
+		parts := strings.SplitN(entry, "|", 4)
+		if len(parts) != 4 {
+			return nil, fmt.Errorf("entry %q must be code|tenant-uuid|url|token", strings.SplitN(entry, "|", 2)[0])
+		}
+		code := strings.ToLower(strings.TrimSpace(parts[0]))
+		tenantID, err := uuid.Parse(strings.TrimSpace(parts[1]))
+		if err != nil || code == "" {
+			return nil, fmt.Errorf("entry for %q has an invalid code or tenant uuid", code)
+		}
+		u, err := url.Parse(strings.TrimSpace(parts[2]))
+		if err != nil || u.Host == "" || !(u.Scheme == "https" || (u.Scheme == "http" && isLoopback(u.Hostname()))) {
+			return nil, fmt.Errorf("statement url for %q must be https (http only for localhost, e.g. the broker simulator)", code)
+		}
+		token := strings.TrimSpace(parts[3])
+		if token == "" {
+			return nil, fmt.Errorf("token for %q is required", code)
+		}
+		if _, dup := sources[code]; dup {
+			return nil, fmt.Errorf("duplicate entry for %q", code)
+		}
+		sources[code] = StatementSourceConfig{TenantID: tenantID, URL: u.String(), Token: token}
+	}
+	return sources, nil
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// BrokerTenants merges the broker -> tenant mapping of both channels and
+// refuses a broker mapped to two tenants.
+func BrokerTenants(webhooks map[string]WebhookSource, statements map[string]StatementSourceConfig) (map[string]uuid.UUID, error) {
+	tenants := map[string]uuid.UUID{}
+	for code, w := range webhooks {
+		tenants[code] = w.TenantID
+	}
+	for code, s := range statements {
+		if t, ok := tenants[code]; ok && t != s.TenantID {
+			return nil, fmt.Errorf("broker %q has different tenants in BROKER_WEBHOOK_SECRETS and BROKER_STATEMENT_SOURCES", code)
+		}
+		tenants[code] = s.TenantID
+	}
+	return tenants, nil
 }
 
 // Load is an alias to LoadConfig for backward compatibility.

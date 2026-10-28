@@ -23,6 +23,7 @@ database:
 kafka:
   brokers:
     - "localhost:9094"
-  topics:
-    trade: "trades-ingestion"
-    clawback: "trades-clawback"
+  # events are published to broker.rebate-events (pkg/core/contracts)
+
+# Hour (UTC) after which yesterday's statement is pulled from BROKER_STATEMENT_SOURCES.
+statementPullHourUTC: 2
