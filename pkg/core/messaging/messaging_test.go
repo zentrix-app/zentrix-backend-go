@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/segmentio/kafka-go"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
-
 type fakeReader struct {
 	mu        sync.Mutex
 	msgs      []kafka.Message
@@ -59,7 +61,7 @@ func runConsumer(t *testing.T, msgs []kafka.Message, cfg SubscriberConfig, dlq *
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	r := &fakeReader{msgs: msgs, cancel: cancel}
-	c := &consumer{reader: r, dlq: dlq, topic: "trades", cfg: cfg, handler: h, sleep: noSleep}
+	c := &consumer{reader: r, dlq: dlq, topic: "trades", cfg: cfg, handler: h, logger: cfg.Logger, sleep: noSleep}
 
 	done := make(chan struct{})
 	go func() { c.run(ctx); close(done) }()
@@ -153,5 +155,48 @@ func TestMemoryBus_HandlerOutlivesPublisherContext(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("handler not called")
+	}
+}
+
+func TestConsumer_LogsWithStructuredLogger(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	log := logger.NewZapLogger(zap.New(core))
+
+	cfg := SubscriberConfig{
+		MaxAttempts:    2,
+		InitialBackoff: time.Millisecond,
+		MaxBackoff:     time.Millisecond,
+		DLQSuffix:      ".dlq",
+		Logger:         log,
+	}
+	dlq := &fakeWriter{}
+	msgs := []kafka.Message{{Topic: "trades", Key: []byte("k"), Value: []byte("bad")}}
+	_ = runConsumer(t, msgs, cfg, dlq, func(ctx context.Context, key string, payload []byte) error {
+		return errors.New("boom")
+	})
+
+	if logs.FilterMessage("messaging: handler failed").Len() != 2 {
+		t.Fatalf("expected 2 handler failed logs, got %d", logs.FilterMessage("messaging: handler failed").Len())
+	}
+	if logs.FilterMessage("messaging: message dead-lettered").Len() != 1 {
+		t.Fatalf("expected 1 dead-letter log, got %d", logs.FilterMessage("messaging: message dead-lettered").Len())
+	}
+}
+
+func TestMemoryBus_WithLogger(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	log := logger.NewZapLogger(zap.New(core))
+	bus := NewMemoryBus(log)
+
+	done := make(chan struct{})
+	_ = bus.Subscribe(context.Background(), "t", "g", func(ctx context.Context, key string, payload []byte) error {
+		defer close(done)
+		return errors.New("handler failed")
+	})
+	_ = bus.Publish(context.Background(), "t", "k", []byte("v"))
+	<-done
+	time.Sleep(10 * time.Millisecond)
+	if logs.FilterMessage("messaging: memory bus handler failed").Len() != 1 {
+		t.Fatal("expected 1 memory bus handler failure logged")
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/segmentio/kafka-go"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 )
 
 // Publisher publishes integration events to a message broker.
@@ -100,6 +101,9 @@ type SubscriberConfig struct {
 	MaxBackoff     time.Duration
 	// DLQSuffix is appended to the source topic to build the dead-letter topic.
 	DLQSuffix string
+	// Logger optionally records consumer retries and dead-letter events.
+	// If nil, events are logged using the standard library log.
+	Logger logger.Logger
 }
 
 // DefaultSubscriberConfig retries a failing message 10 times (about 5 minutes
@@ -179,6 +183,7 @@ func (s *KafkaSubscriber) Subscribe(ctx context.Context, topic string, groupID s
 		topic:   topic,
 		cfg:     s.cfg,
 		handler: handler,
+		logger:  s.cfg.Logger,
 		sleep:   sleepCtx,
 	}
 	go c.run(ctx)
@@ -227,6 +232,7 @@ type consumer struct {
 	topic   string
 	cfg     SubscriberConfig
 	handler Handler
+	logger  logger.Logger
 	sleep   func(ctx context.Context, d time.Duration) bool
 }
 
@@ -271,9 +277,18 @@ func (c *consumer) deliver(ctx context.Context, m kafka.Message) bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		log.Printf("messaging: handler failed topic=%s partition=%d offset=%d attempt=%d: %v",
-			m.Topic, m.Partition, m.Offset, attempt, err)
-
+		if c.logger != nil {
+			c.logger.Warn("messaging: handler failed",
+				logger.String("topic", m.Topic),
+				logger.Int("partition", int(m.Partition)),
+				logger.Int64("offset", m.Offset),
+				logger.Int("attempt", attempt),
+				logger.Error(err),
+			)
+		} else {
+			log.Printf("messaging: handler failed topic=%s partition=%d offset=%d attempt=%d: %v",
+				m.Topic, m.Partition, m.Offset, attempt, err)
+		}
 		if c.cfg.MaxAttempts > 0 && attempt >= c.cfg.MaxAttempts {
 			return c.deadLetter(ctx, m, err)
 		}
@@ -312,14 +327,30 @@ func (c *consumer) deadLetter(ctx context.Context, m kafka.Message, cause error)
 	for {
 		err := c.dlq.WriteMessages(ctx, dlqMsg)
 		if err == nil {
-			log.Printf("messaging: message dead-lettered topic=%s partition=%d offset=%d -> %s",
-				m.Topic, m.Partition, m.Offset, dlqMsg.Topic)
+			if c.logger != nil {
+				c.logger.Warn("messaging: message dead-lettered",
+					logger.String("topic", m.Topic),
+					logger.Int("partition", int(m.Partition)),
+					logger.Int64("offset", m.Offset),
+					logger.String("dlq_topic", dlqMsg.Topic),
+				)
+			} else {
+				log.Printf("messaging: message dead-lettered topic=%s partition=%d offset=%d -> %s",
+					m.Topic, m.Partition, m.Offset, dlqMsg.Topic)
+			}
 			return true
 		}
 		if ctx.Err() != nil {
 			return false
 		}
-		log.Printf("messaging: dead-letter write failed topic=%s: %v", dlqMsg.Topic, err)
+		if c.logger != nil {
+			c.logger.Error("messaging: dead-letter write failed",
+				logger.String("dlq_topic", dlqMsg.Topic),
+				logger.Error(err),
+			)
+		} else {
+			log.Printf("messaging: dead-letter write failed topic=%s: %v", dlqMsg.Topic, err)
+		}
 		if !c.sleep(ctx, c.cfg.MaxBackoff) {
 			return false
 		}
@@ -342,11 +373,17 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 type MemoryBus struct {
 	mu          sync.RWMutex
 	subscribers map[string][]Handler
+	logger      logger.Logger
 }
 
-func NewMemoryBus() *MemoryBus {
+func NewMemoryBus(log ...logger.Logger) *MemoryBus {
+	var l logger.Logger
+	if len(log) > 0 {
+		l = log[0]
+	}
 	return &MemoryBus{
 		subscribers: make(map[string][]Handler),
+		logger:      l,
 	}
 }
 
@@ -362,11 +399,25 @@ func (m *MemoryBus) Publish(ctx context.Context, topic string, key string, paylo
 		go func(fn Handler) {
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("messaging: memory bus handler panic topic=%s: %v", topic, r)
+					if m.logger != nil {
+						m.logger.Error("messaging: memory bus handler panic",
+							logger.String("topic", topic),
+							logger.Any("panic", r),
+						)
+					} else {
+						log.Printf("messaging: memory bus handler panic topic=%s: %v", topic, r)
+					}
 				}
 			}()
 			if err := fn(hctx, key, payload); err != nil {
-				log.Printf("messaging: memory bus handler failed topic=%s: %v", topic, err)
+				if m.logger != nil {
+					m.logger.Error("messaging: memory bus handler failed",
+						logger.String("topic", topic),
+						logger.Error(err),
+					)
+				} else {
+					log.Printf("messaging: memory bus handler failed topic=%s: %v", topic, err)
+				}
 			}
 		}(h)
 	}
