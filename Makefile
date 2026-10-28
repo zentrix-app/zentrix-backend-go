@@ -1,4 +1,4 @@
-.PHONY: all test build lint tidy clean jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger
+.PHONY: all test build lint tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger
 
 # Generate Swagger documentation for all services
 swagger:
@@ -33,7 +33,9 @@ test:
 	@cd services/broker-svc && go test -v ./...
 	@echo "==> Running tests in tools/broker-sim..."
 	@cd tools/broker-sim && go test -v ./...
-	@echo "==> All tests passed across all 5 microservices!"
+	@echo "==> Running tests in cmd/migrate..."
+	@cd cmd/migrate && go test -v ./...
+	@echo "==> All tests passed across all modules!"
 
 # Build binaries for all services
 build:
@@ -48,7 +50,9 @@ build:
 	@go build -o bin/payout-svc ./services/payout-svc/cmd/main.go
 	@echo "==> Building services/notification-svc..."
 	@go build -o bin/notification-svc ./services/notification-svc/cmd/main.go
-	@echo "==> All 5 binaries successfully built in bin/!"
+	@echo "==> Building cmd/migrate..."
+	@go build -o bin/migrate ./cmd/migrate
+	@echo "==> All 6 binaries successfully built in bin/!"
 
 # Run go vet across all modules
 lint:
@@ -60,6 +64,7 @@ lint:
 	@cd services/payout-svc && go vet ./...
 	@cd services/notification-svc && go vet ./...
 	@cd tools/broker-sim && go vet ./...
+	@cd cmd/migrate && go vet ./...
 	@echo "==> Vet checks passed!"
 
 # Run services locally
@@ -98,7 +103,27 @@ tidy:
 	@echo "==> Tidying services/notification-svc..."
 	@cd services/notification-svc && go mod tidy
 	@cd tools/broker-sim && go mod tidy
+	@echo "==> Tidying cmd/migrate..."
+	@cd cmd/migrate && go mod tidy
+	@echo "==> Tidying migrations..."
+	@cd migrations && go mod tidy
 	@echo "==> Modules tidied!"
+
+# Run database migrations
+migrate:
+	@echo "==> Running database migrations..."
+	@DB_HOST=$${DB_HOST:-localhost} \
+	 DB_PORT=$${DB_PORT:-5433} \
+	 DB_USER=$${DB_USER:-admin} \
+	 DB_PASSWORD=$${DB_PASSWORD:-admin123} \
+	 DB_NAME=$${DB_NAME:-auth-service} \
+	 go run ./cmd/migrate
+
+# Build database migration tool
+migrate-build:
+	@mkdir -p bin
+	@echo "==> Building cmd/migrate..."
+	@go build -o bin/migrate ./cmd/migrate
 
 # Generate a local RS256 key pair for JWT (auth-svc signs, wallet-svc/Kong verify).
 # Production keys come from a secret manager, never from this target.
@@ -112,7 +137,7 @@ jwt-keys:
 	@echo "    export AUTH_JWT_PUBLIC_KEY_FILE=\"$$(pwd)/.keys/jwt_public.pem\"     # wallet-svc"
 
 # --- Broker simulator (until a real broker is connected) ---
-# 1. make run-infra, then start auth-svc once so its migrations run.
+# 1. make run-infra, then make migrate.
 # 2. make sim-setup: writes .sim.env + .sim-seed.sql and seeds the "sim" tenant and dev admin.
 # 3. In every terminal: set -a && . ./.sim.env && set +a, then run the services and make run-broker-sim.
 sim-setup:

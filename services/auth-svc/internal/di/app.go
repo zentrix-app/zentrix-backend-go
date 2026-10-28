@@ -1,7 +1,6 @@
 package di
 
 import (
-	"context"
 	"crypto/rand"
 	"fmt"
 	"time"
@@ -14,7 +13,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/http"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/migration"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/sso"
@@ -76,19 +74,7 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 		return nil, nil, fmt.Errorf("init database: %w", err)
 	}
 
-	sqlDB, err := db.DB()
-	if err != nil {
-		_ = database.CloseDatabase(db)
-		return nil, nil, fmt.Errorf("get sql db: %w", err)
-	}
-
-	// 5. Run Migrations
-	if err := migration.Run(context.Background(), sqlDB); err != nil {
-		_ = database.CloseDatabase(db)
-		return nil, nil, fmt.Errorf("auto migrate: %w", err)
-	}
-
-	// 6. Broker SSO (OIDC)
+	// 5. Broker SSO (OIDC)
 	secretCipher, ticketCipher, err := newSSOCiphers(cfg, appLogger)
 	if err != nil {
 		_ = database.CloseDatabase(db)
@@ -100,13 +86,13 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 		HTTPTimeout:         time.Duration(cfg.Auth.SSO.HTTPTimeoutSecond) * time.Second,
 	})
 
-	// 7. Repositories & Services
+	// 6. Repositories & Services
 	userRepo := repository.NewUserRepository(db)
 	adminRepo := repository.NewAdminRepository(db)
 	ssoRepo := repository.NewSSORepository(db)
 	authService := service.NewAuthService(userRepo, adminRepo, ssoRepo, ssoClient, secretCipher, jwtManager, appLogger)
 
-	// 8. Handlers & HTTP App
+	// 7. Handlers & HTTP App
 	authHandler := http.NewAuthHandler(appLogger, authService)
 	handlers := http.Handlers{
 		AuthHandler: authHandler,

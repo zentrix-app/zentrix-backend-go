@@ -61,6 +61,9 @@ zentrix-backend-go/
 ├── docs/                  # Tài liệu đặc tả chuẩn (Single Source of Truth)
 │   ├── business/          # user-spec.md (Quy tắc cây 3 tầng, hoa hồng, ví, rút)
 │   └── database/          # schema.md, erd.drawio (Thiết kế 14 bảng, ràng buộc & kiểu dữ liệu)
+├── cmd/
+│   └── migrate/           # CLI migration độc lập (make migrate)
+├── migrations/            # Toàn bộ SQL migrations tập trung (.up.sql)
 ├── infra/
 │   └── kong/              # kong.yml (Cấu hình định tuyến Gateway & xác thực JWT)
 ├── pkg/
@@ -78,7 +81,7 @@ zentrix-backend-go/
     │   ├── cmd/main.go    # Entrypoint service
     │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
     │   ├── docs/          # Tài liệu Swagger UI sinh tự động (swagger.json, docs.go)
-    │   └── internal/      # controller, di, dto, entity, middleware, migration, repository, service
+    │   └── internal/      # controller, di, dto, entity, middleware, repository, service
     ├── wallet-svc/        # Microservice Quản lý Cây, Hoa hồng, Ví & Rút tiền (:8081)
     │   ├── cmd/main.go    # Entrypoint service
     │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
@@ -209,12 +212,7 @@ DATA_ENCRYPTION_KEY=<base64 32 byte> go run ./cmd/encrypt-sso-secret   # nhập 
 `tools/broker-sim` đóng vai sàn ở cả 3 chỗ trong [hợp đồng dữ liệu](docs/business/broker-data-contract.md): **SSO** (OIDC + PKCE), **webhook** đã ký, và **API sao kê** cho broker-svc kéo về. Sàn giả và broker-svc dùng chung định nghĩa `pkg/core/contracts/brokerv1`, nên không thể lệch định dạng nhau.
 
 ```bash
-make run-infra && make jwt-keys
-# Terminal 1: chạy auth-svc một lần để migration tạo bảng
-set -a && . ./.sim.env 2>/dev/null; set +a
-export AUTH_JWT_PRIVATE_KEY_FILE="$(pwd)/.keys/jwt_private.pem"
-make run-auth
-
+make run-infra && make jwt-keys && make migrate
 make sim-setup        # tạo .sim.env + .sim-seed.sql, seed tenant "sim" và admin@sim.local
 ```
 
