@@ -23,7 +23,7 @@ func NewTreeHandler(log logger.Logger, treeService service.TreeService) *TreeHan
 
 // CreateF0 godoc
 // @Summary Create Master IB (F0)
-// @Description Admin endpoint to initialize a top-level IB under a tenant.
+// @Description Admin endpoint to make a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.
 // @Tags Tree & Referrals
 // @Accept json
 // @Produce json
@@ -42,8 +42,10 @@ func (h *TreeHandler) CreateF0(ctx *fiber.Ctx) error {
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenant_id")
 	}
-	if body.ExternalUUID == "" || body.ReferralCode == "" {
-		return response.BadRequest(ctx, "external_uuid and referral_code are required")
+	// external_uuid is only needed when the user has never logged in to this broker;
+	// otherwise the membership created at their first SSO login is promoted.
+	if body.UserID == 0 || body.ReferralCode == "" {
+		return response.BadRequest(ctx, "user_id and referral_code are required")
 	}
 
 	f0, err := h.treeService.CreateF0(ctx.UserContext(), tID, body.UserID, body.ExternalUUID, body.ReferralCode)

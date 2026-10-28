@@ -20,6 +20,10 @@ var (
 	ErrCircularTreeDependency = errors.New("cannot link to a downline in the tree")
 	ErrF2CannotViewTree       = errors.New("F2 is not permitted to view the affiliate tree")
 	ErrUnauthorizedTreeAction = errors.New("unauthorized action on affiliate tree")
+	ErrAlreadyF0              = errors.New("user is already the F0 of this tenant")
+	ErrTenantHasF0            = errors.New("this tenant already has an F0")
+	ErrPromoteLinkedUser      = errors.New("cannot make F0: user already has an upline or downline in the tree")
+	ErrIdentityMismatch       = errors.New("user_id and external_uuid belong to different memberships in this tenant")
 )
 
 type TreeService interface {
@@ -44,7 +48,14 @@ func NewTreeService(
 	}
 }
 
-// CreateF0 creates the master IB (F0) for a tenant as specified in Section 2.
+// CreateF0 makes a user the master IB (F0) of a tenant (Section 2: "F0 do Admin tạo").
+//
+// The person has usually logged in through the broker SSO already, which created
+// their membership as an unlinked F2 ("chưa liên kết"). In that case the existing
+// membership is promoted instead of inserting a second one. Only a membership that
+// is still outside the tree (no upline, no downline) can be promoted, so making
+// someone F0 never rewires an existing branch. Without a membership, a new one is
+// created as before (admin pre-provisioning).
 func (s *treeService) CreateF0(
 	ctx context.Context,
 	tenantID uuid.UUID,
@@ -52,29 +63,117 @@ func (s *treeService) CreateF0(
 	externalUUID string,
 	referralCode string,
 ) (*entity.TenantUser, error) {
-	if tenantID == uuid.Nil || externalUUID == "" || referralCode == "" {
-		return nil, errors.New("tenant_id, external_uuid, and referral_code are required")
-	}
-
-	id := uuid.New()
 	code := strings.ToUpper(strings.TrimSpace(referralCode))
-	f0 := &entity.TenantUser{
-		ID:               id,
-		TenantID:         tenantID,
-		UserID:           userID,
-		ExternalUserUUID: externalUUID,
-		Role:             entity.RoleF0,
-		ReferralCode:     &code,
-		TreePath:         id.String(),
-		Status:           "ACTIVE",
-		CreatedAt:        time.Now().UTC(),
-		UpdatedAt:        time.Now().UTC(),
+	externalUUID = strings.TrimSpace(externalUUID)
+	if tenantID == uuid.Nil || userID == 0 || code == "" {
+		return nil, errors.New("tenant_id, user_id and referral_code are required")
 	}
 
-	if err := s.tenantUserRepo.Create(ctx, f0); err != nil {
-		return nil, fmt.Errorf("create F0 failed: %w", err)
+	var f0 *entity.TenantUser
+	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		existing, err := s.findMembership(txCtx, tenantID, userID, externalUUID)
+		if err != nil {
+			return err
+		}
+
+		now := time.Now().UTC()
+		if existing == nil {
+			if err := s.ensureNoF0(txCtx, tenantID); err != nil {
+				return err
+			}
+			if externalUUID == "" {
+				return errors.New("external_uuid is required when the user has never logged in to this broker")
+			}
+			id := uuid.New()
+			f0 = &entity.TenantUser{
+				ID:               id,
+				TenantID:         tenantID,
+				UserID:           userID,
+				ExternalUserUUID: externalUUID,
+				Role:             entity.RoleF0,
+				ReferralCode:     &code,
+				TreePath:         id.String(),
+				Status:           "ACTIVE",
+				CreatedAt:        now,
+				UpdatedAt:        now,
+			}
+			if err := s.tenantUserRepo.Create(txCtx, f0); err != nil {
+				return fmt.Errorf("create F0 failed: %w", err)
+			}
+			return nil
+		}
+
+		if existing.Role == entity.RoleF0 {
+			return ErrAlreadyF0
+		}
+		if existing.ParentTenantUserID != nil || existing.LinkedAt != nil {
+			return ErrPromoteLinkedUser
+		}
+		children, err := s.tenantUserRepo.FindChildren(txCtx, existing.ID)
+		if err != nil {
+			return err
+		}
+		if len(children) > 0 {
+			return ErrPromoteLinkedUser
+		}
+		if err := s.ensureNoF0(txCtx, tenantID); err != nil {
+			return err
+		}
+
+		existing.Role = entity.RoleF0
+		existing.ReferralCode = &code
+		existing.TreePath = existing.ID.String()
+		existing.UpdatedAt = now
+		if err := s.tenantUserRepo.Update(txCtx, existing); err != nil {
+			return fmt.Errorf("promote to F0 failed: %w", err)
+		}
+		f0 = existing
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return f0, nil
+}
+
+// ensureNoF0 keeps one F0 per tenant: unlinked trades go to "the" F0 of the
+// broker (also enforced by the ux_tenant_users_one_f0 index).
+func (s *treeService) ensureNoF0(ctx context.Context, tenantID uuid.UUID) error {
+	_, err := s.tenantUserRepo.FindF0ByTenant(ctx, tenantID)
+	if err == nil {
+		return ErrTenantHasF0
+	}
+	if errors.Is(err, repository.ErrTenantUserNotFound) {
+		return nil
+	}
+	return err
+}
+
+// findMembership looks the user up in the tenant by user_id and, when given,
+// checks that external_uuid points at the same membership.
+func (s *treeService) findMembership(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error) {
+	byUser, err := s.tenantUserRepo.FindByUserID(ctx, tenantID, userID)
+	if err != nil && !errors.Is(err, repository.ErrTenantUserNotFound) {
+		return nil, err
+	}
+	if externalUUID == "" {
+		return byUser, nil
+	}
+
+	byExternal, err := s.tenantUserRepo.FindByExternalUUID(ctx, tenantID, externalUUID)
+	if err != nil && !errors.Is(err, repository.ErrTenantUserNotFound) {
+		return nil, err
+	}
+	switch {
+	case byUser == nil && byExternal == nil:
+		return nil, nil
+	case byUser != nil && byExternal != nil && byUser.ID == byExternal.ID:
+		return byUser, nil
+	default:
+		// The broker identity belongs to someone else, or the user is known
+		// in this tenant under a different broker identity.
+		return nil, ErrIdentityMismatch
+	}
 }
 
 // RegisterTrader registers a user in a tenant in unlinked F2 status before referral entry.

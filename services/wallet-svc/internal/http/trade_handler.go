@@ -45,11 +45,19 @@ func (h *TradeHandler) IngestTrade(ctx *fiber.Ctx) error {
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenant_id")
 	}
-	tuID, err := uuid.Parse(body.TenantUserID)
-	if err != nil {
-		return response.BadRequest(ctx, "invalid tenant_user_id")
+	// tenant_user_id may be empty: an account without a Zentrix member, the F0 keeps 100%.
+	var tuID *uuid.UUID
+	if body.TenantUserID != "" {
+		id, err := uuid.Parse(body.TenantUserID)
+		if err != nil {
+			return response.BadRequest(ctx, "invalid tenant_user_id")
+		}
+		tuID = &id
 	}
-	taID, _ := uuid.Parse(body.TradingAccountID)
+	taID, err := uuid.Parse(body.TradingAccountID)
+	if err != nil {
+		return response.BadRequest(ctx, "invalid trading_account_id")
+	}
 	closeTime, err := time.Parse(time.RFC3339, body.CloseTime)
 	if err != nil {
 		return response.BadRequest(ctx, "invalid close_time format (RFC3339 required)")

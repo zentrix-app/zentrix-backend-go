@@ -485,7 +485,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Admin endpoint to initialize a top-level IB under a tenant.",
+                "description": "Admin endpoint to make a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.",
                 "consumes": [
                     "application/json"
                 ],

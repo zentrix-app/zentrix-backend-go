@@ -35,9 +35,7 @@ func SetupRoutes(
 	api := app.Group("/api/v1/wallet")
 	api.Get("/health", healthCheck)
 
-	if jwtManager != nil {
-		api.Use(mw.AuthMiddleware(jwtManager))
-	}
+	api.Use(mw.AuthMiddleware(jwtManager))
 
 	// 1. Trade Ingestion & Clawback (Admin / Broker only)
 	api.Post("/trades/ingest", mw.RequireAdmin(), h.TradeHandler.IngestTrade)
@@ -45,21 +43,21 @@ func SetupRoutes(
 
 	// 2. Tree & Referrals (Section 2)
 	api.Post("/tree/f0", mw.RequireAdmin(), h.TreeHandler.CreateF0)
-	api.Post("/tree/register-trader", mw.ValidateRegisterTrader(), h.TreeHandler.RegisterTrader)
+	api.Post("/tree/register-trader", mw.ValidateRegisterTrader(tenantUserRepo), h.TreeHandler.RegisterTrader)
 	api.Post("/tree/link", mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"), h.TreeHandler.LinkReferral)
 	api.Get("/tree/:tenantId/:tenantUserId", mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"), h.TreeHandler.GetDownline)
 
 	// 3. Commission Agreements (Section 3)
 	api.Post("/agreements/r1", mw.ValidateTenantUserBody(tenantUserRepo, "f0_tenant_user_id"), h.AgreementHandler.SetR1)
 	api.Post("/agreements/r2", mw.ValidateTenantUserBody(tenantUserRepo, "f1_tenant_user_id"), h.AgreementHandler.SetR2)
-	api.Get("/agreements/r1/:tenantId/:f0Id/:f1Id", h.AgreementHandler.GetCurrentR1)
-	api.Get("/agreements/r2/:tenantId/:f1Id", h.AgreementHandler.GetCurrentR2)
+	api.Get("/agreements/r1/:tenantId/:f0Id/:f1Id", mw.ValidateAgreementViewer(tenantUserRepo), h.AgreementHandler.GetCurrentR1)
+	api.Get("/agreements/r2/:tenantId/:f1Id", mw.ValidateAgreementViewer(tenantUserRepo), h.AgreementHandler.GetCurrentR2)
 	api.Get("/agreements/history/:tenantId/:parentTenantUserId", mw.ValidateTenantUserParam(tenantUserRepo, "parentTenantUserId"), h.AgreementHandler.ListHistory)
 
 	// 4. Balances & Payout Wallets (Section 5)
 	api.Get("/balances/:tenantId/:tenantUserId", mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"), h.WalletHandler.GetBalance)
 	api.Post("/payout-wallets", mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"), h.WalletHandler.RegisterPayoutWallet)
-	api.Post("/payout-wallets/verify-otp", h.WalletHandler.VerifyPayoutWalletOtp)
+	api.Post("/payout-wallets/verify-otp", mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"), h.WalletHandler.VerifyPayoutWalletOtp)
 	api.Get("/payout-wallets/:tenantId/:tenantUserId", mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"), h.WalletHandler.ListPayoutWallets)
 
 	// 5. Withdrawals (Section 6)

@@ -13,15 +13,29 @@ import (
 )
 
 var (
-	ErrInvalidTradeInput     = errors.New("invalid trade input")
+	// Permanent errors: retrying the same message can never succeed.
+	ErrInvalidTradeInput       = errors.New("invalid trade input")
+	ErrClawbackExceedsOriginal = errors.New("clawback exceeds the rebate still left on the original trade")
+	ErrTraderTenantMismatch    = errors.New("trader does not belong to the trade's tenant")
+
+	// Transient errors: the message is retried (e.g. the original trade or the
+	// tenant's F0 may not exist yet).
 	ErrOriginalTradeNotFound = errors.New("original trade for clawback not found")
 	ErrParentNotFound        = errors.New("parent tenant user not found in tree")
 	ErrF0NotFound            = errors.New("master F0 not found for tenant")
 )
 
+// IsPermanent reports whether retrying the same input can never succeed.
+func IsPermanent(err error) bool {
+	return errors.Is(err, ErrInvalidTradeInput) ||
+		errors.Is(err, ErrClawbackExceedsOriginal) ||
+		errors.Is(err, ErrTraderTenantMismatch)
+}
+
 type IngestTradeCommand struct {
-	TenantID              uuid.UUID
-	TenantUserID          uuid.UUID
+	TenantID uuid.UUID
+	// TenantUserID is nil when the account has no Zentrix member yet.
+	TenantUserID          *uuid.UUID
 	TradingAccountID      uuid.UUID
 	ExternalTransactionID string
 	Symbol                string
@@ -87,7 +101,7 @@ func NewAffiliateService(
 }
 
 func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
-	if cmd.TenantID == uuid.Nil || cmd.TenantUserID == uuid.Nil || cmd.ExternalTransactionID == "" || cmd.CloseTime.IsZero() {
+	if cmd.TenantID == uuid.Nil || cmd.TradingAccountID == uuid.Nil || cmd.ExternalTransactionID == "" || cmd.CloseTime.IsZero() {
 		return nil, nil, ErrInvalidTradeInput
 	}
 
@@ -113,9 +127,15 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 			return nil
 		}
 
-		trader, err := s.tenantUserRepo.FindByID(txCtx, cmd.TenantUserID)
-		if err != nil {
-			return err
+		var trader *entity.TenantUser
+		if cmd.TenantUserID != nil {
+			trader, err = s.tenantUserRepo.FindByID(txCtx, *cmd.TenantUserID)
+			if err != nil {
+				return err
+			}
+			if trader.TenantID != cmd.TenantID {
+				return ErrTraderTenantMismatch
+			}
 		}
 
 		split, err := s.calculateTradeSplit(txCtx, trader, cmd.TenantID, rebateUsd, cmd.CloseTime)
@@ -230,6 +250,11 @@ func (s *affiliateService) calculateTradeSplit(
 	p decimal.Decimal,
 	closeTime time.Time,
 ) (*CommissionSplitResult, error) {
+	// Case 0: the account has no Zentrix member yet -> the tenant's F0 keeps 100%
+	if trader == nil {
+		return s.tenantF0Keeps(ctx, tenantID, p)
+	}
+
 	// Case 1: Trader is F0 trading for themselves
 	if trader.Role == entity.RoleF0 {
 		return &CommissionSplitResult{
@@ -266,15 +291,9 @@ func (s *affiliateService) calculateTradeSplit(
 
 	// Case 3: Trader is F2 (Standard 3-tier)
 	// Rule: If trader is not linked or trade closed BEFORE LinkedAt -> F0 keeps 100%
+	// (Section 2: "F0 của sàn đó giữ 100%", the unlinked trader has no upline to walk.)
 	if trader.LinkedAt == nil || trader.ParentTenantUserID == nil || closeTime.Before(trader.LinkedAt.Truncate(time.Second)) {
-		f0ID, err := s.findF0Ancestor(ctx, trader)
-		if err != nil {
-			return nil, err
-		}
-		return &CommissionSplitResult{
-			F0UserID: f0ID,
-			F0Amount: p,
-		}, nil
+		return s.tenantF0Keeps(ctx, tenantID, p)
 	}
 
 	// Trader is linked F2.
@@ -322,20 +341,16 @@ func (s *affiliateService) calculateTradeSplit(
 	}, nil
 }
 
-func (s *affiliateService) findF0Ancestor(ctx context.Context, u *entity.TenantUser) (uuid.UUID, error) {
-	curr := u
-	for curr.ParentTenantUserID != nil {
-		parent, err := s.tenantUserRepo.FindByID(ctx, *curr.ParentTenantUserID)
-		if err != nil {
-			return uuid.Nil, err
-		}
-		if parent.Role == entity.RoleF0 {
-			return parent.ID, nil
-		}
-		curr = parent
+// tenantF0Keeps gives the whole rebate to the tenant's single F0.
+func (s *affiliateService) tenantF0Keeps(ctx context.Context, tenantID uuid.UUID, p decimal.Decimal) (*CommissionSplitResult, error) {
+	f0, err := s.tenantUserRepo.FindF0ByTenant(ctx, tenantID)
+	if errors.Is(err, repository.ErrTenantUserNotFound) {
+		return nil, ErrF0NotFound
 	}
-	// If no parent linked, lookup any F0 for this tenant
-	return uuid.Nil, ErrF0NotFound
+	if err != nil {
+		return nil, err
+	}
+	return &CommissionSplitResult{F0UserID: f0.ID, F0Amount: p}, nil
 }
 
 func (s *affiliateService) postCommissionToWallet(
@@ -419,6 +434,16 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 		origTx, err := s.txRepo.FindByExternalID(txCtx, cmd.TenantID, cmd.OriginalExternalTransactionID)
 		if err != nil {
 			return ErrOriginalTradeNotFound
+		}
+
+		// The broker can recall in several statements, never more than was paid.
+		alreadyRecalled, err := s.txRepo.SumClawbackUsd(txCtx, origTx.ID)
+		if err != nil {
+			return err
+		}
+		if alreadyRecalled.Add(recallAmount).GreaterThan(origTx.RebateUsd) {
+			return fmt.Errorf("%w: original %s, already recalled %s, requested %s",
+				ErrClawbackExceedsOriginal, origTx.RebateUsd, alreadyRecalled, recallAmount)
 		}
 
 		// Find original commission slices

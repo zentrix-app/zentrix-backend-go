@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"gopkg.in/yaml.v3"
 )
 
@@ -47,8 +48,10 @@ type KafkaConfig struct {
 }
 
 type AuthConfig struct {
-	SecretKey string `yaml:"secretKey"`
-	JwtKeyId  string `yaml:"jwtKeyId"`
+	// JwtPublicKeyPEM verifies RS256 tokens issued by auth-svc, from
+	// AUTH_JWT_PUBLIC_KEY (PEM, "\n" allowed) or AUTH_JWT_PUBLIC_KEY_FILE.
+	JwtPublicKeyPEM string `yaml:"-"`
+	JwtKeyId        string `yaml:"jwtKeyId"`
 }
 
 // LoadConfig loads configuration from YAML file with fallback to environment variables.
@@ -103,7 +106,14 @@ func LoadConfig() *Config {
 		config.Kafka.Brokers = splitNonEmpty(brokers)
 	}
 
-	config.Auth.SecretKey = getEnv("AUTH_JWT_SECRET", defaultString(config.Auth.SecretKey, "+hd>PywO8jrAnIewJvK7U[bU1;*28m"))
+	publicKey, err := security.LoadPEM(os.Getenv("AUTH_JWT_PUBLIC_KEY"), os.Getenv("AUTH_JWT_PUBLIC_KEY_FILE"))
+	if err != nil {
+		log.Fatalf("AUTH_JWT_PUBLIC_KEY_FILE: %v", err)
+	}
+	if publicKey == "" {
+		log.Fatal("AUTH_JWT_PUBLIC_KEY_FILE (or AUTH_JWT_PUBLIC_KEY) is required, see `make jwt-keys`")
+	}
+	config.Auth.JwtPublicKeyPEM = publicKey
 	config.Auth.JwtKeyId = getEnv("AUTH_JWT_KEY_ID", defaultString(config.Auth.JwtKeyId, "zentrix-key"))
 
 	return &config

@@ -228,6 +228,21 @@ func (r *transactionRepository) Create(ctx context.Context, tx *entity.Transacti
 	return dbFor(ctx, r.db).Create(tx).Error
 }
 
+func (r *transactionRepository) SumClawbackUsd(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error) {
+	var total decimal.NullDecimal
+	err := dbFor(ctx, r.db).Model(&entity.Transaction{}).
+		Select("SUM(-rebate_usd)").
+		Where("original_transaction_id = ? AND type = ?", originalTxID, entity.TransactionTypeClawback).
+		Scan(&total).Error
+	if err != nil {
+		return decimal.Zero, err
+	}
+	if !total.Valid {
+		return decimal.Zero, nil
+	}
+	return total.Decimal, nil
+}
+
 func (r *transactionRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status string) error {
 	return dbFor(ctx, r.db).Model(&entity.Transaction{}).Where("id = ?", id).Update("status", status).Error
 }

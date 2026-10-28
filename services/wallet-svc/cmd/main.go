@@ -60,12 +60,12 @@ func main() {
 		defer func() { _ = database.CloseDatabase(db) }()
 	}
 
-	var jwtManager *security.JWTManager
-	if cfg.Auth.SecretKey != "" {
-		jwtManager = security.NewJWTManager(security.JWTConfig{
-			SecretKey: cfg.Auth.SecretKey,
-			KeyID:     cfg.Auth.JwtKeyId,
-		})
+	jwtManager, err := security.NewJWTManager(security.JWTConfig{
+		PublicKeyPEM: cfg.Auth.JwtPublicKeyPEM,
+		KeyID:        cfg.Auth.JwtKeyId,
+	})
+	if err != nil {
+		appLogger.Fatal("init jwt verifier failed", logger.Error(err))
 	}
 
 	var pub messaging.Publisher

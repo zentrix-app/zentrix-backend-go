@@ -20,7 +20,9 @@ const (
 type Transaction struct {
 	ID                    uuid.UUID       `gorm:"type:uuid;primaryKey" json:"id"`
 	TenantID              uuid.UUID       `gorm:"type:uuid;not null;uniqueIndex:ux_transactions_tenant_external" json:"tenant_id"`
-	TenantUserID          uuid.UUID       `gorm:"type:uuid;not null;index" json:"tenant_user_id"`
+	// TenantUserID is the trader; nil when the trading account has no Zentrix
+	// member yet (the tenant's F0 then keeps 100%).
+	TenantUserID          *uuid.UUID      `gorm:"type:uuid;index" json:"tenant_user_id,omitempty"`
 	TradingAccountID      uuid.UUID       `gorm:"type:uuid;not null;index" json:"trading_account_id"`
 	ExternalTransactionID string          `gorm:"column:external_transaction_id;size:120;not null;uniqueIndex:ux_transactions_tenant_external" json:"external_transaction_id"`
 	Type                  string          `gorm:"size:16;not null;default:'TRADE'" json:"type"`

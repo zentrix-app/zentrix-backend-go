@@ -46,6 +46,8 @@ type TransactionRepository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*entity.Transaction, error)
 	FindByExternalID(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
 	Create(ctx context.Context, tx *entity.Transaction) error
+	// SumClawbackUsd returns the USD already recalled from an original trade (positive).
+	SumClawbackUsd(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, status string) error
 }
 

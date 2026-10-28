@@ -4,18 +4,16 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
-const (
-	TradeTopic    = "trades-ingestion"
-	ClawbackTopic = "trades-clawback"
-	TradeGroup    = "wallet-trade-consumer"
-)
+const TradeGroup = "wallet-trade-consumer"
 
-// TradeIngestionWorker consumes trade and clawback events asynchronously from Kafka or message bus.
+// TradeIngestionWorker consumes broker trades and clawbacks (contracts.TopicRebateEvents)
+// and splits / reverses the commissions.
 type TradeIngestionWorker struct {
 	subscriber   messaging.Subscriber
 	affiliateSvc service.AffiliateService
@@ -35,54 +33,68 @@ func NewTradeIngestionWorker(
 	}
 }
 
-// Start subscribes to trade and clawback topics.
+// Start subscribes to the rebate events topic.
 func (w *TradeIngestionWorker) Start(ctx context.Context) error {
 	if w.subscriber == nil {
 		return nil
 	}
+	return w.subscriber.Subscribe(ctx, contracts.TopicRebateEvents, TradeGroup, w.Handle)
+}
 
-	// 1. Subscribe to Trade Ingestion topic
-	err := w.subscriber.Subscribe(ctx, TradeTopic, TradeGroup, func(msgCtx context.Context, key string, payload []byte) error {
-		var cmd service.IngestTradeCommand
-		if err := json.Unmarshal(payload, &cmd); err != nil {
-			if w.logger != nil {
-				w.logger.Error("failed to unmarshal trade command", logger.Error(err))
-			}
-			return nil
-		}
-
-		_, _, err := w.affiliateSvc.ProcessTrade(msgCtx, cmd)
-		if err != nil {
-			if w.logger != nil {
-				w.logger.Error("async process trade error", logger.Error(err), logger.String("tx_id", cmd.ExternalTransactionID))
-			}
-			return err
-		}
+// Handle processes one message. Returning an error makes the subscriber retry
+// (then dead-letter), so only transient failures are returned: a malformed
+// message or a permanent business rejection is logged and committed.
+func (w *TradeIngestionWorker) Handle(ctx context.Context, key string, payload []byte) error {
+	var ev contracts.RebateEvent
+	if err := json.Unmarshal(payload, &ev); err != nil {
+		w.logError("drop malformed rebate event", err, key)
 		return nil
-	})
-	if err != nil {
-		return err
+	}
+	if err := ev.Validate(); err != nil {
+		w.logError("drop invalid rebate event", err, key)
+		return nil
 	}
 
-	// 2. Subscribe to Clawback topic
-	err = w.subscriber.Subscribe(ctx, ClawbackTopic, TradeGroup, func(msgCtx context.Context, key string, payload []byte) error {
-		var cmd service.IngestClawbackCommand
-		if err := json.Unmarshal(payload, &cmd); err != nil {
-			if w.logger != nil {
-				w.logger.Error("failed to unmarshal clawback command", logger.Error(err))
-			}
-			return nil
-		}
+	var err error
+	switch ev.Type {
+	case contracts.RebateEventTrade:
+		t := ev.Trade
+		_, _, err = w.affiliateSvc.ProcessTrade(ctx, service.IngestTradeCommand{
+			TenantID:              ev.TenantID,
+			TenantUserID:          t.TenantUserID,
+			TradingAccountID:      t.TradingAccountID,
+			ExternalTransactionID: t.Ticket,
+			Symbol:                t.Symbol,
+			Lots:                  t.Lots,
+			OpenTime:              t.OpenTime,
+			CloseTime:             t.CloseTime,
+			RebateAmount:          t.RebateAmount,
+			RebateCurrency:        t.RebateCurrency,
+		})
+	case contracts.RebateEventClawback:
+		c := ev.Clawback
+		_, _, err = w.affiliateSvc.ProcessClawback(ctx, service.IngestClawbackCommand{
+			TenantID:                      ev.TenantID,
+			ExternalTransactionID:         c.ClawbackID,
+			OriginalExternalTransactionID: c.OriginalTicket,
+			RecallAmount:                  c.Amount,
+			Currency:                      c.Currency,
+		})
+	}
 
-		_, _, err := w.affiliateSvc.ProcessClawback(msgCtx, cmd)
-		if err != nil {
-			if w.logger != nil {
-				w.logger.Error("async process clawback error", logger.Error(err), logger.String("tx_id", cmd.ExternalTransactionID))
-			}
-			return err
-		}
+	if err == nil {
 		return nil
-	})
-
+	}
+	if service.IsPermanent(err) {
+		w.logError("rebate event rejected permanently", err, key)
+		return nil
+	}
+	w.logError("rebate event failed, will retry", err, key)
 	return err
+}
+
+func (w *TradeIngestionWorker) logError(msg string, err error, key string) {
+	if w.logger != nil {
+		w.logger.Error(msg, logger.Error(err), logger.String("key", key))
+	}
 }
