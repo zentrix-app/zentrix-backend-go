@@ -44,6 +44,7 @@ Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.**
 
 - **Chưa liên kết:** chưa nhập mã. Giao dịch không chia hoa hồng. **(mới)** F0 của sàn đó giữ 100% hoa hồng sàn.
 - **Đã liên kết:** đã nhập mã F1. Giao dịch được chia hoa hồng **từ lúc liên kết trở đi**.
+- **(28/10/2026)** Lệnh của **tài khoản chưa xác định được chủ** trên Zentrix cũng tính như chưa liên kết: F0 của sàn giữ 100%. Mỗi sàn có đúng **một F0**. Dữ liệu sàn gửi về xem [`broker-data-contract.md`](./broker-data-contract.md).
 
 **(mới) "Từ lúc liên kết" so theo giờ đóng lệnh.**
 

@@ -1,6 +1,6 @@
 # Zentrix – Giải thích các bảng và field
 
-Tài liệu đi kèm [`erd.drawio`](./erd.drawio) và [`affiliate-spec.md`](../business/affiliate-spec.md).
+Tài liệu đi kèm [`erd.drawio`](./erd.drawio), [`user-spec.md`](../business/user-spec.md) và [`broker-data-contract.md`](../business/broker-data-contract.md).
 
 **Quy ước chung**
 
@@ -77,6 +77,8 @@ Bảng trung tâm. Một dòng = một người trên một sàn, cho biết ng�
 | Status             | VARCHAR(24)  | `ACTIVE` / `SUSPENDED` / `DISABLED`                                                           | `ACTIVE`            |
 | CreatedAt          | TIMESTAMPTZ  | Lúc tạo                                                                                       | `2026-10-05 09:50`  |
 
+> **(28/10/2026)** Lần đầu đăng nhập SSO, hệ thống tạo dòng ở trạng thái **chưa liên kết** (`Role = F2`, `ParentTenantUserId` trống). Admin tạo F0 sẽ **nâng cấp chính dòng này** thay vì tạo dòng mới. Mỗi sàn chỉ có **một F0** (unique index `ux_tenant_users_one_f0`).
+
 **Cả cây trong ví dụ:**
 
 | Id        | Người | Role | ReferralCode | ParentTenantUserId | LinkedAt           |
@@ -95,9 +97,10 @@ Một trader có thể có nhiều tài khoản trên cùng một sàn. Hoa hồ
 | :------------ | :---------- | :--------------------------------------------------------- | :----------------- |
 | Id            | UUID        | Mã tài khoản trong hệ thống                                | `ta-hung-1`        |
 | TenantId      | UUID        | Thuộc sàn nào                                              | `t-exness`         |
-| TenantUserId  | UUID        | Của ai                                                     | `tu-hung`          |
+| TenantUserId  | UUID        | Của ai. **Trống** khi khách chưa có membership trên Zentrix (lệnh của tài khoản này: F0 giữ 100%) | `tu-hung` |
+| ExternalClientId | VARCHAR(100) | **(mới)** `client_id` của sàn (= `sub` SSO). Khách đăng nhập sau thì tài khoản tự gán vào membership | `exn-8f3a21` |
 | AccountNumber | VARCHAR(50) | Số tài khoản MT (login). Duy nhất trong 1 sàn              | `51234567`         |
-| Platform      | VARCHAR(8)  | `MT4` / `MT5`                                              | `MT5`              |
+| Platform      | VARCHAR(8)  | `MT4` / `MT5`. **Trống** khi tài khoản được tạo từ một lệnh trước khi sàn mô tả nó | `MT5` |
 | AccountType   | VARCHAR(16) | `STANDARD` / `CENT`                                        | `STANDARD`         |
 | Currency      | VARCHAR(8)  | `USD` / `USC` (tài khoản cent)                             | `USD`              |
 | Status        | VARCHAR(24) | `ACTIVE` / `ARCHIVED`                                      | `ACTIVE`           |
@@ -143,7 +146,7 @@ Mỗi dòng là một lệnh đã đóng mà sàn trả hoa hồng, hoặc một
 | :-------------------- | :------------ | :--------------------------------------------------------------------------------- | :------------------ | :------------------ |
 | Id                    | UUID          | Mã trong hệ thống                                                                  | `tx-001`            | `tx-002`            |
 | TenantId              | UUID          | Sàn                                                                                | `t-exness`          | `t-exness`          |
-| TenantUserId          | UUID          | Trader đặt lệnh                                                                    | `tu-hung`           | `tu-hung`           |
+| TenantUserId          | UUID          | Trader đặt lệnh. **Trống** khi tài khoản chưa có chủ (F0 giữ 100%)                 | `tu-hung`           | `tu-hung`           |
 | TradingAccountId      | UUID          | Tài khoản MT đặt lệnh                                                              | `ta-hung-1`         | `ta-hung-1`         |
 | ExternalTransactionId | VARCHAR(120)  | Mã của sàn (ticket). Duy nhất trong 1 sàn, chống nhận trùng                        | `88812345`          | `CB-88812345`       |
 | Type                  | VARCHAR(16)   | `TRADE` (lệnh) / `CLAWBACK` (sàn thu hồi)                                          | `TRADE`             | `CLAWBACK`          |
@@ -310,6 +313,33 @@ Mỗi lần gửi OTP là một dòng. Chỉ lưu **mã đã băm**, không lưu
 | CompletedAt     | TIMESTAMPTZ   | Lúc kết thúc (thành công hoặc thất bại)                                                  | `2026-10-12 10:02`                           |
 | FailureReason   | VARCHAR(500)  | Lý do thất bại                                                                           | `null`                                       |
 | ReviewedBy      | UUID          | Admin xử lý tay (khi `NEEDS_REVIEW`)                                                     | `null`                                       |
+
+---
+
+## 13b. BrokerClient – Thông tin khách do sàn báo (mới)
+
+Từ `CLIENT_UPSERT`. Chỉ là **gợi ý** cho Admin chọn F0, không tự đổi cây.
+
+| Field            | Kiểu         | Ý nghĩa                                         | Ví dụ              |
+| :--------------- | :----------- | :---------------------------------------------- | :----------------- |
+| TenantId         | UUID         | Sàn (khóa chính cùng `ExternalClientId`)        | `t-exness`         |
+| ExternalClientId | VARCHAR(100) | `client_id` của sàn                             | `exn-minh`         |
+| IsPartner        | BOOLEAN      | Sàn báo là partner/IB                           | `true`             |
+| PartnerCode      | VARCHAR(100) | Mã partner bên sàn                              | `P-12345`          |
+| ReportedAt       | TIMESTAMPTZ  | Thời điểm của báo cáo; báo cáo cũ không ghi đè báo cáo mới | `2026-10-22 00:00` |
+
+## 13c. BrokerStatement – Sao kê ngày đã nhận (mới)
+
+| Field         | Kiểu        | Ý nghĩa                                             | Ví dụ        |
+| :------------ | :---------- | :-------------------------------------------------- | :----------- |
+| Id            | UUID        | Mã lần nhận                                         | `bs-001`     |
+| TenantId      | UUID        | Sàn                                                 | `t-exness`   |
+| StatementDate | DATE        | Ngày sao kê                                         | `2026-10-22` |
+| Source        | VARCHAR(16) | `PULL` (Zentrix kéo) / `UPLOAD` (Admin tải lên)     | `PULL`       |
+| Status        | VARCHAR(16) | `PROCESSED` / `PARTIAL` (có dòng lỗi) / `FAILED` (totals lệch hoặc không tải được) | `PROCESSED` |
+| LinesTotal / LinesAccepted / LinesRejected | INT | Số dòng | `3 / 3 / 0` |
+| Error         | TEXT        | Lý do khi `FAILED`                                  | `null`       |
+| ReceivedAt    | TIMESTAMPTZ | Lúc nhận                                            | `2026-10-23 02:00` |
 
 ---
 

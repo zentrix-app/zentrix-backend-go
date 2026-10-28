@@ -120,6 +120,17 @@ make run-infra
 ### 3. Khởi chạy các Microservices
 Mở 2 cửa sổ terminal riêng biệt:
 
+- **Khóa JWT và biến môi trường bắt buộc**: token ký bằng **RS256**. Chỉ auth-svc giữ private key; wallet-svc và Kong chỉ có public key nên chỉ verify được, không ký được.
+  ```bash
+  make jwt-keys                                                      # tạo .keys/jwt_private.pem + jwt_public.pem (đã gitignore)
+  export AUTH_JWT_PRIVATE_KEY_FILE=$(pwd)/.keys/jwt_private.pem      # auth-svc
+  export AUTH_JWT_PUBLIC_KEY_FILE=$(pwd)/.keys/jwt_public.pem        # wallet-svc
+  export DATA_ENCRYPTION_KEY=$(openssl rand -base64 32)              # bắt buộc ở production
+  ```
+  > payout-svc, notification-svc và broker-svc cũng cần `AUTH_JWT_PUBLIC_KEY_FILE`: mọi API của chúng (trừ `/health` và webhook của sàn) **chỉ nhận token admin**.
+  > Làm mới token: `POST /api/v1/auth/token/refresh` với `{"refresh_token": "..."}` (user hoặc admin). Mỗi lần refresh, trạng thái user/membership/tenant và role F0/F1/F2 được đọc lại từ DB.
+  > Access token của user gắn với **một** tenant: claim `user_id`, `tenant_id`, `tenant_user_id`, `role`. `role` chỉ là ảnh chụp lúc đăng nhập (F2 chưa liên kết thành F1 sau khi nhập mã F0), nên phân quyền luôn đọc DB. wallet-svc từ chối mọi request nhắc tới tenant hoặc tenant user không phải của token.
+
 - **Terminal 1 - Khởi chạy `auth-svc`**:
   ```bash
   make run-auth
@@ -167,20 +178,78 @@ curl http://localhost:8080/health
 curl http://localhost:8080/metrics
 ```
 
-#### b. Đăng nhập Trader / IB qua Broker SSO
-Gọi endpoint callback SSO để hệ thống tự động nhận diện hoặc provision tài khoản:
+#### b. Đăng nhập Trader / IB qua Broker SSO (OIDC Authorization Code + PKCE)
+Danh tính user **chỉ** lấy từ `id_token` đã được verify (chữ ký JWKS của sàn, `iss` = `tenants.sso_issuer`, `aud` = `tenants.sso_client_id`, hạn dùng, `nonce`). User được nhận diện theo cặp `(tenant, sub)` = `tenant_users.external_user_uuid`, không theo email. Lần đầu đăng nhập ở một sàn, hệ thống tạo một F2 chưa liên kết.
+
+Bước 1: frontend xin URL đăng nhập. `redirect_uri` phải nằm trong `auth.sso.allowedRedirectURIs` (hoặc `AUTH_SSO_REDIRECT_URIS`):
+```bash
+curl -X POST http://localhost:8080/api/v1/auth/sso/authorize \
+  -H "Content-Type: application/json" \
+  -d '{"tenant_code": "exness", "redirect_uri": "http://localhost:3000/auth/sso/callback"}'
+```
+> Trả về `authorization_url` và `login_ticket` (đã mã hóa, chứa state, nonce và PKCE verifier, hết hạn sau 10 phút). Frontend lưu `login_ticket` (ví dụ trong `sessionStorage`) rồi chuyển trình duyệt sang `authorization_url`.
+
+Bước 2: sàn redirect về `redirect_uri?code=...&state=...`, frontend gửi lại cho backend:
 ```bash
 curl -X POST http://localhost:8080/api/v1/auth/sso/callback \
   -H "Content-Type: application/json" \
-  -d '{
-    "tenant_id": "00000000-0000-0000-0000-000000000001",
-    "external_user_uuid": "exn-8f3a21",
-    "email": "hung@gmail.com",
-    "name": "Trần Văn Hùng",
-    "email_verified": true
-  }'
+  -d '{"tenant_code": "exness", "code": "<code>", "state": "<state>", "login_ticket": "<login_ticket>"}'
 ```
-> Phản hồi trả về `access_token`, `refresh_token`, và `user_id`.
+> Phản hồi trả về `access_token`, `refresh_token`, `user_id`, `tenant_id`, `tenant_user_id`.
+
+Cấu hình một sàn: client secret lưu dạng mã hóa AES-256-GCM bằng `DATA_ENCRYPTION_KEY`:
+```bash
+cd services/auth-svc
+DATA_ENCRYPTION_KEY=<base64 32 byte> go run ./cmd/encrypt-sso-secret   # nhập secret qua stdin
+# UPDATE tenants SET sso_issuer='https://sso.exness.com', sso_client_id='zentrix-prod',
+#   sso_client_secret_enc='<kết quả v1:...>' WHERE code='exness';
+```
+
+#### Chạy với sàn giả lập (chưa kết nối sàn thật)
+`tools/broker-sim` đóng vai sàn ở cả 3 chỗ trong [hợp đồng dữ liệu](docs/business/broker-data-contract.md): **SSO** (OIDC + PKCE), **webhook** đã ký, và **API sao kê** cho broker-svc kéo về. Sàn giả và broker-svc dùng chung định nghĩa `pkg/core/contracts/brokerv1`, nên không thể lệch định dạng nhau.
+
+```bash
+make run-infra && make jwt-keys
+# Terminal 1: chạy auth-svc một lần để migration tạo bảng
+set -a && . ./.sim.env 2>/dev/null; set +a
+export AUTH_JWT_PRIVATE_KEY_FILE="$(pwd)/.keys/jwt_private.pem"
+make run-auth
+
+make sim-setup        # tạo .sim.env + .sim-seed.sql, seed tenant "sim" và admin@sim.local
+```
+
+Mỗi terminal: `set -a && . ./.sim.env && set +a`, export key JWT, rồi chạy `make run-auth`, `make run-wallet`, `make run-broker` và `make run-broker-sim` (cổng 9100).
+
+```bash
+SIM=http://localhost:9100
+curl -XPOST $SIM/sim/seed                          # Minh (partner), Lan, Hùng, mỗi người 1 tài khoản USD -> webhook
+make sim-login CLIENT=sim-minh                     # đăng nhập SSO end-to-end, in access_token / tenant_user_id
+curl $SIM/sim/state                                # xem khách, tài khoản, lệnh
+curl -XPOST $SIM/sim/trades -d '{"account_number":"51200003","count":3}'                     # lệnh -> webhook
+curl -XPOST $SIM/sim/trades -d '{"account_number":"51200003","count":1,"drop_webhook":true}' # mô phỏng webhook bị rớt
+curl -XPOST $SIM/sim/clawbacks -d '{"ticket":"88800001","amount":"2"}'                        # clawback vào sao kê hôm nay
+# Admin kéo sao kê hôm nay (lệnh bị rớt được bù, clawback được áp dụng):
+curl -XPOST "localhost:8082/api/v1/brokers/sim/statements/pull?date=$(date -u +%F)" -H "Authorization: Bearer <ADMIN_TOKEN>"
+```
+
+- Trang đăng nhập của sàn giả: `http://localhost:9100/authorize?...` (frontend được redirect tới). Thêm `login_hint=<client_id>` để bỏ qua bước chọn khách.
+- Tài khoản USC (cent) được trả 800 USC/lot (tức 8 USD). Mặc định 8 USD/lot, đổi bằng `rebate_per_lot`.
+- Sàn giả lưu trạng thái ở `.sim-state.json`, sao kê các ngày cũ vẫn còn sau khi khởi động lại. API `/sim/*` không có xác thực, nên chỉ lắng nghe trên `127.0.0.1`.
+
+#### Dữ liệu từ sàn (broker-svc)
+Định dạng đầy đủ: [`docs/business/broker-data-contract.md`](docs/business/broker-data-contract.md). Có 2 hướng nhận: sàn đẩy (webhook, hoặc Admin upload sao kê) và Zentrix kéo sao kê hằng ngày (`BROKER_STATEMENT_SOURCES`). broker-svc gửi sang wallet-svc qua topic Kafka `broker.rebate-events`, định dạng ở `pkg/core/contracts`.
+
+#### Webhook từ sàn
+Mỗi sàn có một secret HMAC riêng và bị gắn cứng với một tenant. Webhook chỉ được ghi trade vào **tenant của chính sàn đó**:
+```bash
+# code:tenant-uuid:secret (secret >= 32 ký tự, không chứa dấu phẩy; nhiều sàn ngăn cách bằng dấu phẩy)
+export BROKER_WEBHOOK_SECRETS="exness:<TENANT_UUID>:$(openssl rand -hex 32)"
+```
+Sàn ký mỗi request như sau (lệch giờ quá 5 phút bị từ chối):
+```text
+X-Zentrix-Timestamp: <unix seconds>
+X-Zentrix-Signature: sha256=<hex(HMAC-SHA256(secret, timestamp + "." + raw body))>
+```
 
 #### c. Lấy thông tin cá nhân (Profile)
 Sử dụng `access_token` nhận được ở trên:
@@ -360,13 +429,13 @@ Máy bạn có thể đang chạy dịch vụ PostgreSQL hoặc Redis local khá
 
 <details>
 <summary><b>2. Tại sao User không thể đăng nhập bằng email và mật khẩu tại <code>/api/v1/auth/login</code>?</b></summary>
-Theo thiết kế chuẩn tại <code>docs/business/user-spec.md</code> (Mục 2) và <code>docs/database/schema.md</code>, bảng <code>users</code> không lưu mật khẩu. Mọi Trader và IB đều xác thực qua cơ chế Broker SSO (OIDC) tại <code>/api/v1/auth/sso/callback</code>. Endpoint <code>/api/v1/auth/admin/login</code> chỉ dành riêng cho Quản trị viên nội bộ (Admin).
+Theo thiết kế chuẩn tại <code>docs/business/user-spec.md</code> (Mục 2) và <code>docs/database/schema.md</code>, bảng <code>users</code> không lưu mật khẩu. Mọi Trader và IB đều xác thực qua cơ chế Broker SSO (OIDC) tại <code>/api/v1/auth/sso/authorize</code> và <code>/api/v1/auth/sso/callback</code>. Endpoint <code>/api/v1/auth/admin/login</code> chỉ dành riêng cho Quản trị viên nội bộ (Admin).
 </details>
 
 <details>
 <summary><b>3. Làm sao cấu hình kết nối DB và JWT cho <code>wallet-svc</code>?</b></summary>
 Khác với <code>auth-svc</code> dùng file cấu hình YAML, <code>wallet-svc</code> nhận cấu hình chuẩn 12-Factor App qua các biến môi trường:
-<code>PORT</code> (mặc định 8081), <code>DB_HOST</code> (localhost), <code>DB_PORT</code> (5433), <code>DB_USER</code> (admin), <code>DB_PASSWORD</code> (admin123), <code>DB_NAME</code> (auth-service), <code>AUTH_JWT_SECRET</code> (+hd>PywO8jrAnIewJvK7U[bU1;*28m).
+<code>PORT</code> (mặc định 8081), <code>DB_HOST</code> (localhost), <code>DB_PORT</code> (5433), <code>DB_USER</code> (admin), <code>DB_PASSWORD</code> (admin123), <code>DB_NAME</code> (auth-service), <code>AUTH_JWT_PUBLIC_KEY_FILE</code> hoặc <code>AUTH_JWT_PUBLIC_KEY</code> (bắt buộc; public key RS256 của auth-svc, tạo bằng <code>make jwt-keys</code>).
 </details>
 
 <details>

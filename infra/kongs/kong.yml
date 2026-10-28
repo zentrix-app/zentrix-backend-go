@@ -3,7 +3,7 @@
 # Apply with decK so the ${{ env "DECK_..." }} values are filled from the
 # environment (decK only reads variables prefixed with DECK_):
 #
-#   export DECK_ZENTRIX_JWT_SECRET=...   # same value as auth-svc AUTH_JWT_SECRET
+#   export DECK_ZENTRIX_JWT_PUBLIC_KEY="$(cat .keys/jwt_public.pem)"  # public half of auth-svc's RS256 key
 #   export DECK_CORS_ORIGIN=https://app.example.com
 #   export DECK_REDIS_HOST=redis DECK_REDIS_PASSWORD=...
 #   deck gateway validate kong.yml && deck gateway sync kong.yml
@@ -60,7 +60,6 @@ services:
               claims_to_verify:
                 - exp
               maximum_expiration: 3600
-              secret_is_base64: false
 
   # ==============================================================
   # wallet-svc: balances, ledger, payout wallets, withdrawals
@@ -82,7 +81,6 @@ services:
               claims_to_verify:
                 - exp
               maximum_expiration: 3600
-              secret_is_base64: false
           - name: rate-limiting
             config:
               minute: 10
@@ -106,20 +104,23 @@ services:
               claims_to_verify:
                 - exp
               maximum_expiration: 3600
-              secret_is_base64: false
 
 # Not routed through Kong on purpose:
 #   /health, /metrics, /api/v1/health, /api/v1/metrics -> scraped/probed inside the cluster
-#   admin APIs and broker data ingestion               -> add with ip-restriction when they exist
+#   payout-svc, notification-svc, broker CSV upload    -> admin token required in the service itself
+#   broker webhooks                                    -> HMAC signed per broker (X-Zentrix-Signature);
+#                                                         if exposed, add ip-restriction to the broker's IPs
 
-# The key must equal auth-svc auth.jwtKeyId (sent as the `iss` claim) and the
-# secret must equal auth-svc AUTH_JWT_SECRET.
+# The key must equal auth-svc auth.jwtKeyId (sent as the `iss` claim). Tokens
+# are RS256: Kong only holds the public key, so it can verify but never mint.
+# To rotate, add a second jwt_secret with a new key/kid, switch auth-svc to it,
+# then remove the old one after the refresh token lifetime has passed.
 consumers:
   - username: zentrix-app
     jwt_secrets:
       - key: zentrix-key
-        algorithm: HS256
-        secret: ${{ env "DECK_ZENTRIX_JWT_SECRET" }}
+        algorithm: RS256
+        rsa_public_key: ${{ env "DECK_ZENTRIX_JWT_PUBLIC_KEY" }}
 
 plugins:
   # Generates X-Request-ID when the client did not send one; services log it.

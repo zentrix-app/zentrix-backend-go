@@ -16,6 +16,16 @@ bin/
 profile.out
 coverage.txt
 
+# Local JWT keys (make jwt-keys)
+.keys/
+*.pem
+
+# Broker simulator (make sim-setup): secrets and local state
+.sim.env
+.sim-seed.sql
+.sim-state.json
+.sim-state.json.tmp
+
 # Environment files
 .env
 .env.*

@@ -1,4 +1,4 @@
-.PHONY: all test build lint tidy clean run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger
+.PHONY: all test build lint tidy clean jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger
 
 # Generate Swagger documentation for all services
 swagger:
@@ -31,6 +31,8 @@ test:
 	@cd services/payout-svc && go test -v ./...
 	@echo "==> Running tests in services/broker-svc..."
 	@cd services/broker-svc && go test -v ./...
+	@echo "==> Running tests in tools/broker-sim..."
+	@cd tools/broker-sim && go test -v ./...
 	@echo "==> All tests passed across all 5 microservices!"
 
 # Build binaries for all services
@@ -57,6 +59,7 @@ lint:
 	@cd services/broker-svc && go vet ./...
 	@cd services/payout-svc && go vet ./...
 	@cd services/notification-svc && go vet ./...
+	@cd tools/broker-sim && go vet ./...
 	@echo "==> Vet checks passed!"
 
 # Run services locally
@@ -94,7 +97,41 @@ tidy:
 	@cd services/payout-svc && go mod tidy
 	@echo "==> Tidying services/notification-svc..."
 	@cd services/notification-svc && go mod tidy
+	@cd tools/broker-sim && go mod tidy
 	@echo "==> Modules tidied!"
+
+# Generate a local RS256 key pair for JWT (auth-svc signs, wallet-svc/Kong verify).
+# Production keys come from a secret manager, never from this target.
+jwt-keys:
+	@mkdir -p .keys
+	@test -f .keys/jwt_private.pem || openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out .keys/jwt_private.pem
+	@openssl rsa -in .keys/jwt_private.pem -pubout -out .keys/jwt_public.pem 2>/dev/null
+	@chmod 600 .keys/jwt_private.pem
+	@echo "==> Keys in .keys/. Export:"
+	@echo "    export AUTH_JWT_PRIVATE_KEY_FILE=\"$$(pwd)/.keys/jwt_private.pem\"   # auth-svc"
+	@echo "    export AUTH_JWT_PUBLIC_KEY_FILE=\"$$(pwd)/.keys/jwt_public.pem\"     # wallet-svc"
+
+# --- Broker simulator (until a real broker is connected) ---
+# 1. make run-infra, then start auth-svc once so its migrations run.
+# 2. make sim-setup: writes .sim.env + .sim-seed.sql and seeds the "sim" tenant and dev admin.
+# 3. In every terminal: set -a && . ./.sim.env && set +a, then run the services and make run-broker-sim.
+sim-setup:
+	@go run ./tools/broker-sim setup -dir .
+	@$(MAKE) --no-print-directory sim-seed-db
+
+sim-seed-db:
+	@docker exec -i go-core-postgres psql -q -U admin -d auth-service -v ON_ERROR_STOP=1 < .sim-seed.sql \
+		&& echo "==> Seeded tenant 'sim' and admin@sim.local (password in .sim.env)" \
+		|| (echo "!! Seeding failed: is Postgres up (make run-infra) and has auth-svc run its migrations?"; exit 1)
+
+run-broker-sim:
+	@test -f .sim.env || (echo "!! Run make sim-setup first"; exit 1)
+	@set -a && . ./.sim.env && set +a && go run ./tools/broker-sim
+
+# Sign a simulated client in to auth-svc end to end: make sim-login CLIENT=sim-minh
+sim-login:
+	@test -f .sim.env || (echo "!! Run make sim-setup first"; exit 1)
+	@set -a && . ./.sim.env && set +a && go run ./tools/broker-sim login $(CLIENT)
 
 # Start local infrastructure (Postgres, Redis, Kafka)
 run-infra:
