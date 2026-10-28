@@ -29,12 +29,15 @@ type Metrics struct {
 }
 
 type durationBucket struct {
+	mu      sync.Mutex
 	Count   uint64
 	Sum     float64
 	Buckets []uint64 // cumulative counts, one per durationBuckets bound
 }
 
 func (b *durationBucket) observe(seconds float64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.Count++
 	b.Sum += seconds
 	for i, le := range durationBuckets {
@@ -42,6 +45,14 @@ func (b *durationBucket) observe(seconds float64) {
 			b.Buckets[i]++
 		}
 	}
+}
+
+func (b *durationBucket) snapshot() (count uint64, sum float64, buckets []uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	buckets = make([]uint64, len(b.Buckets))
+	copy(buckets, b.Buckets)
+	return b.Count, b.Sum, buckets
 }
 
 type customMetric struct {
@@ -85,51 +96,75 @@ func (m *Metrics) Middleware() fiber.Handler {
 			route = "unmatched"
 		}
 		key := fmt.Sprintf("%s|%s|%d", c.Method(), route, status)
-		m.mu.Lock()
+		m.mu.RLock()
 		bucket := m.requestDurations[key]
+		m.mu.RUnlock()
+
 		if bucket == nil {
-			bucket = &durationBucket{Buckets: make([]uint64, len(durationBuckets))}
-			m.requestDurations[key] = bucket
+			m.mu.Lock()
+			bucket = m.requestDurations[key]
+			if bucket == nil {
+				bucket = &durationBucket{Buckets: make([]uint64, len(durationBuckets))}
+				m.requestDurations[key] = bucket
+			}
+			m.mu.Unlock()
 		}
 		bucket.observe(time.Since(started).Seconds())
-		m.mu.Unlock()
 		return err
 	}
 }
 
 // IncCounter increments a named custom counter
 func (m *Metrics) IncCounter(name, help string) {
-	m.mu.Lock()
+	m.mu.RLock()
 	cm, ok := m.customCounters[name]
+	m.mu.RUnlock()
+
 	if !ok {
-		cm = &customMetric{Help: help}
-		m.customCounters[name] = cm
+		m.mu.Lock()
+		cm, ok = m.customCounters[name]
+		if !ok {
+			cm = &customMetric{Help: help}
+			m.customCounters[name] = cm
+		}
+		m.mu.Unlock()
 	}
-	m.mu.Unlock()
 	cm.Value.Add(1)
 }
 
 // SetGauge sets a named custom gauge
 func (m *Metrics) SetGauge(name, help string, val int64) {
-	m.mu.Lock()
+	m.mu.RLock()
 	cg, ok := m.customGauges[name]
+	m.mu.RUnlock()
+
 	if !ok {
-		cg = &customGauge{Help: help}
-		m.customGauges[name] = cg
+		m.mu.Lock()
+		cg, ok = m.customGauges[name]
+		if !ok {
+			cg = &customGauge{Help: help}
+			m.customGauges[name] = cg
+		}
+		m.mu.Unlock()
 	}
-	m.mu.Unlock()
 	cg.Value.Store(val)
 }
 
 // SetRawGauge sets an exact metric name with labels directly without prefixing.
 func (m *Metrics) SetRawGauge(fullName, help string, val int64) {
-	m.mu.Lock()
+	m.mu.RLock()
 	cg, ok := m.customGauges[fullName]
+	m.mu.RUnlock()
+
 	if !ok {
-		cg = &customGauge{Help: help}
-		m.customGauges[fullName] = cg
+		m.mu.Lock()
+		cg, ok = m.customGauges[fullName]
+		if !ok {
+			cg = &customGauge{Help: help}
+			m.customGauges[fullName] = cg
+		}
+		m.mu.Unlock()
 	}
-	m.mu.Unlock()
 	cg.Value.Store(val)
 }
 
@@ -184,13 +219,14 @@ func (m *Metrics) Handler(c *fiber.Ctx) error {
 	for _, key := range durationKeys {
 		parts := strings.Split(key, "|")
 		value := m.requestDurations[key]
+		count, sum, buckets := value.snapshot()
 		labels := fmt.Sprintf(`method=%q,route=%q,status=%q`, parts[0], parts[1], parts[2])
 		for i, le := range durationBuckets {
-			fmt.Fprintf(&b, "%s_http_request_duration_seconds_bucket{%s,le=\"%g\"} %d\n", m.servicePrefix, labels, le, value.Buckets[i])
+			fmt.Fprintf(&b, "%s_http_request_duration_seconds_bucket{%s,le=\"%g\"} %d\n", m.servicePrefix, labels, le, buckets[i])
 		}
-		fmt.Fprintf(&b, "%s_http_request_duration_seconds_bucket{%s,le=\"+Inf\"} %d\n", m.servicePrefix, labels, value.Count)
-		fmt.Fprintf(&b, "%s_http_request_duration_seconds_count{%s} %d\n", m.servicePrefix, labels, value.Count)
-		fmt.Fprintf(&b, "%s_http_request_duration_seconds_sum{%s} %f\n", m.servicePrefix, labels, value.Sum)
+		fmt.Fprintf(&b, "%s_http_request_duration_seconds_bucket{%s,le=\"+Inf\"} %d\n", m.servicePrefix, labels, count)
+		fmt.Fprintf(&b, "%s_http_request_duration_seconds_count{%s} %d\n", m.servicePrefix, labels, count)
+		fmt.Fprintf(&b, "%s_http_request_duration_seconds_sum{%s} %f\n", m.servicePrefix, labels, sum)
 	}
 	m.mu.RUnlock()
 

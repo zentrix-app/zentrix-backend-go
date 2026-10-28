@@ -1,9 +1,11 @@
 package telemetry
 
 import (
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
@@ -56,5 +58,46 @@ func TestMetrics_RawGaugeHasTypeAndEscapedHelp(t *testing.T) {
 	}
 	if !strings.Contains(out, `# HELP outbox_pending_messages line1\nline2`) {
 		t.Errorf("help not escaped:\n%s", out)
+	}
+}
+
+func TestMetrics_ConcurrentRequests(t *testing.T) {
+	m := NewMetrics("test-svc")
+	app := fiber.New()
+	app.Use(m.Middleware())
+	app.Get("/users/:id", func(c *fiber.Ctx) error { return c.SendStatus(200) })
+	app.Get("/orders/:id", func(c *fiber.Ctx) error { return c.SendStatus(200) })
+
+	var wg sync.WaitGroup
+	workers := 20
+	iterations := 50
+
+	for w := range workers {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			path := fmt.Sprintf("/users/%d", id)
+			if id%2 == 0 {
+				path = fmt.Sprintf("/orders/%d", id)
+			}
+			for range iterations {
+				_, err := app.Test(httptest.NewRequest("GET", path, nil))
+				if err != nil {
+					t.Errorf("request error: %v", err)
+					return
+				}
+				m.IncCounter("hits", "hits count")
+				m.SetGauge("active", "active gauge", int64(id))
+			}
+		}(w)
+	}
+
+	wg.Wait()
+
+	app.Get("/metrics", m.Handler)
+	out := scrape(t, app)
+	expectedTotal := uint64(workers * iterations)
+	if !strings.Contains(out, fmt.Sprintf("test_svc_http_requests_total %d", expectedTotal)) {
+		t.Errorf("expected total requests %d in metrics:\n%s", expectedTotal, out)
 	}
 }
