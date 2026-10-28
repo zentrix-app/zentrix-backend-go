@@ -69,3 +69,14 @@ func TestOutboxWorker_StopIsIdempotent(t *testing.T) {
 	w.Stop()
 	w.Stop()
 }
+
+func TestOutboxWorker_WithBatchSize(t *testing.T) {
+	w := NewOutboxWorker("svc", nil, nil, nil, nil, time.Millisecond).WithBatchSize(100)
+	if w.batchSize != 100 {
+		t.Fatalf("batchSize = %d, want 100", w.batchSize)
+	}
+	w.WithBatchSize(0) // non-positive values ignored
+	if w.batchSize != 100 {
+		t.Fatalf("batchSize = %d, want 100 after 0", w.batchSize)
+	}
+}

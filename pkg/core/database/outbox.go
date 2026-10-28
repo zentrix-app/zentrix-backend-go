@@ -235,6 +235,14 @@ func NewOutboxWorker(
 		doneCh:    make(chan struct{}),
 	}
 }
+// WithBatchSize configures the maximum number of pending messages claimed per cycle.
+func (w *OutboxWorker) WithBatchSize(batchSize int) *OutboxWorker {
+	if batchSize > 0 {
+		w.batchSize = batchSize
+	}
+	return w
+}
+
 
 // Start launches the worker in a background goroutine.
 func (w *OutboxWorker) Start(ctx context.Context) {

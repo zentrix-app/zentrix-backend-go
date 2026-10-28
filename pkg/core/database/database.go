@@ -22,7 +22,9 @@ type DatabaseConfig struct {
 	SSLMode         string        `yaml:"sslmode" json:"sslmode"`
 	MaxOpenConns    int           `yaml:"maxOpenConns" json:"maxOpenConns"`
 	MaxIdleConns    int           `yaml:"maxIdleConns" json:"maxIdleConns"`
-	ConnMaxLifetime time.Duration `yaml:"connMaxLifetime" json:"connMaxLifetime"`
+	ConnMaxLifetime time.Duration    `yaml:"connMaxLifetime" json:"connMaxLifetime"`
+	ConnMaxIdleTime time.Duration    `yaml:"connMaxIdleTime" json:"connMaxIdleTime"`
+	Logger          logger.Interface `yaml:"-" json:"-"`
 }
 
 // pingTimeout bounds the startup connectivity check.
@@ -45,8 +47,12 @@ func (c DatabaseConfig) DSN() string {
 
 // InitDatabase initializes a GORM PostgreSQL connection with connection pooling
 func InitDatabase(config DatabaseConfig) (*gorm.DB, error) {
+	gormLogger := logger.Default.LogMode(logger.Warn)
+	if config.Logger != nil {
+		gormLogger = config.Logger
+	}
 	db, err := gorm.Open(postgres.Open(config.DSN()), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Warn),
+		Logger: gormLogger,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
@@ -65,6 +71,9 @@ func InitDatabase(config DatabaseConfig) (*gorm.DB, error) {
 	}
 	if config.ConnMaxLifetime > 0 {
 		sqlDB.SetConnMaxLifetime(config.ConnMaxLifetime)
+	}
+	if config.ConnMaxIdleTime > 0 {
+		sqlDB.SetConnMaxIdleTime(config.ConnMaxIdleTime)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), pingTimeout)
