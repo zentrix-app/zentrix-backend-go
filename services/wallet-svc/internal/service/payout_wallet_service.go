@@ -219,6 +219,15 @@ func (s *payoutWalletService) VerifyWalletOtp(
 		if err := s.walletOtpRepo.Update(txCtx, otp); err != nil {
 			return err
 		}
+		// Unset any previous default wallet for this tenant user
+		if existingWallets, errList := s.userWalletRepo.FindByTenantUser(txCtx, tenantID, tenantUserID); errList == nil {
+			for _, ew := range existingWallets {
+				if ew.ID != wallet.ID && ew.IsDefault {
+					ew.IsDefault = false
+					_ = s.userWalletRepo.Update(txCtx, ew)
+				}
+			}
+		}
 
 		wallet.Status = entity.UserWalletStatusActive
 		wallet.VerifiedAt = &now

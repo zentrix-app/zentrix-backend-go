@@ -333,6 +333,23 @@ func (r *walletRepository) GetOrCreate(ctx context.Context, tenantID, tenantUser
 	return r.FindByTenantUser(ctx, tenantID, tenantUserID, currency)
 }
 
+func (r *walletRepository) GetForUpdate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error) {
+	wallet, err := r.GetOrCreate(ctx, tenantID, tenantUserID, currency)
+	if err != nil {
+		return nil, err
+	}
+
+	var lockedWallet entity.WalletAccount
+	err = dbFor(ctx, r.db).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ?", wallet.ID).
+		First(&lockedWallet).Error
+	if err != nil {
+		return nil, err
+	}
+	return &lockedWallet, nil
+}
+
 func (r *walletRepository) UpdateBalances(
 	ctx context.Context,
 	walletID uuid.UUID,

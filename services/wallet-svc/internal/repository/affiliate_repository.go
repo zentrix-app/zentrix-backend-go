@@ -60,6 +60,7 @@ type CommissionRepository interface {
 type WalletRepository interface {
 	FindByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
 	GetOrCreate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
+	GetForUpdate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
 	UpdateBalances(ctx context.Context, walletID uuid.UUID, expectedVersion int64, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error)
 	CreateLedger(ctx context.Context, ledger *entity.WalletLedger) error
 	ListLedgers(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error)

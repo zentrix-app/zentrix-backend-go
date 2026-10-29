@@ -16,7 +16,7 @@ import (
 
 var (
 	ErrInvalidWithdrawalAmount = errors.New("withdrawal amount must be at least 10 USDT")
-	ErrInactiveWallet          = errors.New("user payout wallet is not in ACTIVE state")
+	ErrInactiveWallet         = errors.New("user payout wallet is not in ACTIVE state")
 )
 
 type RequestWithdrawalCommand struct {
@@ -39,6 +39,7 @@ type walletService struct {
 	txManager      repository.TransactionManager
 	walletRepo     repository.WalletRepository
 	withdrawalRepo repository.WithdrawalRepository
+	userWalletRepo repository.UserWalletRepository
 	tenantUserRepo repository.TenantUserRepository
 	userRepo       repository.UserRepository
 	publisher      messaging.Publisher
@@ -48,6 +49,7 @@ func NewWalletService(
 	txManager repository.TransactionManager,
 	walletRepo repository.WalletRepository,
 	withdrawalRepo repository.WithdrawalRepository,
+	userWalletRepo repository.UserWalletRepository,
 	tenantUserRepo repository.TenantUserRepository,
 	userRepo repository.UserRepository,
 	publisher messaging.Publisher,
@@ -56,6 +58,7 @@ func NewWalletService(
 		txManager:      txManager,
 		walletRepo:     walletRepo,
 		withdrawalRepo: withdrawalRepo,
+		userWalletRepo: userWalletRepo,
 		tenantUserRepo: tenantUserRepo,
 		userRepo:       userRepo,
 		publisher:      publisher,
@@ -85,11 +88,21 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return nil
 		}
 
-		wallet, err := s.walletRepo.GetOrCreate(txCtx, cmd.TenantID, cmd.TenantUserID, "USD")
+		if s.userWalletRepo != nil {
+			uw, err := s.userWalletRepo.FindByID(txCtx, cmd.UserWalletID)
+			if err != nil || uw.TenantID != cmd.TenantID || uw.TenantUserID != cmd.TenantUserID {
+				return ErrWalletNotFoundOrNotOwned
+			}
+			if uw.Status != entity.UserWalletStatusActive {
+				return ErrInactiveWallet
+			}
+			cmd.WalletAddress = uw.WalletAddress
+		}
+
+		wallet, err := s.walletRepo.GetForUpdate(txCtx, cmd.TenantID, cmd.TenantUserID, "USD")
 		if err != nil {
 			return err
 		}
-
 		// 2. Rule from Section 6 & 7:
 		// Cannot withdraw if AvailableBalance is negative (due to clawbacks)
 		if wallet.AvailableBalance.IsNegative() {
@@ -205,7 +218,7 @@ func (s *walletService) ConfirmWithdrawal(ctx context.Context, withdrawalID uuid
 			return fmt.Errorf("cannot confirm withdrawal in %s state", w.Status)
 		}
 
-		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, "USD")
+		wallet, err := s.walletRepo.GetForUpdate(txCtx, w.TenantID, w.TenantUserID, "USD")
 		if err != nil {
 			return err
 		}
@@ -272,7 +285,7 @@ func (s *walletService) FailWithdrawal(ctx context.Context, withdrawalID uuid.UU
 			return fmt.Errorf("cannot fail withdrawal in %s state", w.Status)
 		}
 
-		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, "USD")
+		wallet, err := s.walletRepo.GetForUpdate(txCtx, w.TenantID, w.TenantUserID, "USD")
 		if err != nil {
 			return err
 		}
