@@ -2,17 +2,19 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -25,18 +27,25 @@ const (
 	OutboxMaxRetries = 20
 )
 
+// DBTX abstracts database operations executed on a pool, connection, or transaction.
+type DBTX interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (commandTag pgconn.CommandTag, err error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // OutboxMessage represents a persistent record for the Transactional Outbox pattern.
 type OutboxMessage struct {
-	ID          uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
-	Service     string     `gorm:"size:64;not null;index" json:"service"`
-	Topic       string     `gorm:"size:120;not null;index" json:"topic"`
-	Key         string     `gorm:"size:120;not null" json:"key"`
-	Payload     []byte     `gorm:"type:bytea;not null" json:"payload"`
-	Status      string     `gorm:"size:24;not null;default:'PENDING';index" json:"status"`
-	RetryCount  int        `gorm:"not null;default:0" json:"retry_count"`
-	LastError   *string    `gorm:"type:text" json:"last_error,omitempty"`
-	CreatedAt   time.Time  `gorm:"not null;autoCreateTime;index" json:"created_at"`
-	PublishedAt *time.Time `json:"published_at,omitempty"`
+	ID          uuid.UUID  `json:"id" db:"id"`
+	Service     string     `json:"service" db:"service"`
+	Topic       string     `json:"topic" db:"topic"`
+	Key         string     `json:"key" db:"key"`
+	Payload     []byte     `json:"payload" db:"payload"`
+	Status      string     `json:"status" db:"status"`
+	RetryCount  int        `json:"retry_count" db:"retry_count"`
+	LastError   *string    `json:"last_error,omitempty" db:"last_error"`
+	CreatedAt   time.Time  `json:"created_at" db:"created_at"`
+	PublishedAt *time.Time `json:"published_at,omitempty" db:"published_at"`
 }
 
 func (OutboxMessage) TableName() string {
@@ -50,11 +59,11 @@ type PublishFunc func(ctx context.Context, msg *OutboxMessage) error
 type OutboxRepository interface {
 	// Save inserts msg. Pass the business transaction as tx so the message is
 	// committed atomically with the state change it describes; a nil tx writes
-	// outside any transaction.
-	Save(ctx context.Context, tx *gorm.DB, msg *OutboxMessage) error
+	// directly to the database pool.
+	Save(ctx context.Context, tx DBTX, msg *OutboxMessage) error
 	// PublishPending claims up to limit pending messages (rows locked with
-	// SKIP LOCKED, so concurrent workers never publish the same row), publishes
-	// them and records the outcome in the same transaction.
+	// FOR UPDATE SKIP LOCKED, so concurrent workers never publish the same row),
+	// publishes them, and records the outcome in the same transaction.
 	PublishPending(ctx context.Context, service string, limit int, publish PublishFunc) (BatchResult, error)
 	GetOutboxStats(ctx context.Context, service string) (pendingCount int64, oldestAgeSeconds int64, err error)
 }
@@ -67,18 +76,22 @@ type BatchResult struct {
 }
 
 type outboxRepository struct {
-	db *gorm.DB
+	pool *pgxpool.Pool
 }
 
-// NewOutboxRepository constructs an OutboxRepository.
-func NewOutboxRepository(db *gorm.DB) OutboxRepository {
-	return &outboxRepository{db: db}
+// NewOutboxRepository constructs an OutboxRepository using pgxpool.
+func NewOutboxRepository(pool *pgxpool.Pool) OutboxRepository {
+	return &outboxRepository{pool: pool}
 }
 
-func (r *outboxRepository) Save(ctx context.Context, tx *gorm.DB, msg *OutboxMessage) error {
-	db := r.db
-	if tx != nil {
-		db = tx
+func (r *outboxRepository) Save(ctx context.Context, tx DBTX, msg *OutboxMessage) error {
+	var fallback DBTX
+	if r.pool != nil {
+		fallback = r.pool
+	}
+	exec := ResolveExecutor(ctx, fallback, tx)
+	if exec == nil {
+		return errors.New("outbox: nil db executor")
 	}
 	if msg.ID == uuid.Nil {
 		msg.ID = uuid.New()
@@ -86,55 +99,142 @@ func (r *outboxRepository) Save(ctx context.Context, tx *gorm.DB, msg *OutboxMes
 	if msg.Status == "" {
 		msg.Status = OutboxStatusPending
 	}
-	return db.WithContext(ctx).Create(msg).Error
+	if msg.CreatedAt.IsZero() {
+		msg.CreatedAt = time.Now().UTC()
+	}
+
+	query := `
+		INSERT INTO outbox_messages (
+			id, service, topic, key, payload, status, retry_count, last_error, created_at, published_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
+
+	_, err := exec.Exec(ctx, query,
+		msg.ID,
+		msg.Service,
+		msg.Topic,
+		msg.Key,
+		msg.Payload,
+		msg.Status,
+		msg.RetryCount,
+		msg.LastError,
+		msg.CreatedAt,
+		msg.PublishedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("outbox save: %w", err)
+	}
+	return nil
 }
 
 func (r *outboxRepository) PublishPending(ctx context.Context, service string, limit int, publish PublishFunc) (BatchResult, error) {
 	var result BatchResult
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var items []*OutboxMessage
-		if err := tx.
-			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Where("service = ? AND status = ?", service, OutboxStatusPending).
-			Order("created_at ASC").
-			Limit(limit).
-			Find(&items).Error; err != nil {
-			return fmt.Errorf("claim outbox messages: %w", err)
-		}
+	if r.pool == nil {
+		return result, errors.New("outbox: nil pool")
+	}
 
-		outcomes := publishInOrder(ctx, items, publish)
-		now := time.Now().UTC()
-		for _, o := range outcomes {
-			switch {
-			case o.deferred:
-				result.Deferred++
-			case o.err == nil:
-				result.Published++
-				if err := tx.Model(&OutboxMessage{}).Where("id = ?", o.msg.ID).Updates(map[string]any{
-					"status":       OutboxStatusPublished,
-					"published_at": now,
-					"last_error":   nil,
-				}).Error; err != nil {
-					return fmt.Errorf("mark outbox %s published: %w", o.msg.ID, err)
-				}
-			default:
-				result.Failed++
-				status := OutboxStatusPending
-				if o.msg.RetryCount+1 >= OutboxMaxRetries {
-					status = OutboxStatusFailed
-				}
-				if err := tx.Model(&OutboxMessage{}).Where("id = ?", o.msg.ID).Updates(map[string]any{
-					"status":      status,
-					"retry_count": gorm.Expr("retry_count + 1"),
-					"last_error":  o.err.Error(),
-				}).Error; err != nil {
-					return fmt.Errorf("mark outbox %s failed: %w", o.msg.ID, err)
-				}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return result, fmt.Errorf("claim outbox messages: begin tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	selectQuery := `
+		SELECT id, service, topic, key, payload, status, retry_count, last_error, created_at, published_at
+		FROM outbox_messages
+		WHERE service = $1 AND status = $2
+		ORDER BY created_at ASC
+		LIMIT $3
+		FOR UPDATE SKIP LOCKED`
+
+	rows, err := tx.Query(ctx, selectQuery, service, OutboxStatusPending, limit)
+	if err != nil {
+		return result, fmt.Errorf("claim outbox messages: query: %w", err)
+	}
+
+	var items []*OutboxMessage
+	for rows.Next() {
+		var item OutboxMessage
+		if err := rows.Scan(
+			&item.ID,
+			&item.Service,
+			&item.Topic,
+			&item.Key,
+			&item.Payload,
+			&item.Status,
+			&item.RetryCount,
+			&item.LastError,
+			&item.CreatedAt,
+			&item.PublishedAt,
+		); err != nil {
+			rows.Close()
+			return result, fmt.Errorf("claim outbox messages: scan: %w", err)
+		}
+		items = append(items, &item)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return result, fmt.Errorf("claim outbox messages: rows error: %w", err)
+	}
+
+	if len(items) == 0 {
+		if err := tx.Commit(ctx); err != nil {
+			return result, fmt.Errorf("commit empty outbox batch: %w", err)
+		}
+		return result, nil
+	}
+
+	outcomes := publishInOrder(ctx, items, publish)
+	now := time.Now().UTC()
+	batch := &pgx.Batch{}
+
+	for _, o := range outcomes {
+		switch {
+		case o.deferred:
+			result.Deferred++
+		case o.err == nil:
+			result.Published++
+			batch.Queue(`
+				UPDATE outbox_messages
+				SET status = $1, published_at = $2, last_error = NULL
+				WHERE id = $3`,
+				OutboxStatusPublished, now, o.msg.ID,
+			)
+		default:
+			result.Failed++
+			status := OutboxStatusPending
+			if o.msg.RetryCount+1 >= OutboxMaxRetries {
+				status = OutboxStatusFailed
+			}
+			errMsg := o.err.Error()
+			batch.Queue(`
+				UPDATE outbox_messages
+				SET status = $1, retry_count = retry_count + 1, last_error = $2
+				WHERE id = $3`,
+				status, errMsg, o.msg.ID,
+			)
+		}
+	}
+
+	if batch.Len() > 0 {
+		br := tx.SendBatch(ctx, batch)
+		for i := 0; i < batch.Len(); i++ {
+			if _, err := br.Exec(); err != nil {
+				_ = br.Close()
+				return result, fmt.Errorf("mark outbox outcomes: %w", err)
 			}
 		}
-		return nil
-	})
-	return result, err
+		if err := br.Close(); err != nil {
+			return result, fmt.Errorf("close outbox batch: %w", err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return result, fmt.Errorf("commit outbox tx: %w", err)
+	}
+
+	return result, nil
 }
 
 type publishOutcome struct {
@@ -165,30 +265,28 @@ func publishInOrder(ctx context.Context, items []*OutboxMessage, publish Publish
 }
 
 func (r *outboxRepository) GetOutboxStats(ctx context.Context, service string) (int64, int64, error) {
-	var count int64
-	err := r.db.WithContext(ctx).
-		Model(&OutboxMessage{}).
-		Where("service = ? AND status = ?", service, OutboxStatusPending).
-		Count(&count).Error
-	if err != nil {
-		return 0, 0, err
+	if r.pool == nil {
+		return 0, 0, errors.New("outbox: nil pool")
 	}
 
-	if count == 0 {
+	var count int64
+	var oldestCreatedAt *time.Time
+
+	query := `
+		SELECT COUNT(*), MIN(created_at)
+		FROM outbox_messages
+		WHERE service = $1 AND status = $2`
+
+	err := r.pool.QueryRow(ctx, query, service, OutboxStatusPending).Scan(&count, &oldestCreatedAt)
+	if err != nil {
+		return 0, 0, fmt.Errorf("get outbox stats: %w", err)
+	}
+
+	if count == 0 || oldestCreatedAt == nil {
 		return 0, 0, nil
 	}
 
-	var oldest OutboxMessage
-	err = r.db.WithContext(ctx).
-		Where("service = ? AND status = ?", service, OutboxStatusPending).
-		Order("created_at ASC").
-		Select("created_at").
-		First(&oldest).Error
-	if err != nil {
-		return count, 0, nil
-	}
-
-	age := int64(time.Since(oldest.CreatedAt).Seconds())
+	age := int64(time.Since(*oldestCreatedAt).Seconds())
 	if age < 0 {
 		age = 0
 	}
@@ -235,6 +333,7 @@ func NewOutboxWorker(
 		doneCh:    make(chan struct{}),
 	}
 }
+
 // WithBatchSize configures the maximum number of pending messages claimed per cycle.
 func (w *OutboxWorker) WithBatchSize(batchSize int) *OutboxWorker {
 	if batchSize > 0 {
@@ -242,7 +341,6 @@ func (w *OutboxWorker) WithBatchSize(batchSize int) *OutboxWorker {
 	}
 	return w
 }
-
 
 // Start launches the worker in a background goroutine.
 func (w *OutboxWorker) Start(ctx context.Context) {

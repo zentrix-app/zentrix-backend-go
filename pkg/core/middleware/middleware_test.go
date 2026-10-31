@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"go.uber.org/zap"
@@ -95,18 +96,60 @@ func TestRequestID_RejectsUnsafeClientValue(t *testing.T) {
 	})
 
 	req := httptest.NewRequest("GET", "/", nil)
-	req.Header.Set("X-Request-ID", "abc\nINFO forged log line")
+	req.Header.Set(HeaderXRequestID, "abc\nINFO forged log line")
 	resp, _ := app.Test(req)
 	body, _ := io.ReadAll(resp.Body)
-	if strings.ContainsAny(string(body), "\n ") || resp.Header.Get("X-Request-ID") != string(body) {
+	if strings.ContainsAny(string(body), "\n ") || resp.Header.Get(HeaderXRequestID) != string(body) {
 		t.Fatalf("request id not sanitized: %q", body)
+	}
+	parsed, err := uuid.Parse(string(body))
+	if err != nil {
+		t.Fatalf("generated request id is not valid uuid: %v", err)
+	}
+	if parsed.Version() != 7 {
+		t.Fatalf("generated request id version = %d, want 7", parsed.Version())
 	}
 
 	req = httptest.NewRequest("GET", "/", nil)
-	req.Header.Set("X-Request-ID", "trace-123")
+	req.Header.Set(HeaderXRequestID, "trace-123")
 	resp, _ = app.Test(req)
 	body, _ = io.ReadAll(resp.Body)
 	if string(body) != "trace-123" {
 		t.Fatalf("valid request id not kept: %q", body)
+	}
+}
+
+func TestGetRequestID(t *testing.T) {
+	app := fiber.New()
+
+	var capturedID string
+	app.Use(RequestID())
+	app.Get("/check", func(c *fiber.Ctx) error {
+		capturedID = GetRequestID(c)
+		return c.SendString(capturedID)
+	})
+
+	req := httptest.NewRequest("GET", "/check", nil)
+	req.Header.Set(HeaderXRequestID, "test-corr-id-42")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if capturedID != "test-corr-id-42" {
+		t.Fatalf("GetRequestID = %q, want test-corr-id-42", capturedID)
+	}
+}
+
+func TestGenerateRequestID_ProducesValidUUIDv7(t *testing.T) {
+	id := GenerateRequestID()
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		t.Fatalf("GenerateRequestID() returned invalid UUID: %v", err)
+	}
+	if parsed.Version() != 7 {
+		t.Fatalf("GenerateRequestID() version = %d, want 7", parsed.Version())
 	}
 }

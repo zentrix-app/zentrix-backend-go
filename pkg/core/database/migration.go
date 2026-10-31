@@ -13,6 +13,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 var migrationNamePattern = regexp.MustCompile(`^([0-9]{6})_([a-z0-9][a-z0-9_]*)\.up\.sql$`)
@@ -77,6 +80,16 @@ func RunMigrationsFS(ctx context.Context, db *sql.DB, files fs.FS, sqlDir string
 	}
 
 	return nil
+}
+
+// RunMigrationsFSPool applies versioned, checksummed SQL migrations embedded in an fs.FS using a pgxpool.Pool.
+func RunMigrationsFSPool(ctx context.Context, pool *pgxpool.Pool, files fs.FS, sqlDir string, advisoryLockKey int64) error {
+	if pool == nil {
+		return errors.New("migration: nil pool")
+	}
+	db := stdlib.OpenDBFromPool(pool)
+	defer db.Close()
+	return RunMigrationsFS(ctx, db, files, sqlDir, advisoryLockKey)
 }
 
 func appliedMigrations(ctx context.Context, conn *sql.Conn) (map[int64]string, error) {

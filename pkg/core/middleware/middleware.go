@@ -1,16 +1,23 @@
 package middleware
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"regexp"
 	"runtime/debug"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+)
+
+const (
+	// HeaderXRequestID is the HTTP header name for request correlation.
+	HeaderXRequestID = fiber.HeaderXRequestID
+
+	// RequestIDKey is the fiber.Locals key storing the request identifier.
+	RequestIDKey = "request_id"
 )
 
 // validRequestID bounds client-supplied X-Request-ID values so they cannot
@@ -21,15 +28,26 @@ var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // request's user context for logger.WithContext.
 func RequestID() fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		reqID := c.Get("X-Request-ID")
+		reqID := c.Get(HeaderXRequestID)
 		if !validRequestID.MatchString(reqID) {
-			reqID = generateID()
+			reqID = GenerateRequestID()
 		}
-		c.Set("X-Request-ID", reqID)
-		c.Locals("request_id", reqID)
+		c.Set(HeaderXRequestID, reqID)
+		c.Locals(RequestIDKey, reqID)
 		c.SetUserContext(logger.ContextWithRequestID(c.UserContext(), reqID))
 		return c.Next()
 	}
+}
+
+// GetRequestID retrieves the request ID from fiber.Locals or the request context.
+func GetRequestID(c *fiber.Ctx) string {
+	if v, ok := c.Locals(RequestIDKey).(string); ok && v != "" {
+		return v
+	}
+	if ctx := c.UserContext(); ctx != nil {
+		return logger.RequestIDFromContext(ctx)
+	}
+	return ""
 }
 
 // Logger logs every request with its final status code.
@@ -45,8 +63,8 @@ func Logger(log logger.Logger) fiber.Handler {
 			logger.StatusCode(response.StatusFor(c, err)),
 			logger.Duration(duration),
 			logger.String("ip", c.IP()),
-			logger.String("user_agent", c.Get("User-Agent")),
-			logger.RequestID(fmt.Sprint(c.Locals("request_id"))),
+			logger.String("user_agent", c.Get(fiber.HeaderUserAgent)),
+			logger.RequestID(GetRequestID(c)),
 		)
 		return err
 	}
@@ -70,7 +88,7 @@ func ErrorLogger(log logger.Logger) fiber.Handler {
 				logger.StatusCode(status),
 				logger.Error(logged),
 				logger.String("ip", c.IP()),
-				logger.RequestID(fmt.Sprint(c.Locals("request_id"))),
+				logger.RequestID(GetRequestID(c)),
 			)
 		}
 		return err
@@ -89,7 +107,7 @@ func Recover(log logger.Logger) fiber.Handler {
 					logger.String("stack", string(debug.Stack())),
 					logger.Method(c.Method()),
 					logger.Path(c.Path()),
-					logger.RequestID(fmt.Sprint(c.Locals("request_id"))),
+					logger.RequestID(GetRequestID(c)),
 				)
 				err = response.InternalError(c, "internal server error", fmt.Errorf("panic: %v", r))
 			}
@@ -98,8 +116,12 @@ func Recover(log logger.Logger) fiber.Handler {
 	}
 }
 
-func generateID() string {
-	b := make([]byte, 8)
-	_, _ = rand.Read(b)
-	return fmt.Sprintf("%s-%s", time.Now().UTC().Format("20060102150405"), hex.EncodeToString(b))
+// GenerateRequestID creates a time-ordered UUIDv7 for request correlation.
+// If UUIDv7 generation fails, it falls back to UUIDv4.
+func GenerateRequestID() string {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return uuid.NewString()
+	}
+	return id.String()
 }
