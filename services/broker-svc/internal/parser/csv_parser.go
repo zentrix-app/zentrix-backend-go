@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
-	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 )
 
 var timeFormats = []string{
@@ -24,7 +24,7 @@ var timeFormats = []string{
 // a missing value is an error, never a default, because the close time decides
 // the commission % and the lots/symbol are shown to users. Times without a
 // zone are read as UTC.
-func ParseBrokerCSV(r io.Reader) ([]domain.TradeLine, error) {
+func ParseBrokerCSV(r io.Reader) ([]entity.TradeLine, error) {
 	reader := csv.NewReader(r)
 	reader.TrimLeadingSpace = true
 
@@ -52,7 +52,7 @@ func ParseBrokerCSV(r io.Reader) ([]domain.TradeLine, error) {
 		return nil, fmt.Errorf("CSV missing required columns: requires account, ticket, symbol, lots, close_time and rebate columns")
 	}
 
-	var results []domain.TradeLine
+	var results []entity.TradeLine
 	lineNum := 1
 
 	for {
@@ -102,7 +102,7 @@ func ParseBrokerCSV(r io.Reader) ([]domain.TradeLine, error) {
 			currency = "USD"
 		}
 
-		results = append(results, domain.TradeLine{
+		results = append(results, entity.TradeLine{
 			AccountNumber:  account,
 			Ticket:         ticket,
 			Symbol:         strings.ToUpper(field(symbolIdx)),

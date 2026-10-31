@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
-	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/parser"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/service"
 )
@@ -88,7 +88,7 @@ func (h *BrokerHandler) UploadCSVReport(ctx *fiber.Ctx) error {
 // @Param broker path string true "Broker Identifier (e.g. exness, xm)" default(exness)
 // @Param X-Zentrix-Timestamp header string true "Unix seconds; rejected when more than 5 minutes off"
 // @Param X-Zentrix-Signature header string true "sha256=hex(HMAC-SHA256(broker secret, timestamp + \".\" + raw body))"
-// @Param request body domain.WebhookEnvelope true "Webhook events"
+// @Param request body entity.WebhookEnvelope true "Webhook events"
 // @Success 200 {object} response.ResponseModel{data=service.Result} "accepted / rejected per event"
 // @Failure 400 {object} response.ResponseModel "Invalid envelope"
 // @Failure 401 {object} response.ResponseModel "Invalid signature"
@@ -100,7 +100,7 @@ func (h *BrokerHandler) WebhookIngest(ctx *fiber.Ctx) error {
 		return response.Unauthorized(ctx, "webhook not authenticated")
 	}
 
-	var env domain.WebhookEnvelope
+	var env entity.WebhookEnvelope
 	if err := decodeBody(ctx.Body(), &env); err != nil {
 		return response.BadRequest(ctx, "invalid JSON envelope: "+err.Error())
 	}
@@ -119,7 +119,7 @@ func (h *BrokerHandler) WebhookIngest(ctx *fiber.Ctx) error {
 // @Accept json
 // @Produce json
 // @Param broker path string true "Broker Identifier" default(exness)
-// @Param request body domain.Statement true "Daily statement"
+// @Param request body entity.Statement true "Daily statement"
 // @Success 200 {object} response.ResponseModel{data=service.Result} "statement processed"
 // @Failure 400 {object} response.ResponseModel "Invalid statement or totals mismatch"
 // @Failure 404 {object} response.ResponseModel "Unknown broker"
@@ -131,12 +131,12 @@ func (h *BrokerHandler) UploadStatement(ctx *fiber.Ctx) error {
 		return response.NotFound(ctx, "unknown broker")
 	}
 
-	var st domain.Statement
+	var st entity.Statement
 	if err := decodeBody(ctx.Body(), &st); err != nil {
 		return response.BadRequest(ctx, "invalid JSON statement: "+err.Error())
 	}
 
-	res, err := h.processor.ProcessStatement(ctx.UserContext(), tenantID, &st, domain.StatementSourceUpload)
+	res, err := h.processor.ProcessStatement(ctx.UserContext(), tenantID, &st, entity.StatementSourceUpload)
 	if err != nil {
 		return h.fail(ctx, err)
 	}
@@ -170,7 +170,7 @@ func (h *BrokerHandler) PullStatement(ctx *fiber.Ctx) error {
 // @Tags Brokers
 // @Produce json
 // @Param broker path string true "Broker Identifier" default(exness)
-// @Success 200 {object} response.ResponseModel{data=[]domain.PartnerView} "partners"
+// @Success 200 {object} response.ResponseModel{data=[]entity.PartnerView} "partners"
 // @Failure 404 {object} response.ResponseModel "Unknown broker"
 // @Security BearerAuth
 // @Router /brokers/{broker}/partners [get]

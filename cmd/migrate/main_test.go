@@ -16,8 +16,8 @@ func TestEmbeddedMigrationsValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to load embedded migrations: %v", err)
 	}
-	if len(items) < 2 {
-		t.Fatalf("expected at least 2 migrations, got %d", len(items))
+	if len(items) < 1 {
+		t.Fatalf("expected at least 1 migration, got %d", len(items))
 	}
 	for i, item := range items {
 		if item.Version <= 0 {

@@ -1,4 +1,4 @@
-package domain
+package entity
 
 type Channel string
 
@@ -40,3 +40,4 @@ type TestSendResponse struct {
 	Template  TemplateID `json:"template" example:"WALLET_OTP"`
 	Provider  string     `json:"provider" example:"smtp"`
 }
+

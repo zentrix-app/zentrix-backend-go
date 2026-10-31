@@ -1,4 +1,4 @@
-package domain
+package entity
 
 import "github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts/brokerv1"
 
@@ -38,3 +38,4 @@ var (
 	AccountTypeFor = brokerv1.AccountTypeFor
 	ToUsd          = brokerv1.ToUsd
 )
+

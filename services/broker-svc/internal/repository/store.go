@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
-	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 )
 
 type Store struct {
@@ -20,7 +20,7 @@ func NewStore(db database.DBTX) *Store {
 	return &Store{db: db}
 }
 
-func (s *Store) UpsertClient(ctx context.Context, tenantID uuid.UUID, c domain.ClientUpsert, reportedAt time.Time) error {
+func (s *Store) UpsertClient(ctx context.Context, tenantID uuid.UUID, c entity.ClientUpsert, reportedAt time.Time) error {
 	var code *string
 	if c.PartnerCode != "" {
 		code = &c.PartnerCode
@@ -41,14 +41,14 @@ func (s *Store) UpsertClient(ctx context.Context, tenantID uuid.UUID, c domain.C
 	return err
 }
 
-func (s *Store) FindAccount(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*domain.TradingAccount, error) {
+func (s *Store) FindAccount(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*entity.TradingAccount, error) {
 	const query = `
 		SELECT id, tenant_id, tenant_user_id, external_client_id, account_number, platform, account_type, currency, status, created_at, updated_at
 		FROM trading_accounts
 		WHERE tenant_id = $1 AND account_number = $2
 		LIMIT 1
 	`
-	var acc domain.TradingAccount
+	var acc entity.TradingAccount
 	err := s.db.QueryRow(ctx, query, tenantID, accountNumber).Scan(
 		&acc.ID,
 		&acc.TenantID,
@@ -71,7 +71,7 @@ func (s *Store) FindAccount(ctx context.Context, tenantID uuid.UUID, accountNumb
 	return &acc, nil
 }
 
-func (s *Store) CreateAccountIfAbsent(ctx context.Context, acc *domain.TradingAccount) (*domain.TradingAccount, error) {
+func (s *Store) CreateAccountIfAbsent(ctx context.Context, acc *entity.TradingAccount) (*entity.TradingAccount, error) {
 	if acc.ID == uuid.Nil {
 		acc.ID = uuid.New()
 	}
@@ -111,7 +111,7 @@ func (s *Store) CreateAccountIfAbsent(ctx context.Context, acc *domain.TradingAc
 	return stored, nil
 }
 
-func (s *Store) SaveAccount(ctx context.Context, acc *domain.TradingAccount) error {
+func (s *Store) SaveAccount(ctx context.Context, acc *entity.TradingAccount) error {
 	acc.UpdatedAt = time.Now().UTC()
 	const query = `
 		UPDATE trading_accounts SET
@@ -150,7 +150,7 @@ func (s *Store) FindMembershipByClient(ctx context.Context, tenantID uuid.UUID, 
 	return &id, nil
 }
 
-func (s *Store) RecordStatement(ctx context.Context, rec *domain.StatementRecord) error {
+func (s *Store) RecordStatement(ctx context.Context, rec *entity.StatementRecord) error {
 	if rec.ID == uuid.Nil {
 		rec.ID = uuid.New()
 	}
@@ -178,7 +178,7 @@ func (s *Store) RecordStatement(ctx context.Context, rec *domain.StatementRecord
 	return err
 }
 
-func (s *Store) ListPartners(ctx context.Context, tenantID uuid.UUID) ([]domain.PartnerView, error) {
+func (s *Store) ListPartners(ctx context.Context, tenantID uuid.UUID) ([]entity.PartnerView, error) {
 	const query = `
 		SELECT bc.external_client_id AS client_id,
 		       bc.partner_code,
@@ -198,9 +198,9 @@ func (s *Store) ListPartners(ctx context.Context, tenantID uuid.UUID) ([]domain.
 	}
 	defer rows.Close()
 
-	var out []domain.PartnerView
+	var out []entity.PartnerView
 	for rows.Next() {
-		var p domain.PartnerView
+		var p entity.PartnerView
 		if err := rows.Scan(
 			&p.ClientID,
 			&p.PartnerCode,
@@ -218,7 +218,7 @@ func (s *Store) ListPartners(ctx context.Context, tenantID uuid.UUID) ([]domain.
 		return nil, err
 	}
 	if out == nil {
-		out = []domain.PartnerView{}
+		out = []entity.PartnerView{}
 	}
 	return out, nil
 }

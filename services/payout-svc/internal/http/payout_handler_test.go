@@ -13,7 +13,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
-	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
 )
 
@@ -84,7 +84,7 @@ func TestGetPayoutStatusAndRetry(t *testing.T) {
 	ctx := t.Context()
 
 	withdrawalID := uuid.New()
-	reqEvent := &domain.WithdrawalRequestEvent{
+	reqEvent := &entity.WithdrawalRequestEvent{
 		WithdrawalID:   withdrawalID,
 		TenantID:       uuid.New(),
 		TenantUserID:   uuid.New(),

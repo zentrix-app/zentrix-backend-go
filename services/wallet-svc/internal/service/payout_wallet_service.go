@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
@@ -43,6 +44,7 @@ type payoutWalletService struct {
 	tenantUserRepo repository.TenantUserRepository
 	userRepo       repository.UserRepository
 	publisher      messaging.Publisher
+	outboxRepo     database.OutboxRepository
 }
 
 func NewPayoutWalletService(
@@ -52,6 +54,7 @@ func NewPayoutWalletService(
 	tenantUserRepo repository.TenantUserRepository,
 	userRepo repository.UserRepository,
 	publisher messaging.Publisher,
+	outboxRepo database.OutboxRepository,
 ) PayoutWalletService {
 	return &payoutWalletService{
 		txManager:      txManager,
@@ -60,6 +63,7 @@ func NewPayoutWalletService(
 		tenantUserRepo: tenantUserRepo,
 		userRepo:       userRepo,
 		publisher:      publisher,
+		outboxRepo:     outboxRepo,
 	}
 }
 
@@ -148,11 +152,39 @@ func (s *payoutWalletService) RegisterWallet(
 			}
 		}
 
+		// Enqueue Transactional Outbox message atomically with OTP creation
+		if s.outboxRepo != nil && recipientEmail != "" {
+			eventPayload, _ := json.Marshal(map[string]interface{}{
+				"id":        uuid.New().String(),
+				"channel":   "EMAIL",
+				"template":  "WALLET_OTP",
+				"recipient": recipientEmail,
+				"data": map[string]interface{}{
+					"otp_code":        plaintextOtp,
+					"expired_minutes": 15,
+				},
+				"created_at": time.Now().UTC().Format(time.RFC3339),
+			})
+
+			outboxMsg := &database.OutboxMessage{
+				ID:        uuid.New(),
+				Service:   "wallet_svc",
+				Topic:     NotificationTopic,
+				Key:       userWallet.ID.String(),
+				Payload:   eventPayload,
+				Status:    database.OutboxStatusPending,
+				CreatedAt: time.Now().UTC(),
+			}
+			if err := s.outboxRepo.Save(txCtx, nil, outboxMsg); err != nil {
+				return fmt.Errorf("failed to save wallet otp outbox message: %w", err)
+			}
+		}
+
 		return nil
 	})
 
-	// Dispatch notification event asynchronously via Kafka
-	if err == nil && s.publisher != nil && recipientEmail != "" {
+	// Dispatch notification event directly only as fallback when outbox is not configured
+	if err == nil && s.outboxRepo == nil && s.publisher != nil && recipientEmail != "" {
 		eventPayload, _ := json.Marshal(map[string]interface{}{
 			"id":        uuid.New().String(),
 			"channel":   "EMAIL",

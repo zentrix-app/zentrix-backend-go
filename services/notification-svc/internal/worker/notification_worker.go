@@ -6,7 +6,7 @@ import (
 
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
-	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
 )
 
@@ -43,7 +43,7 @@ func (w *NotificationWorker) Start(ctx context.Context) error {
 	}
 
 	return w.subscriber.Subscribe(ctx, w.topic, w.groupID, func(msgCtx context.Context, key string, payload []byte) error {
-		var event domain.NotificationEvent
+		var event entity.NotificationEvent
 		if err := json.Unmarshal(payload, &event); err != nil {
 			if w.logger != nil {
 				w.logger.Error("failed to unmarshal notification event", logger.Error(err))

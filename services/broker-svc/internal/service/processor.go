@@ -12,7 +12,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
-	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 )
 
 var (
@@ -25,18 +25,18 @@ var (
 // Store persists what the broker reports. It works on the shared database
 // (trading_accounts, broker_clients, broker_statements; reads tenant_users).
 type Store interface {
-	UpsertClient(ctx context.Context, tenantID uuid.UUID, c domain.ClientUpsert, reportedAt time.Time) error
+	UpsertClient(ctx context.Context, tenantID uuid.UUID, c entity.ClientUpsert, reportedAt time.Time) error
 	// FindAccount returns nil, nil when the account is unknown.
-	FindAccount(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*domain.TradingAccount, error)
+	FindAccount(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*entity.TradingAccount, error)
 	// CreateAccountIfAbsent inserts acc unless the account number exists, and
 	// returns the stored row either way (safe under concurrent first trades).
-	CreateAccountIfAbsent(ctx context.Context, acc *domain.TradingAccount) (*domain.TradingAccount, error)
-	SaveAccount(ctx context.Context, acc *domain.TradingAccount) error
+	CreateAccountIfAbsent(ctx context.Context, acc *entity.TradingAccount) (*entity.TradingAccount, error)
+	SaveAccount(ctx context.Context, acc *entity.TradingAccount) error
 	// FindMembershipByClient returns the membership whose SSO subject is the
 	// broker client id, or nil, nil.
 	FindMembershipByClient(ctx context.Context, tenantID uuid.UUID, clientID string) (*uuid.UUID, error)
-	RecordStatement(ctx context.Context, rec *domain.StatementRecord) error
-	ListPartners(ctx context.Context, tenantID uuid.UUID) ([]domain.PartnerView, error)
+	RecordStatement(ctx context.Context, rec *entity.StatementRecord) error
+	ListPartners(ctx context.Context, tenantID uuid.UUID) ([]entity.PartnerView, error)
 }
 
 // LineResult describes a rejected line, so the broker can fix and resend it.
@@ -73,12 +73,12 @@ func NewProcessor(store Store, pub messaging.Publisher, log logger.Logger) *Proc
 
 // ProcessWebhook handles a pushed batch. Clawbacks are not accepted here: the
 // broker settles them per order on the daily statement.
-func (p *Processor) ProcessWebhook(ctx context.Context, tenantID uuid.UUID, env *domain.WebhookEnvelope) (*Result, error) {
-	if env.SchemaVersion != domain.SchemaVersion {
+func (p *Processor) ProcessWebhook(ctx context.Context, tenantID uuid.UUID, env *entity.WebhookEnvelope) (*Result, error) {
+	if env.SchemaVersion != entity.SchemaVersion {
 		return nil, fmt.Errorf("%w: unsupported schema_version %q", ErrInvalidEnvelope, env.SchemaVersion)
 	}
-	if len(env.Events) == 0 || len(env.Events) > domain.MaxWebhookEvents {
-		return nil, fmt.Errorf("%w: events must contain 1..%d items", ErrInvalidEnvelope, domain.MaxWebhookEvents)
+	if len(env.Events) == 0 || len(env.Events) > entity.MaxWebhookEvents {
+		return nil, fmt.Errorf("%w: events must contain 1..%d items", ErrInvalidEnvelope, entity.MaxWebhookEvents)
 	}
 
 	res := &Result{}
@@ -86,8 +86,8 @@ func (p *Processor) ProcessWebhook(ctx context.Context, tenantID uuid.UUID, env 
 		ref := ev.EventID
 		var err error
 		switch ev.EventType {
-		case domain.EventClientUpsert:
-			var c domain.ClientUpsert
+		case entity.EventClientUpsert:
+			var c entity.ClientUpsert
 			if err = decodeStrict(ev.Data, &c); err == nil {
 				reportedAt := ev.OccurredAt
 				if reportedAt.IsZero() {
@@ -95,13 +95,13 @@ func (p *Processor) ProcessWebhook(ctx context.Context, tenantID uuid.UUID, env 
 				}
 				err = p.client(ctx, tenantID, c, reportedAt)
 			}
-		case domain.EventAccountUpsert:
-			var a domain.AccountUpsert
+		case entity.EventAccountUpsert:
+			var a entity.AccountUpsert
 			if err = decodeStrict(ev.Data, &a); err == nil {
 				err = p.account(ctx, tenantID, a)
 			}
-		case domain.EventTradeClosed:
-			var t domain.TradeLine
+		case entity.EventTradeClosed:
+			var t entity.TradeLine
 			if err = decodeStrict(ev.Data, &t); err == nil {
 				err = p.trade(ctx, tenantID, t)
 			}
@@ -123,8 +123,8 @@ func (p *Processor) ProcessWebhook(ctx context.Context, tenantID uuid.UUID, env 
 // ProcessStatement handles a daily statement (pulled or uploaded). Lines are
 // applied clients -> accounts -> trades -> clawbacks, so a clawback finds the
 // account (and, downstream, the trade) the same statement just reported.
-func (p *Processor) ProcessStatement(ctx context.Context, tenantID uuid.UUID, st *domain.Statement, source string) (*Result, error) {
-	rec := &domain.StatementRecord{
+func (p *Processor) ProcessStatement(ctx context.Context, tenantID uuid.UUID, st *entity.Statement, source string) (*Result, error) {
+	rec := &entity.StatementRecord{
 		ID: uuid.New(), TenantID: tenantID, StatementDate: st.StatementDate, Source: source,
 		LinesTotal: len(st.Clients) + len(st.Accounts) + len(st.Trades) + len(st.Clawbacks),
 		ReceivedAt: p.now().UTC(),
@@ -172,9 +172,9 @@ func (p *Processor) ProcessStatement(ctx context.Context, tenantID uuid.UUID, st
 	}
 
 	rec.LinesAccepted, rec.LinesRejected = res.Accepted, res.Rejected
-	rec.Status = domain.StatementProcessed
+	rec.Status = entity.StatementProcessed
 	if res.Rejected > 0 {
-		rec.Status = domain.StatementPartial
+		rec.Status = entity.StatementPartial
 	}
 	if err := p.store.RecordStatement(ctx, rec); err != nil {
 		return nil, infra(err)
@@ -183,7 +183,7 @@ func (p *Processor) ProcessStatement(ctx context.Context, tenantID uuid.UUID, st
 }
 
 // IngestTrades handles trades from an admin CSV upload.
-func (p *Processor) IngestTrades(ctx context.Context, tenantID uuid.UUID, trades []domain.TradeLine) (*Result, error) {
+func (p *Processor) IngestTrades(ctx context.Context, tenantID uuid.UUID, trades []entity.TradeLine) (*Result, error) {
 	res := &Result{}
 	for _, t := range trades {
 		if err := p.trade(ctx, tenantID, t); err != nil {
@@ -199,20 +199,20 @@ func (p *Processor) IngestTrades(ctx context.Context, tenantID uuid.UUID, trades
 }
 
 // ListPartners returns broker-reported partners for the admin choosing the F0.
-func (p *Processor) ListPartners(ctx context.Context, tenantID uuid.UUID) ([]domain.PartnerView, error) {
+func (p *Processor) ListPartners(ctx context.Context, tenantID uuid.UUID) ([]entity.PartnerView, error) {
 	return p.store.ListPartners(ctx, tenantID)
 }
 
 // --- lines ---
 
-func (p *Processor) client(ctx context.Context, tenantID uuid.UUID, c domain.ClientUpsert, reportedAt time.Time) error {
+func (p *Processor) client(ctx context.Context, tenantID uuid.UUID, c entity.ClientUpsert, reportedAt time.Time) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
 	return infra(p.store.UpsertClient(ctx, tenantID, c, reportedAt.UTC()))
 }
 
-func (p *Processor) account(ctx context.Context, tenantID uuid.UUID, a domain.AccountUpsert) error {
+func (p *Processor) account(ctx context.Context, tenantID uuid.UUID, a entity.AccountUpsert) error {
 	if err := a.Validate(); err != nil {
 		return err
 	}
@@ -226,7 +226,7 @@ func (p *Processor) account(ctx context.Context, tenantID uuid.UUID, a domain.Ac
 		return infra(err)
 	}
 	if acc == nil {
-		created := &domain.TradingAccount{
+		created := &entity.TradingAccount{
 			ID: uuid.New(), TenantID: tenantID, TenantUserID: owner, ExternalClientID: &a.ClientID,
 			AccountNumber: a.AccountNumber, Platform: &a.Platform, AccountType: a.AccountType,
 			Currency: a.Currency, Status: a.Status,
@@ -261,7 +261,7 @@ func (p *Processor) account(ctx context.Context, tenantID uuid.UUID, a domain.Ac
 	return infra(p.store.SaveAccount(ctx, acc))
 }
 
-func (p *Processor) trade(ctx context.Context, tenantID uuid.UUID, t domain.TradeLine) error {
+func (p *Processor) trade(ctx context.Context, tenantID uuid.UUID, t entity.TradeLine) error {
 	if err := t.Validate(); err != nil {
 		return err
 	}
@@ -292,16 +292,16 @@ func (p *Processor) trade(ctx context.Context, tenantID uuid.UUID, t domain.Trad
 
 // resolveAccount finds the trade's account, creating it (owner unknown) when
 // the broker has not described it yet, and claims an owner who has logged in since.
-func (p *Processor) resolveAccount(ctx context.Context, tenantID uuid.UUID, t domain.TradeLine) (*domain.TradingAccount, error) {
+func (p *Processor) resolveAccount(ctx context.Context, tenantID uuid.UUID, t entity.TradeLine) (*entity.TradingAccount, error) {
 	acc, err := p.store.FindAccount(ctx, tenantID, t.AccountNumber)
 	if err != nil {
 		return nil, infra(err)
 	}
 	if acc == nil {
-		acc, err = p.store.CreateAccountIfAbsent(ctx, &domain.TradingAccount{
+		acc, err = p.store.CreateAccountIfAbsent(ctx, &entity.TradingAccount{
 			ID: uuid.New(), TenantID: tenantID, AccountNumber: t.AccountNumber,
-			AccountType: domain.AccountTypeFor(t.RebateCurrency), Currency: t.RebateCurrency,
-			Status: domain.AccountStatusActive,
+			AccountType: entity.AccountTypeFor(t.RebateCurrency), Currency: t.RebateCurrency,
+			Status: entity.AccountStatusActive,
 		})
 		if err != nil {
 			return nil, infra(err)
@@ -326,7 +326,7 @@ func (p *Processor) resolveAccount(ctx context.Context, tenantID uuid.UUID, t do
 	return acc, nil
 }
 
-func (p *Processor) clawback(ctx context.Context, tenantID uuid.UUID, c domain.ClawbackLine, statementDate string) error {
+func (p *Processor) clawback(ctx context.Context, tenantID uuid.UUID, c entity.ClawbackLine, statementDate string) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -372,9 +372,9 @@ func (p *Processor) publish(ctx context.Context, ev *contracts.RebateEvent) erro
 	return infra(p.publisher.Publish(ctx, contracts.TopicRebateEvents, ev.PartitionKey(), payload))
 }
 
-func (p *Processor) recordFailure(ctx context.Context, rec *domain.StatementRecord, cause error) {
+func (p *Processor) recordFailure(ctx context.Context, rec *entity.StatementRecord, cause error) {
 	msg := cause.Error()
-	rec.Status, rec.Error = domain.StatementFailed, &msg
+	rec.Status, rec.Error = entity.StatementFailed, &msg
 	if err := p.store.RecordStatement(ctx, rec); err != nil && p.logger != nil {
 		p.logger.Error("record failed statement", logger.Error(err))
 	}

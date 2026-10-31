@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
-	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/template"
 )
@@ -31,7 +31,7 @@ func NewNotificationHandler(svc service.NotificationService, provider string, lo
 // @Description Health check and service readiness probe for the notification service
 // @Tags System
 // @Produce json
-// @Success 200 {object} response.ResponseModel{data=domain.NotificationHealthResponse} "notification service is healthy"
+// @Success 200 {object} response.ResponseModel{data=entity.NotificationHealthResponse} "notification service is healthy"
 // @Router /health [get]
 func (h *NotificationHandler) HealthCheck(c *fiber.Ctx) error {
 	return response.Success(c, fiber.StatusOK, "notification service is healthy", fiber.Map{
@@ -57,7 +57,7 @@ type TestSendRequest struct {
 // @Accept json
 // @Produce json
 // @Param payload body TestSendRequest true "Notification test send payload"
-// @Success 200 {object} response.ResponseModel{data=domain.TestSendResponse} "test email sent successfully"
+// @Success 200 {object} response.ResponseModel{data=entity.TestSendResponse} "test email sent successfully"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /notifications/test-send [post]
@@ -75,18 +75,18 @@ func (h *NotificationHandler) SendTestEmail(c *fiber.Ctx) error {
 		req.Data = make(map[string]interface{})
 	}
 
-	templateID := domain.TemplateID(req.Template)
+	templateID := entity.TemplateID(req.Template)
 	if templateID == "" {
-		templateID = domain.TemplateWalletOtp
+		templateID = entity.TemplateWalletOtp
 		if _, ok := req.Data["otp_code"]; !ok {
 			req.Data["otp_code"] = "888999"
 			req.Data["expired_minutes"] = 15
 		}
 	}
 
-	event := &domain.NotificationEvent{
+	event := &entity.NotificationEvent{
 		ID:        uuid.New().String(),
-		Channel:   domain.ChannelEmail,
+		Channel:   entity.ChannelEmail,
 		Template:  templateID,
 		Recipient: req.Recipient,
 		Subject:   req.Subject,
@@ -133,7 +133,7 @@ func (h *NotificationHandler) PreviewTemplate(c *fiber.Ctx) error {
 
 	var rendered *template.RenderedEmail
 	var err error
-	rendered, err = h.notifSvc.RenderPreview(domain.TemplateID(req.Template), req.Data)
+	rendered, err = h.notifSvc.RenderPreview(entity.TemplateID(req.Template), req.Data)
 	if err != nil {
 		return response.BadRequest(c, "failed to render template: "+err.Error())
 	}

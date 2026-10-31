@@ -27,12 +27,32 @@ services:
   - name: auth-service
     url: http://auth-svc:8080
     routes:
-      # No JWT. Login, SSO redirect/callback and token refresh. Tight per-IP
-      # limit because these are the endpoints attackers hit first.
+      # Admin login with 2FA TOTP: tight per-IP rate limit to prevent credential brute-forcing.
+      - name: auth-admin-login
+        paths:
+          - /api/v1/auth/admin/login
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 5
+              hour: 30
+              limit_by: ip
+              policy: redis
+              redis_host: ${{ env "DECK_REDIS_HOST" }}
+              redis_port: 6379
+              redis_password: ${{ env "DECK_REDIS_PASSWORD" }}
+              fault_tolerant: true
+              hide_client_headers: false
+
+      # No JWT: legacy user login, SSO redirect/callback and token refresh.
       - name: auth-public
         paths:
           - /api/v1/auth/login
-          - /api/v1/auth/sso
+          - /api/v1/auth/sso/authorize
+          - /api/v1/auth/sso/callback
           - /api/v1/auth/token/refresh
         strip_path: false
         plugins:
@@ -105,11 +125,92 @@ services:
                 - exp
               maximum_expiration: 3600
 
+  # ==============================================================
+  # broker-svc: webhook ingestion, statement upload/pull, reports
+  # ==============================================================
+  - name: broker-service
+    url: http://broker-svc:8082
+    routes:
+      # Push webhooks from external brokers (Exness, XM): authenticated via
+      # HMAC SHA256 header (X-Zentrix-Signature) within broker-svc, no JWT.
+      - name: broker-webhooks
+        paths:
+          - /api/v1/brokers/webhooks
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 600
+              hour: 10000
+              limit_by: ip
+              policy: redis
+              redis_host: ${{ env "DECK_REDIS_HOST" }}
+              redis_port: 6379
+              redis_password: ${{ env "DECK_REDIS_PASSWORD" }}
+              fault_tolerant: true
+              hide_client_headers: false
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 10
+              size_unit: megabytes
+
+      # Admin broker operations (CSV reports, statements, partners) require valid JWT.
+      - name: broker-protected
+        paths:
+          - /api/v1/brokers
+        strip_path: false
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              maximum_expiration: 3600
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 20
+              size_unit: megabytes
+
+  # ==============================================================
+  # payout-svc: hot wallet monitoring, payout query and retry
+  # ==============================================================
+  - name: payout-service
+    url: http://payout-svc:8083
+    routes:
+      - name: payout-protected
+        paths:
+          - /api/v1/payouts
+        strip_path: false
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              maximum_expiration: 3600
+
+  # ==============================================================
+  # notification-svc: test email dispatch, template preview
+  # ==============================================================
+  - name: notification-service
+    url: http://notification-svc:8084
+    routes:
+      - name: notification-protected
+        paths:
+          - /api/v1/notifications
+        strip_path: false
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              maximum_expiration: 3600
+
 # Not routed through Kong on purpose:
-#   /health, /metrics, /api/v1/health, /api/v1/metrics -> scraped/probed inside the cluster
-#   payout-svc, notification-svc, broker CSV upload    -> admin token required in the service itself
-#   broker webhooks                                    -> HMAC signed per broker (X-Zentrix-Signature);
-#                                                         if exposed, add ip-restriction to the broker's IPs
+#   /health, /metrics, /api/v1/health, /api/v1/metrics -> scraped/probed inside the cluster by Prometheus / K8s
 
 # The key must equal auth-svc auth.jwtKeyId (sent as the `iss` claim). Tokens
 # are RS256: Kong only holds the public key, so it can verify but never mint.
@@ -147,6 +248,8 @@ plugins:
         - Content-Type
         - Idempotency-Key
         - X-Request-ID
+        - X-Zentrix-Signature
+        - X-Zentrix-Timestamp
       exposed_headers:
         - X-Request-ID
       credentials: false
@@ -165,7 +268,7 @@ plugins:
       fault_tolerant: true
       hide_client_headers: false
 
-  # JSON APIs only; nothing here uploads files.
+  # JSON APIs default limit (1MB); specific routes override if uploading CSV or statements.
   - name: request-size-limiting
     config:
       allowed_payload_size: 1

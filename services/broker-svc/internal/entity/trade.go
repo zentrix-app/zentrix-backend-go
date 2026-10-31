@@ -1,4 +1,4 @@
-package domain
+package entity
 
 import (
 	"time"
@@ -69,3 +69,4 @@ type PartnerView struct {
 	Role         *string    `json:"role,omitempty"`
 	Linked       bool       `json:"linked"`
 }
+

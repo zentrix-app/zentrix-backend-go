@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
 )
 
@@ -13,10 +13,10 @@ func TestNotificationService_WalletOtpEmail(t *testing.T) {
 	mockSender := service.NewMockEmailSender(nil)
 	notifSvc := service.NewNotificationService(mockSender, nil)
 
-	event := &domain.NotificationEvent{
+	event := &entity.NotificationEvent{
 		ID:        "evt-001",
-		Channel:   domain.ChannelEmail,
-		Template:  domain.TemplateWalletOtp,
+		Channel:   entity.ChannelEmail,
+		Template:  entity.TemplateWalletOtp,
 		Recipient: "trader@gmail.com",
 		Data: map[string]interface{}{
 			"otp_code":        "859124",
@@ -49,10 +49,10 @@ func TestNotificationService_PayoutReceiptEmail(t *testing.T) {
 	mockSender := service.NewMockEmailSender(nil)
 	notifSvc := service.NewNotificationService(mockSender, nil)
 
-	event := &domain.NotificationEvent{
+	event := &entity.NotificationEvent{
 		ID:        "evt-002",
-		Channel:   domain.ChannelEmail,
-		Template:  domain.TemplatePayoutReceipt,
+		Channel:   entity.ChannelEmail,
+		Template:  entity.TemplatePayoutReceipt,
 		Recipient: "trader@gmail.com",
 		Data: map[string]interface{}{
 			"amount":         "400.000000",

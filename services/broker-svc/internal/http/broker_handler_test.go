@@ -16,30 +16,30 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/config"
-	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/service"
 )
 
 // nopStore accepts everything; the processing rules are tested in service.
 type nopStore struct{ tenants []uuid.UUID }
 
-func (s *nopStore) UpsertClient(context.Context, uuid.UUID, domain.ClientUpsert, time.Time) error {
+func (s *nopStore) UpsertClient(context.Context, uuid.UUID, entity.ClientUpsert, time.Time) error {
 	return nil
 }
-func (s *nopStore) FindAccount(context.Context, uuid.UUID, string) (*domain.TradingAccount, error) {
+func (s *nopStore) FindAccount(context.Context, uuid.UUID, string) (*entity.TradingAccount, error) {
 	return nil, nil
 }
-func (s *nopStore) CreateAccountIfAbsent(_ context.Context, acc *domain.TradingAccount) (*domain.TradingAccount, error) {
+func (s *nopStore) CreateAccountIfAbsent(_ context.Context, acc *entity.TradingAccount) (*entity.TradingAccount, error) {
 	s.tenants = append(s.tenants, acc.TenantID)
 	return acc, nil
 }
-func (s *nopStore) SaveAccount(context.Context, *domain.TradingAccount) error { return nil }
+func (s *nopStore) SaveAccount(context.Context, *entity.TradingAccount) error { return nil }
 func (s *nopStore) FindMembershipByClient(context.Context, uuid.UUID, string) (*uuid.UUID, error) {
 	return nil, nil
 }
-func (s *nopStore) RecordStatement(context.Context, *domain.StatementRecord) error { return nil }
-func (s *nopStore) ListPartners(context.Context, uuid.UUID) ([]domain.PartnerView, error) {
-	return []domain.PartnerView{{ClientID: "exn-minh"}}, nil
+func (s *nopStore) RecordStatement(context.Context, *entity.StatementRecord) error { return nil }
+func (s *nopStore) ListPartners(context.Context, uuid.UUID) ([]entity.PartnerView, error) {
+	return []entity.PartnerView{{ClientID: "exn-minh"}}, nil
 }
 
 type nopPublisher struct{ n int }

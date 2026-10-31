@@ -13,32 +13,32 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
-	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 )
 
 // --- fakes ---
 
 type memStore struct {
-	accounts    map[string]*domain.TradingAccount // account number -> row
-	clients     map[string]domain.BrokerClient
+	accounts    map[string]*entity.TradingAccount // account number -> row
+	clients     map[string]entity.BrokerClient
 	memberships map[string]uuid.UUID // client id -> tenant user
-	statements  []*domain.StatementRecord
+	statements  []*entity.StatementRecord
 	failWith    error
 }
 
 func newMemStore() *memStore {
-	return &memStore{accounts: map[string]*domain.TradingAccount{}, clients: map[string]domain.BrokerClient{}, memberships: map[string]uuid.UUID{}}
+	return &memStore{accounts: map[string]*entity.TradingAccount{}, clients: map[string]entity.BrokerClient{}, memberships: map[string]uuid.UUID{}}
 }
 
-func (m *memStore) UpsertClient(_ context.Context, tenantID uuid.UUID, c domain.ClientUpsert, at time.Time) error {
+func (m *memStore) UpsertClient(_ context.Context, tenantID uuid.UUID, c entity.ClientUpsert, at time.Time) error {
 	if m.failWith != nil {
 		return m.failWith
 	}
-	m.clients[c.ClientID] = domain.BrokerClient{TenantID: tenantID, ExternalClientID: c.ClientID, IsPartner: c.IsPartner, ReportedAt: at}
+	m.clients[c.ClientID] = entity.BrokerClient{TenantID: tenantID, ExternalClientID: c.ClientID, IsPartner: c.IsPartner, ReportedAt: at}
 	return nil
 }
 
-func (m *memStore) FindAccount(_ context.Context, _ uuid.UUID, number string) (*domain.TradingAccount, error) {
+func (m *memStore) FindAccount(_ context.Context, _ uuid.UUID, number string) (*entity.TradingAccount, error) {
 	if m.failWith != nil {
 		return nil, m.failWith
 	}
@@ -49,7 +49,7 @@ func (m *memStore) FindAccount(_ context.Context, _ uuid.UUID, number string) (*
 	return nil, nil
 }
 
-func (m *memStore) CreateAccountIfAbsent(_ context.Context, acc *domain.TradingAccount) (*domain.TradingAccount, error) {
+func (m *memStore) CreateAccountIfAbsent(_ context.Context, acc *entity.TradingAccount) (*entity.TradingAccount, error) {
 	if existing, ok := m.accounts[acc.AccountNumber]; ok {
 		cp := *existing
 		return &cp, nil
@@ -60,7 +60,7 @@ func (m *memStore) CreateAccountIfAbsent(_ context.Context, acc *domain.TradingA
 	return &out, nil
 }
 
-func (m *memStore) SaveAccount(_ context.Context, acc *domain.TradingAccount) error {
+func (m *memStore) SaveAccount(_ context.Context, acc *entity.TradingAccount) error {
 	cp := *acc
 	m.accounts[acc.AccountNumber] = &cp
 	return nil
@@ -73,12 +73,12 @@ func (m *memStore) FindMembershipByClient(_ context.Context, _ uuid.UUID, client
 	return nil, nil
 }
 
-func (m *memStore) RecordStatement(_ context.Context, rec *domain.StatementRecord) error {
+func (m *memStore) RecordStatement(_ context.Context, rec *entity.StatementRecord) error {
 	m.statements = append(m.statements, rec)
 	return nil
 }
 
-func (m *memStore) ListPartners(context.Context, uuid.UUID) ([]domain.PartnerView, error) {
+func (m *memStore) ListPartners(context.Context, uuid.UUID) ([]entity.PartnerView, error) {
 	return nil, nil
 }
 
@@ -121,38 +121,38 @@ func newTestProcessor() (*Processor, *memStore, *memPublisher) {
 	return p, store, pub
 }
 
-func trade(ticket, account, amount, currency string) domain.TradeLine {
-	return domain.TradeLine{
+func trade(ticket, account, amount, currency string) entity.TradeLine {
+	return entity.TradeLine{
 		Ticket: ticket, AccountNumber: account, Symbol: "xauusd", Lots: decimal.RequireFromString("125"),
 		CloseTime: closeAt, RebateAmount: decimal.RequireFromString(amount), RebateCurrency: currency,
 	}
 }
 
-func account(client, number, currency string) domain.AccountUpsert {
-	t := domain.AccountTypeStandard
+func account(client, number, currency string) entity.AccountUpsert {
+	t := entity.AccountTypeStandard
 	if currency == contracts.CurrencyUSC {
-		t = domain.AccountTypeCent
+		t = entity.AccountTypeCent
 	}
-	return domain.AccountUpsert{ClientID: client, AccountNumber: number, Platform: "MT5", AccountType: t, Currency: currency, Status: "ACTIVE"}
+	return entity.AccountUpsert{ClientID: client, AccountNumber: number, Platform: "MT5", AccountType: t, Currency: currency, Status: "ACTIVE"}
 }
 
-func event(t *testing.T, typ string, data any) domain.WebhookEvent {
+func event(t *testing.T, typ string, data any) entity.WebhookEvent {
 	t.Helper()
 	raw, err := json.Marshal(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return domain.WebhookEvent{EventID: "evt-" + typ, EventType: typ, OccurredAt: closeAt, Data: raw}
+	return entity.WebhookEvent{EventID: "evt-" + typ, EventType: typ, OccurredAt: closeAt, Data: raw}
 }
 
-func statement(trades []domain.TradeLine, clawbacks []domain.ClawbackLine) *domain.Statement {
-	st := &domain.Statement{SchemaVersion: "1.0", StatementDate: "2026-10-22", Trades: trades, Clawbacks: clawbacks}
+func statement(trades []entity.TradeLine, clawbacks []entity.ClawbackLine) *entity.Statement {
+	st := &entity.Statement{SchemaVersion: "1.0", StatementDate: "2026-10-22", Trades: trades, Clawbacks: clawbacks}
 	st.Totals.TradeCount, st.Totals.ClawbackCount = len(trades), len(clawbacks)
 	for _, t := range trades {
-		st.Totals.RebateTotalUsd = st.Totals.RebateTotalUsd.Add(domain.ToUsd(t.RebateAmount, t.RebateCurrency))
+		st.Totals.RebateTotalUsd = st.Totals.RebateTotalUsd.Add(entity.ToUsd(t.RebateAmount, t.RebateCurrency))
 	}
 	for _, c := range clawbacks {
-		st.Totals.ClawbackTotalUsd = st.Totals.ClawbackTotalUsd.Add(domain.ToUsd(c.Amount, c.Currency))
+		st.Totals.ClawbackTotalUsd = st.Totals.ClawbackTotalUsd.Add(entity.ToUsd(c.Amount, c.Currency))
 	}
 	return st
 }
@@ -163,9 +163,9 @@ func TestWebhookAccountThenTradeOfMember(t *testing.T) {
 	p, store, pub := newTestProcessor()
 	store.memberships["exn-hung"] = hungTU
 
-	res, err := p.ProcessWebhook(context.Background(), exness, &domain.WebhookEnvelope{SchemaVersion: "1.0", Events: []domain.WebhookEvent{
-		event(t, domain.EventAccountUpsert, account("exn-hung", "51234567", "USD")),
-		event(t, domain.EventTradeClosed, trade("88812345", "51234567", "1000", "USD")),
+	res, err := p.ProcessWebhook(context.Background(), exness, &entity.WebhookEnvelope{SchemaVersion: "1.0", Events: []entity.WebhookEvent{
+		event(t, entity.EventAccountUpsert, account("exn-hung", "51234567", "USD")),
+		event(t, entity.EventTradeClosed, trade("88812345", "51234567", "1000", "USD")),
 	}})
 	if err != nil || res.Accepted != 2 || res.Rejected != 0 {
 		t.Fatalf("res %+v err %v", res, err)
@@ -184,14 +184,14 @@ func TestWebhookAccountThenTradeOfMember(t *testing.T) {
 
 func TestTradeOfUnknownAccountIsKeptForF0(t *testing.T) {
 	p, store, pub := newTestProcessor()
-	if _, err := p.IngestTrades(context.Background(), exness, []domain.TradeLine{trade("T-1", "999", "50", "USC")}); err != nil {
+	if _, err := p.IngestTrades(context.Background(), exness, []entity.TradeLine{trade("T-1", "999", "50", "USC")}); err != nil {
 		t.Fatal(err)
 	}
 	if len(pub.events) != 1 || pub.events[0].Trade.TenantUserID != nil {
 		t.Fatal("trade of an account without a member must be published without trader (F0 keeps 100%)")
 	}
 	acc := store.accounts["999"]
-	if acc == nil || acc.Currency != "USC" || acc.AccountType != domain.AccountTypeCent || acc.Platform != nil || acc.ExternalClientID != nil {
+	if acc == nil || acc.Currency != "USC" || acc.AccountType != entity.AccountTypeCent || acc.Platform != nil || acc.ExternalClientID != nil {
 		t.Fatalf("placeholder account = %+v", acc)
 	}
 }
@@ -200,8 +200,8 @@ func TestAccountReportedLaterIsClaimedOnNextTrade(t *testing.T) {
 	p, store, pub := newTestProcessor()
 	ctx := context.Background()
 	// Broker reports the account before the client ever logs in to Zentrix.
-	if _, err := p.ProcessWebhook(ctx, exness, &domain.WebhookEnvelope{SchemaVersion: "1.0", Events: []domain.WebhookEvent{
-		event(t, domain.EventAccountUpsert, account("exn-hung", "51234567", "USD")),
+	if _, err := p.ProcessWebhook(ctx, exness, &entity.WebhookEnvelope{SchemaVersion: "1.0", Events: []entity.WebhookEvent{
+		event(t, entity.EventAccountUpsert, account("exn-hung", "51234567", "USD")),
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestAccountReportedLaterIsClaimedOnNextTrade(t *testing.T) {
 
 	// The client logs in (auth-svc creates the membership), then trades.
 	store.memberships["exn-hung"] = hungTU
-	if _, err := p.IngestTrades(ctx, exness, []domain.TradeLine{trade("T-2", "51234567", "10", "USD")}); err != nil {
+	if _, err := p.IngestTrades(ctx, exness, []entity.TradeLine{trade("T-2", "51234567", "10", "USD")}); err != nil {
 		t.Fatal(err)
 	}
 	if got := pub.events[0].Trade.TenantUserID; got == nil || *got != hungTU {
@@ -242,13 +242,13 @@ func TestAccountUpsertRules(t *testing.T) {
 		t.Fatalf("status update: %v", err)
 	}
 	bad := account("exn-hung", "1", "USD")
-	bad.AccountType = domain.AccountTypeCent
+	bad.AccountType = entity.AccountTypeCent
 	if err := p.account(ctx, exness, bad); err == nil {
 		t.Fatal("CENT account in USD accepted")
 	}
 
 	// A placeholder created from a trade gets its owner from ACCOUNT_UPSERT.
-	if _, err := p.IngestTrades(ctx, exness, []domain.TradeLine{trade("T-9", "777", "5", "USD")}); err != nil {
+	if _, err := p.IngestTrades(ctx, exness, []entity.TradeLine{trade("T-9", "777", "5", "USD")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.account(ctx, exness, account("exn-hung", "777", "USD")); err != nil {
@@ -265,14 +265,14 @@ func TestWebhookRejectsPerEventAndEnvelope(t *testing.T) {
 
 	noClose := trade("T-1", "1", "10", "USD")
 	noClose.CloseTime = time.Time{}
-	typo := domain.WebhookEvent{EventID: "e-typo", EventType: domain.EventTradeClosed, Data: json.RawMessage(`{"tiket":"T-2"}`)}
+	typo := entity.WebhookEvent{EventID: "e-typo", EventType: entity.EventTradeClosed, Data: json.RawMessage(`{"tiket":"T-2"}`)}
 
-	res, err := p.ProcessWebhook(ctx, exness, &domain.WebhookEnvelope{SchemaVersion: "1.0", Events: []domain.WebhookEvent{
-		event(t, domain.EventTradeClosed, noClose),
-		event(t, domain.EventTradeClosed, trade("T-3", "1", "-5", "USD")),
-		event(t, "REBATE_CLAWBACK", domain.ClawbackLine{}),
+	res, err := p.ProcessWebhook(ctx, exness, &entity.WebhookEnvelope{SchemaVersion: "1.0", Events: []entity.WebhookEvent{
+		event(t, entity.EventTradeClosed, noClose),
+		event(t, entity.EventTradeClosed, trade("T-3", "1", "-5", "USD")),
+		event(t, "REBATE_CLAWBACK", entity.ClawbackLine{}),
 		typo,
-		event(t, domain.EventTradeClosed, trade("T-4", "1", "10", "USD")),
+		event(t, entity.EventTradeClosed, trade("T-4", "1", "10", "USD")),
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -290,10 +290,10 @@ func TestWebhookRejectsPerEventAndEnvelope(t *testing.T) {
 		}
 	}
 
-	if _, err := p.ProcessWebhook(ctx, exness, &domain.WebhookEnvelope{SchemaVersion: "2.0", Events: []domain.WebhookEvent{typo}}); !errors.Is(err, ErrInvalidEnvelope) {
+	if _, err := p.ProcessWebhook(ctx, exness, &entity.WebhookEnvelope{SchemaVersion: "2.0", Events: []entity.WebhookEvent{typo}}); !errors.Is(err, ErrInvalidEnvelope) {
 		t.Fatalf("schema version: %v", err)
 	}
-	if _, err := p.ProcessWebhook(ctx, exness, &domain.WebhookEnvelope{SchemaVersion: "1.0"}); !errors.Is(err, ErrInvalidEnvelope) {
+	if _, err := p.ProcessWebhook(ctx, exness, &entity.WebhookEnvelope{SchemaVersion: "1.0"}); !errors.Is(err, ErrInvalidEnvelope) {
 		t.Fatalf("empty events: %v", err)
 	}
 }
@@ -301,13 +301,13 @@ func TestWebhookRejectsPerEventAndEnvelope(t *testing.T) {
 func TestInfraFailureFailsWholeRequest(t *testing.T) {
 	p, store, pub := newTestProcessor()
 	pub.err = errors.New("kafka down")
-	_, err := p.IngestTrades(context.Background(), exness, []domain.TradeLine{trade("T-1", "1", "10", "USD")})
+	_, err := p.IngestTrades(context.Background(), exness, []entity.TradeLine{trade("T-1", "1", "10", "USD")})
 	if err == nil || !IsInfra(err) {
 		t.Fatalf("kafka failure must fail the request for a retry, got %v", err)
 	}
 	pub.err = nil
 	store.failWith = errors.New("db down")
-	if _, err := p.IngestTrades(context.Background(), exness, []domain.TradeLine{trade("T-1", "1", "10", "USD")}); !IsInfra(err) {
+	if _, err := p.IngestTrades(context.Background(), exness, []entity.TradeLine{trade("T-1", "1", "10", "USD")}); !IsInfra(err) {
 		t.Fatalf("db failure: %v", err)
 	}
 }
@@ -318,12 +318,12 @@ func TestStatementTradesThenClawbacksPerOrder(t *testing.T) {
 	p, store, pub := newTestProcessor()
 	store.memberships["exn-hung"] = hungTU
 	st := statement(
-		[]domain.TradeLine{trade("88812345", "51234567", "1000", "USD")},
-		[]domain.ClawbackLine{{OriginalTicket: "88812345", AccountNumber: "51234567", Amount: decimal.RequireFromString("200"), Currency: "USD", Reason: "SCALPING"}},
+		[]entity.TradeLine{trade("88812345", "51234567", "1000", "USD")},
+		[]entity.ClawbackLine{{OriginalTicket: "88812345", AccountNumber: "51234567", Amount: decimal.RequireFromString("200"), Currency: "USD", Reason: "SCALPING"}},
 	)
-	st.Accounts = []domain.AccountUpsert{account("exn-hung", "51234567", "USD")}
+	st.Accounts = []entity.AccountUpsert{account("exn-hung", "51234567", "USD")}
 
-	res, err := p.ProcessStatement(context.Background(), exness, st, domain.StatementSourcePull)
+	res, err := p.ProcessStatement(context.Background(), exness, st, entity.StatementSourcePull)
 	if err != nil || res.Accepted != 3 || res.Rejected != 0 {
 		t.Fatalf("res %+v err %v", res, err)
 	}
@@ -337,35 +337,35 @@ func TestStatementTradesThenClawbacksPerOrder(t *testing.T) {
 	if pub.keys[0] != pub.keys[1] {
 		t.Fatal("trade and clawback of one account must share the partition key")
 	}
-	if rec := store.statements[0]; rec.Status != domain.StatementProcessed || rec.LinesAccepted != 3 || rec.Source != "PULL" {
+	if rec := store.statements[0]; rec.Status != entity.StatementProcessed || rec.LinesAccepted != 3 || rec.Source != "PULL" {
 		t.Fatalf("statement record %+v", rec)
 	}
 }
 
 func TestStatementTotalsMismatchAppliesNothing(t *testing.T) {
 	p, store, pub := newTestProcessor()
-	st := statement([]domain.TradeLine{trade("T-1", "1", "10", "USD"), trade("T-2", "1", "5", "USD")}, nil)
+	st := statement([]entity.TradeLine{trade("T-1", "1", "10", "USD"), trade("T-2", "1", "5", "USD")}, nil)
 	st.Trades = st.Trades[:1] // truncated in transit
 
-	if _, err := p.ProcessStatement(context.Background(), exness, st, domain.StatementSourceUpload); !errors.Is(err, ErrInvalidEnvelope) {
+	if _, err := p.ProcessStatement(context.Background(), exness, st, entity.StatementSourceUpload); !errors.Is(err, ErrInvalidEnvelope) {
 		t.Fatalf("got %v", err)
 	}
 	if len(pub.events) != 0 {
 		t.Fatal("nothing from a mismatching statement may be applied")
 	}
-	if rec := store.statements[0]; rec.Status != domain.StatementFailed || rec.Error == nil {
+	if rec := store.statements[0]; rec.Status != entity.StatementFailed || rec.Error == nil {
 		t.Fatalf("record %+v", rec)
 	}
 }
 
 func TestStatementPartialAndUnknownClawbackAccount(t *testing.T) {
 	p, store, _ := newTestProcessor()
-	st := statement(nil, []domain.ClawbackLine{{OriginalTicket: "X", AccountNumber: "never-seen", Amount: decimal.NewFromInt(1), Currency: "USD", Reason: "OTHER"}})
-	res, err := p.ProcessStatement(context.Background(), exness, st, domain.StatementSourceUpload)
+	st := statement(nil, []entity.ClawbackLine{{OriginalTicket: "X", AccountNumber: "never-seen", Amount: decimal.NewFromInt(1), Currency: "USD", Reason: "OTHER"}})
+	res, err := p.ProcessStatement(context.Background(), exness, st, entity.StatementSourceUpload)
 	if err != nil || res.Rejected != 1 {
 		t.Fatalf("res %+v err %v", res, err)
 	}
-	if !strings.Contains(res.Errors[0].Reason, "unknown") || store.statements[0].Status != domain.StatementPartial {
+	if !strings.Contains(res.Errors[0].Reason, "unknown") || store.statements[0].Status != entity.StatementPartial {
 		t.Fatalf("res %+v", res)
 	}
 }
@@ -381,7 +381,7 @@ func TestPullerFetchesYesterdayOnceAfterHour(t *testing.T) {
 		}
 		date := r.URL.Query().Get("date")
 		calls = append(calls, date)
-		st := statement([]domain.TradeLine{trade("T-"+date, "1", "10", "USD")}, nil)
+		st := statement([]entity.TradeLine{trade("T-"+date, "1", "10", "USD")}, nil)
 		st.StatementDate = date
 		_ = json.NewEncoder(w).Encode(st)
 	}))
@@ -438,12 +438,12 @@ func TestPullerRetriesAfterFailure(t *testing.T) {
 		now:       func() time.Time { return time.Date(2026, 10, 23, 5, 0, 0, 0, time.UTC) },
 	}
 	puller.RunOnce(context.Background())
-	if len(store.statements) != 1 || store.statements[0].Status != domain.StatementFailed {
+	if len(store.statements) != 1 || store.statements[0].Status != entity.StatementFailed {
 		t.Fatal("failed pull must be recorded")
 	}
 	fail = false
 	puller.RunOnce(context.Background())
-	if len(store.statements) != 2 || store.statements[1].Status != domain.StatementProcessed {
+	if len(store.statements) != 2 || store.statements[1].Status != entity.StatementProcessed {
 		t.Fatal("next tick must retry and succeed")
 	}
 }

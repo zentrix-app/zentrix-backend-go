@@ -65,7 +65,7 @@ zentrix-backend-go/
 │   └── migrate/           # CLI migration độc lập (make migrate)
 ├── migrations/            # Toàn bộ SQL migrations tập trung (.up.sql)
 ├── infra/
-│   └── kong/              # kong.yml (Cấu hình định tuyến Gateway & xác thực JWT)
+│   └── kongs/             # kong.yml (Cấu hình định tuyến Gateway & xác thực JWT)
 ├── pkg/
 │   └── core/              # Module dùng chung (github.com/zentrix-app/zentrix-backend-go/pkg/core)
 │       ├── database/      # GORM connection pool & Migration engine tự động
@@ -156,7 +156,7 @@ Mở 2 cửa sổ terminal riêng biệt:
 | **PostgreSQL 16** | `5433` | `5432` | `admin` / `admin123` (DB: `auth-service`) | Lưu trữ cơ sở dữ liệu quan hệ |
 | **Redis 7** | `6379` | `6379` | Password: `redispass` | Cache session, rate limiting |
 | **Kafka KRaft** | `9094` | `9092` | Chế độ KRaft không ZooKeeper | Transactional Outbox & Event Streaming |
-| **Kong Gateway** | `8000` | `8000` | `infra/kong/kong.yml` | API Gateway định tuyến và xác thực JWT |
+| **Kong Gateway** | `8000` | `8000` | `infra/kongs/kong.yml` | API Gateway định tuyến và xác thực JWT |
 | **auth-svc** | `8080` | `8080` | File YAML `services/auth-svc/configs/config.yaml` (buffer: 16KB) | Định danh User (SSO) & Quản trị viên (Admin) |
 | **wallet-svc** | `8081` | `8081` | File YAML `services/wallet-svc/configs/config.yaml` (buffer: 16KB) | Quản lý cây, chia hoa hồng, ví & rút tiền |
 | **broker-svc** | `8082` | `8082` | File YAML `services/broker-svc/configs/config.yaml` (buffer: 16KB) | Ingestion Webhook/CSV từ Exness, XM, phân giải MT4/MT5 |

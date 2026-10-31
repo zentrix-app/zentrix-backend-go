@@ -11,15 +11,15 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
-	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/repository"
 )
 
 type PayoutService interface {
-	ProcessWithdrawalRequest(ctx context.Context, req *domain.WithdrawalRequestEvent) error
+	ProcessWithdrawalRequest(ctx context.Context, req *entity.WithdrawalRequestEvent) error
 	CheckPendingConfirmations(ctx context.Context)
 	GetTrackedCount() int
-	GetPayoutStatus(ctx context.Context, withdrawalID uuid.UUID) (*domain.TrackedPayout, error)
+	GetPayoutStatus(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error)
 	GetHotWalletBalance(ctx context.Context) (map[string]interface{}, error)
 	RetryPayout(ctx context.Context, withdrawalID uuid.UUID) error
 }
@@ -35,7 +35,7 @@ type payoutService struct {
 	logger                logger.Logger
 
 	mu      sync.RWMutex
-	tracked map[uuid.UUID]*domain.TrackedPayout
+	tracked map[uuid.UUID]*entity.TrackedPayout
 }
 
 func NewPayoutService(
@@ -57,7 +57,7 @@ func NewPayoutService(
 		requiredConfirmations: requiredConfs,
 		timeoutDuration:       timeout,
 		logger:                log,
-		tracked:               make(map[uuid.UUID]*domain.TrackedPayout),
+		tracked:               make(map[uuid.UUID]*entity.TrackedPayout),
 	}
 
 	// Recover pending BROADCAST transactions from database on startup
@@ -79,9 +79,35 @@ func NewPayoutService(
 	return s
 }
 
-func (s *payoutService) ProcessWithdrawalRequest(ctx context.Context, req *domain.WithdrawalRequestEvent) error {
+func (s *payoutService) ProcessWithdrawalRequest(ctx context.Context, req *entity.WithdrawalRequestEvent) error {
 	if req == nil {
 		return fmt.Errorf("nil withdrawal request")
+	}
+
+	// Idempotency check: if already tracked in memory or exists in database, skip re-broadcasting
+	s.mu.RLock()
+	if _, exists := s.tracked[req.WithdrawalID]; exists {
+		s.mu.RUnlock()
+		if s.logger != nil {
+			s.logger.Info("withdrawal request already tracked, skipping duplicate broadcast",
+				logger.String("withdrawal_id", req.WithdrawalID.String()),
+			)
+		}
+		return nil
+	}
+	s.mu.RUnlock()
+
+	if s.repo != nil {
+		existing, err := s.repo.FindByID(ctx, req.WithdrawalID)
+		if err == nil && existing != nil {
+			if s.logger != nil {
+				s.logger.Info("withdrawal request already exists in repository, skipping duplicate broadcast",
+					logger.String("withdrawal_id", req.WithdrawalID.String()),
+					logger.String("status", existing.Status),
+				)
+			}
+			return nil
+		}
 	}
 
 	if s.logger != nil {
@@ -105,7 +131,7 @@ func (s *payoutService) ProcessWithdrawalRequest(ctx context.Context, req *domai
 	s.publishStatusUpdate(ctx, req.WithdrawalID, "BROADCAST", &txHash, nil, nil)
 
 	// 3. Register into database and in-memory tracking queue for block confirmation
-	tracked := &domain.TrackedPayout{
+	tracked := &entity.TrackedPayout{
 		WithdrawalID:   req.WithdrawalID,
 		TenantID:       req.TenantID,
 		TenantUserID:   req.TenantUserID,
@@ -133,7 +159,7 @@ func (s *payoutService) ProcessWithdrawalRequest(ctx context.Context, req *domai
 
 func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
 	s.mu.RLock()
-	items := make([]*domain.TrackedPayout, 0, len(s.tracked))
+	items := make([]*entity.TrackedPayout, 0, len(s.tracked))
 	for _, item := range s.tracked {
 		items = append(items, item)
 	}
@@ -196,7 +222,7 @@ func (s *payoutService) GetTrackedCount() int {
 	return len(s.tracked)
 }
 
-func (s *payoutService) GetPayoutStatus(ctx context.Context, withdrawalID uuid.UUID) (*domain.TrackedPayout, error) {
+func (s *payoutService) GetPayoutStatus(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error) {
 	s.mu.RLock()
 	if item, ok := s.tracked[withdrawalID]; ok {
 		s.mu.RUnlock()
@@ -235,7 +261,7 @@ func (s *payoutService) RetryPayout(ctx context.Context, withdrawalID uuid.UUID)
 		return fmt.Errorf("payout is already confirmed")
 	}
 
-	req := &domain.WithdrawalRequestEvent{
+	req := &entity.WithdrawalRequestEvent{
 		WithdrawalID:   payout.WithdrawalID,
 		TenantID:       payout.TenantID,
 		TenantUserID:   payout.TenantUserID,
@@ -259,7 +285,7 @@ func (s *payoutService) publishStatusUpdate(
 		return
 	}
 
-	event := domain.WithdrawalStatusUpdateEvent{
+	event := entity.WithdrawalStatusUpdateEvent{
 		WithdrawalID:  withdrawalID,
 		Status:        status,
 		TxHash:        txHash,
@@ -274,7 +300,7 @@ func (s *payoutService) publishStatusUpdate(
 	}
 }
 
-func (s *payoutService) publishPayoutReceipt(ctx context.Context, item *domain.TrackedPayout) {
+func (s *payoutService) publishPayoutReceipt(ctx context.Context, item *entity.TrackedPayout) {
 	if s.publisher == nil {
 		return
 	}

@@ -6,7 +6,7 @@ import (
 
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
-	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
 )
 
@@ -43,7 +43,7 @@ func (w *PayoutWorker) Start(ctx context.Context) error {
 	}
 
 	return w.subscriber.Subscribe(ctx, w.topic, w.groupID, func(msgCtx context.Context, key string, payload []byte) error {
-		var req domain.WithdrawalRequestEvent
+		var req entity.WithdrawalRequestEvent
 		if err := json.Unmarshal(payload, &req); err != nil {
 			if w.logger != nil {
 				w.logger.Error("failed to unmarshal withdrawal request event", logger.Error(err))

@@ -1,5 +1,6 @@
 -- Zentrix Affiliate Platform Foundation Schema
--- Generated to match docs/database/schema.md and docs/business/affiliate-spec.md
+-- Generated to match docs/database/schema.md, docs/business/affiliate-spec.md,
+-- docs/business/broker-data-contract.md and payout transaction requirements.
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS tenant_users (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_tenant_users_membership ON tenant_users (tenant_id, user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_tenant_users_external_uuid ON tenant_users (tenant_id, external_user_uuid);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_tenant_users_referral_code ON tenant_users (tenant_id, UPPER(referral_code)) WHERE referral_code IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tenant_users_one_f0 ON tenant_users (tenant_id) WHERE role = 'F0';
 CREATE INDEX IF NOT EXISTS ix_tenant_users_parent ON tenant_users (parent_tenant_user_id);
 CREATE INDEX IF NOT EXISTS ix_tenant_users_tree_path ON tenant_users (tenant_id, tree_path);
 
@@ -77,9 +79,10 @@ CREATE INDEX IF NOT EXISTS ix_tenant_users_tree_path ON tenant_users (tenant_id,
 CREATE TABLE IF NOT EXISTS trading_accounts (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id),
-    tenant_user_id UUID NOT NULL REFERENCES tenant_users(id),
+    tenant_user_id UUID REFERENCES tenant_users(id),
+    external_client_id VARCHAR(100),
     account_number VARCHAR(50) NOT NULL,
-    platform VARCHAR(8) NOT NULL DEFAULT 'MT5',
+    platform VARCHAR(8),
     account_type VARCHAR(16) NOT NULL DEFAULT 'STANDARD',
     currency VARCHAR(8) NOT NULL DEFAULT 'USD',
     status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
@@ -91,6 +94,7 @@ CREATE TABLE IF NOT EXISTS trading_accounts (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_trading_accounts_number ON trading_accounts (tenant_id, account_number);
 CREATE INDEX IF NOT EXISTS ix_trading_accounts_user ON trading_accounts (tenant_user_id);
+CREATE INDEX IF NOT EXISTS ix_trading_accounts_client ON trading_accounts (tenant_id, external_client_id);
 
 -- 6. CommissionAgreement – Giao kèo % (có lịch sử)
 CREATE TABLE IF NOT EXISTS commission_agreements (
@@ -113,7 +117,7 @@ CREATE INDEX IF NOT EXISTS ix_commission_agreements_lookup
 CREATE TABLE IF NOT EXISTS transactions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id),
-    tenant_user_id UUID NOT NULL REFERENCES tenant_users(id),
+    tenant_user_id UUID REFERENCES tenant_users(id),
     trading_account_id UUID NOT NULL REFERENCES trading_accounts(id),
     external_transaction_id VARCHAR(120) NOT NULL,
     type VARCHAR(16) NOT NULL DEFAULT 'TRADE',
@@ -267,7 +271,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_withdrawals_tenant_idempotency ON withdrawa
 CREATE INDEX IF NOT EXISTS ix_withdrawals_user ON withdrawals (tenant_user_id);
 CREATE INDEX IF NOT EXISTS ix_withdrawals_status ON withdrawals (status);
 
--- 14. OutboxMessage – Transactional Outbox (bảo đảm xuất bản sự kiện tài chính đáng tin cậy)
+-- 14. OutboxMessage – Transactional Outbox
 CREATE TABLE IF NOT EXISTS outbox_messages (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     service VARCHAR(64) NOT NULL,
@@ -281,3 +285,52 @@ CREATE TABLE IF NOT EXISTS outbox_messages (
     published_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS ix_outbox_messages_fetch ON outbox_messages (service, status, created_at);
+
+-- 15. BrokerClients – Thông tin khách hàng do broker cung cấp (docs/business/broker-data-contract.md)
+CREATE TABLE IF NOT EXISTS broker_clients (
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    external_client_id VARCHAR(100) NOT NULL,
+    is_partner BOOLEAN NOT NULL DEFAULT FALSE,
+    partner_code VARCHAR(100),
+    reported_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, external_client_id)
+);
+CREATE INDEX IF NOT EXISTS ix_broker_clients_partner ON broker_clients (tenant_id) WHERE is_partner;
+
+-- 16. BrokerStatements – Lịch sử báo cáo/đối soát từ broker theo ngày
+CREATE TABLE IF NOT EXISTS broker_statements (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    statement_date DATE NOT NULL,
+    source VARCHAR(16) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    lines_total INT NOT NULL DEFAULT 0,
+    lines_accepted INT NOT NULL DEFAULT 0,
+    lines_rejected INT NOT NULL DEFAULT 0,
+    error TEXT,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_broker_statements_source CHECK (source IN ('PULL', 'UPLOAD')),
+    CONSTRAINT ck_broker_statements_status CHECK (status IN ('PROCESSED', 'PARTIAL', 'FAILED'))
+);
+CREATE INDEX IF NOT EXISTS ix_broker_statements_tenant_date ON broker_statements (tenant_id, statement_date);
+
+-- 17. PayoutTransactions – Quản lý trạng thái lệnh rút trên blockchain BSC (EVM BEP-20)
+CREATE TABLE IF NOT EXISTS payout_transactions (
+    withdrawal_id UUID PRIMARY KEY,
+    tenant_id UUID NOT NULL,
+    tenant_user_id UUID NOT NULL,
+    recipient_email VARCHAR(255),
+    to_address VARCHAR(42) NOT NULL,
+    receive_amount NUMERIC(28,6) NOT NULL,
+    tx_hash VARCHAR(66) NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'BROADCAST',
+    broadcast_at TIMESTAMPTZ NOT NULL,
+    confirmed_block BIGINT,
+    failure_reason VARCHAR(500),
+    updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payout_transactions_tenant ON payout_transactions(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_payout_transactions_status ON payout_transactions(status);
+CREATE INDEX IF NOT EXISTS idx_payout_transactions_tx_hash ON payout_transactions(tx_hash);

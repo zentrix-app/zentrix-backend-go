@@ -343,7 +343,28 @@ Từ `CLIENT_UPSERT`. Chỉ là **gợi ý** cho Admin chọn F0, không tự đ
 
 ---
 
-## 14. Ví dụ xuyên suốt
+## 14. PayoutTransaction – Quản lý trạng thái lệnh rút trên blockchain BSC (EVM BEP-20)
+
+Bảng quản lý việc ký và theo dõi phát lệnh rút từ ví nóng (`payout-svc`) ra mạng BNB Smart Chain (15 block confirmations).
+
+| Field          | Kiểu          | Ý nghĩa                                                            | Ví dụ                                          |
+| :------------- | :------------ | :----------------------------------------------------------------- | :--------------------------------------------- |
+| WithdrawalId   | UUID          | Khóa chính, khớp với mã `Withdrawals.Id`                           | `wd-001`                                       |
+| TenantId       | UUID          | Sàn                                                                | `t-exness`                                     |
+| TenantUserId   | UUID          | Ai rút                                                             | `tu-lan`                                       |
+| RecipientEmail | VARCHAR(255)  | Email nhận thông báo biên lai                                      | `lan@gmail.com`                                |
+| ToAddress      | VARCHAR(42)   | Địa chỉ ví nhận BEP-20 (`0x` + 40 hex)                             | `0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed`   |
+| ReceiveAmount  | NUMERIC(28,6) | Số tiền USDT thực chuyển sau trừ phí (USD = USDT)                  | `399.800000`                                   |
+| TxHash         | VARCHAR(66)   | Băm giao dịch blockchain sau khi ký và phát (`0x` + 64 hex)        | `0x4f8b9e...`                                  |
+| Status         | VARCHAR(24)   | `BROADCAST` / `CONFIRMED` / `FAILED` / `NEEDS_REVIEW`              | `CONFIRMED`                                    |
+| BroadcastAt    | TIMESTAMPTZ   | Thời điểm giao dịch được phát lên mạng BSC                         | `2026-10-12 09:01`                             |
+| ConfirmedBlock | BIGINT        | Số block BSC khi đủ 15 confirmations                               | `43521000`                                     |
+| FailureReason  | VARCHAR(500)  | Lý do lỗi nếu revert / out of gas                                  | `null`                                         |
+| UpdatedAt      | TIMESTAMPTZ   | Lúc cập nhật trạng thái gần nhất                                   | `2026-10-12 09:02`                             |
+
+---
+
+## 15. Ví dụ xuyên suốt
 
 Toàn bộ các ví dụ ở trên ghép lại thành một câu chuyện:
 

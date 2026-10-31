@@ -8,16 +8,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
-	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 )
 
 // PayoutRepository handles persistence of broadcast and confirmed payout transactions.
 type PayoutRepository interface {
-	InitSchema(ctx context.Context) error
-	Create(ctx context.Context, item *domain.TrackedPayout) error
+	Create(ctx context.Context, item *entity.TrackedPayout) error
 	UpdateStatus(ctx context.Context, withdrawalID uuid.UUID, status string, confirmedBlock *int64, failureReason *string, updatedAt time.Time) error
-	GetPendingBroadcast(ctx context.Context) ([]*domain.TrackedPayout, error)
-	FindByID(ctx context.Context, withdrawalID uuid.UUID) (*domain.TrackedPayout, error)
+	GetPendingBroadcast(ctx context.Context) ([]*entity.TrackedPayout, error)
+	FindByID(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error)
 }
 
 type payoutRepository struct {
@@ -29,31 +28,7 @@ func NewPayoutRepository(db database.DBTX) PayoutRepository {
 	return &payoutRepository{db: db}
 }
 
-func (r *payoutRepository) InitSchema(ctx context.Context) error {
-	const query = `
-		CREATE TABLE IF NOT EXISTS payout_transactions (
-			withdrawal_id UUID PRIMARY KEY,
-			tenant_id UUID NOT NULL,
-			tenant_user_id UUID NOT NULL,
-			recipient_email VARCHAR(255),
-			to_address VARCHAR(42) NOT NULL,
-			receive_amount NUMERIC(28,6) NOT NULL,
-			tx_hash VARCHAR(66) NOT NULL,
-			status VARCHAR(24) NOT NULL DEFAULT 'BROADCAST',
-			broadcast_at TIMESTAMPTZ NOT NULL,
-			confirmed_block BIGINT,
-			failure_reason VARCHAR(500),
-			updated_at TIMESTAMPTZ NOT NULL
-		);
-		CREATE INDEX IF NOT EXISTS idx_payout_transactions_tenant ON payout_transactions(tenant_id);
-		CREATE INDEX IF NOT EXISTS idx_payout_transactions_status ON payout_transactions(status);
-		CREATE INDEX IF NOT EXISTS idx_payout_transactions_tx_hash ON payout_transactions(tx_hash);
-	`
-	_, err := r.db.Exec(ctx, query)
-	return err
-}
-
-func (r *payoutRepository) Create(ctx context.Context, item *domain.TrackedPayout) error {
+func (r *payoutRepository) Create(ctx context.Context, item *entity.TrackedPayout) error {
 	const query = `
 		INSERT INTO payout_transactions (
 			withdrawal_id, tenant_id, tenant_user_id, recipient_email, to_address,
@@ -103,7 +78,7 @@ func (r *payoutRepository) UpdateStatus(
 	return err
 }
 
-func (r *payoutRepository) GetPendingBroadcast(ctx context.Context) ([]*domain.TrackedPayout, error) {
+func (r *payoutRepository) GetPendingBroadcast(ctx context.Context) ([]*entity.TrackedPayout, error) {
 	const query = `
 		SELECT withdrawal_id, tenant_id, tenant_user_id, recipient_email, to_address,
 		       receive_amount, tx_hash, status, broadcast_at, confirmed_block, failure_reason, updated_at
@@ -117,9 +92,9 @@ func (r *payoutRepository) GetPendingBroadcast(ctx context.Context) ([]*domain.T
 	}
 	defer rows.Close()
 
-	var result []*domain.TrackedPayout
+	var result []*entity.TrackedPayout
 	for rows.Next() {
-		var item domain.TrackedPayout
+		var item entity.TrackedPayout
 		if err := rows.Scan(
 			&item.WithdrawalID,
 			&item.TenantID,
@@ -141,7 +116,7 @@ func (r *payoutRepository) GetPendingBroadcast(ctx context.Context) ([]*domain.T
 	return result, rows.Err()
 }
 
-func (r *payoutRepository) FindByID(ctx context.Context, withdrawalID uuid.UUID) (*domain.TrackedPayout, error) {
+func (r *payoutRepository) FindByID(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error) {
 	const query = `
 		SELECT withdrawal_id, tenant_id, tenant_user_id, recipient_email, to_address,
 		       receive_amount, tx_hash, status, broadcast_at, confirmed_block, failure_reason, updated_at
@@ -149,7 +124,7 @@ func (r *payoutRepository) FindByID(ctx context.Context, withdrawalID uuid.UUID)
 		WHERE withdrawal_id = $1
 		LIMIT 1
 	`
-	var item domain.TrackedPayout
+	var item entity.TrackedPayout
 	err := r.db.QueryRow(ctx, query, withdrawalID).Scan(
 		&item.WithdrawalID,
 		&item.TenantID,

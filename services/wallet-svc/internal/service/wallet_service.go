@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
@@ -42,6 +43,7 @@ type walletService struct {
 	tenantUserRepo repository.TenantUserRepository
 	userRepo       repository.UserRepository
 	publisher      messaging.Publisher
+	outboxRepo     database.OutboxRepository
 }
 
 func NewWalletService(
@@ -51,6 +53,7 @@ func NewWalletService(
 	tenantUserRepo repository.TenantUserRepository,
 	userRepo repository.UserRepository,
 	publisher messaging.Publisher,
+	outboxRepo database.OutboxRepository,
 ) WalletService {
 	return &walletService{
 		txManager:      txManager,
@@ -59,6 +62,7 @@ func NewWalletService(
 		tenantUserRepo: tenantUserRepo,
 		userRepo:       userRepo,
 		publisher:      publisher,
+		outboxRepo:     outboxRepo,
 	}
 }
 
@@ -155,11 +159,55 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			ReferenceID:     withdrawal.ID,
 			CreatedAt:       time.Now().UTC(),
 		}
-		return s.walletRepo.CreateLedger(txCtx, ledger)
+		if err := s.walletRepo.CreateLedger(txCtx, ledger); err != nil {
+			return err
+		}
+
+		// Enqueue Transactional Outbox message atomically with balance deduction
+		if s.outboxRepo != nil {
+			var recipientEmail string
+			if s.tenantUserRepo != nil && s.userRepo != nil {
+				tu, errFind := s.tenantUserRepo.FindByID(txCtx, cmd.TenantUserID)
+				if errFind == nil && tu != nil {
+					u, errUser := s.userRepo.FindByID(txCtx, tu.UserID)
+					if errUser == nil && u != nil {
+						recipientEmail = u.Email
+					}
+				}
+			}
+
+			reqEvent, _ := json.Marshal(map[string]interface{}{
+				"withdrawal_id":   withdrawal.ID,
+				"tenant_id":       withdrawal.TenantID,
+				"tenant_user_id":  withdrawal.TenantUserID,
+				"recipient_email": recipientEmail,
+				"to_address":      withdrawal.WalletAddress,
+				"amount":          withdrawal.Amount,
+				"fee":             withdrawal.Fee,
+				"receive_amount":  withdrawal.ReceiveAmount,
+				"network":         withdrawal.Network,
+				"idempotency_key": withdrawal.IdempotencyKey,
+			})
+
+			outboxMsg := &database.OutboxMessage{
+				ID:        uuid.New(),
+				Service:   "wallet_svc",
+				Topic:     "withdrawals-requested",
+				Key:       withdrawal.TenantUserID.String(),
+				Payload:   reqEvent,
+				Status:    database.OutboxStatusPending,
+				CreatedAt: time.Now().UTC(),
+			}
+			if err := s.outboxRepo.Save(txCtx, nil, outboxMsg); err != nil {
+				return fmt.Errorf("failed to save withdrawal outbox message: %w", err)
+			}
+		}
+
+		return nil
 	})
 
-	// Publish withdrawal requested event to Kafka for payout-svc
-	if err == nil && withdrawal != nil && s.publisher != nil {
+	// Fallback direct publishing only if outbox is not configured (e.g. mock test environment)
+	if err == nil && withdrawal != nil && s.outboxRepo == nil && s.publisher != nil {
 		var recipientEmail string
 		if s.tenantUserRepo != nil && s.userRepo != nil {
 			tu, errFind := s.tenantUserRepo.FindByID(ctx, cmd.TenantUserID)

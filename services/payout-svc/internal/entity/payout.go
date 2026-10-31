@@ -1,4 +1,4 @@
-package domain
+package entity
 
 import (
 	"time"
@@ -69,3 +69,4 @@ type PayoutHealthResponse struct {
 	ChainMode     string `json:"chain_mode" example:"mock"`
 	TrackedPayout int    `json:"tracked_payout" example:"0"`
 }
+

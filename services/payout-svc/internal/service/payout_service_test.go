@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
-	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
 )
 
@@ -38,7 +38,7 @@ func TestPayoutService_Lifecycle(t *testing.T) {
 		2*time.Hour,
 		nil,
 	)
-	req := &domain.WithdrawalRequestEvent{
+	req := &entity.WithdrawalRequestEvent{
 		WithdrawalID:   uuid.New(),
 		TenantID:       uuid.New(),
 		TenantUserID:   uuid.New(),

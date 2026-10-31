@@ -64,9 +64,6 @@ func main() {
 	defer func() { _ = database.CloseDatabase(pool) }()
 
 	payoutRepo := repository.NewPayoutRepository(pool)
-	if err := payoutRepo.InitSchema(ctx); err != nil {
-		appLogger.Fatal("failed to initialize payout schema", logger.Error(err))
-	}
 
 	// 2. Initialize Chain Client
 	var chainClient blockchain.ChainClient

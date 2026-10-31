@@ -80,13 +80,14 @@ func InitApp(
 		userWalletRepo := repository.NewUserWalletRepository(db)
 		walletOtpRepo := repository.NewWalletOtpRepository(db)
 		userRepo := repository.NewUserRepository(db)
+		outboxRepo := database.NewOutboxRepository(db)
 
 		// Services
 		affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo)
-		walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, tenantUserRepo, userRepo, pub)
+		walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, tenantUserRepo, userRepo, pub, outboxRepo)
 		treeSvc := service.NewTreeService(txManager, tenantUserRepo)
 		agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
-		payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub)
+		payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo)
 
 		// Handlers
 		h := http.Handlers{
@@ -100,8 +101,7 @@ func InitApp(
 		http.SetupRoutes(app, h, metrics, jwtManager, tenantUserRepo)
 
 		// Start background workers
-		outboxRepo := database.NewOutboxRepository(db)
-		outboxWorker := database.NewOutboxWorker("wallet_svc", outboxRepo, pub, metrics, appLogger, 3*time.Second)
+		outboxWorker := database.NewOutboxWorker("wallet_svc", outboxRepo, pub, metrics, appLogger, 1*time.Second)
 		outboxWorker.Start(context.Background())
 
 		tradeWorker := worker.NewTradeIngestionWorker(sub, affiliateSvc, appLogger)

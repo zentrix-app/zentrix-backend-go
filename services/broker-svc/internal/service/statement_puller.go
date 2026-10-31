@@ -13,7 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
-	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/domain"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 )
 
 // maxStatementBytes bounds a pulled statement (~200k lines).
@@ -21,7 +21,7 @@ const maxStatementBytes = 64 << 20
 
 // StatementSource is a broker endpoint Zentrix pulls daily statements from:
 // GET {URL}?date=YYYY-MM-DD with "Authorization: Bearer {Token}", answering a
-// domain.Statement. A broker with its own format gets its own Fetcher.
+// entity.Statement. A broker with its own format gets its own Fetcher.
 type StatementSource struct {
 	Code     string
 	TenantID uuid.UUID
@@ -31,7 +31,7 @@ type StatementSource struct {
 
 // Fetcher downloads one day's statement.
 type Fetcher interface {
-	Fetch(ctx context.Context, src StatementSource, date string) (*domain.Statement, error)
+	Fetch(ctx context.Context, src StatementSource, date string) (*entity.Statement, error)
 }
 
 // HTTPFetcher fetches statements in the Zentrix contract format.
@@ -39,7 +39,7 @@ type HTTPFetcher struct {
 	Client *http.Client
 }
 
-func (f HTTPFetcher) Fetch(ctx context.Context, src StatementSource, date string) (*domain.Statement, error) {
+func (f HTTPFetcher) Fetch(ctx context.Context, src StatementSource, date string) (*entity.Statement, error) {
 	u, err := url.Parse(src.URL)
 	if err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func (f HTTPFetcher) Fetch(ctx context.Context, src StatementSource, date string
 		return nil, fmt.Errorf("statement endpoint returned %s", resp.Status)
 	}
 
-	var st domain.Statement
+	var st entity.Statement
 	dec := json.NewDecoder(io.LimitReader(resp.Body, maxStatementBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&st); err != nil {
@@ -108,13 +108,13 @@ func (p *StatementPuller) PullNow(ctx context.Context, code, date string) (*Resu
 	}
 	st, err := p.Fetcher.Fetch(ctx, src, date)
 	if err != nil {
-		p.Processor.recordFailure(ctx, &domain.StatementRecord{
+		p.Processor.recordFailure(ctx, &entity.StatementRecord{
 			ID: uuid.New(), TenantID: src.TenantID, StatementDate: date,
-			Source: domain.StatementSourcePull, ReceivedAt: p.clock().UTC(),
+			Source: entity.StatementSourcePull, ReceivedAt: p.clock().UTC(),
 		}, err)
 		return nil, infra(fmt.Errorf("pull %s statement %s: %w", code, date, err))
 	}
-	return p.Processor.ProcessStatement(ctx, src.TenantID, st, domain.StatementSourcePull)
+	return p.Processor.ProcessStatement(ctx, src.TenantID, st, entity.StatementSourcePull)
 }
 
 // Run checks every few minutes and pulls each source once per day after
