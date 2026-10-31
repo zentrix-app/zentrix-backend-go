@@ -12,7 +12,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/domain"
-	"gorm.io/gorm"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/repository"
 )
 
 type PayoutService interface {
@@ -25,7 +25,7 @@ type PayoutService interface {
 }
 
 type payoutService struct {
-	db                    *gorm.DB
+	repo                  repository.PayoutRepository
 	chainClient           blockchain.ChainClient
 	publisher             messaging.Publisher
 	statusTopic           string
@@ -39,7 +39,7 @@ type payoutService struct {
 }
 
 func NewPayoutService(
-	db *gorm.DB,
+	repo repository.PayoutRepository,
 	client blockchain.ChainClient,
 	pub messaging.Publisher,
 	statusTopic string,
@@ -49,7 +49,7 @@ func NewPayoutService(
 	log logger.Logger,
 ) PayoutService {
 	s := &payoutService{
-		db:                    db,
+		repo:                  repo,
 		chainClient:           client,
 		publisher:             pub,
 		statusTopic:           statusTopic,
@@ -60,17 +60,19 @@ func NewPayoutService(
 		tracked:               make(map[uuid.UUID]*domain.TrackedPayout),
 	}
 
-	// Auto-migrate and recover pending BROADCAST transactions from database on startup
-	if db != nil {
-		_ = db.AutoMigrate(&domain.TrackedPayout{})
-		var pending []*domain.TrackedPayout
-		if err := db.Where("status = ?", "BROADCAST").Find(&pending).Error; err == nil {
+	// Recover pending BROADCAST transactions from database on startup
+	if repo != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if pending, err := repo.GetPendingBroadcast(ctx); err == nil {
 			for _, p := range pending {
 				s.tracked[p.WithdrawalID] = p
 			}
 			if log != nil && len(pending) > 0 {
 				log.Info("recovered pending payout transactions from database", logger.Int("count", len(pending)))
 			}
+		} else if log != nil {
+			log.Warn("failed to recover pending payouts from database", logger.Error(err))
 		}
 	}
 
@@ -116,8 +118,8 @@ func (s *payoutService) ProcessWithdrawalRequest(ctx context.Context, req *domai
 		UpdatedAt:      now,
 	}
 
-	if s.db != nil {
-		if err := s.db.Create(tracked).Error; err != nil && s.logger != nil {
+	if s.repo != nil {
+		if err := s.repo.Create(ctx, tracked); err != nil && s.logger != nil {
 			s.logger.Error("failed to persist broadcast payout", logger.Error(err))
 		}
 	}
@@ -146,14 +148,8 @@ func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
 			s.publishStatusUpdate(ctx, item.WithdrawalID, "NEEDS_REVIEW", &item.TxHash, nil, &reason)
 			s.publishAdminAlert(ctx, item.WithdrawalID, item.TxHash, reason)
 
-			if s.db != nil {
-				_ = s.db.Model(&domain.TrackedPayout{}).
-					Where("withdrawal_id = ?", item.WithdrawalID).
-					Updates(map[string]interface{}{
-						"status":         "NEEDS_REVIEW",
-						"failure_reason": &reason,
-						"updated_at":     now,
-					}).Error
+			if s.repo != nil {
+				_ = s.repo.UpdateStatus(ctx, item.WithdrawalID, "NEEDS_REVIEW", nil, &reason, now)
 			}
 
 			s.mu.Lock()
@@ -174,29 +170,16 @@ func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
 				s.publishStatusUpdate(ctx, item.WithdrawalID, "CONFIRMED", &item.TxHash, &blockNum, nil)
 				s.publishPayoutReceipt(ctx, item)
 
-				if s.db != nil {
-					_ = s.db.Model(&domain.TrackedPayout{}).
-						Where("withdrawal_id = ?", item.WithdrawalID).
-						Updates(map[string]interface{}{
-							"status":          "CONFIRMED",
-							"confirmed_block": &blockNum,
-							"updated_at":      now,
-						}).Error
+				if s.repo != nil {
+					_ = s.repo.UpdateStatus(ctx, item.WithdrawalID, "CONFIRMED", &blockNum, nil, now)
 				}
 			} else {
 				// FAILED (reverted on-chain)
 				reason := "transaction failed or reverted on BNB Smart Chain"
 				s.publishStatusUpdate(ctx, item.WithdrawalID, "FAILED", &item.TxHash, &blockNum, &reason)
 
-				if s.db != nil {
-					_ = s.db.Model(&domain.TrackedPayout{}).
-						Where("withdrawal_id = ?", item.WithdrawalID).
-						Updates(map[string]interface{}{
-							"status":          "FAILED",
-							"confirmed_block": &blockNum,
-							"failure_reason":  &reason,
-							"updated_at":      now,
-						}).Error
+				if s.repo != nil {
+					_ = s.repo.UpdateStatus(ctx, item.WithdrawalID, "FAILED", &blockNum, &reason, now)
 				}
 			}
 
@@ -221,10 +204,9 @@ func (s *payoutService) GetPayoutStatus(ctx context.Context, withdrawalID uuid.U
 	}
 	s.mu.RUnlock()
 
-	if s.db != nil {
-		var item domain.TrackedPayout
-		if err := s.db.WithContext(ctx).Where("withdrawal_id = ?", withdrawalID).First(&item).Error; err == nil {
-			return &item, nil
+	if s.repo != nil {
+		if item, err := s.repo.FindByID(ctx, withdrawalID); err == nil && item != nil {
+			return item, nil
 		}
 	}
 

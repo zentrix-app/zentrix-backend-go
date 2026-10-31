@@ -30,6 +30,7 @@ func main() {
 		Stdout: cfg.Logger.Stdout,
 		StSkip: 1,
 	}))
+	defer func() { _ = appLogger.Sync() }()
 
 	appLogger.Info("starting notification service",
 		logger.String("port", cfg.Server.Port),

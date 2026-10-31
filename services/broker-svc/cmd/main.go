@@ -31,6 +31,7 @@ func main() {
 		Stdout: cfg.Logger.Stdout,
 		StSkip: 1,
 	}))
+	defer func() { _ = appLogger.Sync() }()
 
 	appLogger.Info("starting broker adapter service",
 		logger.String("port", cfg.Server.Port),
@@ -51,12 +52,15 @@ func main() {
 	}
 
 	// Without the database no account can be resolved, so do not start half-working.
-	db, err := database.InitDatabase(dbConfig)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	pool, err := database.InitDatabase(ctx, dbConfig)
 	if err != nil {
 		appLogger.Fatal("database connection failed", logger.Error(err))
 	}
 	appLogger.Info("database connected successfully")
-	defer func() { _ = database.CloseDatabase(db) }()
+	defer func() { _ = database.CloseDatabase(pool) }()
 
 	// 2. Initialize Kafka Publisher
 	var pub messaging.Publisher
@@ -68,7 +72,7 @@ func main() {
 	}
 
 	// 3. Initialize Services and Handlers
-	processor := service.NewProcessor(repository.NewStore(db), pub, appLogger)
+	processor := service.NewProcessor(repository.NewStore(pool), pub, appLogger)
 
 	sources := make(map[string]service.StatementSource, len(cfg.Statements))
 	for code, s := range cfg.Statements {

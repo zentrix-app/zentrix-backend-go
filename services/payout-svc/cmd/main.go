@@ -20,6 +20,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/http"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/worker"
 )
@@ -32,6 +33,7 @@ func main() {
 		Stdout: cfg.Logger.Stdout,
 		StSkip: 1,
 	}))
+	defer func() { _ = appLogger.Sync() }()
 
 	appLogger.Info("starting blockchain payout service",
 		logger.String("port", cfg.Server.Port),
@@ -51,12 +53,19 @@ func main() {
 		MaxIdleConns:    cfg.Database.MaxIdleConns,
 		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 
-	db, err := database.InitDatabase(dbConfig)
+	pool, err := database.InitDatabase(ctx, dbConfig)
 	if err != nil {
-		appLogger.Warn("database connection failed (starting in degraded in-memory mode)", logger.Error(err))
-	} else {
-		appLogger.Info("database connected for payout tracking")
+		appLogger.Fatal("database connection failed", logger.Error(err))
+	}
+	appLogger.Info("database connected for payout tracking")
+	defer func() { _ = database.CloseDatabase(pool) }()
+
+	payoutRepo := repository.NewPayoutRepository(pool)
+	if err := payoutRepo.InitSchema(ctx); err != nil {
+		appLogger.Fatal("failed to initialize payout schema", logger.Error(err))
 	}
 
 	// 2. Initialize Chain Client
@@ -82,7 +91,7 @@ func main() {
 
 	// 4. Initialize Payout Service
 	payoutSvc := service.NewPayoutService(
-		db,
+		payoutRepo,
 		chainClient,
 		pub,
 		cfg.Kafka.Topics.Status,
