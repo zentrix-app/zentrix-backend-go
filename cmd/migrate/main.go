@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/zentrix-app/zentrix-backend-go/migrations"
@@ -15,70 +19,81 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const advisoryLockKey int64 = 0x617574685F737663 // matches existing "auth_svc" advisory lock
+const (
+	advisoryLockKey int64         = 0x617574685F737663 // matches existing advisory lock
+	defaultTimeout  time.Duration = 2 * time.Minute
+)
 
 type fileConfig struct {
 	Database database.DatabaseConfig `yaml:"database"`
 }
 
 func main() {
-	configPath := flag.String("config", "", "path to config YAML file (optional)")
-	dsnFlag := flag.String("dsn", "", "PostgreSQL DSN string (optional)")
-	dirFlag := flag.String("dir", "", "path to migrations directory on disk (defaults to embedded migrations)")
-	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-	dbConfig := resolveDatabaseConfig(*configPath, *dsnFlag)
+	if err := run(ctx, os.Args[1:]); err != nil {
+		log.Fatalf("migrate: %v", err)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	fsFlags := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	configPath := fsFlags.String("config", "", "path to config YAML file (optional)")
+	dsnFlag := fsFlags.String("dsn", "", "PostgreSQL DSN string (optional)")
+	dirFlag := fsFlags.String("dir", "", "path to migrations directory on disk (defaults to embedded migrations)")
+
+	if err := fsFlags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+
+	dbConfig, err := resolveDatabaseConfig(*configPath, *dsnFlag)
+	if err != nil {
+		return fmt.Errorf("resolve config: %w", err)
+	}
 
 	log.Printf("==> Connecting to database %s:%s/%s (user: %s)...", dbConfig.Host, dbConfig.Port, dbConfig.DBName, dbConfig.User)
 
-	db, err := database.InitDatabase(dbConfig)
-	if err != nil {
-		log.Fatalf("failed to connect to database: %v", err)
-	}
-	defer func() {
-		_ = database.CloseDatabase(db)
-	}()
+	ctxTimeout, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
 
-	sqlDB, err := db.DB()
+	pool, err := database.InitDatabase(ctxTimeout, dbConfig)
 	if err != nil {
-		log.Fatalf("failed to get sql.DB: %v", err)
+		return fmt.Errorf("connect database: %w", err)
 	}
+	defer pool.Close()
 
-	var migrationFiles fs.FS
+	var migrationFiles fs.FS = migrations.FS
 	var sqlDir = "."
-
 	if *dirFlag != "" {
 		log.Printf("==> Loading migrations from disk directory: %s", *dirFlag)
 		migrationFiles = os.DirFS(*dirFlag)
 	} else {
 		log.Println("==> Loading embedded migrations...")
-		migrationFiles = migrations.FS
 	}
 
 	items, err := database.LoadMigrations(migrationFiles, sqlDir)
 	if err != nil {
-		log.Fatalf("failed to load migrations: %v", err)
+		return fmt.Errorf("load migrations: %w", err)
 	}
 	log.Printf("==> Discovered %d migration(s):", len(items))
 	for _, it := range items {
 		log.Printf("    [%06d] %s", it.Version, it.Name)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-
 	log.Println("==> Applying migrations...")
-	if err := database.RunMigrationsFS(ctx, sqlDB, migrationFiles, sqlDir, advisoryLockKey); err != nil {
-		log.Fatalf("migration failed: %v", err)
+	if err := database.RunMigrationsFSPool(ctxTimeout, pool, migrationFiles, sqlDir, advisoryLockKey); err != nil {
+		return fmt.Errorf("run migrations: %w", err)
 	}
 
 	log.Println("==> [SUCCESS] All database migrations applied successfully!")
+	return nil
 }
 
-// resolveDatabaseConfig follows the 12-factor pattern:
-// Defaults < Config File (YAML) < Environment Variables < DSN flag
-// It enforces fail-fast validation when required credentials are missing.
-func resolveDatabaseConfig(configPath, dsn string) database.DatabaseConfig {
+func resolveDatabaseConfig(configPath, dsn string) (database.DatabaseConfig, error) {
 	cfg := database.DatabaseConfig{
 		Host:            "localhost",
 		Port:            "5432",
@@ -88,78 +103,103 @@ func resolveDatabaseConfig(configPath, dsn string) database.DatabaseConfig {
 		ConnMaxLifetime: 10 * time.Minute,
 	}
 
-	// 1. Override from YAML config file (if provided)
 	if configPath != "" {
-		data, err := os.ReadFile(configPath)
-		if err != nil {
-			log.Fatalf("failed to read config file %s: %v", configPath, err)
-		}
-		var fc fileConfig
-		if err := yaml.Unmarshal(data, &fc); err != nil {
-			log.Fatalf("failed to parse config YAML: %v", err)
-		}
-		if fc.Database.Host != "" {
-			cfg.Host = fc.Database.Host
-		}
-		if fc.Database.Port != "" {
-			cfg.Port = fc.Database.Port
-		}
-		if fc.Database.User != "" {
-			cfg.User = fc.Database.User
-		}
-		if fc.Database.Password != "" {
-			cfg.Password = fc.Database.Password
-		}
-		if fc.Database.DBName != "" {
-			cfg.DBName = fc.Database.DBName
-		}
-		if fc.Database.SSLMode != "" {
-			cfg.SSLMode = fc.Database.SSLMode
+		if err := applyConfigFile(configPath, &cfg); err != nil {
+			return cfg, err
 		}
 	}
 
-	// 2. Override from environment variables (takes precedence over config file)
+	applyEnvOverrides(&cfg)
+
+	if dsn != "" {
+		if err := applyDSN(dsn, &cfg); err != nil {
+			return cfg, err
+		}
+	}
+
+	if err := validateConfig(cfg); err != nil {
+		return cfg, err
+	}
+
+	return cfg, nil
+}
+
+func applyConfigFile(path string, cfg *database.DatabaseConfig) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read config file: %w", err)
+	}
+	var fc fileConfig
+	if err := yaml.Unmarshal(data, &fc); err != nil {
+		return fmt.Errorf("parse config YAML: %w", err)
+	}
+	if fc.Database.Host != "" {
+		cfg.Host = fc.Database.Host
+	}
+	if fc.Database.Port != "" {
+		cfg.Port = fc.Database.Port
+	}
+	if fc.Database.User != "" {
+		cfg.User = fc.Database.User
+	}
+	if fc.Database.Password != "" {
+		cfg.Password = fc.Database.Password
+	}
+	if fc.Database.DBName != "" {
+		cfg.DBName = fc.Database.DBName
+	}
+	if fc.Database.SSLMode != "" {
+		cfg.SSLMode = fc.Database.SSLMode
+	}
+	return nil
+}
+
+func applyEnvOverrides(cfg *database.DatabaseConfig) {
 	cfg.Host = getEnv("DB_HOST", cfg.Host)
 	cfg.Port = getEnv("DB_PORT", cfg.Port)
 	cfg.User = getEnv("DB_USER", cfg.User)
 	cfg.Password = getEnv("DB_PASSWORD", cfg.Password)
 	cfg.DBName = getEnv("DB_NAME", cfg.DBName)
 	cfg.SSLMode = getEnv("DB_SSLMODE", cfg.SSLMode)
+}
 
-	// 3. Override from explicit DSN flag (highest precedence)
-	if dsn != "" {
-		parsed, err := url.Parse(dsn)
-		if err != nil {
-			log.Fatalf("invalid dsn: %v", err)
-		}
+func applyDSN(dsn string, cfg *database.DatabaseConfig) error {
+	parsed, err := url.Parse(dsn)
+	if err != nil {
+		return fmt.Errorf("invalid dsn: %w", err)
+	}
+	if parsed.Hostname() != "" {
 		cfg.Host = parsed.Hostname()
-		if parsed.Port() != "" {
-			cfg.Port = parsed.Port()
-		}
-		if parsed.User != nil {
-			cfg.User = parsed.User.Username()
-			if p, ok := parsed.User.Password(); ok {
-				cfg.Password = p
-			}
-		}
-		cfg.DBName = strings.TrimPrefix(parsed.Path, "/")
-		if ssl := parsed.Query().Get("sslmode"); ssl != "" {
-			cfg.SSLMode = ssl
+	}
+	if parsed.Port() != "" {
+		cfg.Port = parsed.Port()
+	}
+	if parsed.User != nil {
+		cfg.User = parsed.User.Username()
+		if p, ok := parsed.User.Password(); ok {
+			cfg.Password = p
 		}
 	}
+	if db := strings.TrimPrefix(parsed.Path, "/"); db != "" {
+		cfg.DBName = db
+	}
+	if ssl := parsed.Query().Get("sslmode"); ssl != "" {
+		cfg.SSLMode = ssl
+	}
+	return nil
+}
 
-	// 4. Fail-Fast validation: Ensure required credentials exist
+func validateConfig(cfg database.DatabaseConfig) error {
 	if cfg.User == "" {
-		log.Fatal("missing database user: set DB_USER or provide --config / --dsn")
+		return errors.New("missing database user: set DB_USER or provide --config / --dsn")
 	}
 	if cfg.Password == "" {
-		log.Fatal("missing database password: set DB_PASSWORD or provide --config / --dsn")
+		return errors.New("missing database password: set DB_PASSWORD or provide --config / --dsn")
 	}
 	if cfg.DBName == "" {
-		log.Fatal("missing database name: set DB_NAME or provide --config / --dsn")
+		return errors.New("missing database name: set DB_NAME or provide --config / --dsn")
 	}
-
-	return cfg
+	return nil
 }
 
 func getEnv(key, fallback string) string {

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zentrix-app/zentrix-backend-go/migrations"
@@ -17,11 +19,19 @@ func TestEmbeddedMigrationsValid(t *testing.T) {
 	if len(items) < 2 {
 		t.Fatalf("expected at least 2 migrations, got %d", len(items))
 	}
-	if items[0].Version != 1 {
-		t.Errorf("expected migration version 1 first, got %d", items[0].Version)
-	}
-	if items[1].Version != 2 {
-		t.Errorf("expected migration version 2 second, got %d", items[1].Version)
+	for i, item := range items {
+		if item.Version <= 0 {
+			t.Errorf("migration [%d] invalid version: %d", i, item.Version)
+		}
+		if item.Name == "" {
+			t.Errorf("migration [%d] empty name", i)
+		}
+		if len(item.Checksum) != 64 {
+			t.Errorf("migration [%d] invalid sha256 checksum length: %d", i, len(item.Checksum))
+		}
+		if i > 0 && item.Version <= items[i-1].Version {
+			t.Errorf("migrations not strictly ascending: %d <= %d", item.Version, items[i-1].Version)
+		}
 	}
 }
 
@@ -30,7 +40,10 @@ func TestResolveDatabaseConfig_WithEnv(t *testing.T) {
 	t.Setenv("DB_PASSWORD", "env_secret")
 	t.Setenv("DB_NAME", "zentrix_db")
 
-	cfg := resolveDatabaseConfig("", "")
+	cfg, err := resolveDatabaseConfig("", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if cfg.Host != "localhost" {
 		t.Errorf("got host %s, want localhost", cfg.Host)
 	}
@@ -53,7 +66,10 @@ func TestResolveDatabaseConfig_WithEnv(t *testing.T) {
 
 func TestResolveDatabaseConfig_DSN(t *testing.T) {
 	dsn := "postgres://myuser:mypass@db.host.internal:5432/customdb?sslmode=require"
-	cfg := resolveDatabaseConfig("", dsn)
+	cfg, err := resolveDatabaseConfig("", dsn)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if cfg.Host != "db.host.internal" {
 		t.Errorf("got host %s, want db.host.internal", cfg.Host)
 	}
@@ -90,7 +106,10 @@ database:
 		t.Fatalf("failed to write temp config: %v", err)
 	}
 
-	cfg := resolveDatabaseConfig(cfgFile, "")
+	cfg, err := resolveDatabaseConfig(cfgFile, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if cfg.Host != "custom-host" {
 		t.Errorf("got host %s, want custom-host", cfg.Host)
 	}
@@ -105,6 +124,9 @@ database:
 	}
 	if cfg.DBName != "prod-db" {
 		t.Errorf("got dbname %s, want prod-db", cfg.DBName)
+	}
+	if cfg.SSLMode != "verify-full" {
+		t.Errorf("got sslmode %s, want verify-full", cfg.SSLMode)
 	}
 }
 
@@ -129,7 +151,10 @@ database:
 	t.Setenv("DB_PASSWORD", "env-password-override")
 	t.Setenv("DB_NAME", "env-dbname-override")
 
-	cfg := resolveDatabaseConfig(cfgFile, "")
+	cfg, err := resolveDatabaseConfig(cfgFile, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if cfg.Host != "env-host-override" {
 		t.Errorf("got host %s, want env-host-override", cfg.Host)
 	}
@@ -142,8 +167,97 @@ database:
 	if cfg.DBName != "env-dbname-override" {
 		t.Errorf("got dbname %s, want env-dbname-override", cfg.DBName)
 	}
-	// non-overridden fields still come from yaml
 	if cfg.User != "yaml-user" {
 		t.Errorf("got user %s, want yaml-user", cfg.User)
+	}
+}
+
+func TestResolveDatabaseConfig_MissingCredentials(t *testing.T) {
+	tests := []struct {
+		name        string
+		envUser     string
+		envPass     string
+		envDB       string
+		errContains string
+	}{
+		{
+			name:        "missing user",
+			envUser:     "",
+			envPass:     "secret",
+			envDB:       "mydb",
+			errContains: "missing database user",
+		},
+		{
+			name:        "missing password",
+			envUser:     "myuser",
+			envPass:     "",
+			envDB:       "mydb",
+			errContains: "missing database password",
+		},
+		{
+			name:        "missing dbname",
+			envUser:     "myuser",
+			envPass:     "secret",
+			envDB:       "",
+			errContains: "missing database name",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DB_USER", tc.envUser)
+			t.Setenv("DB_PASSWORD", tc.envPass)
+			t.Setenv("DB_NAME", tc.envDB)
+
+			_, err := resolveDatabaseConfig("", "")
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.errContains)
+			}
+			if !strings.Contains(err.Error(), tc.errContains) {
+				t.Errorf("error %q does not contain %q", err.Error(), tc.errContains)
+			}
+		})
+	}
+}
+
+func TestResolveDatabaseConfig_InvalidFile(t *testing.T) {
+	t.Run("file not found", func(t *testing.T) {
+		_, err := resolveDatabaseConfig("non_existent_file.yaml", "")
+		if err == nil {
+			t.Fatal("expected error for non-existent file, got nil")
+		}
+	})
+
+	t.Run("invalid yaml syntax", func(t *testing.T) {
+		tempDir := t.TempDir()
+		cfgFile := filepath.Join(tempDir, "bad.yaml")
+		if err := os.WriteFile(cfgFile, []byte("invalid:\n  - : bad yaml"), 0o600); err != nil {
+			t.Fatalf("failed to write temp file: %v", err)
+		}
+		_, err := resolveDatabaseConfig(cfgFile, "")
+		if err == nil {
+			t.Fatal("expected error for bad yaml, got nil")
+		}
+	})
+}
+
+func TestResolveDatabaseConfig_InvalidDSN(t *testing.T) {
+	_, err := resolveDatabaseConfig("", "postgres://user:pass@invalid%xx/db")
+	if err == nil {
+		t.Fatal("expected error for invalid dsn, got nil")
+	}
+}
+
+func TestRun_InvalidFlags(t *testing.T) {
+	err := run(context.Background(), []string{"-unknown-flag"})
+	if err == nil {
+		t.Fatal("expected error for unknown flag, got nil")
+	}
+}
+
+func TestRun_HelpFlag(t *testing.T) {
+	err := run(context.Background(), []string{"-help"})
+	if err != nil {
+		t.Fatalf("expected nil for -help flag, got: %v", err)
 	}
 }
