@@ -3,31 +3,22 @@ package repository
 import (
 	"context"
 
-	"gorm.io/gorm"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 )
 
-type transactionContextKey struct{}
-
-func dbFor(ctx context.Context, fallback *gorm.DB) *gorm.DB {
-	if tx, ok := ctx.Value(transactionContextKey{}).(*gorm.DB); ok {
-		return tx.WithContext(ctx)
-	}
-	return fallback.WithContext(ctx)
+type pgxTransactionManager struct {
+	pool *pgxpool.Pool
 }
 
-type gormTransactionManager struct {
-	db *gorm.DB
+// NewTransactionManager creates a TransactionManager backed by pgxpool and pkg/core/database.
+func NewTransactionManager(pool *pgxpool.Pool) TransactionManager {
+	return &pgxTransactionManager{pool: pool}
 }
 
-func NewTransactionManager(db *gorm.DB) TransactionManager {
-	return &gormTransactionManager{db: db}
-}
-
-func (m *gormTransactionManager) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
-	if _, exists := ctx.Value(transactionContextKey{}).(*gorm.DB); exists {
+func (m *pgxTransactionManager) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
+	if m.pool == nil {
 		return fn(ctx)
 	}
-	return m.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(context.WithValue(ctx, transactionContextKey{}, tx))
-	})
+	return database.WithinTransaction(ctx, m.pool, fn)
 }

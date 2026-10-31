@@ -52,7 +52,7 @@ func main() {
 		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
 	}
 
-	db, err := database.InitDatabase(dbConfig)
+	db, err := database.InitDatabase(context.Background(), dbConfig)
 	if err != nil {
 		appLogger.Warn("database connection failed (service starting in degraded mode)", logger.Error(err))
 	} else {

@@ -17,7 +17,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/worker"
-	"gorm.io/gorm"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type App struct {
@@ -37,7 +37,7 @@ func (a *App) Stop() {
 }
 
 func InitApp(
-	db *gorm.DB,
+	db *pgxpool.Pool,
 	appLogger logger.Logger,
 	metrics *telemetry.Metrics,
 	jwtManager *security.JWTManager,

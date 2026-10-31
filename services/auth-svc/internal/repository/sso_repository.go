@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
-	"gorm.io/gorm"
 )
 
 var (
@@ -32,96 +35,239 @@ type SSORepository interface {
 }
 
 type ssoRepository struct {
-	db *gorm.DB
+	pool *pgxpool.Pool
 }
 
-func NewSSORepository(db *gorm.DB) SSORepository {
-	return &ssoRepository{db: db}
+func NewSSORepository(pool *pgxpool.Pool) SSORepository {
+	return &ssoRepository{pool: pool}
 }
 
 func (r *ssoRepository) FindTenantByCode(ctx context.Context, code string) (*entity.Tenant, error) {
+	executor := database.ResolveExecutor(ctx, r.pool, nil)
+	const query = `
+		SELECT id, code, name, status, sso_issuer, sso_client_id, sso_client_secret_enc, created_at, updated_at
+		FROM tenants
+		WHERE LOWER(code) = LOWER($1)
+		LIMIT 1
+	`
 	var tenant entity.Tenant
-	err := r.db.WithContext(ctx).Where("LOWER(code) = LOWER(?)", strings.TrimSpace(code)).First(&tenant).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrTenantNotFound
-	}
+	err := executor.QueryRow(ctx, query, strings.TrimSpace(code)).Scan(
+		&tenant.ID,
+		&tenant.Code,
+		&tenant.Name,
+		&tenant.Status,
+		&tenant.SsoIssuer,
+		&tenant.SsoClientID,
+		&tenant.SsoClientSecretEnc,
+		&tenant.CreatedAt,
+		&tenant.UpdatedAt,
+	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTenantNotFound
+		}
 		return nil, err
 	}
 	return &tenant, nil
 }
 
 func (r *ssoRepository) FindTenantByID(ctx context.Context, id uuid.UUID) (*entity.Tenant, error) {
+	executor := database.ResolveExecutor(ctx, r.pool, nil)
+	const query = `
+		SELECT id, code, name, status, sso_issuer, sso_client_id, sso_client_secret_enc, created_at, updated_at
+		FROM tenants
+		WHERE id = $1
+		LIMIT 1
+	`
 	var tenant entity.Tenant
-	err := r.db.WithContext(ctx).Where("id = ?", id).First(&tenant).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrTenantNotFound
-	}
+	err := executor.QueryRow(ctx, query, id).Scan(
+		&tenant.ID,
+		&tenant.Code,
+		&tenant.Name,
+		&tenant.Status,
+		&tenant.SsoIssuer,
+		&tenant.SsoClientID,
+		&tenant.SsoClientSecretEnc,
+		&tenant.CreatedAt,
+		&tenant.UpdatedAt,
+	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTenantNotFound
+		}
 		return nil, err
 	}
 	return &tenant, nil
 }
 
 func (r *ssoRepository) FindTenantUserByID(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error) {
+	executor := database.ResolveExecutor(ctx, r.pool, nil)
+	const query = `
+		SELECT id, tenant_id, user_id, external_user_uuid, role, tree_path, status, created_at, updated_at
+		FROM tenant_users
+		WHERE id = $1
+		LIMIT 1
+	`
 	var tu entity.TenantUser
-	err := r.db.WithContext(ctx).Where("id = ?", id).First(&tu).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrTenantUserNotFound
-	}
+	err := executor.QueryRow(ctx, query, id).Scan(
+		&tu.ID,
+		&tu.TenantID,
+		&tu.UserID,
+		&tu.ExternalUserUUID,
+		&tu.Role,
+		&tu.TreePath,
+		&tu.Status,
+		&tu.CreatedAt,
+		&tu.UpdatedAt,
+	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTenantUserNotFound
+		}
 		return nil, err
 	}
 	return &tu, nil
 }
 
 func (r *ssoRepository) FindTenantUserByExternalUUID(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error) {
+	executor := database.ResolveExecutor(ctx, r.pool, nil)
+	const query = `
+		SELECT id, tenant_id, user_id, external_user_uuid, role, tree_path, status, created_at, updated_at
+		FROM tenant_users
+		WHERE tenant_id = $1 AND external_user_uuid = $2
+		LIMIT 1
+	`
 	var tu entity.TenantUser
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND external_user_uuid = ?", tenantID, externalUUID).
-		First(&tu).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrTenantUserNotFound
-	}
+	err := executor.QueryRow(ctx, query, tenantID, externalUUID).Scan(
+		&tu.ID,
+		&tu.TenantID,
+		&tu.UserID,
+		&tu.ExternalUserUUID,
+		&tu.Role,
+		&tu.TreePath,
+		&tu.Status,
+		&tu.CreatedAt,
+		&tu.UpdatedAt,
+	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTenantUserNotFound
+		}
 		return nil, err
 	}
 	return &tu, nil
 }
 
 func (r *ssoRepository) FindUserByEmailAnyStatus(ctx context.Context, email string) (*entity.User, error) {
+	executor := database.ResolveExecutor(ctx, r.pool, nil)
+	const query = `
+		SELECT id, name, email, email_verified, status, last_login_at, created_at, updated_at
+		FROM users
+		WHERE LOWER(email) = LOWER($1)
+		LIMIT 1
+	`
 	var user entity.User
-	err := r.db.WithContext(ctx).Where("LOWER(email) = LOWER(?)", email).First(&user).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrUserNotFound
-	}
+	err := executor.QueryRow(ctx, query, strings.TrimSpace(email)).Scan(
+		&user.ID,
+		&user.Name,
+		&user.Email,
+		&user.EmailVerified,
+		&user.Status,
+		&user.LastLoginAt,
+		&user.CreatedAt,
+		&user.UpdatedAt,
+	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrUserNotFound
+		}
 		return nil, err
 	}
 	return &user, nil
 }
 
 func (r *ssoRepository) FindUserByIDAnyStatus(ctx context.Context, id uint64) (*entity.User, error) {
+	executor := database.ResolveExecutor(ctx, r.pool, nil)
+	const query = `
+		SELECT id, name, email, email_verified, status, last_login_at, created_at, updated_at
+		FROM users
+		WHERE id = $1
+		LIMIT 1
+	`
 	var user entity.User
-	err := r.db.WithContext(ctx).Where("id = ?", id).First(&user).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrUserNotFound
-	}
+	err := executor.QueryRow(ctx, query, id).Scan(
+		&user.ID,
+		&user.Name,
+		&user.Email,
+		&user.EmailVerified,
+		&user.Status,
+		&user.LastLoginAt,
+		&user.CreatedAt,
+		&user.UpdatedAt,
+	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrUserNotFound
+		}
 		return nil, err
 	}
 	return &user, nil
 }
 
 func (r *ssoRepository) CreateMembership(ctx context.Context, user *entity.User, membership *entity.TenantUser) error {
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := database.WithinTransaction(ctx, r.pool, func(txCtx context.Context) error {
+		txExecutor := database.ResolveExecutor(txCtx, r.pool, nil)
 		if user.ID == 0 {
-			if err := tx.Create(user).Error; err != nil {
+			now := time.Now().UTC()
+			if user.CreatedAt.IsZero() {
+				user.CreatedAt = now
+			}
+			user.UpdatedAt = now
+			const userQuery = `
+				INSERT INTO users (name, email, email_verified, status, last_login_at, created_at, updated_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)
+				RETURNING id, created_at, updated_at
+			`
+			err := txExecutor.QueryRow(txCtx, userQuery,
+				user.Name,
+				user.Email,
+				user.EmailVerified,
+				user.Status,
+				user.LastLoginAt,
+				user.CreatedAt,
+				user.UpdatedAt,
+			).Scan(&user.ID, &user.CreatedAt, &user.UpdatedAt)
+			if err != nil {
 				return err
 			}
 		}
+
 		membership.UserID = user.ID
-		return tx.Create(membership).Error
+		if membership.ID == uuid.Nil {
+			membership.ID = uuid.New()
+		}
+		now := time.Now().UTC()
+		if membership.CreatedAt.IsZero() {
+			membership.CreatedAt = now
+		}
+		membership.UpdatedAt = now
+
+		const tuQuery = `
+			INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role, tree_path, status, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			RETURNING created_at, updated_at
+		`
+		return txExecutor.QueryRow(txCtx, tuQuery,
+			membership.ID,
+			membership.TenantID,
+			membership.UserID,
+			membership.ExternalUserUUID,
+			membership.Role,
+			membership.TreePath,
+			membership.Status,
+			membership.CreatedAt,
+			membership.UpdatedAt,
+		).Scan(&membership.CreatedAt, &membership.UpdatedAt)
 	})
 	if isUniqueViolation(err) {
 		return ErrDuplicate

@@ -1,6 +1,7 @@
 package di
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"time"
@@ -69,7 +70,7 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetime) * time.Hour,
 	}
 
-	db, err := database.InitDatabase(dbConfig)
+	db, err := database.InitDatabase(context.Background(), dbConfig)
 	if err != nil {
 		return nil, nil, fmt.Errorf("init database: %w", err)
 	}

@@ -9,8 +9,8 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
-	"gorm.io/gorm"
 )
 
 const (
@@ -31,7 +31,7 @@ type WithdrawalStatusUpdateEvent struct {
 type WithdrawalStatusWorker struct {
 	subscriber messaging.Subscriber
 	walletSvc  service.WalletService
-	db         *gorm.DB
+	db         database.DBTX
 	logger     logger.Logger
 }
 
@@ -39,7 +39,7 @@ type WithdrawalStatusWorker struct {
 func NewWithdrawalStatusWorker(
 	sub messaging.Subscriber,
 	walletSvc service.WalletService,
-	db *gorm.DB,
+	db database.DBTX,
 	log logger.Logger,
 ) *WithdrawalStatusWorker {
 	return &WithdrawalStatusWorker{
@@ -76,13 +76,19 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 		case entity.WithdrawalStatusBroadcast:
 			now := time.Now().UTC()
 			if w.db != nil {
-				_ = w.db.WithContext(msgCtx).Model(&entity.Withdrawal{}).
-					Where("id = ? AND status = ?", event.WithdrawalID, entity.WithdrawalStatusPending).
-					Updates(map[string]interface{}{
-						"status":       entity.WithdrawalStatusBroadcast,
-						"tx_hash":      event.TxHash,
-						"broadcast_at": &now,
-					}).Error
+				const query = `
+					UPDATE withdrawals
+					SET status = $1, tx_hash = $2, broadcast_at = $3, updated_at = $4
+					WHERE id = $5 AND status = $6
+				`
+				_, _ = w.db.Exec(msgCtx, query,
+					entity.WithdrawalStatusBroadcast,
+					event.TxHash,
+					now,
+					now,
+					event.WithdrawalID,
+					entity.WithdrawalStatusPending,
+				)
 			}
 
 		case entity.WithdrawalStatusConfirmed:
@@ -121,12 +127,17 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 				reason = *event.FailureReason
 			}
 			if w.db != nil {
-				_ = w.db.WithContext(msgCtx).Model(&entity.Withdrawal{}).
-					Where("id = ?", event.WithdrawalID).
-					Updates(map[string]interface{}{
-						"status":         entity.WithdrawalStatusNeedsReview,
-						"failure_reason": &reason,
-					}).Error
+				const query = `
+					UPDATE withdrawals
+					SET status = $1, failure_reason = $2, updated_at = $3
+					WHERE id = $4
+				`
+				_, _ = w.db.Exec(msgCtx, query,
+					entity.WithdrawalStatusNeedsReview,
+					reason,
+					time.Now().UTC(),
+					event.WithdrawalID,
+				)
 			}
 		}
 
