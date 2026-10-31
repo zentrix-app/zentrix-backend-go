@@ -20,8 +20,32 @@ const (
 	TokenTypeRefresh      = "refresh"
 	TokenTypeAdminAccess  = "admin_access"
 	TokenTypeAdminRefresh = "admin_refresh"
+
+	// DefaultAccessExpiry is the default duration an access token remains valid.
+	DefaultAccessExpiry = 60 * time.Minute
+	// DefaultRefreshExpiry is the default duration a refresh token remains valid.
+	DefaultRefreshExpiry = 7 * 24 * time.Hour
+	// DefaultKeyID is the default issuer and kid for internal services.
+	DefaultKeyID = "zentrix-key"
+	// MinRSABitLength is the minimum acceptable bit length for RSA signing keys.
+	MinRSABitLength = 2048
+	// maxSafeJSONInteger is the maximum integer representable exactly in float64 (2^53).
+	maxSafeJSONInteger = 1 << 53
 )
 
+const (
+	claimUserID       = "user_id"
+	claimTenantID     = "tenant_id"
+	claimTenantUserID = "tenant_user_id"
+	claimRole         = "role"
+	claimTokenType    = "token_type"
+	claimAdminID      = "admin_id"
+	claimSub          = "sub"
+	claimIssuer       = "iss"
+	claimIssuedAt     = "iat"
+	claimExpiresAt    = "exp"
+	headerKeyID       = "kid"
+)
 var (
 	ErrEmptyToken     = errors.New("empty token")
 	ErrInvalidToken   = errors.New("invalid token")
@@ -56,10 +80,10 @@ type JWTManager struct {
 // so a misconfigured service cannot start in an "accept nothing / sign nothing" limbo.
 func NewJWTManager(cfg JWTConfig) (*JWTManager, error) {
 	if cfg.AccessExpiry <= 0 {
-		cfg.AccessExpiry = 60 * time.Minute
+		cfg.AccessExpiry = DefaultAccessExpiry
 	}
 	if cfg.RefreshExpiry <= 0 {
-		cfg.RefreshExpiry = 7 * 24 * time.Hour
+		cfg.RefreshExpiry = DefaultRefreshExpiry
 	}
 	m := &JWTManager{cfg: cfg}
 
@@ -68,8 +92,8 @@ func NewJWTManager(cfg JWTConfig) (*JWTManager, error) {
 		if err != nil {
 			return nil, fmt.Errorf("parse jwt private key: %w", err)
 		}
-		if key.N.BitLen() < 2048 {
-			return nil, errors.New("jwt private key must be at least 2048 bits")
+		if key.N.BitLen() < MinRSABitLength {
+			return nil, fmt.Errorf("jwt private key must be at least %d bits", MinRSABitLength)
 		}
 		m.privateKey = key
 		m.publicKey = &key.PublicKey
@@ -118,11 +142,11 @@ type UserTokenClaims struct {
 
 func (c UserTokenClaims) mapClaims(tokenType string) jwt.MapClaims {
 	return jwt.MapClaims{
-		"user_id":        c.UserID,
-		"tenant_id":      c.TenantID.String(),
-		"tenant_user_id": c.TenantUserID.String(),
-		"role":           c.Role,
-		"token_type":     tokenType,
+		claimUserID:       c.UserID,
+		claimTenantID:     c.TenantID.String(),
+		claimTenantUserID: c.TenantUserID.String(),
+		claimRole:         c.Role,
+		claimTokenType:    tokenType,
 	}
 }
 
@@ -131,12 +155,12 @@ func (m *JWTManager) sign(claims jwt.MapClaims, expiry time.Duration) (string, e
 		return "", ErrCannotSign
 	}
 	now := time.Now()
-	claims["iss"] = m.cfg.KeyID
-	claims["iat"] = now.Unix()
-	claims["exp"] = now.Add(expiry).Unix()
+	claims[claimIssuer] = m.cfg.KeyID
+	claims[claimIssuedAt] = now.Unix()
+	claims[claimExpiresAt] = now.Add(expiry).Unix()
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	if m.cfg.KeyID != "" {
-		token.Header["kid"] = m.cfg.KeyID
+		token.Header[headerKeyID] = m.cfg.KeyID
 	}
 	return token.SignedString(m.privateKey)
 }
@@ -167,20 +191,20 @@ func (c UserTokenClaims) validate() error {
 // GenerateAdminAccessToken generates an access token for an admin operator
 func (m *JWTManager) GenerateAdminAccessToken(adminID string, role string) (string, error) {
 	return m.sign(jwt.MapClaims{
-		"admin_id":   adminID,
-		"sub":        adminID,
-		"role":       role,
-		"token_type": TokenTypeAdminAccess,
+		claimAdminID:   adminID,
+		claimSub:       adminID,
+		claimRole:      role,
+		claimTokenType: TokenTypeAdminAccess,
 	}, m.cfg.AccessExpiry)
 }
 
 // GenerateAdminRefreshToken generates a refresh token for an admin operator
 func (m *JWTManager) GenerateAdminRefreshToken(adminID string, role string) (string, error) {
 	return m.sign(jwt.MapClaims{
-		"admin_id":   adminID,
-		"sub":        adminID,
-		"role":       role,
-		"token_type": TokenTypeAdminRefresh,
+		claimAdminID:   adminID,
+		claimSub:       adminID,
+		claimRole:      role,
+		claimTokenType: TokenTypeAdminRefresh,
 	}, m.cfg.RefreshExpiry)
 }
 
@@ -224,7 +248,7 @@ func (m *JWTManager) parseTyped(tokenString string, allowed ...string) (jwt.MapC
 	if err != nil {
 		return nil, "", err
 	}
-	tokenType, _ := claims["token_type"].(string)
+	tokenType, _ := claims[claimTokenType].(string)
 	for _, t := range allowed {
 		if tokenType == t {
 			return claims, tokenType, nil
@@ -251,15 +275,6 @@ func (m *JWTManager) ExtractRefreshUser(tokenString string) (*UserTokenClaims, e
 	return userFromClaims(claims)
 }
 
-// ExtractAdminClaims extracts admin_id and role from an admin access token.
-func (m *JWTManager) ExtractAdminClaims(tokenString string) (adminID string, role string, err error) {
-	claims, _, err := m.parseTyped(tokenString, TokenTypeAdminAccess)
-	if err != nil {
-		return "", "", err
-	}
-	return adminFromClaims(claims)
-}
-
 // ExtractAdminRefreshClaims extracts admin_id and role from an admin refresh token.
 func (m *JWTManager) ExtractAdminRefreshClaims(tokenString string) (adminID string, role string, err error) {
 	claims, _, err := m.parseTyped(tokenString, TokenTypeAdminRefresh)
@@ -276,7 +291,7 @@ func (m *JWTManager) TokenType(tokenString string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	t, _ := claims["token_type"].(string)
+	t, _ := claims[claimTokenType].(string)
 	return t, nil
 }
 
@@ -292,7 +307,7 @@ func NewVerifierFromEnv() (*JWTManager, error) {
 	}
 	keyID := os.Getenv("AUTH_JWT_KEY_ID")
 	if keyID == "" {
-		keyID = "zentrix-key"
+		keyID = DefaultKeyID
 	}
 	return NewJWTManager(JWTConfig{PublicKeyPEM: pub, KeyID: keyID})
 }
@@ -350,18 +365,18 @@ func userFromClaims(claims jwt.MapClaims) (*UserTokenClaims, error) {
 	if err != nil {
 		return nil, err
 	}
-	role, _ := claims["role"].(string)
+	role, _ := claims[claimRole].(string)
 	return &UserTokenClaims{UserID: userID, TenantID: tenantID, TenantUserID: tenantUserID, Role: role}, nil
 }
 
 func userIDFromClaims(claims jwt.MapClaims) (uint, error) {
-	rawID, ok := claims["user_id"]
+	rawID, ok := claims[claimUserID]
 	if !ok {
 		return 0, errors.New("user_id not present in claims")
 	}
 	// MapClaims decodes JSON numbers as float64, which is exact up to 2^53.
 	v, ok := rawID.(float64)
-	if !ok || v <= 0 || v != math.Trunc(v) || v > 1<<53 {
+	if !ok || v <= 0 || v != math.Trunc(v) || v > maxSafeJSONInteger {
 		return 0, errors.New("invalid user_id claim")
 	}
 	return uint(v), nil
@@ -377,13 +392,13 @@ func uuidClaim(claims jwt.MapClaims, name string) (uuid.UUID, error) {
 }
 
 func adminFromClaims(claims jwt.MapClaims) (string, string, error) {
-	id, _ := claims["admin_id"].(string)
+	id, _ := claims[claimAdminID].(string)
 	if id == "" {
-		id, _ = claims["sub"].(string)
+		id, _ = claims[claimSub].(string)
 	}
 	if id == "" {
 		return "", "", errors.New("admin_id not present in claims")
 	}
-	role, _ := claims["role"].(string)
+	role, _ := claims[claimRole].(string)
 	return id, role, nil
 }

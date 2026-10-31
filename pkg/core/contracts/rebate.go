@@ -73,56 +73,83 @@ type RebateClawback struct {
 }
 
 // Validate checks the invariants a consumer relies on.
+var (
+	ErrNilRebateEvent           = errors.New("rebate event is nil")
+	ErrUnsupportedSchemaVersion = errors.New("unsupported rebate event schema_version")
+	ErrTenantIDRequired         = errors.New("tenant_id is required")
+	ErrTradeOnlyExpected        = errors.New("TRADE event must carry only trade")
+	ErrClawbackOnlyExpected     = errors.New("CLAWBACK event must carry only clawback")
+	ErrUnknownEventType         = errors.New("unknown rebate event type")
+)
+
 func (e *RebateEvent) Validate() error {
+	if e == nil {
+		return ErrNilRebateEvent
+	}
 	if e.SchemaVersion != CurrentSchemaVersion {
-		return errors.New("unsupported rebate event schema_version")
+		return ErrUnsupportedSchemaVersion
 	}
 	if e.TenantID == uuid.Nil {
-		return errors.New("tenant_id is required")
+		return ErrTenantIDRequired
 	}
 	switch e.Type {
 	case RebateEventTrade:
 		if e.Trade == nil || e.Clawback != nil {
-			return errors.New("TRADE event must carry only trade")
+			return ErrTradeOnlyExpected
 		}
 		return e.Trade.validate()
 	case RebateEventClawback:
 		if e.Clawback == nil || e.Trade != nil {
-			return errors.New("CLAWBACK event must carry only clawback")
+			return ErrClawbackOnlyExpected
 		}
 		return e.Clawback.validate()
 	default:
-		return errors.New("unknown rebate event type")
+		return ErrUnknownEventType
 	}
 }
 
 func (t *TradeClosed) validate() error {
-	switch {
-	case t.TradingAccountID == uuid.Nil || strings.TrimSpace(t.AccountNumber) == "":
+	if t == nil {
+		return errors.New("trade: payload is nil")
+	}
+	if t.TradingAccountID == uuid.Nil || strings.TrimSpace(t.AccountNumber) == "" {
 		return errors.New("trade: trading account is required")
-	case strings.TrimSpace(t.Ticket) == "":
+	}
+	if strings.TrimSpace(t.Ticket) == "" {
 		return errors.New("trade: ticket is required")
-	case t.CloseTime.IsZero():
+	}
+	if t.CloseTime.IsZero() {
 		return errors.New("trade: close_time is required")
-	case !t.Lots.IsPositive():
+	}
+	if !t.Lots.IsPositive() {
 		return errors.New("trade: lots must be positive")
-	case t.RebateAmount.IsNegative():
+	}
+	if t.RebateAmount.IsNegative() {
 		return errors.New("trade: rebate_amount must not be negative (use a clawback)")
-	case !validCurrency(t.RebateCurrency):
+	}
+	if !validCurrency(t.RebateCurrency) {
 		return errors.New("trade: rebate_currency must be USD or USC")
 	}
 	return nil
 }
 
 func (c *RebateClawback) validate() error {
-	switch {
-	case strings.TrimSpace(c.ClawbackID) == "":
+	if c == nil {
+		return errors.New("clawback: payload is nil")
+	}
+	if strings.TrimSpace(c.ClawbackID) == "" {
 		return errors.New("clawback: clawback_id is required")
-	case strings.TrimSpace(c.OriginalTicket) == "":
+	}
+	if strings.TrimSpace(c.OriginalTicket) == "" {
 		return errors.New("clawback: original_ticket is required")
-	case !c.Amount.IsPositive():
+	}
+	if strings.TrimSpace(c.AccountNumber) == "" {
+		return errors.New("clawback: account_number is required")
+	}
+	if !c.Amount.IsPositive() {
 		return errors.New("clawback: amount must be positive")
-	case !validCurrency(c.Currency):
+	}
+	if !validCurrency(c.Currency) {
 		return errors.New("clawback: currency must be USD or USC")
 	}
 	return nil
@@ -132,11 +159,13 @@ func validCurrency(c string) bool { return c == CurrencyUSD || c == CurrencyUSC 
 
 // PartitionKey keeps every event of one trading account in one partition.
 func (e *RebateEvent) PartitionKey() string {
+	if e == nil {
+		return ""
+	}
 	account := ""
-	switch {
-	case e.Trade != nil:
+	if e.Trade != nil {
 		account = e.Trade.AccountNumber
-	case e.Clawback != nil:
+	} else if e.Clawback != nil {
 		account = e.Clawback.AccountNumber
 	}
 	return e.TenantID.String() + ":" + account

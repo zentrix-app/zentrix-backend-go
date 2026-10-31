@@ -58,6 +58,16 @@ func SuccessPagination(c *fiber.Ctx, statusCode int, message string, pagination 
 	})
 }
 
+// Created returns a standard 201 Created response
+func Created(c *fiber.Ctx, message string, data interface{}) error {
+	return Success(c, fiber.StatusCreated, message, data)
+}
+
+// NoContent returns a standard 204 No Content response
+func NoContent(c *fiber.Ctx) error {
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 // Error returns a standardized error response. For 5xx statuses the error
 // detail is replaced with a generic message; the real error is kept in
 // c.Locals(ErrorLocalsKey) for logging.
@@ -115,6 +125,16 @@ func Conflict(c *fiber.Ctx, message string, err ...error) error {
 	return clientError(c, fiber.StatusConflict, message, err)
 }
 
+// UnprocessableEntity (422)
+func UnprocessableEntity(c *fiber.Ctx, message string, err ...error) error {
+	return clientError(c, fiber.StatusUnprocessableEntity, message, err)
+}
+
+// TooManyRequests (429)
+func TooManyRequests(c *fiber.Ctx, message string, err ...error) error {
+	return clientError(c, fiber.StatusTooManyRequests, message, err)
+}
+
 // InternalError (500)
 func InternalError(c *fiber.Ctx, message string, err error) error {
 	return Error(c, fiber.StatusInternalServerError, message, err)
@@ -125,6 +145,9 @@ func InternalError(c *fiber.Ctx, message string, err error) error {
 // returned error, otherwise the status already written to the response.
 func StatusFor(c *fiber.Ctx, err error) int {
 	if err == nil {
+		if c == nil {
+			return fiber.StatusOK
+		}
 		return c.Response().StatusCode()
 	}
 	var fe *fiber.Error

@@ -9,10 +9,14 @@ import (
 	"strings"
 )
 
-// cipherVersion prefixes every ciphertext so the key or algorithm can be
-// rotated later without guessing how an old value was encrypted.
-const cipherVersion = "v1:"
+const (
+	// KeySize is the required byte length for an AES-256 key.
+	KeySize = 32
 
+	// cipherVersion prefixes every ciphertext so the key or algorithm can be
+	// rotated later without guessing how an old value was encrypted.
+	cipherVersion = "v1:"
+)
 var (
 	ErrInvalidCipherKey  = errors.New("encryption key must be 32 bytes (base64 encoded)")
 	ErrInvalidCiphertext = errors.New("invalid ciphertext")
@@ -39,7 +43,7 @@ func NewCipherFromBase64(encodedKey string) (*Cipher, error) {
 
 // NewCipher builds a Cipher from a raw 32-byte key.
 func NewCipher(key []byte) (*Cipher, error) {
-	if len(key) != 32 {
+	if len(key) != KeySize {
 		return nil, ErrInvalidCipherKey
 	}
 	block, err := aes.NewCipher(key)

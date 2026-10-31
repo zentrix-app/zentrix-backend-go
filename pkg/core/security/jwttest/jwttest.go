@@ -13,7 +13,7 @@ import (
 )
 
 // KeyID matches the default issuer used by services.
-const KeyID = "zentrix-key"
+const KeyID = security.DefaultKeyID
 
 // Pair holds a signer (auth-svc side) and a verifier (resource service side).
 type Pair struct {
@@ -25,7 +25,7 @@ type Pair struct {
 // NewPair generates a fresh 2048-bit key pair.
 func NewPair(t testing.TB) *Pair {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, security.MinRSABitLength)
 	if err != nil {
 		t.Fatal(err)
 	}

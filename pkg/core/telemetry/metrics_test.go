@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func scrape(t *testing.T, app *fiber.App) string {
@@ -99,5 +100,75 @@ func TestMetrics_ConcurrentRequests(t *testing.T) {
 	expectedTotal := uint64(workers * iterations)
 	if !strings.Contains(out, fmt.Sprintf("test_svc_http_requests_total %d", expectedTotal)) {
 		t.Errorf("expected total requests %d in metrics:\n%s", expectedTotal, out)
+	}
+}
+
+func TestMetrics_IncludesGoRuntimeMetrics(t *testing.T) {
+	m := NewMetrics("wallet")
+	app := fiber.New()
+	app.Get("/metrics", m.Handler)
+	out := scrape(t, app)
+
+	// Official Prometheus Go collector includes go_goroutines
+	if !strings.Contains(out, "go_goroutines") {
+		t.Errorf("expected go_goroutines in metrics output:\n%s", out)
+	}
+}
+
+func TestMetrics_CustomVectors(t *testing.T) {
+	m := NewMetrics("auth")
+	counterVec := m.NewCounterVec(prometheus.CounterOpts{
+		Name: "auth_logins_total",
+		Help: "Total logins",
+	}, []string{"provider", "status"})
+
+	counterVec.WithLabelValues("google", "success").Inc()
+	counterVec.WithLabelValues("email", "failed").Add(2)
+
+	gaugeVec := m.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "auth_active_sessions",
+		Help: "Active user sessions",
+	}, []string{"tenant"})
+	gaugeVec.WithLabelValues("tenant-1").Set(42)
+
+	histVec := m.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "auth_token_duration_seconds",
+		Help:    "Token signing duration",
+		Buckets: []float64{0.001, 0.005, 0.01},
+	}, []string{"algo"})
+	histVec.WithLabelValues("RS256").Observe(0.002)
+
+	app := fiber.New()
+	app.Get("/metrics", m.Handler)
+	out := scrape(t, app)
+
+	if !strings.Contains(out, `auth_logins_total{provider="google",status="success"} 1`) {
+		t.Errorf("missing custom counter in output:\n%s", out)
+	}
+	if !strings.Contains(out, `auth_logins_total{provider="email",status="failed"} 2`) {
+		t.Errorf("missing custom counter in output:\n%s", out)
+	}
+	if !strings.Contains(out, `auth_active_sessions{tenant="tenant-1"} 42`) {
+		t.Errorf("missing custom gauge in output:\n%s", out)
+	}
+	if !strings.Contains(out, `auth_token_duration_seconds_bucket{algo="RS256",le="0.005"} 1`) {
+		t.Errorf("missing custom histogram bucket in output:\n%s", out)
+	}
+}
+
+func TestMetrics_HTTPHandler(t *testing.T) {
+	m := NewMetrics("broker")
+	m.IncCounter("orders_total", "Total orders")
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	m.HTTPHandler().ServeHTTP(rec, req)
+
+	if rec.Code != 200 {
+		t.Fatalf("expected HTTP 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "broker_orders_total 1") {
+		t.Fatalf("expected broker_orders_total in output:\n%s", body)
 	}
 }

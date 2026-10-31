@@ -60,6 +60,7 @@ type Logger interface {
 	WithContext(ctx context.Context) Logger
 	With(fields ...zap.Field) Logger
 	Zap() *zap.Logger
+	Sync() error
 }
 
 // ZapLogger wraps zap.Logger to implement Logger
@@ -73,6 +74,11 @@ func NewZapLogger(l *zap.Logger) Logger {
 		l = zap.NewNop()
 	}
 	return &ZapLogger{logger: l}
+}
+
+// NewNopLogger returns a no-op Logger that discards all log messages.
+func NewNopLogger() Logger {
+	return &ZapLogger{logger: zap.NewNop()}
 }
 
 // InitLogger initializes a production-grade Zap logger with optional log rotation
@@ -135,30 +141,63 @@ func InitLogger(config LoggerConfig) *zap.Logger {
 	return l
 }
 
-func (l *ZapLogger) Debug(msg string, fields ...zap.Field) { l.logger.Debug(msg, fields...) }
-func (l *ZapLogger) Info(msg string, fields ...zap.Field)  { l.logger.Info(msg, fields...) }
-func (l *ZapLogger) Warn(msg string, fields ...zap.Field)  { l.logger.Warn(msg, fields...) }
-func (l *ZapLogger) Error(msg string, fields ...zap.Field) { l.logger.Error(msg, fields...) }
-func (l *ZapLogger) Fatal(msg string, fields ...zap.Field) { l.logger.Fatal(msg, fields...) }
+func (l *ZapLogger) Debug(msg string, fields ...zap.Field) {
+	if l != nil && l.logger != nil {
+		l.logger.Debug(msg, fields...)
+	}
+}
+func (l *ZapLogger) Info(msg string, fields ...zap.Field) {
+	if l != nil && l.logger != nil {
+		l.logger.Info(msg, fields...)
+	}
+}
+func (l *ZapLogger) Warn(msg string, fields ...zap.Field) {
+	if l != nil && l.logger != nil {
+		l.logger.Warn(msg, fields...)
+	}
+}
+func (l *ZapLogger) Error(msg string, fields ...zap.Field) {
+	if l != nil && l.logger != nil {
+		l.logger.Error(msg, fields...)
+	}
+}
+func (l *ZapLogger) Fatal(msg string, fields ...zap.Field) {
+	if l != nil && l.logger != nil {
+		l.logger.Fatal(msg, fields...)
+	}
+}
 
 func (l *ZapLogger) Debugf(template string, args ...interface{}) {
-	l.logger.Sugar().Debugf(template, args...)
+	if l != nil && l.logger != nil {
+		l.logger.Sugar().Debugf(template, args...)
+	}
 }
 func (l *ZapLogger) Infof(template string, args ...interface{}) {
-	l.logger.Sugar().Infof(template, args...)
+	if l != nil && l.logger != nil {
+		l.logger.Sugar().Infof(template, args...)
+	}
 }
 func (l *ZapLogger) Warnf(template string, args ...interface{}) {
-	l.logger.Sugar().Warnf(template, args...)
+	if l != nil && l.logger != nil {
+		l.logger.Sugar().Warnf(template, args...)
+	}
 }
 func (l *ZapLogger) Errorf(template string, args ...interface{}) {
-	l.logger.Sugar().Errorf(template, args...)
+	if l != nil && l.logger != nil {
+		l.logger.Sugar().Errorf(template, args...)
+	}
 }
 func (l *ZapLogger) Fatalf(template string, args ...interface{}) {
-	l.logger.Sugar().Fatalf(template, args...)
+	if l != nil && l.logger != nil {
+		l.logger.Sugar().Fatalf(template, args...)
+	}
 }
 
 // WithContext returns a logger tagged with the request ID carried by ctx, if any.
 func (l *ZapLogger) WithContext(ctx context.Context) Logger {
+	if l == nil || l.logger == nil {
+		return NewNopLogger()
+	}
 	if id := RequestIDFromContext(ctx); id != "" {
 		return &ZapLogger{logger: l.logger.With(RequestID(id))}
 	}
@@ -166,11 +205,24 @@ func (l *ZapLogger) WithContext(ctx context.Context) Logger {
 }
 
 func (l *ZapLogger) With(fields ...zap.Field) Logger {
+	if l == nil || l.logger == nil {
+		return NewNopLogger()
+	}
 	return &ZapLogger{logger: l.logger.With(fields...)}
 }
 
 func (l *ZapLogger) Zap() *zap.Logger {
+	if l == nil || l.logger == nil {
+		return zap.NewNop()
+	}
 	return l.logger
+}
+
+func (l *ZapLogger) Sync() error {
+	if l == nil || l.logger == nil {
+		return nil
+	}
+	return l.logger.Sync()
 }
 
 // Field helper functions
@@ -187,3 +239,5 @@ func Method(method string) zap.Field            { return zap.String("method", me
 func Path(path string) zap.Field                { return zap.String("path", path) }
 func StatusCode(code int) zap.Field             { return zap.Int("status_code", code) }
 func Duration(duration interface{}) zap.Field   { return zap.Any("duration", duration) }
+func TraceID(id string) zap.Field               { return zap.String("trace_id", id) }
+func SpanID(id string) zap.Field                { return zap.String("span_id", id) }

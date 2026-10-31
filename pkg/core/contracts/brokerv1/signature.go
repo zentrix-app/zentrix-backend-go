@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -45,15 +46,25 @@ func SignNow(secret, body []byte, now time.Time) (timestamp, signature string) {
 
 // Verify checks the timestamp window and the signature in constant time.
 func Verify(secret []byte, timestamp, signature string, body []byte, now time.Time) error {
-	sec, err := strconv.ParseInt(timestamp, 10, 64)
+	sec, err := strconv.ParseInt(strings.TrimSpace(timestamp), 10, 64)
 	if err != nil {
 		return ErrBadTimestamp
 	}
 	if skew := now.Sub(time.Unix(sec, 0)); skew > WebhookTolerance || skew < -WebhookTolerance {
 		return ErrStale
 	}
-	if !hmac.Equal([]byte(Sign(secret, timestamp, body)), []byte(signature)) {
+	expected := Sign(secret, strings.TrimSpace(timestamp), body)
+	sig := normalizeSignature(signature)
+	if !hmac.Equal([]byte(expected), []byte(sig)) {
 		return ErrBadSignature
 	}
 	return nil
+}
+
+func normalizeSignature(signature string) string {
+	sig := strings.ToLower(strings.TrimSpace(signature))
+	if !strings.HasPrefix(sig, "sha256=") {
+		return "sha256=" + sig
+	}
+	return sig
 }

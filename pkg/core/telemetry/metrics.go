@@ -1,250 +1,269 @@
 package telemetry
 
 import (
-	"fmt"
+	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/valyala/fasthttp"
+	"github.com/valyala/fasthttp/fasthttpadaptor"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 )
 
-// durationBuckets are the upper bounds (seconds) of the request latency
-// histogram, matching the Prometheus client default buckets.
-var durationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
+// DurationBuckets are the upper bounds (seconds) of the request latency histogram,
+// matching the Prometheus client default buckets.
+var DurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
 
-// Metrics is a lightweight, dependency-free Prometheus text format collector.
+// Metrics wraps the official Prometheus registry and collectors for microservices.
 type Metrics struct {
-	servicePrefix      string
-	requestsTotal      atomic.Uint64
-	requestErrorsTotal atomic.Uint64
+	servicePrefix string
+	registry      *prometheus.Registry
 
-	mu               sync.RWMutex
-	requestDurations map[string]*durationBucket
-	customCounters   map[string]*customMetric
-	customGauges     map[string]*customGauge
+	httpRequestsTotal      prometheus.Counter
+	httpRequestErrorsTotal prometheus.Counter
+	httpRequestDurations   *prometheus.HistogramVec
+
+	mu             sync.RWMutex
+	customCounters map[string]prometheus.Counter
+	customGauges   map[string]prometheus.Gauge
+	rawGaugeVecs   map[string]*prometheus.GaugeVec
+	rawGauges      map[string]prometheus.Gauge
+
+	httpHandler     http.Handler
+	fasthttpHandler fasthttp.RequestHandler
 }
 
-type durationBucket struct {
-	mu      sync.Mutex
-	Count   uint64
-	Sum     float64
-	Buckets []uint64 // cumulative counts, one per durationBuckets bound
-}
-
-func (b *durationBucket) observe(seconds float64) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.Count++
-	b.Sum += seconds
-	for i, le := range durationBuckets {
-		if seconds <= le {
-			b.Buckets[i]++
-		}
-	}
-}
-
-func (b *durationBucket) snapshot() (count uint64, sum float64, buckets []uint64) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	buckets = make([]uint64, len(b.Buckets))
-	copy(buckets, b.Buckets)
-	return b.Count, b.Sum, buckets
-}
-
-type customMetric struct {
-	Help  string
-	Value atomic.Uint64
-}
-
-type customGauge struct {
-	Help  string
-	Value atomic.Int64
-}
-
-// NewMetrics initializes a metrics collector with a designated service prefix (e.g. "auth_svc")
+// NewMetrics initializes an official Prometheus registry with Go and Process runtime collectors.
 func NewMetrics(servicePrefix string) *Metrics {
 	cleanPrefix := strings.TrimSuffix(strings.ReplaceAll(servicePrefix, "-", "_"), "_")
 	if cleanPrefix == "" {
 		cleanPrefix = "app"
 	}
+
+	reg := prometheus.NewRegistry()
+
+	// Register official Go and Process collectors
+	reg.MustRegister(
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+	)
+
+	requestsTotal := prometheus.NewCounter(prometheus.CounterOpts{
+		Name: cleanPrefix + "_http_requests_total",
+		Help: "Total HTTP requests.",
+	})
+
+	requestErrorsTotal := prometheus.NewCounter(prometheus.CounterOpts{
+		Name: cleanPrefix + "_http_request_errors_total",
+		Help: "Total HTTP 5xx responses.",
+	})
+
+	requestDurations := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    cleanPrefix + "_http_request_duration_seconds",
+		Help:    "HTTP request latency in seconds.",
+		Buckets: DurationBuckets,
+	}, []string{"method", "route", "status"})
+
+	reg.MustRegister(requestsTotal, requestErrorsTotal, requestDurations)
+
+	promHandler := promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
+
 	return &Metrics{
-		servicePrefix:    cleanPrefix,
-		requestDurations: make(map[string]*durationBucket),
-		customCounters:   make(map[string]*customMetric),
-		customGauges:     make(map[string]*customGauge),
+		servicePrefix:          cleanPrefix,
+		registry:               reg,
+		httpRequestsTotal:      requestsTotal,
+		httpRequestErrorsTotal: requestErrorsTotal,
+		httpRequestDurations:   requestDurations,
+		customCounters:         make(map[string]prometheus.Counter),
+		customGauges:           make(map[string]prometheus.Gauge),
+		rawGaugeVecs:           make(map[string]*prometheus.GaugeVec),
+		rawGauges:              make(map[string]prometheus.Gauge),
+		httpHandler:            promHandler,
+		fasthttpHandler:        fasthttpadaptor.NewFastHTTPHandler(promHandler),
 	}
 }
 
-// Middleware records HTTP request metrics
+// Registry returns the underlying *prometheus.Registry for direct registration.
+func (m *Metrics) Registry() *prometheus.Registry {
+	return m.registry
+}
+
+// HTTPHandler returns a standard http.Handler for serving /metrics in net/http environments.
+func (m *Metrics) HTTPHandler() http.Handler {
+	return m.httpHandler
+}
+
+// Middleware records HTTP request count, error count, and latency using Prometheus collectors.
 func (m *Metrics) Middleware() fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		started := time.Now()
 		err := c.Next()
-		status := response.StatusFor(c, err)
+		duration := time.Since(started).Seconds()
 
-		m.requestsTotal.Add(1)
+		status := response.StatusFor(c, err)
+		m.httpRequestsTotal.Inc()
 		if status >= 500 {
-			m.requestErrorsTotal.Add(1)
+			m.httpRequestErrorsTotal.Inc()
 		}
 
 		route := c.Route().Path
 		if route == "" {
 			route = "unmatched"
 		}
-		key := fmt.Sprintf("%s|%s|%d", c.Method(), route, status)
-		m.mu.RLock()
-		bucket := m.requestDurations[key]
-		m.mu.RUnlock()
+		statusStr := strconv.Itoa(status)
+		m.httpRequestDurations.WithLabelValues(c.Method(), route, statusStr).Observe(duration)
 
-		if bucket == nil {
-			m.mu.Lock()
-			bucket = m.requestDurations[key]
-			if bucket == nil {
-				bucket = &durationBucket{Buckets: make([]uint64, len(durationBuckets))}
-				m.requestDurations[key] = bucket
-			}
-			m.mu.Unlock()
-		}
-		bucket.observe(time.Since(started).Seconds())
 		return err
 	}
 }
 
-// IncCounter increments a named custom counter
+// IncCounter increments a named custom counter with service prefix.
 func (m *Metrics) IncCounter(name, help string) {
 	m.mu.RLock()
-	cm, ok := m.customCounters[name]
+	c, ok := m.customCounters[name]
 	m.mu.RUnlock()
 
 	if !ok {
 		m.mu.Lock()
-		cm, ok = m.customCounters[name]
+		c, ok = m.customCounters[name]
 		if !ok {
-			cm = &customMetric{Help: help}
-			m.customCounters[name] = cm
+			c = prometheus.NewCounter(prometheus.CounterOpts{
+				Name: m.servicePrefix + "_" + name,
+				Help: help,
+			})
+			_ = m.registry.Register(c)
+			m.customCounters[name] = c
 		}
 		m.mu.Unlock()
 	}
-	cm.Value.Add(1)
+	c.Inc()
 }
 
-// SetGauge sets a named custom gauge
+// SetGauge sets a named custom gauge with service prefix.
 func (m *Metrics) SetGauge(name, help string, val int64) {
 	m.mu.RLock()
-	cg, ok := m.customGauges[name]
+	g, ok := m.customGauges[name]
 	m.mu.RUnlock()
 
 	if !ok {
 		m.mu.Lock()
-		cg, ok = m.customGauges[name]
+		g, ok = m.customGauges[name]
 		if !ok {
-			cg = &customGauge{Help: help}
-			m.customGauges[name] = cg
+			g = prometheus.NewGauge(prometheus.GaugeOpts{
+				Name: m.servicePrefix + "_" + name,
+				Help: help,
+			})
+			_ = m.registry.Register(g)
+			m.customGauges[name] = g
 		}
 		m.mu.Unlock()
 	}
-	cg.Value.Store(val)
+	g.Set(float64(val))
 }
 
-// SetRawGauge sets an exact metric name with labels directly without prefixing.
+// SetRawGauge sets an exact metric name (potentially carrying labels such as 'metric{k="v"}').
 func (m *Metrics) SetRawGauge(fullName, help string, val int64) {
+	baseName, labelNames, labelsMap := parseRawMetric(fullName)
+
+	if len(labelNames) == 0 {
+		m.mu.RLock()
+		g, ok := m.rawGauges[baseName]
+		m.mu.RUnlock()
+
+		if !ok {
+			m.mu.Lock()
+			g, ok = m.rawGauges[baseName]
+			if !ok {
+				g = prometheus.NewGauge(prometheus.GaugeOpts{
+					Name: baseName,
+					Help: help,
+				})
+				_ = m.registry.Register(g)
+				m.rawGauges[baseName] = g
+			}
+			m.mu.Unlock()
+		}
+		g.Set(float64(val))
+		return
+	}
+
 	m.mu.RLock()
-	cg, ok := m.customGauges[fullName]
+	vec, ok := m.rawGaugeVecs[baseName]
 	m.mu.RUnlock()
 
 	if !ok {
 		m.mu.Lock()
-		cg, ok = m.customGauges[fullName]
+		vec, ok = m.rawGaugeVecs[baseName]
 		if !ok {
-			cg = &customGauge{Help: help}
-			m.customGauges[fullName] = cg
+			vec = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+				Name: baseName,
+				Help: help,
+			}, labelNames)
+			_ = m.registry.Register(vec)
+			m.rawGaugeVecs[baseName] = vec
 		}
 		m.mu.Unlock()
 	}
-	cg.Value.Store(val)
+	vec.With(labelsMap).Set(float64(val))
 }
 
-// Handler outputs metrics in Prometheus exposition text format
+// Handler outputs metrics using the official Prometheus HTTP handler.
 func (m *Metrics) Handler(c *fiber.Ctx) error {
-	var b strings.Builder
-	writeMetric(&b, fmt.Sprintf("%s_http_requests_total", m.servicePrefix), "Total HTTP requests.", m.requestsTotal.Load())
-	writeMetric(&b, fmt.Sprintf("%s_http_request_errors_total", m.servicePrefix), "Total HTTP 5xx responses.", m.requestErrorsTotal.Load())
+	m.fasthttpHandler(c.Context())
+	return nil
+}
 
-	// Custom counters
-	m.mu.RLock()
-	counterNames := make([]string, 0, len(m.customCounters))
-	for k := range m.customCounters {
-		counterNames = append(counterNames, k)
+// NewCounterVec registers and returns a new CounterVec on the metrics registry.
+func (m *Metrics) NewCounterVec(opts prometheus.CounterOpts, labelNames []string) *prometheus.CounterVec {
+	vec := prometheus.NewCounterVec(opts, labelNames)
+	m.registry.MustRegister(vec)
+	return vec
+}
+
+// NewGaugeVec registers and returns a new GaugeVec on the metrics registry.
+func (m *Metrics) NewGaugeVec(opts prometheus.GaugeOpts, labelNames []string) *prometheus.GaugeVec {
+	vec := prometheus.NewGaugeVec(opts, labelNames)
+	m.registry.MustRegister(vec)
+	return vec
+}
+
+// NewHistogramVec registers and returns a new HistogramVec on the metrics registry.
+func (m *Metrics) NewHistogramVec(opts prometheus.HistogramOpts, labelNames []string) *prometheus.HistogramVec {
+	vec := prometheus.NewHistogramVec(opts, labelNames)
+	m.registry.MustRegister(vec)
+	return vec
+}
+
+func parseRawMetric(fullName string) (string, []string, prometheus.Labels) {
+	base, rawLabels, found := strings.Cut(fullName, "{")
+	if !found {
+		return strings.TrimSpace(base), nil, nil
 	}
-	sort.Strings(counterNames)
-	for _, k := range counterNames {
-		cm := m.customCounters[k]
-		writeMetric(&b, fmt.Sprintf("%s_%s", m.servicePrefix, k), cm.Help, cm.Value.Load())
+	rawLabels = strings.TrimSuffix(strings.TrimSpace(rawLabels), "}")
+	if rawLabels == "" {
+		return strings.TrimSpace(base), nil, nil
 	}
 
-	// Custom gauges
-	gaugeNames := make([]string, 0, len(m.customGauges))
-	for k := range m.customGauges {
-		gaugeNames = append(gaugeNames, k)
-	}
-	sort.Strings(gaugeNames)
-	lastRawGauge := ""
-	for _, k := range gaugeNames {
-		cg := m.customGauges[k]
-		if base, _, found := strings.Cut(k, "{"); found {
-			if base != lastRawGauge {
-				fmt.Fprintf(&b, "# HELP %s %s\n# TYPE %s gauge\n", base, escapeHelp(cg.Help), base)
-				lastRawGauge = base
-			}
-			fmt.Fprintf(&b, "%s %d\n", k, cg.Value.Load())
-		} else {
-			writeGauge(&b, fmt.Sprintf("%s_%s", m.servicePrefix, k), cg.Help, cg.Value.Load())
+	labels := make(prometheus.Labels)
+	var names []string
+	parts := strings.Split(rawLabels, ",")
+	for _, part := range parts {
+		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
+			continue
 		}
+		k = strings.TrimSpace(k)
+		v = strings.Trim(strings.TrimSpace(v), `"`)
+		labels[k] = v
+		names = append(names, k)
 	}
-
-	// HTTP request durations
-	if len(m.requestDurations) > 0 {
-		name := m.servicePrefix + "_http_request_duration_seconds"
-		fmt.Fprintf(&b, "# HELP %s HTTP request latency in seconds.\n# TYPE %s histogram\n", name, name)
-	}
-	durationKeys := make([]string, 0, len(m.requestDurations))
-	for key := range m.requestDurations {
-		durationKeys = append(durationKeys, key)
-	}
-	sort.Strings(durationKeys)
-	for _, key := range durationKeys {
-		parts := strings.Split(key, "|")
-		value := m.requestDurations[key]
-		count, sum, buckets := value.snapshot()
-		labels := fmt.Sprintf(`method=%q,route=%q,status=%q`, parts[0], parts[1], parts[2])
-		for i, le := range durationBuckets {
-			fmt.Fprintf(&b, "%s_http_request_duration_seconds_bucket{%s,le=\"%g\"} %d\n", m.servicePrefix, labels, le, buckets[i])
-		}
-		fmt.Fprintf(&b, "%s_http_request_duration_seconds_bucket{%s,le=\"+Inf\"} %d\n", m.servicePrefix, labels, count)
-		fmt.Fprintf(&b, "%s_http_request_duration_seconds_count{%s} %d\n", m.servicePrefix, labels, count)
-		fmt.Fprintf(&b, "%s_http_request_duration_seconds_sum{%s} %f\n", m.servicePrefix, labels, sum)
-	}
-	m.mu.RUnlock()
-
-	c.Set(fiber.HeaderContentType, "text/plain; version=0.0.4; charset=utf-8")
-	return c.SendString(b.String())
-}
-
-func writeMetric(b *strings.Builder, name, help string, value uint64) {
-	fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s counter\n%s %d\n", name, escapeHelp(help), name, name, value)
-}
-
-func writeGauge(b *strings.Builder, name, help string, value int64) {
-	fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s gauge\n%s %d\n", name, escapeHelp(help), name, name, value)
-}
-
-// escapeHelp escapes HELP text per the Prometheus text exposition format.
-var helpEscaper = strings.NewReplacer(`\`, `\\`, "\n", `\n`)
-
-func escapeHelp(help string) string {
-	return helpEscaper.Replace(help)
+	sort.Strings(names)
+	return strings.TrimSpace(base), names, labels
 }

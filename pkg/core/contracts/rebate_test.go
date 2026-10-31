@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,11 @@ func TestRoundTripKeepsEveryField(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
+	var nilEvent *RebateEvent
+	if !errors.Is(nilEvent.Validate(), ErrNilRebateEvent) {
+		t.Fatalf("expected ErrNilRebateEvent, got %v", nilEvent.Validate())
+	}
+
 	cases := map[string]func(e *RebateEvent){
 		"wrong version":          func(e *RebateEvent) { e.SchemaVersion = 2 },
 		"no tenant":              func(e *RebateEvent) { e.TenantID = uuid.Nil },
@@ -73,6 +79,11 @@ func TestValidate(t *testing.T) {
 	if cb.Validate() == nil {
 		t.Error("clawback without original_ticket accepted")
 	}
+	cb.Clawback.OriginalTicket = "88812345"
+	cb.Clawback.AccountNumber = ""
+	if cb.Validate() == nil {
+		t.Error("clawback without account_number accepted")
+	}
 }
 
 func TestPartitionKeyGroupsTradeAndItsClawback(t *testing.T) {
@@ -80,5 +91,10 @@ func TestPartitionKeyGroupsTradeAndItsClawback(t *testing.T) {
 	cb := &RebateEvent{TenantID: trade.TenantID, Clawback: &RebateClawback{AccountNumber: trade.Trade.AccountNumber}}
 	if trade.PartitionKey() != cb.PartitionKey() {
 		t.Fatal("trade and clawback of one account must share a partition key")
+	}
+
+	var nilEvent *RebateEvent
+	if key := nilEvent.PartitionKey(); key != "" {
+		t.Fatalf("expected empty key for nil event, got %q", key)
 	}
 }

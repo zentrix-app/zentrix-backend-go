@@ -48,7 +48,19 @@ const (
 	MaxStatementLines = 200000
 )
 
-var clawbackReasons = map[string]bool{"SCALPING": true, "FRAUD": true, "CHARGEBACK": true, "OTHER": true}
+const (
+	ReasonScalping   = "SCALPING"
+	ReasonFraud      = "FRAUD"
+	ReasonChargeback = "CHARGEBACK"
+	ReasonOther      = "OTHER"
+)
+
+var clawbackReasons = map[string]bool{
+	ReasonScalping:   true,
+	ReasonFraud:      true,
+	ReasonChargeback: true,
+	ReasonOther:      true,
+}
 
 // ClientUpsert reports who a client is on the broker side.
 type ClientUpsert struct {
@@ -128,6 +140,20 @@ type StatementTotals struct {
 
 // --- validation ---
 
+// Validate checks the envelope version and event count bounds.
+func (w *WebhookEnvelope) Validate() error {
+	if w == nil {
+		return errors.New("webhook envelope is nil")
+	}
+	if w.SchemaVersion != SchemaVersion {
+		return fmt.Errorf("unsupported schema_version %q", w.SchemaVersion)
+	}
+	if len(w.Events) == 0 || len(w.Events) > MaxWebhookEvents {
+		return fmt.Errorf("events must contain 1..%d items", MaxWebhookEvents)
+	}
+	return nil
+}
+
 func (c ClientUpsert) Validate() error {
 	if strings.TrimSpace(c.ClientID) == "" {
 		return errors.New("client_id is required")
@@ -136,14 +162,16 @@ func (c ClientUpsert) Validate() error {
 }
 
 func (a AccountUpsert) Validate() error {
-	switch {
-	case strings.TrimSpace(a.ClientID) == "":
+	if strings.TrimSpace(a.ClientID) == "" {
 		return errors.New("client_id is required")
-	case strings.TrimSpace(a.AccountNumber) == "":
+	}
+	if strings.TrimSpace(a.AccountNumber) == "" {
 		return errors.New("account_number is required")
-	case a.Platform != PlatformMT4 && a.Platform != PlatformMT5:
+	}
+	if a.Platform != PlatformMT4 && a.Platform != PlatformMT5 {
 		return errors.New("platform must be MT4 or MT5")
-	case a.Status != AccountStatusActive && a.Status != AccountStatusArchived:
+	}
+	if a.Status != AccountStatusActive && a.Status != AccountStatusArchived {
 		return errors.New("status must be ACTIVE or ARCHIVED")
 	}
 	return checkTypeCurrency(a.AccountType, a.Currency)
@@ -171,41 +199,50 @@ func AccountTypeFor(currency string) string {
 }
 
 func (t TradeLine) Validate() error {
-	switch {
-	case strings.TrimSpace(t.Ticket) == "":
+	if strings.TrimSpace(t.Ticket) == "" {
 		return errors.New("ticket is required")
-	case strings.TrimSpace(t.AccountNumber) == "":
+	}
+	if strings.TrimSpace(t.AccountNumber) == "" {
 		return errors.New("account_number is required")
-	case strings.TrimSpace(t.Symbol) == "":
+	}
+	if strings.TrimSpace(t.Symbol) == "" {
 		return errors.New("symbol is required")
-	case !t.Lots.IsPositive() || t.Lots.Exponent() < -2:
+	}
+	if !t.Lots.IsPositive() || t.Lots.Exponent() < -2 {
 		return errors.New("lots must be positive with at most 2 decimals")
-	case t.CloseTime.IsZero():
-		// Never default to "now": the close time decides the % and the link check.
+	}
+	if t.CloseTime.IsZero() {
 		return errors.New("close_time is required")
-	case t.RebateAmount.IsNegative():
+	}
+	if t.RebateAmount.IsNegative() {
 		return errors.New("rebate_amount must not be negative (clawbacks come on the statement)")
-	case t.RebateAmount.Exponent() < -6:
+	}
+	if t.RebateAmount.Exponent() < -6 {
 		return errors.New("rebate_amount has more than 6 decimals")
-	case t.RebateCurrency != contracts.CurrencyUSD && t.RebateCurrency != contracts.CurrencyUSC:
+	}
+	if t.RebateCurrency != contracts.CurrencyUSD && t.RebateCurrency != contracts.CurrencyUSC {
 		return errors.New("rebate_currency must be USD or USC")
 	}
 	return nil
 }
 
 func (c ClawbackLine) Validate() error {
-	switch {
-	case strings.TrimSpace(c.OriginalTicket) == "":
+	if strings.TrimSpace(c.OriginalTicket) == "" {
 		return errors.New("original_ticket is required")
-	case strings.TrimSpace(c.AccountNumber) == "":
+	}
+	if strings.TrimSpace(c.AccountNumber) == "" {
 		return errors.New("account_number is required")
-	case !c.Amount.IsPositive():
+	}
+	if !c.Amount.IsPositive() {
 		return errors.New("amount must be positive")
-	case c.Amount.Exponent() < -6:
+	}
+	if c.Amount.Exponent() < -6 {
 		return errors.New("amount has more than 6 decimals")
-	case c.Currency != contracts.CurrencyUSD && c.Currency != contracts.CurrencyUSC:
+	}
+	if c.Currency != contracts.CurrencyUSD && c.Currency != contracts.CurrencyUSC {
 		return errors.New("currency must be USD or USC")
-	case !clawbackReasons[c.Reason]:
+	}
+	if !clawbackReasons[c.Reason] {
 		return errors.New("reason must be SCALPING, FRAUD, CHARGEBACK or OTHER")
 	}
 	return nil
@@ -230,7 +267,31 @@ func ToUsd(amount decimal.Decimal, currency string) decimal.Decimal {
 // ValidateHeader checks the statement envelope and that its totals match its
 // lines. A mismatch means the file is truncated or altered, so nothing in it
 // is processed.
+// MaxTotalsRoundingSkew allows for 6-decimal rounding differences when
+// converting cent accounts (USC / 100), conforming to Zentrix NUMERIC(20,6) precision.
+var MaxTotalsRoundingSkew = decimal.New(1, -6) // 0.000001 USD
+
+// TotalsMatch checks if reported totals equal computed totals, allowing
+// for 6-decimal rounding differences when converting cent accounts (USC / 100).
+func TotalsMatch(reported, computed decimal.Decimal) bool {
+	if reported.Equal(computed) {
+		return true
+	}
+	return reported.Sub(computed).Abs().LessThanOrEqual(MaxTotalsRoundingSkew)
+}
+
 func (s *Statement) ValidateHeader() error {
+	if s == nil {
+		return errors.New("statement is nil")
+	}
+	if err := s.validateEnvelope(); err != nil {
+		return err
+	}
+	rebate, clawback := s.calculateTotals()
+	return s.validateTotals(rebate, clawback)
+}
+
+func (s *Statement) validateEnvelope() error {
 	if s.SchemaVersion != SchemaVersion {
 		return fmt.Errorf("unsupported schema_version %q", s.SchemaVersion)
 	}
@@ -241,22 +302,32 @@ func (s *Statement) ValidateHeader() error {
 	if lines > MaxStatementLines {
 		return fmt.Errorf("statement has %d lines, limit is %d", lines, MaxStatementLines)
 	}
+	return nil
+}
 
-	rebate, clawback := decimal.Zero, decimal.Zero
+func (s *Statement) calculateTotals() (rebate, clawback decimal.Decimal) {
+	rebate = decimal.Zero
 	for _, t := range s.Trades {
 		rebate = rebate.Add(ToUsd(t.RebateAmount, t.RebateCurrency))
 	}
+	clawback = decimal.Zero
 	for _, c := range s.Clawbacks {
 		clawback = clawback.Add(ToUsd(c.Amount, c.Currency))
 	}
-	switch {
-	case s.Totals.TradeCount != len(s.Trades):
+	return rebate, clawback
+}
+
+func (s *Statement) validateTotals(rebate, clawback decimal.Decimal) error {
+	if s.Totals.TradeCount != len(s.Trades) {
 		return fmt.Errorf("totals.trade_count is %d but the statement has %d trades", s.Totals.TradeCount, len(s.Trades))
-	case s.Totals.ClawbackCount != len(s.Clawbacks):
+	}
+	if s.Totals.ClawbackCount != len(s.Clawbacks) {
 		return fmt.Errorf("totals.clawback_count is %d but the statement has %d clawbacks", s.Totals.ClawbackCount, len(s.Clawbacks))
-	case !s.Totals.RebateTotalUsd.Equal(rebate):
+	}
+	if !TotalsMatch(s.Totals.RebateTotalUsd, rebate) {
 		return fmt.Errorf("totals.rebate_total_usd is %s but the trades add up to %s", s.Totals.RebateTotalUsd, rebate)
-	case !s.Totals.ClawbackTotalUsd.Equal(clawback):
+	}
+	if !TotalsMatch(s.Totals.ClawbackTotalUsd, clawback) {
 		return fmt.Errorf("totals.clawback_total_usd is %s but the clawbacks add up to %s", s.Totals.ClawbackTotalUsd, clawback)
 	}
 	return nil
