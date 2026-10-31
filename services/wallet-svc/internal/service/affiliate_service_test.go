@@ -116,6 +116,9 @@ func (m *memWallets) UpdateBalances(_ context.Context, walletID uuid.UUID, _ int
 }
 
 func (m *memWallets) CreateLedger(context.Context, *entity.WalletLedger) error { return nil }
+func (m *memWallets) ListLedgersByTenantUser(context.Context, uuid.UUID, uuid.UUID, string, int, int) ([]entity.WalletLedger, int64, error) {
+	return nil, 0, nil
+}
 
 type affiliateFixture struct {
 	svc             *affiliateService

@@ -24,6 +24,8 @@ type ServerConfig struct {
 	Port           string `yaml:"port"`
 	SwaggerPath    string `yaml:"swaggerPath"`
 	ReadBufferSize int    `yaml:"readBufferSize"`
+	BaseURL        string `yaml:"baseUrl"`
+	EnableSwagger  *bool  `yaml:"enableSwagger"`
 }
 
 type LoggerConfig struct {
@@ -75,6 +77,13 @@ func LoadConfig() *Config {
 	// Environment variable overrides (12-Factor App)
 	config.Environment = getEnv("APP_ENV", defaultString(config.Environment, "development"))
 	config.Server.Port = getEnv("PORT", defaultString(config.Server.Port, "8081"))
+	config.Server.SwaggerPath = getEnv("SWAGGER_PATH", defaultString(config.Server.SwaggerPath, "/swagger"))
+	config.Server.BaseURL = getEnv("APP_BASE_URL", defaultString(config.Server.BaseURL, ""))
+	if enableSwaggerStr := os.Getenv("ENABLE_SWAGGER"); enableSwaggerStr != "" {
+		if val, err := strconv.ParseBool(enableSwaggerStr); err == nil {
+			config.Server.EnableSwagger = &val
+		}
+	}
 	if rbs := os.Getenv("READ_BUFFER_SIZE"); rbs != "" {
 		if val, err := strconv.Atoi(rbs); err == nil && val > 0 {
 			config.Server.ReadBufferSize = val
@@ -142,4 +151,36 @@ func splitNonEmpty(value string) []string {
 		}
 	}
 	return result
+}
+
+// IsProduction reports whether the service is running in a production environment.
+func (c *Config) IsProduction() bool {
+	env := strings.ToLower(strings.TrimSpace(c.Environment))
+	return env == "production" || env == "prod"
+}
+
+// IsSwaggerEnabled determines whether Swagger UI should be mounted and accessible.
+// By default, Swagger is disabled in production environments unless explicitly enabled.
+func (c *Config) IsSwaggerEnabled() bool {
+	if c.Server.EnableSwagger != nil {
+		return *c.Server.EnableSwagger
+	}
+	return !c.IsProduction()
+}
+
+// SwaggerURL builds the public Swagger documentation URL.
+func (c *Config) SwaggerURL() string {
+	base := strings.TrimRight(strings.TrimSpace(c.Server.BaseURL), "/")
+	if base == "" {
+		base = "http://localhost:" + c.Server.Port
+	}
+
+	path := strings.TrimSpace(c.Server.SwaggerPath)
+	if path == "" {
+		path = "/swagger"
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return base + path + "/"
 }

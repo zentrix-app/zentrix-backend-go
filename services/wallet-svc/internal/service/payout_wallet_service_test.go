@@ -202,3 +202,39 @@ func TestPayoutWalletService_VerifyWalletOtp_Max5Attempts(t *testing.T) {
 		t.Fatalf("subsequent attempt: expected ErrOtpTooManyFailedAttempts, got %v", err)
 	}
 }
+
+func TestPayoutWalletService_SetDefaultAndDisable(t *testing.T) {
+	svc, userWalletRepo, _, tenantID, tuID := setupPayoutWalletFixture()
+	ctx := context.Background()
+
+	w1, _, _ := svc.RegisterWallet(ctx, tenantID, tuID, "0x1111111111111111111111111111111111111111")
+	w1.Status = entity.UserWalletStatusActive
+	w1.IsDefault = true
+	_ = userWalletRepo.Update(ctx, w1)
+
+	w2, _, _ := svc.RegisterWallet(ctx, tenantID, tuID, "0x2222222222222222222222222222222222222222")
+	w2.Status = entity.UserWalletStatusActive
+	w2.IsDefault = false
+	_ = userWalletRepo.Update(ctx, w2)
+
+	if err := svc.SetDefaultWallet(ctx, tenantID, tuID, w2.ID); err != nil {
+		t.Fatalf("set default failed: %v", err)
+	}
+
+	w1Updated, _ := userWalletRepo.FindByID(ctx, w1.ID)
+	w2Updated, _ := userWalletRepo.FindByID(ctx, w2.ID)
+	if w1Updated.IsDefault {
+		t.Errorf("expected w1 to no longer be default")
+	}
+	if !w2Updated.IsDefault {
+		t.Errorf("expected w2 to be default")
+	}
+
+	if err := svc.DisableWallet(ctx, tenantID, tuID, w1.ID); err != nil {
+		t.Fatalf("disable failed: %v", err)
+	}
+	w1Disabled, _ := userWalletRepo.FindByID(ctx, w1.ID)
+	if w1Disabled.Status != entity.UserWalletStatusDisabled {
+		t.Errorf("expected DISABLED status, got %s", w1Disabled.Status)
+	}
+}

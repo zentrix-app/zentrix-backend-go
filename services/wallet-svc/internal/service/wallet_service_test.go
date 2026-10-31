@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -65,6 +66,45 @@ func (m *memWithdrawals) UpdateStatus(_ context.Context, id uuid.UUID, status st
 	return nil
 }
 
+func (m *memWithdrawals) ListByTenantUser(_ context.Context, tenantID, tuID uuid.UUID, status string, limit, offset int) ([]entity.Withdrawal, int64, error) {
+	var out []entity.Withdrawal
+	for _, w := range m.rows {
+		if w.TenantID == tenantID && w.TenantUserID == tuID {
+			if status == "" || w.Status == status {
+				out = append(out, *w)
+			}
+		}
+	}
+	return out, int64(len(out)), nil
+}
+
+func (m *memWithdrawals) ListNeedsReview(_ context.Context, tenantID *uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error) {
+	var out []entity.Withdrawal
+	for _, w := range m.rows {
+		if w.Status == entity.WithdrawalStatusNeedsReview {
+			if tenantID == nil || w.TenantID == *tenantID {
+				out = append(out, *w)
+			}
+		}
+	}
+	return out, int64(len(out)), nil
+}
+
+func (m *memWithdrawals) ReviewWithdrawal(_ context.Context, id uuid.UUID, newStatus string, adminID uuid.UUID, reason string) error {
+	w, ok := m.rows[id]
+	if !ok {
+		return errors.New("withdrawal not found")
+	}
+	w.Status = newStatus
+	w.ReviewedBy = &adminID
+	now := time.Now().UTC()
+	w.CompletedAt = &now
+	if reason != "" {
+		w.FailureReason = &reason
+	}
+	return nil
+}
+
 type memUserWallets struct {
 	repository.UserWalletRepository
 	rows map[uuid.UUID]*entity.UserWallet
@@ -114,6 +154,26 @@ func (m *memUserWallets) Update(_ context.Context, w *entity.UserWallet) error {
 	m.rows[w.ID] = &cp
 	return nil
 }
+
+func (m *memUserWallets) SetDefault(_ context.Context, tenantID, tuID, walletID uuid.UUID) error {
+	for _, w := range m.rows {
+		if w.TenantID == tenantID && w.TenantUserID == tuID {
+			w.IsDefault = (w.ID == walletID)
+		}
+	}
+	return nil
+}
+
+func (m *memUserWallets) Disable(_ context.Context, tenantID, tuID, walletID uuid.UUID) error {
+	for _, w := range m.rows {
+		if w.ID == walletID && w.TenantID == tenantID && w.TenantUserID == tuID {
+			w.Status = entity.UserWalletStatusDisabled
+			w.IsDefault = false
+		}
+	}
+	return nil
+}
+
 
 func setupWalletTestFixture() (WalletService, *memWallets, *memWithdrawals, *memUserWallets, uuid.UUID, uuid.UUID, uuid.UUID) {
 	tenantID := uuid.New()
@@ -389,6 +449,93 @@ func TestWalletService_FailWithdrawal_Refund(t *testing.T) {
 	// Available: 600 + 400 = 1000 (refunded!)
 	// Pending: 400 - 400 = 0
 	// TotalWithdrawn: 500
+	acc := walletRepo.byUser[tuID]
+	if acc.AvailableBalance.String() != "1000" {
+		t.Errorf("expected available 1000, got %s", acc.AvailableBalance)
+	}
+	if acc.PendingBalance.String() != "0" {
+		t.Errorf("expected pending 0, got %s", acc.PendingBalance)
+	}
+	if acc.TotalWithdrawn.String() != "500" {
+		t.Errorf("expected total withdrawn 500, got %s", acc.TotalWithdrawn)
+	}
+}
+
+func TestWalletService_AdminReviewWithdrawal_Approve(t *testing.T) {
+	svc, walletRepo, withdrawalRepo, _, tenantID, tuID, uwID := setupWalletTestFixture()
+	ctx := context.Background()
+
+	w, err := svc.RequestWithdrawal(ctx, RequestWithdrawalCommand{
+		TenantID:       tenantID,
+		TenantUserID:   tuID,
+		UserWalletID:   uwID,
+		Amount:         decimal.NewFromInt(300),
+		IdempotencyKey: "review-approve-key",
+	})
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+
+	w.Status = entity.WithdrawalStatusNeedsReview
+	_ = withdrawalRepo.Create(ctx, w)
+
+	adminID := uuid.New()
+	reviewed, err := svc.AdminReviewWithdrawal(ctx, w.ID, adminID, true, "approved after manual inspection")
+	if err != nil {
+		t.Fatalf("review failed: %v", err)
+	}
+
+	if reviewed.Status != entity.WithdrawalStatusConfirmed {
+		t.Errorf("expected CONFIRMED status, got %s", reviewed.Status)
+	}
+	if reviewed.ReviewedBy == nil || *reviewed.ReviewedBy != adminID {
+		t.Errorf("expected ReviewedBy to match adminID")
+	}
+
+	acc := walletRepo.byUser[tuID]
+	if acc.AvailableBalance.String() != "700" {
+		t.Errorf("expected available 700, got %s", acc.AvailableBalance)
+	}
+	if acc.PendingBalance.String() != "0" {
+		t.Errorf("expected pending 0, got %s", acc.PendingBalance)
+	}
+	if acc.TotalWithdrawn.String() != "800" {
+		t.Errorf("expected total withdrawn 800, got %s", acc.TotalWithdrawn)
+	}
+}
+
+func TestWalletService_AdminReviewWithdrawal_RejectRefund(t *testing.T) {
+	svc, walletRepo, withdrawalRepo, _, tenantID, tuID, uwID := setupWalletTestFixture()
+	ctx := context.Background()
+
+	w, err := svc.RequestWithdrawal(ctx, RequestWithdrawalCommand{
+		TenantID:       tenantID,
+		TenantUserID:   tuID,
+		UserWalletID:   uwID,
+		Amount:         decimal.NewFromInt(200),
+		IdempotencyKey: "review-reject-key",
+	})
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+
+	w.Status = entity.WithdrawalStatusNeedsReview
+	_ = withdrawalRepo.Create(ctx, w)
+
+	adminID := uuid.New()
+	reason := "suspicious account activity - rejected by compliance"
+	reviewed, err := svc.AdminReviewWithdrawal(ctx, w.ID, adminID, false, reason)
+	if err != nil {
+		t.Fatalf("review failed: %v", err)
+	}
+
+	if reviewed.Status != entity.WithdrawalStatusFailed {
+		t.Errorf("expected FAILED status, got %s", reviewed.Status)
+	}
+	if reviewed.ReviewedBy == nil || *reviewed.ReviewedBy != adminID {
+		t.Errorf("expected ReviewedBy to match adminID")
+	}
+
 	acc := walletRepo.byUser[tuID]
 	if acc.AvailableBalance.String() != "1000" {
 		t.Errorf("expected available 1000, got %s", acc.AvailableBalance)

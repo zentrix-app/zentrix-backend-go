@@ -33,6 +33,11 @@ type WalletService interface {
 	RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error)
 	ConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error)
 	FailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error)
+	GetWithdrawal(ctx context.Context, withdrawalID uuid.UUID) (*entity.Withdrawal, error)
+	ListWithdrawals(ctx context.Context, tenantID, tenantUserID uuid.UUID, status string, limit, offset int) ([]entity.Withdrawal, int64, error)
+	ListNeedsReviewWithdrawals(ctx context.Context, tenantID *uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error)
+	AdminReviewWithdrawal(ctx context.Context, withdrawalID uuid.UUID, adminID uuid.UUID, approve bool, reason string) (*entity.Withdrawal, error)
+	ListLedgers(ctx context.Context, tenantID, tenantUserID uuid.UUID, ledgerType string, limit, offset int) ([]entity.WalletLedger, int64, error)
 }
 
 type walletService struct {
@@ -313,6 +318,119 @@ func (s *walletService) FailWithdrawal(ctx context.Context, withdrawalID uuid.UU
 		}
 
 		// Write ledger entry: WITHDRAW_REFUND
+		ledger := &entity.WalletLedger{
+			ID:              uuid.New(),
+			TenantID:        w.TenantID,
+			WalletAccountID: wallet.ID,
+			Type:            entity.LedgerTypeWithdrawRefund,
+			Amount:          w.Amount,
+			AvailableBefore: wallet.AvailableBalance,
+			AvailableAfter:  updatedWallet.AvailableBalance,
+			PendingBefore:   wallet.PendingBalance,
+			PendingAfter:    updatedWallet.PendingBalance,
+			ReferenceType:   entity.LedgerRefWithdrawal,
+			ReferenceID:     w.ID,
+			CreatedAt:       now,
+		}
+		withdrawal = w
+		return s.walletRepo.CreateLedger(txCtx, ledger)
+	})
+
+	return withdrawal, err
+}
+
+func (s *walletService) GetWithdrawal(ctx context.Context, withdrawalID uuid.UUID) (*entity.Withdrawal, error) {
+	return s.withdrawalRepo.FindByID(ctx, withdrawalID)
+}
+
+func (s *walletService) ListWithdrawals(ctx context.Context, tenantID, tenantUserID uuid.UUID, status string, limit, offset int) ([]entity.Withdrawal, int64, error) {
+	return s.withdrawalRepo.ListByTenantUser(ctx, tenantID, tenantUserID, status, limit, offset)
+}
+
+func (s *walletService) ListNeedsReviewWithdrawals(ctx context.Context, tenantID *uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error) {
+	return s.withdrawalRepo.ListNeedsReview(ctx, tenantID, limit, offset)
+}
+
+func (s *walletService) ListLedgers(ctx context.Context, tenantID, tenantUserID uuid.UUID, ledgerType string, limit, offset int) ([]entity.WalletLedger, int64, error) {
+	return s.walletRepo.ListLedgersByTenantUser(ctx, tenantID, tenantUserID, ledgerType, limit, offset)
+}
+
+func (s *walletService) AdminReviewWithdrawal(ctx context.Context, withdrawalID uuid.UUID, adminID uuid.UUID, approve bool, reason string) (*entity.Withdrawal, error) {
+	var withdrawal *entity.Withdrawal
+
+	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		w, err := s.withdrawalRepo.FindByID(txCtx, withdrawalID)
+		if err != nil {
+			return err
+		}
+
+		if w.Status != entity.WithdrawalStatusNeedsReview && w.Status != entity.WithdrawalStatusPending && w.Status != entity.WithdrawalStatusBroadcast {
+			return fmt.Errorf("withdrawal in %s status cannot be reviewed", w.Status)
+		}
+
+		wallet, err := s.walletRepo.GetForUpdate(txCtx, w.TenantID, w.TenantUserID, "USD")
+		if err != nil {
+			return err
+		}
+
+		now := time.Now().UTC()
+		w.ReviewedBy = &adminID
+		w.CompletedAt = &now
+
+		if approve {
+			updatedWallet, err := s.walletRepo.UpdateBalances(
+				txCtx,
+				wallet.ID,
+				wallet.RowVersion,
+				decimal.Zero,
+				w.Amount.Neg(), // Pending - W
+				w.Amount,       // TotalWithdrawn + W
+			)
+			if err != nil {
+				return err
+			}
+
+			w.Status = entity.WithdrawalStatusConfirmed
+			if err := s.withdrawalRepo.ReviewWithdrawal(txCtx, w.ID, entity.WithdrawalStatusConfirmed, adminID, reason); err != nil {
+				return err
+			}
+
+			ledger := &entity.WalletLedger{
+				ID:              uuid.New(),
+				TenantID:        w.TenantID,
+				WalletAccountID: wallet.ID,
+				Type:            entity.LedgerTypeWithdrawSuccess,
+				Amount:          w.Amount,
+				AvailableBefore: wallet.AvailableBalance,
+				AvailableAfter:  updatedWallet.AvailableBalance,
+				PendingBefore:   wallet.PendingBalance,
+				PendingAfter:    updatedWallet.PendingBalance,
+				ReferenceType:   entity.LedgerRefWithdrawal,
+				ReferenceID:     w.ID,
+				CreatedAt:       now,
+			}
+			withdrawal = w
+			return s.walletRepo.CreateLedger(txCtx, ledger)
+		}
+
+		updatedWallet, err := s.walletRepo.UpdateBalances(
+			txCtx,
+			wallet.ID,
+			wallet.RowVersion,
+			w.Amount,       // Available + W (refund)
+			w.Amount.Neg(), // Pending - W
+			decimal.Zero,
+		)
+		if err != nil {
+			return err
+		}
+
+		w.Status = entity.WithdrawalStatusFailed
+		w.FailureReason = &reason
+		if err := s.withdrawalRepo.ReviewWithdrawal(txCtx, w.ID, entity.WithdrawalStatusFailed, adminID, reason); err != nil {
+			return err
+		}
+
 		ledger := &entity.WalletLedger{
 			ID:              uuid.New(),
 			TenantID:        w.TenantID,

@@ -164,3 +164,120 @@ func (h *WalletHandler) ListPayoutWallets(ctx *fiber.Ctx) error {
 
 	return response.Success(ctx, fiber.StatusOK, "payout wallets retrieved", wallets)
 }
+
+// ListLedgers godoc
+// @Summary List Wallet Balance Ledger Audit Trail
+// @Tags Wallet
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param tenantUserId path string true "Tenant User UUID"
+// @Param type query string false "Filter by ledger type (COMMISSION, CLAWBACK, WITHDRAW_HOLD, WITHDRAW_SUCCESS, WITHDRAW_REFUND)"
+// @Param limit query int false "Pagination limit"
+// @Param offset query int false "Pagination offset"
+// @Success 200 {object} response.ResponseModel "Ledgers retrieved"
+// @Router /ledgers/{tenantId}/{tenantUserId} [get]
+func (h *WalletHandler) ListLedgers(ctx *fiber.Ctx) error {
+	tID, err := uuid.Parse(ctx.Params("tenantId"))
+	if err != nil {
+		return response.BadRequest(ctx, "invalid tenantId")
+	}
+	tuID, err := uuid.Parse(ctx.Params("tenantUserId"))
+	if err != nil {
+		return response.BadRequest(ctx, "invalid tenantUserId")
+	}
+
+	ledgerType := ctx.Query("type")
+	limit := ctx.QueryInt("limit", 20)
+	offset := ctx.QueryInt("offset", 0)
+
+	ledgers, total, err := h.walletSvc.ListLedgers(ctx.UserContext(), tID, tuID, ledgerType, limit, offset)
+	if err != nil {
+		return response.InternalError(ctx, "failed to list ledgers", err)
+	}
+
+	return response.Success(ctx, fiber.StatusOK, "ledgers retrieved", dto.LedgerListResponse{
+		Total: total,
+		Items: ledgers,
+	})
+}
+
+// SetDefaultPayoutWallet godoc
+// @Summary Set Active Wallet as Default Payout Destination
+// @Tags Wallet
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "User Wallet UUID"
+// @Param request body dto.RegisterPayoutWalletRequest true "Tenant and User identity"
+// @Success 200 {object} response.ResponseModel "Default wallet updated"
+// @Router /payout-wallets/{id}/default [put]
+func (h *WalletHandler) SetDefaultPayoutWallet(ctx *fiber.Ctx) error {
+	uwID, err := uuid.Parse(ctx.Params("id"))
+	if err != nil {
+		return response.BadRequest(ctx, "invalid wallet id")
+	}
+
+	var body struct {
+		TenantID     string `json:"tenant_id"`
+		TenantUserID string `json:"tenant_user_id"`
+	}
+	if err := ctx.BodyParser(&body); err != nil {
+		return response.BadRequest(ctx, "invalid request body")
+	}
+
+	tID, err := uuid.Parse(body.TenantID)
+	if err != nil {
+		return response.BadRequest(ctx, "invalid tenant_id")
+	}
+	tuID, err := uuid.Parse(body.TenantUserID)
+	if err != nil {
+		return response.BadRequest(ctx, "invalid tenant_user_id")
+	}
+
+	if err := h.payoutWalletSvc.SetDefaultWallet(ctx.UserContext(), tID, tuID, uwID); err != nil {
+		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
+	}
+
+	return response.Success(ctx, fiber.StatusOK, "default wallet updated successfully", nil)
+}
+
+// DisablePayoutWallet godoc
+// @Summary Disable Payout Wallet
+// @Tags Wallet
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "User Wallet UUID"
+// @Param request body dto.RegisterPayoutWalletRequest true "Tenant and User identity"
+// @Success 200 {object} response.ResponseModel "Wallet disabled"
+// @Router /payout-wallets/{id} [delete]
+func (h *WalletHandler) DisablePayoutWallet(ctx *fiber.Ctx) error {
+	uwID, err := uuid.Parse(ctx.Params("id"))
+	if err != nil {
+		return response.BadRequest(ctx, "invalid wallet id")
+	}
+
+	var body struct {
+		TenantID     string `json:"tenant_id"`
+		TenantUserID string `json:"tenant_user_id"`
+	}
+	if err := ctx.BodyParser(&body); err != nil {
+		return response.BadRequest(ctx, "invalid request body")
+	}
+
+	tID, err := uuid.Parse(body.TenantID)
+	if err != nil {
+		return response.BadRequest(ctx, "invalid tenant_id")
+	}
+	tuID, err := uuid.Parse(body.TenantUserID)
+	if err != nil {
+		return response.BadRequest(ctx, "invalid tenant_user_id")
+	}
+
+	if err := h.payoutWalletSvc.DisableWallet(ctx.UserContext(), tID, tuID, uwID); err != nil {
+		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
+	}
+
+	return response.Success(ctx, fiber.StatusOK, "wallet disabled successfully", nil)
+}

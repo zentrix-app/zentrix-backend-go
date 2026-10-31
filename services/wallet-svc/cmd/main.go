@@ -14,15 +14,9 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/di"
 )
@@ -31,76 +25,22 @@ func main() {
 	cfg := config.LoadConfig()
 	port := cfg.Server.Port
 
-	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
-		Level:  cfg.Logger.Level,
-		Stdout: cfg.Logger.Stdout,
-		StSkip: 1,
-	}))
-
-	metrics := telemetry.NewMetrics("wallet_svc")
-
-	// Connect to Database
-	dbConfig := database.DatabaseConfig{
-		Host:            cfg.Database.Host,
-		Port:            cfg.Database.Port,
-		User:            cfg.Database.User,
-		Password:        cfg.Database.Password,
-		DBName:          cfg.Database.DBName,
-		SSLMode:         cfg.Database.SSLMode,
-		MaxOpenConns:    cfg.Database.MaxOpenConns,
-		MaxIdleConns:    cfg.Database.MaxIdleConns,
-		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
-	}
-
-	db, err := database.InitDatabase(dbConfig)
+	appContainer, cleanup, err := di.InitApp(cfg)
 	if err != nil {
-		appLogger.Warn("database connection failed (service starting in degraded mode)", logger.Error(err))
+		log.Fatalf("failed to initialize wallet service: %v", err)
+	}
+	defer cleanup()
+
+	if cfg.IsSwaggerEnabled() {
+		log.Printf(" Swagger documentation available at: %s", cfg.SwaggerURL())
 	} else {
-		appLogger.Info("database connected successfully")
-		defer func() { _ = database.CloseDatabase(db) }()
+		log.Println(" Swagger documentation is disabled")
 	}
-
-	jwtManager, err := security.NewJWTManager(security.JWTConfig{
-		PublicKeyPEM: cfg.Auth.JwtPublicKeyPEM,
-		KeyID:        cfg.Auth.JwtKeyId,
-	})
-	if err != nil {
-		appLogger.Fatal("init jwt verifier failed", logger.Error(err))
-	}
-
-	var pub messaging.Publisher
-	var sub messaging.Subscriber
-	if len(cfg.Kafka.Brokers) > 0 {
-		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{
-			Brokers: cfg.Kafka.Brokers,
-		})
-		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers)
-		appLogger.Info("connected to Kafka broker", logger.String("brokers", strings.Join(cfg.Kafka.Brokers, ",")))
-	} else {
-		bus := messaging.NewMemoryBus()
-		pub = bus
-		sub = bus
-		appLogger.Info("using in-memory message bus for local/dev mode")
-	}
-	defer func() {
-		if pub != nil {
-			_ = pub.Close()
-		}
-		if sub != nil {
-			_ = sub.Close()
-		}
-	}()
-
-	appContainer := di.InitApp(db, appLogger, metrics, jwtManager, pub, sub, cfg.Server.ReadBufferSize)
-	app := appContainer.Fiber
-
-	swaggerURL := "http://localhost:" + port + "/swagger/"
-	log.Printf(" Swagger documentation available at: %s", swaggerURL)
 
 	serverErrors := make(chan error, 1)
 	go func() {
 		log.Printf("Wallet service starting on :%s", port)
-		serverErrors <- app.Listen(":" + port)
+		serverErrors <- appContainer.Fiber.Listen(":" + port)
 	}()
 
 	quit := make(chan os.Signal, 1)
@@ -115,16 +55,8 @@ func main() {
 		log.Printf("Shutdown signal: %s", sig.String())
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = app.ShutdownWithContext(ctx)
-		appContainer.Stop()
+		_ = appContainer.Fiber.ShutdownWithContext(ctx)
 	}
 
 	log.Println("Wallet service shut down cleanly")
-}
-
-func getEnv(key, defaultVal string) string {
-	if val := os.Getenv(key); val != "" {
-		return val
-	}
-	return defaultVal
 }

@@ -42,6 +42,26 @@ func (m *mockWalletService) FailWithdrawal(ctx context.Context, withdrawalID uui
 	return &entity.Withdrawal{ID: withdrawalID, Status: entity.WithdrawalStatusFailed}, nil
 }
 
+func (m *mockWalletService) GetWithdrawal(ctx context.Context, withdrawalID uuid.UUID) (*entity.Withdrawal, error) {
+	return nil, nil
+}
+
+func (m *mockWalletService) ListWithdrawals(ctx context.Context, tenantID, tenantUserID uuid.UUID, status string, limit, offset int) ([]entity.Withdrawal, int64, error) {
+	return nil, 0, nil
+}
+
+func (m *mockWalletService) ListNeedsReviewWithdrawals(ctx context.Context, tenantID *uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error) {
+	return nil, 0, nil
+}
+
+func (m *mockWalletService) AdminReviewWithdrawal(ctx context.Context, withdrawalID uuid.UUID, adminID uuid.UUID, approve bool, reason string) (*entity.Withdrawal, error) {
+	return nil, nil
+}
+
+func (m *mockWalletService) ListLedgers(ctx context.Context, tenantID, tenantUserID uuid.UUID, ledgerType string, limit, offset int) ([]entity.WalletLedger, int64, error) {
+	return nil, 0, nil
+}
+
 func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
 	memBus := messaging.NewMemoryBus()
 	mockSvc := &mockWalletService{}

@@ -34,6 +34,8 @@ type PayoutWalletService interface {
 	RegisterWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID, walletAddress string) (*entity.UserWallet, string, error)
 	VerifyWalletOtp(ctx context.Context, tenantID, tenantUserID, userWalletID uuid.UUID, otpCode string) (*entity.UserWallet, error)
 	ListWallets(ctx context.Context, tenantID, tenantUserID uuid.UUID) ([]*entity.UserWallet, error)
+	SetDefaultWallet(ctx context.Context, tenantID, tenantUserID, userWalletID uuid.UUID) error
+	DisableWallet(ctx context.Context, tenantID, tenantUserID, userWalletID uuid.UUID) error
 }
 
 type payoutWalletService struct {
@@ -246,4 +248,12 @@ func (s *payoutWalletService) VerifyWalletOtp(
 
 func (s *payoutWalletService) ListWallets(ctx context.Context, tenantID, tenantUserID uuid.UUID) ([]*entity.UserWallet, error) {
 	return s.userWalletRepo.FindByTenantUser(ctx, tenantID, tenantUserID)
+}
+
+func (s *payoutWalletService) SetDefaultWallet(ctx context.Context, tenantID, tenantUserID, userWalletID uuid.UUID) error {
+	return s.userWalletRepo.SetDefault(ctx, tenantID, tenantUserID, userWalletID)
+}
+
+func (s *payoutWalletService) DisableWallet(ctx context.Context, tenantID, tenantUserID, userWalletID uuid.UUID) error {
+	return s.userWalletRepo.Disable(ctx, tenantID, tenantUserID, userWalletID)
 }

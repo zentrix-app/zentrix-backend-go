@@ -18,7 +18,6 @@ var (
 	ErrOptimisticLockFailed = errors.New("wallet optimistic lock failed (concurrent update)")
 	ErrInsufficientBalance  = errors.New("insufficient available balance")
 	ErrNegativeBalanceBlock = errors.New("negative balance blocks withdrawals")
-	ErrDuplicateWithdrawal  = errors.New("duplicate withdrawal request")
 )
 
 type TenantUserRepository interface {
@@ -63,7 +62,7 @@ type WalletRepository interface {
 	GetForUpdate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
 	UpdateBalances(ctx context.Context, walletID uuid.UUID, expectedVersion int64, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error)
 	CreateLedger(ctx context.Context, ledger *entity.WalletLedger) error
-	ListLedgers(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error)
+	ListLedgersByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, ledgerType string, limit, offset int) ([]entity.WalletLedger, int64, error)
 }
 
 type WithdrawalRepository interface {
@@ -71,15 +70,19 @@ type WithdrawalRepository interface {
 	FindByIdempotencyKey(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error)
 	Create(ctx context.Context, w *entity.Withdrawal) error
 	UpdateStatus(ctx context.Context, id uuid.UUID, status string, txHash *string, failureReason *string) error
+	ListByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, status string, limit, offset int) ([]entity.Withdrawal, int64, error)
+	ListNeedsReview(ctx context.Context, tenantID *uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error)
+	ReviewWithdrawal(ctx context.Context, id uuid.UUID, newStatus string, adminID uuid.UUID, reason string) error
 }
 
 type UserWalletRepository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*entity.UserWallet, error)
 	FindByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID) ([]*entity.UserWallet, error)
-	FindActiveDefault(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.UserWallet, error)
 	FindByAddress(ctx context.Context, tenantID, tenantUserID uuid.UUID, address string) (*entity.UserWallet, error)
 	Create(ctx context.Context, w *entity.UserWallet) error
 	Update(ctx context.Context, w *entity.UserWallet) error
+	SetDefault(ctx context.Context, tenantID, tenantUserID, walletID uuid.UUID) error
+	Disable(ctx context.Context, tenantID, tenantUserID, walletID uuid.UUID) error
 }
 
 type WalletOtpRepository interface {

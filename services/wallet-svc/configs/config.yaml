@@ -4,6 +4,8 @@ server:
   port: "8081"
   swaggerPath: "/swagger"
   readBufferSize: 16384
+  # baseUrl: "http://localhost:8081" # Optional override (or via APP_BASE_URL)
+  # enableSwagger: true # Optional override (default: true for non-production, false for production)
 
 logger:
   level: "info"

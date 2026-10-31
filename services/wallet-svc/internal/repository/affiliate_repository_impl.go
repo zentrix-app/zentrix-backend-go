@@ -12,8 +12,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// --- TenantUserRepository ---
-
 type tenantUserRepository struct {
 	db *gorm.DB
 }
@@ -95,8 +93,6 @@ func (r *tenantUserRepository) FindChildren(ctx context.Context, parentID uuid.U
 	err := dbFor(ctx, r.db).Where("parent_tenant_user_id = ?", parentID).Order("created_at ASC").Find(&users).Error
 	return users, err
 }
-
-// --- AgreementRepository ---
 
 type agreementRepository struct {
 	db *gorm.DB
@@ -190,8 +186,6 @@ func (r *agreementRepository) ListHistory(ctx context.Context, tenantID, parentI
 	return list, err
 }
 
-// --- TransactionRepository ---
-
 type transactionRepository struct {
 	db *gorm.DB
 }
@@ -247,8 +241,6 @@ func (r *transactionRepository) UpdateStatus(ctx context.Context, id uuid.UUID, 
 	return dbFor(ctx, r.db).Model(&entity.Transaction{}).Where("id = ?", id).Update("status", status).Error
 }
 
-// --- CommissionRepository ---
-
 type commissionRepository struct {
 	db *gorm.DB
 }
@@ -277,8 +269,6 @@ func (r *commissionRepository) FindOriginalCommissionTransactions(ctx context.Co
 		Find(&items).Error
 	return items, err
 }
-
-// --- WalletRepository ---
 
 type walletRepository struct {
 	db *gorm.DB
@@ -406,13 +396,37 @@ func (r *walletRepository) CreateLedger(ctx context.Context, ledger *entity.Wall
 	return dbFor(ctx, r.db).Create(ledger).Error
 }
 
-func (r *walletRepository) ListLedgers(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error) {
-	var ledgers []entity.WalletLedger
-	err := dbFor(ctx, r.db).Where("wallet_account_id = ?", walletAccountID).Order("created_at ASC").Find(&ledgers).Error
-	return ledgers, err
-}
+func (r *walletRepository) ListLedgersByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, ledgerType string, limit, offset int) ([]entity.WalletLedger, int64, error) {
+	var wallet entity.WalletAccount
+	err := dbFor(ctx, r.db).Where("tenant_id = ? AND tenant_user_id = ? AND currency = 'USD'", tenantID, tenantUserID).First(&wallet).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return []entity.WalletLedger{}, 0, nil
+		}
+		return nil, 0, err
+	}
 
-// --- WithdrawalRepository ---
+	query := dbFor(ctx, r.db).Model(&entity.WalletLedger{}).Where("wallet_account_id = ?", wallet.ID)
+	if ledgerType != "" {
+		query = query.Where("type = ?", ledgerType)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	var ledgers []entity.WalletLedger
+	err = query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&ledgers).Error
+	return ledgers, total, err
+}
 
 type withdrawalRepository struct {
 	db *gorm.DB
@@ -461,7 +475,65 @@ func (r *withdrawalRepository) UpdateStatus(ctx context.Context, id uuid.UUID, s
 	return dbFor(ctx, r.db).Model(&entity.Withdrawal{}).Where("id = ?", id).Updates(updates).Error
 }
 
-// --- UserWalletRepository ---
+func (r *withdrawalRepository) ListByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, status string, limit, offset int) ([]entity.Withdrawal, int64, error) {
+	query := dbFor(ctx, r.db).Model(&entity.Withdrawal{}).Where("tenant_id = ? AND tenant_user_id = ?", tenantID, tenantUserID)
+	if status != "" {
+		query = query.Where("status = ?", status)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	var withdrawals []entity.Withdrawal
+	err := query.Order("requested_at DESC").Limit(limit).Offset(offset).Find(&withdrawals).Error
+	return withdrawals, total, err
+}
+
+func (r *withdrawalRepository) ListNeedsReview(ctx context.Context, tenantID *uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error) {
+	query := dbFor(ctx, r.db).Model(&entity.Withdrawal{}).Where("status = ?", entity.WithdrawalStatusNeedsReview)
+	if tenantID != nil {
+		query = query.Where("tenant_id = ?", *tenantID)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	var withdrawals []entity.Withdrawal
+	err := query.Order("requested_at ASC").Limit(limit).Offset(offset).Find(&withdrawals).Error
+	return withdrawals, total, err
+}
+
+func (r *withdrawalRepository) ReviewWithdrawal(ctx context.Context, id uuid.UUID, newStatus string, adminID uuid.UUID, reason string) error {
+	now := time.Now().UTC()
+	updates := map[string]any{
+		"status":       newStatus,
+		"reviewed_by":  adminID,
+		"completed_at": now,
+		"updated_at":   now,
+	}
+	if reason != "" {
+		updates["failure_reason"] = reason
+	}
+	return dbFor(ctx, r.db).Model(&entity.Withdrawal{}).Where("id = ?", id).Updates(updates).Error
+}
 
 type userWalletRepository struct {
 	db *gorm.DB
@@ -486,26 +558,6 @@ func (r *userWalletRepository) FindByTenantUser(ctx context.Context, tenantID, t
 	return wallets, err
 }
 
-func (r *userWalletRepository) FindActiveDefault(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.UserWallet, error) {
-	var w entity.UserWallet
-	err := dbFor(ctx, r.db).
-		Where("tenant_id = ? AND tenant_user_id = ? AND status = 'ACTIVE' AND is_default = true", tenantID, tenantUserID).
-		First(&w).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			err = dbFor(ctx, r.db).
-				Where("tenant_id = ? AND tenant_user_id = ? AND status = 'ACTIVE'", tenantID, tenantUserID).
-				First(&w).Error
-			if err != nil {
-				return nil, err
-			}
-			return &w, nil
-		}
-		return nil, err
-	}
-	return &w, nil
-}
-
 func (r *userWalletRepository) FindByAddress(ctx context.Context, tenantID, tenantUserID uuid.UUID, address string) (*entity.UserWallet, error) {
 	var w entity.UserWallet
 	err := dbFor(ctx, r.db).
@@ -525,7 +577,36 @@ func (r *userWalletRepository) Update(ctx context.Context, w *entity.UserWallet)
 	return dbFor(ctx, r.db).Save(w).Error
 }
 
-// --- WalletOtpRepository ---
+func (r *userWalletRepository) SetDefault(ctx context.Context, tenantID, tenantUserID, walletID uuid.UUID) error {
+	var target entity.UserWallet
+	err := dbFor(ctx, r.db).Where("id = ? AND tenant_id = ? AND tenant_user_id = ?", walletID, tenantID, tenantUserID).First(&target).Error
+	if err != nil {
+		return err
+	}
+	if target.Status != entity.UserWalletStatusActive {
+		return errors.New("cannot set inactive wallet as default")
+	}
+
+	if err := dbFor(ctx, r.db).Model(&entity.UserWallet{}).
+		Where("tenant_id = ? AND tenant_user_id = ? AND is_default = true", tenantID, tenantUserID).
+		Update("is_default", false).Error; err != nil {
+		return err
+	}
+
+	return dbFor(ctx, r.db).Model(&entity.UserWallet{}).
+		Where("id = ?", walletID).
+		Update("is_default", true).Error
+}
+
+func (r *userWalletRepository) Disable(ctx context.Context, tenantID, tenantUserID, walletID uuid.UUID) error {
+	return dbFor(ctx, r.db).Model(&entity.UserWallet{}).
+		Where("id = ? AND tenant_id = ? AND tenant_user_id = ?", walletID, tenantID, tenantUserID).
+		Updates(map[string]any{
+			"status":     entity.UserWalletStatusDisabled,
+			"is_default": false,
+			"updated_at": time.Now().UTC(),
+		}).Error
+}
 
 type walletOtpRepository struct {
 	db *gorm.DB
@@ -555,7 +636,6 @@ func (r *walletOtpRepository) Update(ctx context.Context, otp *entity.WalletOtp)
 	return dbFor(ctx, r.db).Save(otp).Error
 }
 
-// --- UserRepository ---
 type userRepository struct {
 	db *gorm.DB
 }
