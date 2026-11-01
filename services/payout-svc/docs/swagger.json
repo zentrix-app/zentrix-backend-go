@@ -31,7 +31,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.PayoutHealthResponse"
+                                            "$ref": "#/definitions/entity.PayoutHealthResponse"
                                         }
                                     }
                                 }
@@ -63,7 +63,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.HotWalletBalanceResponse"
+                                            "$ref": "#/definitions/entity.HotWalletBalanceResponse"
                                         }
                                     }
                                 }
@@ -111,7 +111,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.TrackedPayout"
+                                            "$ref": "#/definitions/entity.TrackedPayout"
                                         }
                                     }
                                 }
@@ -165,7 +165,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.RetryPayoutResponse"
+                                            "$ref": "#/definitions/entity.RetryPayoutResponse"
                                         }
                                     }
                                 }
@@ -189,7 +189,7 @@
         }
     },
     "definitions": {
-        "domain.HotWalletBalanceResponse": {
+        "entity.HotWalletBalanceResponse": {
             "type": "object",
             "properties": {
                 "native_gas_bnb": {
@@ -210,7 +210,7 @@
                 }
             }
         },
-        "domain.PayoutHealthResponse": {
+        "entity.PayoutHealthResponse": {
             "type": "object",
             "properties": {
                 "chain_mode": {
@@ -235,7 +235,7 @@
                 }
             }
         },
-        "domain.RetryPayoutResponse": {
+        "entity.RetryPayoutResponse": {
             "type": "object",
             "properties": {
                 "status": {
@@ -248,7 +248,7 @@
                 }
             }
         },
-        "domain.TrackedPayout": {
+        "entity.TrackedPayout": {
             "type": "object",
             "properties": {
                 "broadcast_at": {

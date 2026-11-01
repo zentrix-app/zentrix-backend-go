@@ -14,3 +14,9 @@ type VerifyPayoutWalletOtpRequest struct {
 	UserWalletID string `json:"user_wallet_id" example:"wallet-uuid"`
 	OtpCode      string `json:"otp_code" example:"123456"`
 }
+
+// WalletHealthResponse represents health check status of the wallet service.
+type WalletHealthResponse struct {
+	Service string `json:"service" example:"wallet-svc"`
+	Status  string `json:"status" example:"ready"`
+}

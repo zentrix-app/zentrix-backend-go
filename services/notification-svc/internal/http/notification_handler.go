@@ -35,11 +35,11 @@ func NewNotificationHandler(svc service.NotificationService, provider string, lo
 // @Success 200 {object} response.ResponseModel{data=entity.NotificationHealthResponse} "notification service is healthy"
 // @Router /health [get]
 func (h *NotificationHandler) HealthCheck(c echo.Context) error {
-	return response.Success(c, http.StatusOK, "notification service is healthy", echo.Map{
-		"service":   "notification-svc",
-		"status":    "UP",
-		"timestamp": time.Now().UTC().Format(time.RFC3339),
-		"provider":  h.emailProvider,
+	return response.Success(c, http.StatusOK, "notification service is healthy", entity.NotificationHealthResponse{
+		Service:   "notification-svc",
+		Status:    "UP",
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Provider:  h.emailProvider,
 	})
 }
 

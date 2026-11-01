@@ -88,3 +88,9 @@ type GetProfileResponse struct {
 	EmailVerified bool   `json:"email_verified"`
 	Status        string `json:"status"`
 }
+
+// AuthHealthResponse represents health check status of the auth service.
+type AuthHealthResponse struct {
+	Service string `json:"service" example:"auth-svc"`
+	Status  string `json:"status" example:"up"`
+}

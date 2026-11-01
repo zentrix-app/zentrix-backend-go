@@ -37,7 +37,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.PayoutHealthResponse"
+                                            "$ref": "#/definitions/entity.PayoutHealthResponse"
                                         }
                                     }
                                 }
@@ -69,7 +69,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.HotWalletBalanceResponse"
+                                            "$ref": "#/definitions/entity.HotWalletBalanceResponse"
                                         }
                                     }
                                 }
@@ -117,7 +117,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.TrackedPayout"
+                                            "$ref": "#/definitions/entity.TrackedPayout"
                                         }
                                     }
                                 }
@@ -171,7 +171,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.RetryPayoutResponse"
+                                            "$ref": "#/definitions/entity.RetryPayoutResponse"
                                         }
                                     }
                                 }
@@ -195,7 +195,7 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "domain.HotWalletBalanceResponse": {
+        "entity.HotWalletBalanceResponse": {
             "type": "object",
             "properties": {
                 "native_gas_bnb": {
@@ -216,7 +216,7 @@ const docTemplate = `{
                 }
             }
         },
-        "domain.PayoutHealthResponse": {
+        "entity.PayoutHealthResponse": {
             "type": "object",
             "properties": {
                 "chain_mode": {
@@ -241,7 +241,7 @@ const docTemplate = `{
                 }
             }
         },
-        "domain.RetryPayoutResponse": {
+        "entity.RetryPayoutResponse": {
             "type": "object",
             "properties": {
                 "status": {
@@ -254,7 +254,7 @@ const docTemplate = `{
                 }
             }
         },
-        "domain.TrackedPayout": {
+        "entity.TrackedPayout": {
             "type": "object",
             "properties": {
                 "broadcast_at": {

@@ -10,6 +10,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	_ "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/docs"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/middleware"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 )
 
 // Handlers aggregates all HTTP handlers for route registration.
@@ -46,9 +47,16 @@ func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jw
 	protected.GET("/me", handlers.AuthHandler.GetProfile)
 }
 
+// healthCheck godoc
+// @Summary Auth Service Health
+// @Description Health check and service readiness probe for the auth service
+// @Tags System
+// @Produce json
+// @Success 200 {object} response.ResponseModel{data=dto.AuthHealthResponse} "ok"
+// @Router /health [get]
 func healthCheck(c echo.Context) error {
-	return response.Success(c, http.StatusOK, "ok", echo.Map{
-		"service": "auth-svc",
-		"status":  "up",
+	return response.Success(c, http.StatusOK, "ok", dto.AuthHealthResponse{
+		Service: "auth-svc",
+		Status:  "up",
 	})
 }

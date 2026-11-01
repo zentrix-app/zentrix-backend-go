@@ -165,6 +165,15 @@ definitions:
         example: wallet-uuid
         type: string
     type: object
+  dto.WalletHealthResponse:
+    properties:
+      service:
+        example: wallet-svc
+        type: string
+      status:
+        example: ready
+        type: string
+    type: object
   response.ResponseModel:
     properties:
       data: {}
@@ -333,6 +342,24 @@ paths:
       summary: Get User Wallet Balances
       tags:
       - Wallet
+  /health:
+    get:
+      description: Health check and service readiness probe for the wallet service
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: ok
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.WalletHealthResponse'
+              type: object
+      summary: Wallet Service Health
+      tags:
+      - System
   /payout-wallets:
     post:
       consumes:

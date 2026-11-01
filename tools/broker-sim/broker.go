@@ -30,6 +30,7 @@ type Broker struct {
 func (b *Broker) Register(mux *http.ServeMux) {
 	// Pull direction: Zentrix fetches the daily statement.
 	mux.HandleFunc("GET /statements", b.statement)
+	mux.HandleFunc("GET /health", b.health)
 
 	// Simulator controls (local only, no auth).
 	mux.HandleFunc("GET /sim/state", b.getState)
@@ -381,6 +382,10 @@ func (b *Broker) getState(w http.ResponseWriter, _ *http.Request) {
 	b.state.mu.Lock()
 	defer b.state.mu.Unlock()
 	writeJSON(w, http.StatusOK, b.state)
+}
+
+func (b *Broker) health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"service": "broker-sim", "status": "UP"})
 }
 
 // --- pull ---

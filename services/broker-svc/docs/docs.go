@@ -15,13 +15,40 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/brokers/health": {
+            "get": {
+                "description": "Health check and service readiness probe for the broker service",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "System"
+                ],
+                "summary": "Broker Service Health",
+                "responses": {
+                    "200": {
+                        "description": "broker adapter service is healthy",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.BrokerHealthResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/brokers/reports/csv": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Admin upload of a trade report. Required columns: account, ticket, symbol, lots, close_time (UTC), rebate; optional currency (default USD).",
                 "consumes": [
                     "multipart/form-data"
@@ -87,7 +114,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/brokers/webhooks/{broker}": {
@@ -132,7 +164,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/domain.WebhookEnvelope"
+                            "$ref": "#/definitions/entity.WebhookEnvelope"
                         }
                     }
                 ],
@@ -178,11 +210,6 @@ const docTemplate = `{
         },
         "/brokers/{broker}/partners": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Clients the broker reports as partner / IB, with their Zentrix membership if they have logged in. A hint for creating the tenant's F0; it never changes the tree.",
                 "produces": [
                     "application/json"
@@ -215,7 +242,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/domain.PartnerView"
+                                                "$ref": "#/definitions/entity.PartnerView"
                                             }
                                         }
                                     }
@@ -229,16 +256,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/brokers/{broker}/statements": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/brokers/{broker}/statements": {
+            "post": {
                 "description": "Admin uploads a broker's daily statement. Lines are idempotent, so re-uploading a day is safe. Totals must match the lines or nothing is applied.",
                 "consumes": [
                     "application/json"
@@ -265,7 +292,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/domain.Statement"
+                            "$ref": "#/definitions/entity.Statement"
                         }
                     }
                 ],
@@ -300,16 +327,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/brokers/{broker}/statements/pull": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/brokers/{broker}/statements/pull": {
+            "post": {
                 "description": "Admin triggers a pull of one day's statement from the broker's statement endpoint (normally done daily by the scheduler).",
                 "produces": [
                     "application/json"
@@ -372,76 +399,34 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         }
     },
     "definitions": {
-        "domain.AccountUpsert": {
+        "entity.BrokerHealthResponse": {
             "type": "object",
             "properties": {
-                "account_number": {
-                    "type": "string"
-                },
-                "account_type": {
-                    "type": "string"
-                },
-                "client_id": {
-                    "type": "string"
-                },
-                "currency": {
-                    "type": "string"
-                },
-                "opened_at": {
-                    "type": "string"
-                },
-                "platform": {
-                    "type": "string"
+                "service": {
+                    "type": "string",
+                    "example": "broker-svc"
                 },
                 "status": {
-                    "type": "string"
+                    "type": "string",
+                    "example": "UP"
+                },
+                "timestamp": {
+                    "type": "string",
+                    "example": "2026-11-01T15:00:00Z"
                 }
             }
         },
-        "domain.ClawbackLine": {
-            "type": "object",
-            "properties": {
-                "account_number": {
-                    "type": "string"
-                },
-                "amount": {
-                    "type": "number"
-                },
-                "clawback_id": {
-                    "description": "ClawbackID is optional; without it the line is identified by statement\ndate + original ticket (one recall per order per statement).",
-                    "type": "string"
-                },
-                "currency": {
-                    "type": "string"
-                },
-                "original_ticket": {
-                    "type": "string"
-                },
-                "reason": {
-                    "type": "string"
-                }
-            }
-        },
-        "domain.ClientUpsert": {
-            "type": "object",
-            "properties": {
-                "client_id": {
-                    "type": "string"
-                },
-                "is_partner": {
-                    "type": "boolean"
-                },
-                "partner_code": {
-                    "type": "string"
-                }
-            }
-        },
-        "domain.PartnerView": {
+        "entity.PartnerView": {
             "type": "object",
             "properties": {
                 "client_id": {
@@ -467,92 +452,10 @@ const docTemplate = `{
                 }
             }
         },
-        "domain.Statement": {
-            "type": "object",
-            "properties": {
-                "accounts": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/domain.AccountUpsert"
-                    }
-                },
-                "clawbacks": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/domain.ClawbackLine"
-                    }
-                },
-                "clients": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/domain.ClientUpsert"
-                    }
-                },
-                "schema_version": {
-                    "type": "string"
-                },
-                "statement_date": {
-                    "description": "YYYY-MM-DD",
-                    "type": "string"
-                },
-                "totals": {
-                    "$ref": "#/definitions/domain.StatementTotals"
-                },
-                "trades": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/domain.TradeLine"
-                    }
-                }
-            }
+        "entity.Statement": {
+            "type": "object"
         },
-        "domain.StatementTotals": {
-            "type": "object",
-            "properties": {
-                "clawback_count": {
-                    "type": "integer"
-                },
-                "clawback_total_usd": {
-                    "type": "number"
-                },
-                "rebate_total_usd": {
-                    "type": "number"
-                },
-                "trade_count": {
-                    "type": "integer"
-                }
-            }
-        },
-        "domain.TradeLine": {
-            "type": "object",
-            "properties": {
-                "account_number": {
-                    "type": "string"
-                },
-                "close_time": {
-                    "type": "string"
-                },
-                "lots": {
-                    "type": "number"
-                },
-                "open_time": {
-                    "type": "string"
-                },
-                "rebate_amount": {
-                    "type": "number"
-                },
-                "rebate_currency": {
-                    "type": "string"
-                },
-                "symbol": {
-                    "type": "string"
-                },
-                "ticket": {
-                    "type": "string"
-                }
-            }
-        },
-        "domain.WebhookEnvelope": {
+        "entity.WebhookEnvelope": {
             "type": "object"
         },
         "response.ResponseModel": {

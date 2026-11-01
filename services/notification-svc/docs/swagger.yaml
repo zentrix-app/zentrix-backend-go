@@ -1,6 +1,6 @@
 basePath: /api/v1
 definitions:
-  domain.NotificationHealthResponse:
+  entity.NotificationHealthResponse:
     properties:
       provider:
         example: smtp
@@ -15,7 +15,7 @@ definitions:
         example: "2026-10-26T00:00:00Z"
         type: string
     type: object
-  domain.TemplateID:
+  entity.TemplateID:
     enum:
     - WALLET_OTP
     - PAYOUT_RECEIPT
@@ -25,7 +25,7 @@ definitions:
     - TemplateWalletOtp
     - TemplatePayoutReceipt
     - TemplateAdminAlert
-  domain.TestSendResponse:
+  entity.TestSendResponse:
     properties:
       provider:
         example: smtp
@@ -35,13 +35,13 @@ definitions:
         type: string
       template:
         allOf:
-        - $ref: '#/definitions/domain.TemplateID'
+        - $ref: '#/definitions/entity.TemplateID'
         example: WALLET_OTP
     type: object
   http.PreviewRequest:
     properties:
       data:
-        additionalProperties: true
+        additionalProperties: {}
         type: object
       template:
         enum:
@@ -54,7 +54,7 @@ definitions:
   http.TestSendRequest:
     properties:
       data:
-        additionalProperties: true
+        additionalProperties: {}
         type: object
       recipient:
         example: trader@example.com
@@ -114,7 +114,7 @@ paths:
             - $ref: '#/definitions/response.ResponseModel'
             - properties:
                 data:
-                  $ref: '#/definitions/domain.NotificationHealthResponse'
+                  $ref: '#/definitions/entity.NotificationHealthResponse'
               type: object
       summary: Notification Service Health
       tags:
@@ -174,7 +174,7 @@ paths:
             - $ref: '#/definitions/response.ResponseModel'
             - properties:
                 data:
-                  $ref: '#/definitions/domain.TestSendResponse'
+                  $ref: '#/definitions/entity.TestSendResponse'
               type: object
         "400":
           description: Bad request

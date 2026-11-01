@@ -29,12 +29,18 @@ func NewBrokerHandler(processor *service.Processor, puller *service.StatementPul
 	return &BrokerHandler{processor: processor, puller: puller, tenants: tenants, logger: log}
 }
 
-// HealthCheck handles GET /health and /api/v1/brokers/health
+// HealthCheck handles GET /health, /api/v1/health and /api/v1/brokers/health
+// @Summary Broker Service Health
+// @Description Health check and service readiness probe for the broker service
+// @Tags System
+// @Produce json
+// @Success 200 {object} response.ResponseModel{data=entity.BrokerHealthResponse} "broker adapter service is healthy"
+// @Router /brokers/health [get]
 func (h *BrokerHandler) HealthCheck(c echo.Context) error {
-	return response.Success(c, http.StatusOK, "broker adapter service is healthy", echo.Map{
-		"service":   "broker-svc",
-		"status":    "UP",
-		"timestamp": time.Now().UTC().Format(time.RFC3339),
+	return response.Success(c, http.StatusOK, "broker adapter service is healthy", entity.BrokerHealthResponse{
+		Service:   "broker-svc",
+		Status:    "UP",
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 	_ "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/docs"
 	mw "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 )
 
 type Handlers struct {
@@ -68,9 +69,16 @@ func SetupRoutes(
 	api.POST("/withdrawals/:id/fail", h.WithdrawalHandler.FailWithdrawal, mw.RequireAdmin())
 }
 
+// healthCheck godoc
+// @Summary Wallet Service Health
+// @Description Health check and service readiness probe for the wallet service
+// @Tags System
+// @Produce json
+// @Success 200 {object} response.ResponseModel{data=dto.WalletHealthResponse} "ok"
+// @Router /health [get]
 func healthCheck(c echo.Context) error {
-	return response.Success(c, http.StatusOK, "ok", echo.Map{
-		"service": "wallet-svc",
-		"status":  "ready",
+	return response.Success(c, http.StatusOK, "ok", dto.WalletHealthResponse{
+		Service: "wallet-svc",
+		Status:  "ready",
 	})
 }

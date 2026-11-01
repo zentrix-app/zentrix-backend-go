@@ -39,3 +39,10 @@ var (
 	ToUsd          = brokerv1.ToUsd
 )
 
+// BrokerHealthResponse represents health check status of broker-svc.
+type BrokerHealthResponse struct {
+	Service   string `json:"service" example:"broker-svc"`
+	Status    string `json:"status" example:"UP"`
+	Timestamp string `json:"timestamp" example:"2026-11-01T15:00:00Z"`
+}
+

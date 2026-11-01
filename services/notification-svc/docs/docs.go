@@ -37,7 +37,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.NotificationHealthResponse"
+                                            "$ref": "#/definitions/entity.NotificationHealthResponse"
                                         }
                                     }
                                 }
@@ -135,7 +135,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.TestSendResponse"
+                                            "$ref": "#/definitions/entity.TestSendResponse"
                                         }
                                     }
                                 }
@@ -159,7 +159,7 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "domain.NotificationHealthResponse": {
+        "entity.NotificationHealthResponse": {
             "type": "object",
             "properties": {
                 "provider": {
@@ -180,7 +180,7 @@ const docTemplate = `{
                 }
             }
         },
-        "domain.TemplateID": {
+        "entity.TemplateID": {
             "type": "string",
             "enum": [
                 "WALLET_OTP",
@@ -193,7 +193,7 @@ const docTemplate = `{
                 "TemplateAdminAlert"
             ]
         },
-        "domain.TestSendResponse": {
+        "entity.TestSendResponse": {
             "type": "object",
             "properties": {
                 "provider": {
@@ -207,7 +207,7 @@ const docTemplate = `{
                 "template": {
                     "allOf": [
                         {
-                            "$ref": "#/definitions/domain.TemplateID"
+                            "$ref": "#/definitions/entity.TemplateID"
                         }
                     ],
                     "example": "WALLET_OTP"
@@ -219,7 +219,7 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "type": "object",
-                    "additionalProperties": true
+                    "additionalProperties": {}
                 },
                 "template": {
                     "type": "string",
@@ -237,7 +237,7 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "type": "object",
-                    "additionalProperties": true
+                    "additionalProperties": {}
                 },
                 "recipient": {
                     "type": "string",

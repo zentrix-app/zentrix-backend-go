@@ -31,7 +31,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.NotificationHealthResponse"
+                                            "$ref": "#/definitions/entity.NotificationHealthResponse"
                                         }
                                     }
                                 }
@@ -129,7 +129,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/domain.TestSendResponse"
+                                            "$ref": "#/definitions/entity.TestSendResponse"
                                         }
                                     }
                                 }
@@ -153,7 +153,7 @@
         }
     },
     "definitions": {
-        "domain.NotificationHealthResponse": {
+        "entity.NotificationHealthResponse": {
             "type": "object",
             "properties": {
                 "provider": {
@@ -174,7 +174,7 @@
                 }
             }
         },
-        "domain.TemplateID": {
+        "entity.TemplateID": {
             "type": "string",
             "enum": [
                 "WALLET_OTP",
@@ -187,7 +187,7 @@
                 "TemplateAdminAlert"
             ]
         },
-        "domain.TestSendResponse": {
+        "entity.TestSendResponse": {
             "type": "object",
             "properties": {
                 "provider": {
@@ -201,7 +201,7 @@
                 "template": {
                     "allOf": [
                         {
-                            "$ref": "#/definitions/domain.TemplateID"
+                            "$ref": "#/definitions/entity.TemplateID"
                         }
                     ],
                     "example": "WALLET_OTP"
@@ -213,7 +213,7 @@
             "properties": {
                 "data": {
                     "type": "object",
-                    "additionalProperties": true
+                    "additionalProperties": {}
                 },
                 "template": {
                     "type": "string",
@@ -231,7 +231,7 @@
             "properties": {
                 "data": {
                     "type": "object",
-                    "additionalProperties": true
+                    "additionalProperties": {}
                 },
                 "recipient": {
                     "type": "string",

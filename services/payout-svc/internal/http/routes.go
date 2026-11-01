@@ -33,6 +33,7 @@ func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string
 
 	// Liveness / readiness probes
 	e.GET("/health", handler.HealthCheck)
+	e.GET("/api/v1/health", handler.HealthCheck)
 
 	// Operational and status APIs under /api/v1/payouts
 	api := e.Group("/api/v1/payouts")

@@ -32,6 +32,7 @@ func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, provider st
 
 	// Liveness / readiness probe
 	e.GET("/health", handler.HealthCheck)
+	e.GET("/api/v1/health", handler.HealthCheck)
 
 	// Operational and testing APIs under /api/v1/notifications
 	api := e.Group("/api/v1/notifications")

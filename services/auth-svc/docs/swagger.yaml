@@ -12,6 +12,15 @@ definitions:
     - email
     - password
     type: object
+  dto.AuthHealthResponse:
+    properties:
+      service:
+        example: auth-svc
+        type: string
+      status:
+        example: up
+        type: string
+    type: object
   dto.LoginRequest:
     properties:
       email:
@@ -243,6 +252,24 @@ paths:
       summary: Refresh Access Token
       tags:
       - Auth
+  /health:
+    get:
+      description: Health check and service readiness probe for the auth service
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: ok
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.AuthHealthResponse'
+              type: object
+      summary: Auth Service Health
+      tags:
+      - System
 securityDefinitions:
   BearerAuth:
     description: Type "Bearer" followed by a space and JWT token.

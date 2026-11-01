@@ -1,6 +1,6 @@
 basePath: /api/v1
 definitions:
-  domain.HotWalletBalanceResponse:
+  entity.HotWalletBalanceResponse:
     properties:
       native_gas_bnb:
         example: "3.500000"
@@ -15,7 +15,7 @@ definitions:
         example: 5
         type: integer
     type: object
-  domain.PayoutHealthResponse:
+  entity.PayoutHealthResponse:
     properties:
       chain_mode:
         example: mock
@@ -33,7 +33,7 @@ definitions:
         example: 0
         type: integer
     type: object
-  domain.RetryPayoutResponse:
+  entity.RetryPayoutResponse:
     properties:
       status:
         example: BROADCAST
@@ -42,7 +42,7 @@ definitions:
         example: a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11
         type: string
     type: object
-  domain.TrackedPayout:
+  entity.TrackedPayout:
     properties:
       broadcast_at:
         type: string
@@ -100,7 +100,7 @@ paths:
             - $ref: '#/definitions/response.ResponseModel'
             - properties:
                 data:
-                  $ref: '#/definitions/domain.PayoutHealthResponse'
+                  $ref: '#/definitions/entity.PayoutHealthResponse'
               type: object
       summary: Payout Service Health
       tags:
@@ -126,7 +126,7 @@ paths:
             - $ref: '#/definitions/response.ResponseModel'
             - properties:
                 data:
-                  $ref: '#/definitions/domain.TrackedPayout'
+                  $ref: '#/definitions/entity.TrackedPayout'
               type: object
         "400":
           description: Invalid withdrawal_id
@@ -160,7 +160,7 @@ paths:
             - $ref: '#/definitions/response.ResponseModel'
             - properties:
                 data:
-                  $ref: '#/definitions/domain.RetryPayoutResponse'
+                  $ref: '#/definitions/entity.RetryPayoutResponse'
               type: object
         "400":
           description: Bad request
@@ -187,7 +187,7 @@ paths:
             - $ref: '#/definitions/response.ResponseModel'
             - properties:
                 data:
-                  $ref: '#/definitions/domain.HotWalletBalanceResponse'
+                  $ref: '#/definitions/entity.HotWalletBalanceResponse'
               type: object
         "500":
           description: Internal server error

@@ -9,6 +9,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 )
 
 type PayoutHandler struct {
@@ -33,12 +34,12 @@ func NewPayoutHandler(svc service.PayoutService, chainMode string, log logger.Lo
 // @Success 200 {object} response.ResponseModel{data=entity.PayoutHealthResponse} "payout service is healthy"
 // @Router /health [get]
 func (h *PayoutHandler) HealthCheck(c echo.Context) error {
-	return response.Success(c, http.StatusOK, "payout service is healthy", echo.Map{
-		"service":        "payout-svc",
-		"status":         "UP",
-		"timestamp":      time.Now().UTC().Format(time.RFC3339),
-		"chain_mode":     h.chainMode,
-		"tracked_payout": h.payoutSvc.GetTrackedCount(),
+	return response.Success(c, http.StatusOK, "payout service is healthy", entity.PayoutHealthResponse{
+		Service:       "payout-svc",
+		Status:        "UP",
+		Timestamp:     time.Now().UTC().Format(time.RFC3339),
+		ChainMode:     h.chainMode,
+		TrackedPayout: h.payoutSvc.GetTrackedCount(),
 	})
 }
 

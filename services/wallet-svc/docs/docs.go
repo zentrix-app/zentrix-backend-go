@@ -17,11 +17,6 @@ const docTemplate = `{
     "paths": {
         "/agreements/history/{tenantId}/{parentTenantUserId}": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "produces": [
                     "application/json"
                 ],
@@ -58,16 +53,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/r1/{tenantId}/{f0Id}/{f1Id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/r1/{tenantId}/{f0Id}/{f1Id}": {
+            "get": {
                 "produces": [
                     "application/json"
                 ],
@@ -111,16 +106,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/r2": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/r2": {
+            "post": {
                 "description": "F1 sets common commission percentage for all downline F2s.",
                 "consumes": [
                     "application/json"
@@ -156,16 +151,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/r2/{tenantId}/{f1Id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/r2/{tenantId}/{f1Id}": {
+            "get": {
                 "produces": [
                     "application/json"
                 ],
@@ -202,16 +197,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/balances/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/balances/{tenantId}/{tenantUserId}": {
+            "get": {
                 "description": "Retrieves Available, Pending, and Withdrawn balances.",
                 "produces": [
                     "application/json"
@@ -249,16 +244,48 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/health": {
+            "get": {
+                "description": "Health check and service readiness probe for the wallet service",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "System"
+                ],
+                "summary": "Wallet Service Health",
+                "responses": {
+                    "200": {
+                        "description": "ok",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.WalletHealthResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
                 }
             }
         },
         "/payout-wallets": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Registers a new EVM wallet address and sends 15-minute OTP.",
                 "consumes": [
                     "application/json"
@@ -294,16 +321,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/payout-wallets/verify-otp": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/payout-wallets/verify-otp": {
+            "post": {
                 "description": "Activates a registered payout wallet after OTP verification.",
                 "consumes": [
                     "application/json"
@@ -339,16 +366,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/payout-wallets/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/payout-wallets/{tenantId}/{tenantUserId}": {
+            "get": {
                 "produces": [
                     "application/json"
                 ],
@@ -385,16 +412,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/trades/clawback": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/trades/clawback": {
+            "post": {
                 "description": "Recalls commission previously distributed for an aborted/cancelled trade.",
                 "consumes": [
                     "application/json"
@@ -430,16 +457,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/trades/ingest": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/trades/ingest": {
+            "post": {
                 "description": "Ingests a closed trade to calculate and distribute multi-tier affiliate rebates.",
                 "consumes": [
                     "application/json"
@@ -475,16 +502,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/tree/f0": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/tree/f0": {
+            "post": {
                 "description": "Admin endpoint to make a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.",
                 "consumes": [
                     "application/json"
@@ -520,16 +547,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/tree/link": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/tree/link": {
+            "post": {
                 "description": "Binds a trader or IB to an upline using a referral code.",
                 "consumes": [
                     "application/json"
@@ -565,16 +592,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/tree/register-trader": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/tree/register-trader": {
+            "post": {
                 "description": "Registers a trader under a broker tenant.",
                 "consumes": [
                     "application/json"
@@ -610,16 +637,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/tree/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/tree/{tenantId}/{tenantUserId}": {
+            "get": {
                 "description": "Retrieves downline tree hierarchy (transparent downwards, hiding upline).",
                 "produces": [
                     "application/json"
@@ -657,16 +684,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/request": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/request": {
+            "post": {
                 "description": "Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee 0.2 USDT).",
                 "consumes": [
                     "application/json"
@@ -702,16 +729,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{id}/confirm": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/{id}/confirm": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -753,16 +780,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{id}/fail": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/{id}/fail": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -804,7 +831,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         }
     },
@@ -1037,6 +1069,19 @@ const docTemplate = `{
                 "user_wallet_id": {
                     "type": "string",
                     "example": "wallet-uuid"
+                }
+            }
+        },
+        "dto.WalletHealthResponse": {
+            "type": "object",
+            "properties": {
+                "service": {
+                    "type": "string",
+                    "example": "wallet-svc"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "ready"
                 }
             }
         },
