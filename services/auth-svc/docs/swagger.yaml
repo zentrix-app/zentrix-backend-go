@@ -65,7 +65,6 @@ definitions:
       status_code:
         type: integer
     type: object
-host: localhost:8080
 info:
   contact: {}
   description: Service Quản lý Định danh, Phân quyền (Broker SSO & Admin 2FA) cho
