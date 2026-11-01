@@ -145,7 +145,7 @@ sim-setup:
 	@$(MAKE) --no-print-directory sim-seed-db
 
 sim-seed-db:
-	@docker exec -i go-core-postgres psql -q -U admin -d auth-service -v ON_ERROR_STOP=1 < .sim-seed.sql \
+	@docker exec -i zentrix-postgres psql -q -U admin -d auth-service -v ON_ERROR_STOP=1 < .sim-seed.sql \
 		&& echo "==> Seeded tenant 'sim' and admin@sim.local (password in .sim.env)" \
 		|| (echo "!! Seeding failed: is Postgres up (make run-infra) and has auth-svc run its migrations?"; exit 1)
 

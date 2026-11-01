@@ -1,7 +1,14 @@
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "20m"
+    max-file: "3"
+
 services:
   postgres:
+    logging: *default-logging
     image: postgres:16-alpine
-    container_name: go-core-postgres
+    container_name: zentrix-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: admin
@@ -18,11 +25,12 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - go-core
+      - zentrix-net
 
   redis:
+    logging: *default-logging
     image: redis:7-alpine
-    container_name: go-core-redis
+    container_name: zentrix-redis
     restart: unless-stopped
     command: ["redis-server", "--requirepass", "redispass"]
     ports:
@@ -35,11 +43,12 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - go-core
+      - zentrix-net
 
   kafka:
+    logging: *default-logging
     image: apache/kafka:3.9.0
-    container_name: go-core-kafka
+    container_name: zentrix-kafka
     hostname: kafka
     restart: unless-stopped
     environment:
@@ -68,11 +77,12 @@ services:
       retries: 8
       start_period: 40s
     networks:
-      - go-core
+      - zentrix-net
 
   prometheus:
+    logging: *default-logging
     image: prom/prometheus:v2.51.0
-    container_name: go-core-prometheus
+    container_name: zentrix-prometheus
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -88,11 +98,12 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
-      - go-core
+      - zentrix-net
 
   alertmanager:
+    logging: *default-logging
     image: prom/alertmanager:v0.27.0
-    container_name: go-core-alertmanager
+    container_name: zentrix-alertmanager
     restart: unless-stopped
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
@@ -103,7 +114,7 @@ services:
       - ./monitoring/prometheus/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager_data:/alertmanager
     networks:
-      - go-core
+      - zentrix-net
 
 volumes:
   postgres_data:
@@ -113,5 +124,5 @@ volumes:
   alertmanager_data:
 
 networks:
-  go-core:
+  zentrix-net:
     driver: bridge

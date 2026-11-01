@@ -163,11 +163,11 @@ sequenceDiagram
 |---|---|---|---|---|
 | **Kong Gateway (Proxy)** | `kong` | `8000` | `8000` | Điểm tiếp nhận API duy nhất từ bên ngoài |
 | **Kong Gateway (Admin)** | `kong` | `8001` | `8001` | Quản trị cấu hình Kong declarative (decK) |
-| **PostgreSQL 16** | `go-core-postgres` | `5433` | `5432` | Cơ sở dữ liệu chính (DB: `auth-service`, User: `admin`) |
-| **Redis 7** | `go-core-redis` | `6379` | `6379` | Cache rate-limit của Kong và Blacklist token |
-| **Kafka KRaft Broker** | `go-core-kafka` | `9094` | `9092` | Event Streaming KRaft không ZooKeeper |
-| **Prometheus** | `go-core-prometheus`| `9090` | `9090` | Thu thập metrics từ `/metrics` của 5 microservices |
-| **Alertmanager** | `go-core-alertmanager`| `9093` | `9093` | Xử lý và gửi cảnh báo theo rules định nghĩa |
+| **PostgreSQL 16** | `zentrix-postgres` | `5433` | `5432` | Cơ sở dữ liệu chính (DB: `auth-service`, User: `admin`) |
+| **Redis 7** | `zentrix-redis` | `6379` | `6379` | Cache rate-limit của Kong và Blacklist token |
+| **Kafka KRaft Broker** | `zentrix-kafka` | `9094` | `9092` | Event Streaming KRaft không ZooKeeper |
+| **Prometheus** | `zentrix-prometheus`| `9090` | `9090` | Thu thập metrics từ `/metrics` của 5 microservices |
+| **Alertmanager** | `zentrix-alertmanager`| `9093` | `9093` | Xử lý và gửi cảnh báo theo rules định nghĩa |
 | **Broker Simulator** | `broker-sim` | `9100` | `9100` | Giả lập sàn đối tác (SSO OIDC, Webhook HMAC, Statements) |
 | **auth-svc** | Microservice | `8080` | `8080` | Dịch vụ định danh và xác thực |
 | **wallet-svc** | Microservice | `8081` | `8081` | Dịch vụ ví và hoa hồng |

@@ -3,7 +3,7 @@ groups:
     interval: 30s
     rules:
       - alert: ServiceUnavailable
-        expr: min_over_time(up{job=~"go-core-.+|zentrix-.+|.*-svc"}[2m]) == 0
+        expr: min_over_time(up{job=~"zentrix-.+|.*-svc"}[2m]) == 0
         for: 3m
         labels:
           severity: critical
@@ -15,17 +15,17 @@ groups:
         expr: |
           (
             (
-              sum by (job) (rate({__name__=~".+_http_request_errors_total",job=~"go-core-.+|zentrix-.+|.*-svc"}[5m]))
+              sum by (job) (rate({__name__=~".+_http_request_errors_total",job=~"zentrix-.+|.*-svc"}[5m]))
               /
-              clamp_min(sum by (job) (rate({__name__=~".+_http_requests_total",job=~"go-core-.+|zentrix-.+|.*-svc"}[5m])), 0.001)
+              clamp_min(sum by (job) (rate({__name__=~".+_http_requests_total",job=~"zentrix-.+|.*-svc"}[5m])), 0.001)
             ) > 0.05
           )
           or
           (
             (
-              sum by (job) (rate(http_requests_total{job=~"go-core-.+|zentrix-.+|.*-svc",status=~"5.."}[5m]))
+              sum by (job) (rate(http_requests_total{job=~"zentrix-.+|.*-svc",status=~"5.."}[5m]))
               /
-              clamp_min(sum by (job) (rate(http_requests_total{job=~"go-core-.+|zentrix-.+|.*-svc"}[5m])), 0.001)
+              clamp_min(sum by (job) (rate(http_requests_total{job=~"zentrix-.+|.*-svc"}[5m])), 0.001)
             ) > 0.05
           )
         for: 10m
@@ -39,7 +39,7 @@ groups:
         expr: |
           (
             histogram_quantile(0.99, sum by (le, job) (
-              rate({__name__=~".+_http_request_duration_seconds_bucket|http_request_duration_seconds_bucket",job=~"go-core-.+|zentrix-.+|.*-svc"}[5m])
+              rate({__name__=~".+_http_request_duration_seconds_bucket|http_request_duration_seconds_bucket",job=~"zentrix-.+|.*-svc"}[5m])
             ))
           ) > 1.0
         for: 5m
@@ -53,7 +53,7 @@ groups:
     interval: 30s
     rules:
       - alert: GoroutineLeakSuspected
-        expr: go_goroutines{job=~"go-core-.+|zentrix-.+|.*-svc"} > 5000
+        expr: go_goroutines{job=~"zentrix-.+|.*-svc"} > 5000
         for: 10m
         labels:
           severity: warning
@@ -62,7 +62,7 @@ groups:
           description: "Goroutine count for {{ $labels.instance }} has stayed above 5,000 for 10 minutes."
 
       - alert: ServiceMemoryHigh
-        expr: process_resident_memory_bytes{job=~"go-core-.+|zentrix-.+|.*-svc"} > 1073741824
+        expr: process_resident_memory_bytes{job=~"zentrix-.+|.*-svc"} > 1073741824
         for: 10m
         labels:
           severity: warning

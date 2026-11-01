@@ -70,13 +70,13 @@ pg_basebackup \
   --progress
 
 pg_verifybackup "$partial"
-touch "$partial/.go-core-pitr-backup"
+touch "$partial/.zentrix-pitr-backup"
 mv "$partial" "$destination"
 partial=
 
 # Delete only directories created by this script and older than the policy.
 find "$BACKUP_ROOT" -mindepth 2 -maxdepth 2 \
-  -name .go-core-pitr-backup -type f -mtime "+$RETENTION_DAYS" \
+  -name .zentrix-pitr-backup -type f -mtime "+$RETENTION_DAYS" \
   -exec sh -c 'for marker do rm -rf "$(dirname "$marker")"; done' sh {} +
 
 echo "verified base backup created: $destination"
