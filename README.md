@@ -30,7 +30,7 @@ flowchart TD
     end
 
     subgraph Core ["Module Dùng Chung (go-core)"]
-        PkgCore["pkg/core<br/><i>Logger, DB GORM, Redis, Security, Telemetry, Messaging</i>"]
+        PkgCore["pkg/core<br/><i>Logger, Native SQL (pgxpool), Redis, Security, Telemetry, Messaging</i>"]
     end
 
     AuthSvc -.-> PkgCore
@@ -55,12 +55,12 @@ flowchart TD
 
 ```text
 zentrix-backend-go/
-├── go.work                # Quản lý liên kết 6 Go modules độc lập (Go 1.27.2+)
+├── go.work                # Quản lý liên kết 9 Go modules độc lập (Go 1.27.2+)
 ├── Makefile               # Bộ lệnh tự động hóa: test, build, lint, tidy, infra
 ├── docker-compose.yml     # Khởi tạo hạ tầng: PostgreSQL 16, Redis 7, Kafka KRaft
 ├── docs/                  # Tài liệu đặc tả chuẩn (Single Source of Truth)
 │   ├── business/          # user-spec.md (Quy tắc cây 3 tầng, hoa hồng, ví, rút)
-│   └── database/          # schema.md, erd.drawio (Thiết kế 14 bảng, ràng buộc & kiểu dữ liệu)
+│   └── database/          # schema.md, erd.drawio (Thiết kế 17 bảng, ràng buộc & kiểu dữ liệu)
 ├── cmd/
 │   └── migrate/           # CLI migration độc lập (make migrate)
 ├── migrations/            # Toàn bộ SQL migrations tập trung (.up.sql)
@@ -68,7 +68,7 @@ zentrix-backend-go/
 │   └── kongs/             # kong.yml (Cấu hình định tuyến Gateway & xác thực JWT)
 ├── pkg/
 │   └── core/              # Module dùng chung (github.com/zentrix-app/zentrix-backend-go/pkg/core)
-│       ├── database/      # GORM connection pool & Migration engine tự động
+│       ├── database/      # pgxpool connection pool & Transactional Outbox engine
 │       ├── logger/        # Zap structured logger + log rotation (Lumberjack)
 │       ├── messaging/     # Kafka producer/consumer client
 │       ├── middleware/    # Echo middlewares: RequestID, Logger, Context
@@ -81,27 +81,27 @@ zentrix-backend-go/
     │   ├── cmd/main.go    # Entrypoint service
     │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
     │   ├── docs/          # Tài liệu Swagger UI sinh tự động (swagger.json, docs.go)
-    │   └── internal/      # controller, di, dto, entity, middleware, repository, service
+    │   └── internal/      # config, const, di, dto, entity, http, middleware, repository, service, sso
     ├── wallet-svc/        # Microservice Quản lý Cây, Hoa hồng, Ví & Rút tiền (:8081)
     │   ├── cmd/main.go    # Entrypoint service
     │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
     │   ├── docs/          # Tài liệu Swagger UI sinh tự động (swagger.json, docs.go)
-    │   └── internal/      # controller, di, dto, entity, middleware, repository, service, worker
+    │   └── internal/      # config, di, dto, entity, http, middleware, repository, service, worker
     ├── broker-svc/        # Microservice Ingestion & Adapter tiếp nhận báo cáo sàn (:8082)
     │   ├── cmd/main.go    # Entrypoint service
     │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
     │   ├── docs/          # Tài liệu Swagger UI sinh tự động (swagger.json, docs.go)
-    │   └── internal/      # domain, http, parser (CSV MT4/MT5), service (account resolution)
+    │   └── internal/      # config, entity, http, parser (CSV MT4/MT5), repository, service
     ├── payout-svc/        # Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT (:8083)
     │   ├── cmd/main.go    # Entrypoint service
     │   ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
     │   ├── docs/          # Tài liệu Swagger UI sinh tự động (swagger.json, docs.go)
-    │   └── internal/      # blockchain (EVM/BSC), domain, http, service, worker (15 block confirmations)
+    │   └── internal/      # blockchain (EVM/BSC), config, entity, http, repository, service, worker (15 block confirmations)
     └── notification-svc/  # Microservice Gửi OTP Email, Biên lai rút tiền & Alert (:8084)
         ├── cmd/main.go    # Entrypoint service
         ├── configs/       # Cấu hình YAML cho local dev (config.yaml)
         ├── docs/          # Tài liệu Swagger UI sinh tự động (swagger.json, docs.go)
-        └── internal/      # domain, http, service (SMTP/Mailjet/Mock), template, worker
+        └── internal/      # config, entity, http, service (SMTP/Mailjet/Mock), template, worker
 ```
 
 ---
@@ -408,11 +408,11 @@ Mọi quy tắc nghiệp vụ và lược đồ dữ liệu đều tuân thủ c
 | `make stop-infra` | Dừng và hạ toàn bộ containers hạ tầng local. |
 | `make run-auth` | Khởi chạy trực tiếp `services/auth-svc` trên cổng `8080`. |
 | `make run-wallet` | Khởi chạy trực tiếp `services/wallet-svc` trên cổng `8081`. |
-| `make swagger` | Tự động quét annotations và biên dịch lại Swagger UI (OpenAPI) cho cả 2 services. |
-| `make test` | Chạy bộ kiểm thử tự động với cờ kiểm tra Race condition (`go test -race`) trên cả 3 modules. |
+| `make swagger` | Tự động quét annotations và biên dịch lại Swagger UI (OpenAPI) cho cả 5 microservices. |
+| `make test` | Chạy bộ kiểm thử tự động với cờ kiểm tra Race condition (`go test -race`) trên toàn bộ workspace modules. |
 | `make build` | Biên dịch toàn bộ các microservices ra file nhị phân tại thư mục `bin/`. |
 | `make lint` | Chạy `go vet` kiểm tra lỗi cú pháp và type safety trên toàn bộ Go workspace. |
-| `make tidy` | Tự động đồng bộ và dọn dẹp các tệp `go.mod`, `go.sum` của cả 3 modules độc lập. |
+| `make tidy` | Tự động đồng bộ và dọn dẹp các tệp `go.mod`, `go.sum` của cả 9 modules độc lập. |
 | `make clean` | Dọn dẹp thư mục chứa file biên dịch (`bin/`). |
 
 ---

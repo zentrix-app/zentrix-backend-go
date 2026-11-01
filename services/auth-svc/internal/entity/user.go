@@ -8,14 +8,14 @@ import (
 
 // User represents a trader or IB logging in via Tenant SSO. Users do not have passwords.
 type User struct {
-	ID            uint64     `gorm:"primaryKey;autoIncrement" json:"id"`
-	Name          string     `gorm:"size:200;not null;default:''" json:"name"`
-	Email         string     `gorm:"size:255;not null;uniqueIndex:ux_users_email" json:"email"`
-	EmailVerified bool       `gorm:"not null;default:false" json:"email_verified"`
-	Status        string     `gorm:"size:24;not null;default:'ACTIVE'" json:"status"`
+	ID            uint64     `json:"id"`
+	Name          string     `json:"name"`
+	Email         string     `json:"email"`
+	EmailVerified bool       `json:"email_verified"`
+	Status        string     `json:"status"`
 	LastLoginAt   *time.Time `json:"last_login_at,omitempty"`
-	CreatedAt     time.Time  `gorm:"not null;autoCreateTime" json:"created_at"`
-	UpdatedAt     time.Time  `gorm:"not null;autoUpdateTime" json:"updated_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 func (User) TableName() string {
@@ -24,15 +24,15 @@ func (User) TableName() string {
 
 // Admin represents an internal operator/super admin authenticated via email + bcrypt + 2FA TOTP.
 type Admin struct {
-	ID            uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
-	Email         string     `gorm:"size:255;not null;uniqueIndex:ux_admins_email" json:"email"`
-	PasswordHash  string     `gorm:"column:password_hash;size:255;not null" json:"-"`
-	TotpSecretEnc string     `gorm:"column:totp_secret_enc;type:text;not null;default:''" json:"-"`
-	Role          string     `gorm:"size:24;not null;default:'OPERATOR'" json:"role"`
-	Status        string     `gorm:"size:24;not null;default:'ACTIVE'" json:"status"`
+	ID            uuid.UUID  `json:"id"`
+	Email         string     `json:"email"`
+	PasswordHash  string     `json:"-"`
+	TotpSecretEnc string     `json:"-"`
+	Role          string     `json:"role"`
+	Status        string     `json:"status"`
 	LastLoginAt   *time.Time `json:"last_login_at,omitempty"`
-	CreatedAt     time.Time  `gorm:"not null;autoCreateTime" json:"created_at"`
-	UpdatedAt     time.Time  `gorm:"not null;autoUpdateTime" json:"updated_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 func (Admin) TableName() string {
