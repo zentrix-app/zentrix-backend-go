@@ -10,18 +10,14 @@ import (
 type contextKey string
 
 const (
-	IPAddressKey contextKey = "ip_address"
-	TimezoneKey  contextKey = "timezone"
-	UserAgentKey contextKey = "user_agent"
-	UserIDKey    contextKey = "user_id"
-	CallerKey    contextKey = "caller_claims"
-
-	// DefaultTimezone is used when the client sends no X-Timezone header.
-	// Storage is always UTC; this only affects presentation.
-	DefaultTimezone = "UTC"
+	IPAddressKey    contextKey = "ip_address"
+	TimezoneKey     contextKey = "timezone"
+	UserAgentKey    contextKey = "user_agent"
+	UserIDKey       contextKey = "user_id"
+	CallerKey       contextKey = "caller_claims"
+	DefaultTimezone            = "UTC"
 )
 
-// Context extracts IP, timezone and user-agent into echo context and request context.
 func Context() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
@@ -49,7 +45,6 @@ func Context() echo.MiddlewareFunc {
 	}
 }
 
-// GetIPAddress gets IP from echo context
 func GetIPAddress(c echo.Context) string {
 	if c == nil {
 		return ""
@@ -60,7 +55,6 @@ func GetIPAddress(c echo.Context) string {
 	return ""
 }
 
-// GetTimezone gets timezone from echo context
 func GetTimezone(c echo.Context) string {
 	if c == nil {
 		return DefaultTimezone
@@ -71,7 +65,6 @@ func GetTimezone(c echo.Context) string {
 	return DefaultTimezone
 }
 
-// GetUserAgent gets user agent from echo context
 func GetUserAgent(c echo.Context) string {
 	if c == nil {
 		return ""
@@ -82,23 +75,19 @@ func GetUserAgent(c echo.Context) string {
 	return ""
 }
 
-// WithUserID binds UserID to context
 func WithUserID(ctx context.Context, userID uint) context.Context {
 	return context.WithValue(ctx, UserIDKey, userID)
 }
 
-// GetUserID retrieves UserID from context
 func GetUserID(ctx context.Context) (uint, bool) {
 	v, ok := ctx.Value(UserIDKey).(uint)
 	return v, ok
 }
 
-// WithCaller binds the authenticated caller to context.
 func WithCaller(ctx context.Context, caller *security.CallerClaims) context.Context {
 	return context.WithValue(ctx, CallerKey, caller)
 }
 
-// GetCaller retrieves the authenticated caller from context.
 func GetCaller(ctx context.Context) (*security.CallerClaims, bool) {
 	v, ok := ctx.Value(CallerKey).(*security.CallerClaims)
 	return v, ok && v != nil
