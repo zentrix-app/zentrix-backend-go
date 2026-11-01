@@ -1,10 +1,11 @@
 package http
 
 import (
+	"net/http"
 	"os"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
@@ -40,22 +41,22 @@ func NewWalletHandler(
 // @Success 200 {object} response.ResponseModel "Wallet balance retrieved"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /balances/{tenantId}/{tenantUserId} [get]
-func (h *WalletHandler) GetBalance(ctx *fiber.Ctx) error {
-	tID, err := uuid.Parse(ctx.Params("tenantId"))
+func (h *WalletHandler) GetBalance(ctx echo.Context) error {
+	tID, err := uuid.Parse(ctx.Param("tenantId"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenantId")
 	}
-	tuID, err := uuid.Parse(ctx.Params("tenantUserId"))
+	tuID, err := uuid.Parse(ctx.Param("tenantUserId"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenantUserId")
 	}
 
-	wallet, err := h.walletSvc.GetWallet(ctx.UserContext(), tID, tuID)
+	wallet, err := h.walletSvc.GetWallet(ctx.Request().Context(), tID, tuID)
 	if err != nil {
 		return response.InternalError(ctx, "get wallet balance failed", err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, "wallet balance retrieved", wallet)
+	return response.Success(ctx, http.StatusOK, "wallet balance retrieved", wallet)
 }
 
 // RegisterPayoutWallet godoc
@@ -69,9 +70,9 @@ func (h *WalletHandler) GetBalance(ctx *fiber.Ctx) error {
 // @Success 201 {object} response.ResponseModel "Wallet registered, OTP sent"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /payout-wallets [post]
-func (h *WalletHandler) RegisterPayoutWallet(ctx *fiber.Ctx) error {
+func (h *WalletHandler) RegisterPayoutWallet(ctx echo.Context) error {
 	var body dto.RegisterPayoutWalletRequest
-	if err := ctx.BodyParser(&body); err != nil {
+	if err := ctx.Bind(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
@@ -84,19 +85,19 @@ func (h *WalletHandler) RegisterPayoutWallet(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid tenant_user_id")
 	}
 
-	wallet, otpCode, err := h.payoutWalletSvc.RegisterWallet(ctx.UserContext(), tID, tuID, body.WalletAddress)
+	wallet, otpCode, err := h.payoutWalletSvc.RegisterWallet(ctx.Request().Context(), tID, tuID, body.WalletAddress)
 	if err != nil {
-		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
+		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
 	}
 
-	respData := fiber.Map{
+	respData := echo.Map{
 		"wallet": wallet,
 	}
 	if env := os.Getenv("APP_ENV"); env == "local" || env == "development" {
 		respData["otp_code"] = otpCode
 	}
 
-	return response.Success(ctx, fiber.StatusCreated, "payout wallet registered, OTP sent to email", respData)
+	return response.Success(ctx, http.StatusCreated, "payout wallet registered, OTP sent to email", respData)
 }
 
 // VerifyPayoutWalletOtp godoc
@@ -110,9 +111,9 @@ func (h *WalletHandler) RegisterPayoutWallet(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Wallet verified and activated"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /payout-wallets/verify-otp [post]
-func (h *WalletHandler) VerifyPayoutWalletOtp(ctx *fiber.Ctx) error {
+func (h *WalletHandler) VerifyPayoutWalletOtp(ctx echo.Context) error {
 	var body dto.VerifyPayoutWalletOtpRequest
-	if err := ctx.BodyParser(&body); err != nil {
+	if err := ctx.Bind(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
@@ -129,12 +130,12 @@ func (h *WalletHandler) VerifyPayoutWalletOtp(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid user_wallet_id")
 	}
 
-	wallet, err := h.payoutWalletSvc.VerifyWalletOtp(ctx.UserContext(), tID, tuID, uwID, body.OtpCode)
+	wallet, err := h.payoutWalletSvc.VerifyWalletOtp(ctx.Request().Context(), tID, tuID, uwID, body.OtpCode)
 	if err != nil {
-		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
+		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, "payout wallet verified and activated", wallet)
+	return response.Success(ctx, http.StatusOK, "payout wallet verified and activated", wallet)
 }
 
 // ListPayoutWallets godoc
@@ -147,20 +148,20 @@ func (h *WalletHandler) VerifyPayoutWalletOtp(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Payout wallets retrieved"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /payout-wallets/{tenantId}/{tenantUserId} [get]
-func (h *WalletHandler) ListPayoutWallets(ctx *fiber.Ctx) error {
-	tID, err := uuid.Parse(ctx.Params("tenantId"))
+func (h *WalletHandler) ListPayoutWallets(ctx echo.Context) error {
+	tID, err := uuid.Parse(ctx.Param("tenantId"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenantId")
 	}
-	tuID, err := uuid.Parse(ctx.Params("tenantUserId"))
+	tuID, err := uuid.Parse(ctx.Param("tenantUserId"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenantUserId")
 	}
 
-	wallets, err := h.payoutWalletSvc.ListWallets(ctx.UserContext(), tID, tuID)
+	wallets, err := h.payoutWalletSvc.ListWallets(ctx.Request().Context(), tID, tuID)
 	if err != nil {
 		return response.InternalError(ctx, "list payout wallets failed", err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, "payout wallets retrieved", wallets)
+	return response.Success(ctx, http.StatusOK, "payout wallets retrieved", wallets)
 }

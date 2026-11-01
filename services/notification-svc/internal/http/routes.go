@@ -1,8 +1,8 @@
 package http
 
 import (
-	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/swagger"
+	"github.com/labstack/echo/v4"
+	echoSwagger "github.com/swaggo/echo-swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
@@ -16,8 +16,8 @@ type Handlers struct {
 
 // SetupRoutes registers notification routes. test-send and preview are admin-only:
 // test-send mails an arbitrary address, so an open endpoint is a spam relay.
-func SetupRoutes(app *fiber.App, notifSvc service.NotificationService, provider string, appLogger logger.Logger, jwtManager *security.JWTManager) {
-	app.Use(
+func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, provider string, appLogger logger.Logger, jwtManager *security.JWTManager) {
+	e.Use(
 		middleware.RequestID(),
 		middleware.Logger(appLogger),
 		middleware.ErrorLogger(appLogger),
@@ -26,17 +26,17 @@ func SetupRoutes(app *fiber.App, notifSvc service.NotificationService, provider 
 	)
 
 	// Swagger UI documentation
-	app.Get("/swagger/*", swagger.HandlerDefault)
+	e.GET("/swagger/*", echoSwagger.WrapHandler)
 
 	handler := NewNotificationHandler(notifSvc, provider, appLogger)
 
 	// Liveness / readiness probe
-	app.Get("/health", handler.HealthCheck)
+	e.GET("/health", handler.HealthCheck)
 
 	// Operational and testing APIs under /api/v1/notifications
-	api := app.Group("/api/v1/notifications")
-	api.Get("/health", handler.HealthCheck)
+	api := e.Group("/api/v1/notifications")
+	api.GET("/health", handler.HealthCheck)
 	admin := middleware.RequireAdminToken(jwtManager)
-	api.Post("/test-send", admin, handler.SendTestEmail)
-	api.Post("/preview", admin, handler.PreviewTemplate)
+	api.POST("/test-send", handler.SendTestEmail, admin)
+	api.POST("/preview", handler.PreviewTemplate, admin)
 }

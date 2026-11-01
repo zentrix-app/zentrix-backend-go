@@ -1,29 +1,31 @@
 package middleware
 
 import (
-	"github.com/gofiber/fiber/v2"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 )
 
-// AuthMiddleware validates JWT bearer token and sets userID to context and locals.
-func AuthMiddleware(jwtManager *security.JWTManager) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		authHeader := c.Get("Authorization")
-		if authHeader == "" {
-			return response.Unauthorized(c, "Authorization header required")
+// AuthMiddleware validates JWT bearer token and sets userID to context and echo context.
+func AuthMiddleware(jwtManager *security.JWTManager) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			authHeader := c.Request().Header.Get("Authorization")
+			if authHeader == "" {
+				return response.Unauthorized(c, "Authorization header required")
+			}
+
+			userID, err := jwtManager.ExtractUserID(authHeader)
+			if err != nil {
+				return response.Unauthorized(c, "Invalid token: "+err.Error())
+			}
+
+			c.Set("userID", userID)
+			ctx := middleware.WithUserID(c.Request().Context(), userID)
+			c.SetRequest(c.Request().WithContext(ctx))
+
+			return next(c)
 		}
-
-		userID, err := jwtManager.ExtractUserID(authHeader)
-		if err != nil {
-			return response.Unauthorized(c, "Invalid token: "+err.Error())
-		}
-
-		c.Locals("userID", userID)
-		ctx := middleware.WithUserID(c.UserContext(), userID)
-		c.SetUserContext(ctx)
-
-		return c.Next()
 	}
 }

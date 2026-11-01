@@ -1,10 +1,11 @@
 package http
 
 import (
+	"net/http"
 	"strconv"
 	"strings"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
@@ -13,13 +14,11 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
 )
 
-// AuthHandler handles HTTP endpoints for authentication.
 type AuthHandler struct {
 	logger      logger.Logger
 	authService service.AuthService
 }
 
-// NewAuthHandler constructs an AuthHandler.
 func NewAuthHandler(log logger.Logger, authService service.AuthService) *AuthHandler {
 	return &AuthHandler{
 		logger:      log,
@@ -38,9 +37,9 @@ func NewAuthHandler(log logger.Logger, authService service.AuthService) *AuthHan
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "Unauthorized"
 // @Router /auth/login [post]
-func (h *AuthHandler) Login(ctx *fiber.Ctx) error {
+func (h *AuthHandler) Login(ctx echo.Context) error {
 	var req dto.LoginRequest
-	if err := ctx.BodyParser(&req); err != nil {
+	if err := ctx.Bind(&req); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
@@ -52,13 +51,13 @@ func (h *AuthHandler) Login(ctx *fiber.Ctx) error {
 	req.IPAddress = middleware.GetIPAddress(ctx)
 	req.UserAgent = middleware.GetUserAgent(ctx)
 
-	result, err := h.authService.Login(ctx.UserContext(), &req)
+	result, err := h.authService.Login(ctx.Request().Context(), &req)
 	if err != nil {
 		h.logger.Warn("login failed", logger.Error(err), logger.String("email", req.Email))
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), result)
+	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), result)
 }
 
 // AdminLogin godoc
@@ -72,9 +71,9 @@ func (h *AuthHandler) Login(ctx *fiber.Ctx) error {
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "Unauthorized"
 // @Router /auth/admin/login [post]
-func (h *AuthHandler) AdminLogin(ctx *fiber.Ctx) error {
+func (h *AuthHandler) AdminLogin(ctx echo.Context) error {
 	var req dto.AdminLoginRequest
-	if err := ctx.BodyParser(&req); err != nil {
+	if err := ctx.Bind(&req); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
@@ -86,13 +85,13 @@ func (h *AuthHandler) AdminLogin(ctx *fiber.Ctx) error {
 	req.IPAddress = middleware.GetIPAddress(ctx)
 	req.UserAgent = middleware.GetUserAgent(ctx)
 
-	result, err := h.authService.AdminLogin(ctx.UserContext(), &req)
+	result, err := h.authService.AdminLogin(ctx.Request().Context(), &req)
 	if err != nil {
 		h.logger.Warn("admin login failed", logger.Error(err), logger.String("email", req.Email))
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), result)
+	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), result)
 }
 
 // SSOAuthorize godoc
@@ -105,9 +104,9 @@ func (h *AuthHandler) AdminLogin(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Authorization URL created"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /auth/sso/authorize [post]
-func (h *AuthHandler) SSOAuthorize(ctx *fiber.Ctx) error {
+func (h *AuthHandler) SSOAuthorize(ctx echo.Context) error {
 	var req dto.SSOAuthorizeRequest
-	if err := ctx.BodyParser(&req); err != nil {
+	if err := ctx.Bind(&req); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
@@ -117,12 +116,12 @@ func (h *AuthHandler) SSOAuthorize(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "tenant_code and redirect_uri are required")
 	}
 
-	result, err := h.authService.SSOAuthorize(ctx.UserContext(), &req)
+	result, err := h.authService.SSOAuthorize(ctx.Request().Context(), &req)
 	if err != nil {
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), result)
+	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), result)
 }
 
 // SSOLogin godoc
@@ -136,9 +135,9 @@ func (h *AuthHandler) SSOAuthorize(ctx *fiber.Ctx) error {
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "SSO verification failed"
 // @Router /auth/sso/callback [post]
-func (h *AuthHandler) SSOLogin(ctx *fiber.Ctx) error {
+func (h *AuthHandler) SSOLogin(ctx echo.Context) error {
 	var req dto.SSOLoginRequest
-	if err := ctx.BodyParser(&req); err != nil {
+	if err := ctx.Bind(&req); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
@@ -147,12 +146,12 @@ func (h *AuthHandler) SSOLogin(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "tenant_code, code, state and login_ticket are required")
 	}
 
-	result, err := h.authService.SSOLogin(ctx.UserContext(), &req)
+	result, err := h.authService.SSOLogin(ctx.Request().Context(), &req)
 	if err != nil {
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), result)
+	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), result)
 }
 
 // RefreshToken godoc
@@ -166,9 +165,9 @@ func (h *AuthHandler) SSOLogin(ctx *fiber.Ctx) error {
 // @Failure 401 {object} response.ResponseModel "Invalid or expired refresh token"
 // @Failure 403 {object} response.ResponseModel "Account locked"
 // @Router /auth/token/refresh [post]
-func (h *AuthHandler) RefreshToken(ctx *fiber.Ctx) error {
+func (h *AuthHandler) RefreshToken(ctx echo.Context) error {
 	var req dto.RefreshTokenRequest
-	if err := ctx.BodyParser(&req); err != nil {
+	if err := ctx.Bind(&req); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 	req.RefreshToken = strings.TrimSpace(req.RefreshToken)
@@ -176,12 +175,12 @@ func (h *AuthHandler) RefreshToken(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "refresh_token is required")
 	}
 
-	result, err := h.authService.RefreshToken(ctx.UserContext(), &req)
+	result, err := h.authService.RefreshToken(ctx.Request().Context(), &req)
 	if err != nil {
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), result)
+	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), result)
 }
 
 // GetProfile godoc
@@ -193,10 +192,10 @@ func (h *AuthHandler) RefreshToken(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Profile retrieved"
 // @Failure 401 {object} response.ResponseModel "Unauthorized"
 // @Router /auth/me [get]
-func (h *AuthHandler) GetProfile(ctx *fiber.Ctx) error {
-	userID, ok := middleware.GetUserID(ctx.UserContext())
+func (h *AuthHandler) GetProfile(ctx echo.Context) error {
+	userID, ok := middleware.GetUserID(ctx.Request().Context())
 	if !ok {
-		if id, exists := ctx.Locals("userID").(uint); exists {
+		if id, exists := ctx.Get("userID").(uint); exists {
 			userID = id
 			ok = true
 		}
@@ -205,16 +204,16 @@ func (h *AuthHandler) GetProfile(ctx *fiber.Ctx) error {
 		return response.Unauthorized(ctx, _const.CodeUnauthorized.Message())
 	}
 
-	profile, err := h.authService.GetProfile(ctx.UserContext(), userID)
+	profile, err := h.authService.GetProfile(ctx.Request().Context(), userID)
 	if err != nil {
 		h.logger.Warn("get profile failed", logger.Error(err), logger.UserID(strconv.FormatUint(uint64(userID), 10)))
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, _const.CodeSuccess.Message(), profile)
+	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), profile)
 }
 
-func mapAuthError(ctx *fiber.Ctx, err error) error {
+func mapAuthError(ctx echo.Context, err error) error {
 	msg := err.Error()
 	switch msg {
 	case _const.CodeWrongPassword.Message(),
@@ -224,18 +223,18 @@ func mapAuthError(ctx *fiber.Ctx, err error) error {
 		_const.CodeLockingAccount.Message(),
 		_const.CodeSSOEmailRequired.Message(),
 		_const.CodeSSOEmailNotVerified.Message():
-		return response.Error(ctx, fiber.StatusForbidden, msg, err)
+		return response.Error(ctx, http.StatusForbidden, msg, err)
 	case _const.CodeSSOFailed.Message(),
 		_const.CodeUnauthorized.Message():
 		return response.Unauthorized(ctx, msg)
 	case _const.CodeSSOConflict.Message():
-		return response.Error(ctx, fiber.StatusConflict, msg, err)
+		return response.Error(ctx, http.StatusConflict, msg, err)
 	case _const.CodeSSOProviderError.Message():
-		return response.Error(ctx, fiber.StatusBadGateway, msg, err)
+		return response.Error(ctx, http.StatusBadGateway, msg, err)
 	case _const.CodeDBError.Message(),
 		_const.CodeInternalError.Message():
 		return response.InternalError(ctx, msg, err)
 	default:
-		return response.Error(ctx, fiber.StatusBadRequest, msg, err)
+		return response.Error(ctx, http.StatusBadRequest, msg, err)
 	}
 }

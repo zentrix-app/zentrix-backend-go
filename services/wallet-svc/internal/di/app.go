@@ -6,7 +6,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
@@ -17,11 +18,10 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/worker"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type App struct {
-	Fiber            *fiber.App
+	Echo             *echo.Echo
 	OutboxWorker     *database.OutboxWorker
 	TradeWorker      *worker.TradeIngestionWorker
 	WithdrawalWorker *worker.WithdrawalStatusWorker
@@ -54,10 +54,12 @@ func InitApp(
 		}
 	}
 
-	app := fiber.New(fiber.Config{
-		ReadBufferSize: bufferSize,
-	})
-	app.Use(
+	e := echo.New()
+	e.HideBanner = true
+	if bufferSize > 0 {
+		e.Server.MaxHeaderBytes = bufferSize
+	}
+	e.Use(
 		middleware.RequestID(),
 		middleware.Logger(appLogger),
 		middleware.ErrorLogger(appLogger),
@@ -65,7 +67,7 @@ func InitApp(
 		middleware.Context(),
 	)
 	if metrics != nil {
-		app.Use(metrics.Middleware())
+		e.Use(metrics.Middleware())
 	}
 
 	if db != nil {
@@ -98,7 +100,7 @@ func InitApp(
 			WithdrawalHandler: http.NewWithdrawalHandler(appLogger, walletSvc),
 		}
 
-		http.SetupRoutes(app, h, metrics, jwtManager, tenantUserRepo)
+		http.SetupRoutes(e, h, metrics, jwtManager, tenantUserRepo)
 
 		// Start background workers
 		outboxWorker := database.NewOutboxWorker("wallet_svc", outboxRepo, pub, metrics, appLogger, 1*time.Second)
@@ -111,12 +113,12 @@ func InitApp(
 		_ = withdrawalWorker.Start(context.Background())
 
 		return &App{
-			Fiber:            app,
+			Echo:             e,
 			OutboxWorker:     outboxWorker,
 			TradeWorker:      tradeWorker,
 			WithdrawalWorker: withdrawalWorker,
 		}
 	}
 
-	return &App{Fiber: app}
+	return &App{Echo: e}
 }

@@ -10,14 +10,16 @@
 package main
 
 import (
-	"log"
-	"github.com/joho/godotenv"
 	"context"
+	"errors"
+	"log"
+	nethttp "net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/joho/godotenv"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/di"
 )
@@ -47,7 +49,9 @@ func main() {
 	serverErrors := make(chan error, 1)
 
 	go func() {
-		serverErrors <- app.FiberApp.Listen(":" + cfg.Server.Port)
+		if err := app.Echo.Start(":" + cfg.Server.Port); err != nil && !errors.Is(err, nethttp.ErrServerClosed) {
+			serverErrors <- err
+		}
 	}()
 
 	quit := make(chan os.Signal, 1)
@@ -63,7 +67,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		if err := app.FiberApp.ShutdownWithContext(ctx); err != nil {
+		if err := app.Echo.Shutdown(ctx); err != nil {
 			log.Printf("Server forced to shutdown: %v", err)
 		}
 

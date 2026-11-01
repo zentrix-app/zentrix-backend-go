@@ -11,13 +11,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
+	nethttp "net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
-
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
@@ -92,7 +93,7 @@ func main() {
 	}()
 
 	appContainer := di.InitApp(db, appLogger, metrics, jwtManager, pub, sub, cfg.Server.ReadBufferSize)
-	app := appContainer.Fiber
+	e := appContainer.Echo
 
 	swaggerURL := "http://localhost:" + port + "/swagger/"
 	log.Printf(" Swagger documentation available at: %s", swaggerURL)
@@ -100,7 +101,9 @@ func main() {
 	serverErrors := make(chan error, 1)
 	go func() {
 		log.Printf("Wallet service starting on :%s", port)
-		serverErrors <- app.Listen(":" + port)
+		if err := e.Start(":" + port); err != nil && !errors.Is(err, nethttp.ErrServerClosed) {
+			serverErrors <- err
+		}
 	}()
 
 	quit := make(chan os.Signal, 1)
@@ -115,16 +118,9 @@ func main() {
 		log.Printf("Shutdown signal: %s", sig.String())
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = app.ShutdownWithContext(ctx)
+		_ = e.Shutdown(ctx)
 		appContainer.Stop()
 	}
 
 	log.Println("Wallet service shut down cleanly")
-}
-
-func getEnv(key, defaultVal string) string {
-	if val := os.Getenv(key); val != "" {
-		return val
-	}
-	return defaultVal
 }

@@ -267,11 +267,6 @@ func BrokerTenants(webhooks map[string]WebhookSource, statements map[string]Stat
 	return tenants, nil
 }
 
-// Load is an alias to LoadConfig for backward compatibility.
-func Load() *Config {
-	return LoadConfig()
-}
-
 func tryReadFile(paths ...string) ([]byte, error) {
 	var lastErr error
 	for _, p := range paths {

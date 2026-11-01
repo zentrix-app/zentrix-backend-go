@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
@@ -22,7 +22,7 @@ import (
 // App holds all application dependencies and the HTTP server.
 type App struct {
 	Config   *config.Config
-	FiberApp *fiber.App
+	Echo     *echo.Echo
 }
 
 // InitApp creates and wires all dependencies manually without code generation.
@@ -104,10 +104,12 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 		readBufferSize = 16 * 1024
 	}
 
-	app := fiber.New(fiber.Config{
-		ReadBufferSize: readBufferSize,
-	})
-	app.Use(
+	e := echo.New()
+	e.HideBanner = true
+	if readBufferSize > 0 {
+		e.Server.MaxHeaderBytes = readBufferSize
+	}
+	e.Use(
 		middleware.RequestID(),
 		metrics.Middleware(),
 		middleware.Logger(appLogger),
@@ -116,7 +118,7 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 		middleware.Context(),
 	)
 
-	http.SetupRoutes(app, handlers, metrics, jwtManager)
+	http.SetupRoutes(e, handlers, metrics, jwtManager)
 
 	cleanup := func() {
 		_ = database.CloseDatabase(db)
@@ -124,7 +126,7 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 
 	return &App{
 		Config:   cfg,
-		FiberApp: app,
+		Echo:   e,
 	}, cleanup, nil
 }
 

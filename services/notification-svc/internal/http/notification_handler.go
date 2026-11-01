@@ -1,10 +1,11 @@
 package http
 
 import (
+	"net/http"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
@@ -15,14 +16,14 @@ import (
 type NotificationHandler struct {
 	notifSvc      service.NotificationService
 	emailProvider string
-	logger        logger.Logger
+	log           logger.Logger
 }
 
 func NewNotificationHandler(svc service.NotificationService, provider string, log logger.Logger) *NotificationHandler {
 	return &NotificationHandler{
 		notifSvc:      svc,
 		emailProvider: provider,
-		logger:        log,
+		log:           log,
 	}
 }
 
@@ -33,8 +34,8 @@ func NewNotificationHandler(svc service.NotificationService, provider string, lo
 // @Produce json
 // @Success 200 {object} response.ResponseModel{data=entity.NotificationHealthResponse} "notification service is healthy"
 // @Router /health [get]
-func (h *NotificationHandler) HealthCheck(c *fiber.Ctx) error {
-	return response.Success(c, fiber.StatusOK, "notification service is healthy", fiber.Map{
+func (h *NotificationHandler) HealthCheck(c echo.Context) error {
+	return response.Success(c, http.StatusOK, "notification service is healthy", echo.Map{
 		"service":   "notification-svc",
 		"status":    "UP",
 		"timestamp": time.Now().UTC().Format(time.RFC3339),
@@ -44,10 +45,10 @@ func (h *NotificationHandler) HealthCheck(c *fiber.Ctx) error {
 
 // TestSendRequest defines the payload for testing notification dispatch.
 type TestSendRequest struct {
-	Recipient string                 `json:"recipient" example:"trader@example.com"`
-	Subject   string                 `json:"subject,omitempty" example:"Test Notification"`
-	Template  string                 `json:"template,omitempty" example:"WALLET_OTP" enums:"WALLET_OTP,PAYOUT_RECEIPT,ADMIN_ALERT"`
-	Data      map[string]interface{} `json:"data,omitempty"`
+	Recipient string         `json:"recipient" example:"trader@example.com"`
+	Subject   string         `json:"subject,omitempty" example:"Test Notification"`
+	Template  string         `json:"template,omitempty" example:"WALLET_OTP" enums:"WALLET_OTP,PAYOUT_RECEIPT,ADMIN_ALERT"`
+	Data      map[string]any `json:"data,omitempty"`
 }
 
 // SendTestEmail handles POST /api/v1/notifications/test-send
@@ -61,9 +62,9 @@ type TestSendRequest struct {
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /notifications/test-send [post]
-func (h *NotificationHandler) SendTestEmail(c *fiber.Ctx) error {
+func (h *NotificationHandler) SendTestEmail(c echo.Context) error {
 	var req TestSendRequest
-	if err := c.BodyParser(&req); err != nil {
+	if err := c.Bind(&req); err != nil {
 		return response.BadRequest(c, "invalid JSON payload")
 	}
 
@@ -72,7 +73,7 @@ func (h *NotificationHandler) SendTestEmail(c *fiber.Ctx) error {
 	}
 
 	if req.Data == nil {
-		req.Data = make(map[string]interface{})
+		req.Data = make(map[string]any)
 	}
 
 	templateID := entity.TemplateID(req.Template)
@@ -94,11 +95,11 @@ func (h *NotificationHandler) SendTestEmail(c *fiber.Ctx) error {
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 
-	if err := h.notifSvc.ProcessNotification(c.UserContext(), event); err != nil {
+	if err := h.notifSvc.ProcessNotification(c.Request().Context(), event); err != nil {
 		return response.InternalError(c, "failed to send test email", err)
 	}
 
-	return response.Success(c, fiber.StatusOK, "test email sent successfully", fiber.Map{
+	return response.Success(c, http.StatusOK, "test email sent successfully", echo.Map{
 		"recipient": req.Recipient,
 		"template":  templateID,
 		"provider":  h.emailProvider,
@@ -107,8 +108,8 @@ func (h *NotificationHandler) SendTestEmail(c *fiber.Ctx) error {
 
 // PreviewRequest defines the payload for template rendering preview.
 type PreviewRequest struct {
-	Template string                 `json:"template" example:"WALLET_OTP" enums:"WALLET_OTP,PAYOUT_RECEIPT,ADMIN_ALERT"`
-	Data     map[string]interface{} `json:"data,omitempty"`
+	Template string         `json:"template" example:"WALLET_OTP" enums:"WALLET_OTP,PAYOUT_RECEIPT,ADMIN_ALERT"`
+	Data     map[string]any `json:"data,omitempty"`
 }
 
 // PreviewTemplate handles POST /api/v1/notifications/preview
@@ -121,14 +122,14 @@ type PreviewRequest struct {
 // @Success 200 {object} response.ResponseModel{data=template.RenderedEmail} "template preview rendered"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /notifications/preview [post]
-func (h *NotificationHandler) PreviewTemplate(c *fiber.Ctx) error {
+func (h *NotificationHandler) PreviewTemplate(c echo.Context) error {
 	var req PreviewRequest
-	if err := c.BodyParser(&req); err != nil {
+	if err := c.Bind(&req); err != nil {
 		return response.BadRequest(c, "invalid JSON payload")
 	}
 
 	if req.Data == nil {
-		req.Data = make(map[string]interface{})
+		req.Data = make(map[string]any)
 	}
 
 	var rendered *template.RenderedEmail
@@ -138,5 +139,5 @@ func (h *NotificationHandler) PreviewTemplate(c *fiber.Ctx) error {
 		return response.BadRequest(c, "failed to render template: "+err.Error())
 	}
 
-	return response.Success(c, fiber.StatusOK, "template preview rendered", rendered)
+	return response.Success(c, http.StatusOK, "template preview rendered", rendered)
 }

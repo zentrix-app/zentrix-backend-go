@@ -1,8 +1,10 @@
 package http
 
 import (
-	"github.com/gofiber/fiber/v2"
+	"net/http"
+
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
@@ -32,9 +34,9 @@ func NewTreeHandler(log logger.Logger, treeService service.TreeService) *TreeHan
 // @Success 201 {object} response.ResponseModel "F0 created"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /tree/f0 [post]
-func (h *TreeHandler) CreateF0(ctx *fiber.Ctx) error {
+func (h *TreeHandler) CreateF0(ctx echo.Context) error {
 	var body dto.CreateF0Request
-	if err := ctx.BodyParser(&body); err != nil {
+	if err := ctx.Bind(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
@@ -48,12 +50,12 @@ func (h *TreeHandler) CreateF0(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "user_id and referral_code are required")
 	}
 
-	f0, err := h.treeService.CreateF0(ctx.UserContext(), tID, body.UserID, body.ExternalUUID, body.ReferralCode)
+	f0, err := h.treeService.CreateF0(ctx.Request().Context(), tID, body.UserID, body.ExternalUUID, body.ReferralCode)
 	if err != nil {
-		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
+		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
 	}
 
-	return response.Success(ctx, fiber.StatusCreated, "F0 master IB created", f0)
+	return response.Success(ctx, http.StatusCreated, "F0 master IB created", f0)
 }
 
 // RegisterTrader godoc
@@ -67,9 +69,9 @@ func (h *TreeHandler) CreateF0(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Trader registered"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /tree/register-trader [post]
-func (h *TreeHandler) RegisterTrader(ctx *fiber.Ctx) error {
+func (h *TreeHandler) RegisterTrader(ctx echo.Context) error {
 	var body dto.RegisterTraderRequest
-	if err := ctx.BodyParser(&body); err != nil {
+	if err := ctx.Bind(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
@@ -78,12 +80,12 @@ func (h *TreeHandler) RegisterTrader(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid tenant_id")
 	}
 
-	tu, err := h.treeService.RegisterTrader(ctx.UserContext(), tID, body.UserID, body.ExternalUUID)
+	tu, err := h.treeService.RegisterTrader(ctx.Request().Context(), tID, body.UserID, body.ExternalUUID)
 	if err != nil {
-		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
+		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, "trader registered in tenant", tu)
+	return response.Success(ctx, http.StatusOK, "trader registered in tenant", tu)
 }
 
 // LinkReferral godoc
@@ -97,9 +99,9 @@ func (h *TreeHandler) RegisterTrader(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Referral linked"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /tree/link [post]
-func (h *TreeHandler) LinkReferral(ctx *fiber.Ctx) error {
+func (h *TreeHandler) LinkReferral(ctx echo.Context) error {
 	var body dto.LinkReferralRequest
-	if err := ctx.BodyParser(&body); err != nil {
+	if err := ctx.Bind(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
@@ -112,12 +114,12 @@ func (h *TreeHandler) LinkReferral(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid tenant_user_id")
 	}
 
-	linkedUser, err := h.treeService.LinkReferral(ctx.UserContext(), tID, tuID, body.ReferralCode)
+	linkedUser, err := h.treeService.LinkReferral(ctx.Request().Context(), tID, tuID, body.ReferralCode)
 	if err != nil {
-		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
+		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, "referral link successful", linkedUser)
+	return response.Success(ctx, http.StatusOK, "referral link successful", linkedUser)
 }
 
 // GetDownline godoc
@@ -131,22 +133,22 @@ func (h *TreeHandler) LinkReferral(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Downline retrieved"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /tree/{tenantId}/{tenantUserId} [get]
-func (h *TreeHandler) GetDownline(ctx *fiber.Ctx) error {
-	tID, err := uuid.Parse(ctx.Params("tenantId"))
+func (h *TreeHandler) GetDownline(ctx echo.Context) error {
+	tID, err := uuid.Parse(ctx.Param("tenantId"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenantId")
 	}
-	tuID, err := uuid.Parse(ctx.Params("tenantUserId"))
+	tuID, err := uuid.Parse(ctx.Param("tenantUserId"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenantUserId")
 	}
 
-	viewer, downlines, err := h.treeService.GetDownline(ctx.UserContext(), tID, tuID)
+	viewer, downlines, err := h.treeService.GetDownline(ctx.Request().Context(), tID, tuID)
 	if err != nil {
-		return response.Error(ctx, fiber.StatusForbidden, err.Error(), err)
+		return response.Error(ctx, http.StatusForbidden, err.Error(), err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, "downline retrieved", fiber.Map{
+	return response.Success(ctx, http.StatusOK, "downline retrieved", echo.Map{
 		"viewer":    viewer,
 		"downlines": downlines,
 	})

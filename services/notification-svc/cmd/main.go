@@ -7,12 +7,14 @@ package main
 
 import (
 	"context"
+	"errors"
+	nethttp "net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
@@ -78,22 +80,25 @@ func main() {
 		)
 	}
 
-	// 4. Setup HTTP Server with routes from internal/http
-	app := fiber.New(fiber.Config{
-		ReadBufferSize: cfg.Server.ReadBufferSize,
-	})
+	// 4. Setup Echo Server with routes from internal/http
+	e := echo.New()
+	e.HideBanner = true
+	if cfg.Server.ReadBufferSize > 0 {
+		e.Server.MaxHeaderBytes = cfg.Server.ReadBufferSize
+	}
+
 	jwtManager, err := security.NewVerifierFromEnv()
 	if err != nil {
 		appLogger.Fatal("init jwt verifier failed", logger.Error(err))
 	}
-	http.SetupRoutes(app, notifSvc, cfg.Email.Provider, appLogger, jwtManager)
+	http.SetupRoutes(e, notifSvc, cfg.Email.Provider, appLogger, jwtManager)
 
 	// Graceful shutdown channel
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
-		if err := app.Listen(":" + cfg.Server.Port); err != nil {
+		if err := e.Start(":" + cfg.Server.Port); err != nil && !errors.Is(err, nethttp.ErrServerClosed) {
 			appLogger.Info("HTTP server stopped", logger.Error(err))
 		}
 	}()
@@ -104,6 +109,8 @@ func main() {
 	if sub != nil {
 		_ = sub.Close()
 	}
-	_ = app.ShutdownWithTimeout(5 * time.Second)
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+	_ = e.Shutdown(shutdownCtx)
 	appLogger.Info("notification service gracefully exited")
 }

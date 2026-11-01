@@ -3,12 +3,13 @@ package http
 import (
 	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
@@ -19,68 +20,68 @@ import (
 
 var testKeys *jwttest.Pair
 
-func setupTestApp(t *testing.T) (*fiber.App, service.PayoutService) {
-	app := fiber.New()
+func setupTestApp(t *testing.T) (*echo.Echo, service.PayoutService) {
+	e := echo.New()
 	testKeys = jwttest.NewPair(t)
 	log := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "info", Stdout: false}))
 	mockChain := blockchain.NewMockChainClient(log)
 	payoutSvc := service.NewPayoutService(nil, mockChain, nil, "status", "notif", 15, 2*time.Hour, log)
 
-	SetupRoutes(app, payoutSvc, "mock", log, testKeys.Verifier)
-	return app, payoutSvc
+	SetupRoutes(e, payoutSvc, "mock", log, testKeys.Verifier)
+	return e, payoutSvc
+}
+
+func testRequest(e *echo.Echo, req *http.Request) *http.Response {
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	return rec.Result()
 }
 
 func TestHealthCheck(t *testing.T) {
-	app, _ := setupTestApp(t)
+	e, _ := setupTestApp(t)
 
-	req := httptest.NewRequest("GET", "/health", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("failed to execute request: %v", err)
-	}
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	resp := testRequest(e, req)
 
-	if resp.StatusCode != fiber.StatusOK {
+	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected 200 OK, got %d", resp.StatusCode)
 	}
 
 	body, _ := io.ReadAll(resp.Body)
-	var res map[string]interface{}
+	var res map[string]any
 	if err := json.Unmarshal(body, &res); err != nil {
 		t.Fatalf("failed to parse json response: %v", err)
 	}
 
-	data := res["data"].(map[string]interface{})
+	data := res["data"].(map[string]any)
 	if data["service"] != "payout-svc" || data["status"] != "UP" {
 		t.Errorf("unexpected health body: %v", data)
 	}
 }
 
 func TestGetHotWalletBalance(t *testing.T) {
-	app, _ := setupTestApp(t)
+	e, _ := setupTestApp(t)
 
-	req := httptest.NewRequest("GET", "/api/v1/payouts/hot-wallet/balance", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/payouts/hot-wallet/balance", nil)
 	req.Header.Set("Authorization", "Bearer "+testKeys.AdminToken(t))
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("failed to execute request: %v", err)
-	}
+	resp := testRequest(e, req)
 
-	if resp.StatusCode != fiber.StatusOK {
+	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected 200 OK, got %d", resp.StatusCode)
 	}
 
 	body, _ := io.ReadAll(resp.Body)
-	var res map[string]interface{}
+	var res map[string]any
 	_ = json.Unmarshal(body, &res)
 
-	data := res["data"].(map[string]interface{})
+	data := res["data"].(map[string]any)
 	if data["network"] != "BNB Smart Chain (BEP-20)" {
 		t.Errorf("unexpected network: %v", data["network"])
 	}
 }
 
 func TestGetPayoutStatusAndRetry(t *testing.T) {
-	app, payoutSvc := setupTestApp(t)
+	e, payoutSvc := setupTestApp(t)
 	ctx := t.Context()
 
 	withdrawalID := uuid.New()
@@ -100,41 +101,37 @@ func TestGetPayoutStatusAndRetry(t *testing.T) {
 	}
 
 	// 1. Query status via HTTP
-	req := httptest.NewRequest("GET", "/api/v1/payouts/"+withdrawalID.String(), nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/payouts/"+withdrawalID.String(), nil)
 	req.Header.Set("Authorization", "Bearer "+testKeys.AdminToken(t))
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	if resp.StatusCode != fiber.StatusOK {
+	resp := testRequest(e, req)
+
+	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected 200 OK, got %d", resp.StatusCode)
 	}
 
 	// 2. Query non-existent ID
-	reqNotFound := httptest.NewRequest("GET", "/api/v1/payouts/"+uuid.New().String(), nil)
+	reqNotFound := httptest.NewRequest(http.MethodGet, "/api/v1/payouts/"+uuid.New().String(), nil)
 	reqNotFound.Header.Set("Authorization", "Bearer "+testKeys.AdminToken(t))
-	respNotFound, _ := app.Test(reqNotFound)
-	if respNotFound.StatusCode != fiber.StatusNotFound {
+	respNotFound := testRequest(e, reqNotFound)
+
+	if respNotFound.StatusCode != http.StatusNotFound {
 		t.Errorf("expected 404 Not Found, got %d", respNotFound.StatusCode)
 	}
 }
 
 func TestSwaggerEndpoint(t *testing.T) {
-	app, _ := setupTestApp(t)
+	e, _ := setupTestApp(t)
 
-	req := httptest.NewRequest("GET", "/swagger/index.html", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
+	req := httptest.NewRequest(http.MethodGet, "/swagger/index.html", nil)
+	resp := testRequest(e, req)
 
-	if resp.StatusCode != fiber.StatusOK {
+	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected 200 OK for swagger UI, got %d", resp.StatusCode)
 	}
 }
 
 func TestPayoutRoutesRequireAdmin(t *testing.T) {
-	app, _ := setupTestApp(t)
+	e, _ := setupTestApp(t)
 	paths := []struct{ method, path string }{
 		{"GET", "/api/v1/payouts/hot-wallet/balance"},
 		{"GET", "/api/v1/payouts/" + uuid.New().String()},
@@ -146,8 +143,8 @@ func TestPayoutRoutesRequireAdmin(t *testing.T) {
 			if token != "" {
 				req.Header.Set("Authorization", "Bearer "+token)
 			}
-			resp, _ := app.Test(req)
-			if resp.StatusCode != fiber.StatusUnauthorized && resp.StatusCode != fiber.StatusForbidden {
+			resp := testRequest(e, req)
+			if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 				t.Errorf("%s %s with %s: status %d", p.method, p.path, name, resp.StatusCode)
 			}
 		}

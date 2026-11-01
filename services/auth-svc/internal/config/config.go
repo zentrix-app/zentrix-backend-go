@@ -222,24 +222,3 @@ func splitNonEmpty(value string) []string {
 	}
 	return result
 }
-
-func GetJwtKeyId() string {
-	if globalConfig != nil && globalConfig.Auth.JwtKeyId != "" {
-		return globalConfig.Auth.JwtKeyId
-	}
-	return "zentrix-key"
-}
-
-func GetAccessTokenExpireMinute() int {
-	if globalConfig != nil {
-		return globalConfig.Auth.AccessTokenExpireMinute
-	}
-	return 60
-}
-
-func GetRefreshTokenExpireMinute() int {
-	if globalConfig != nil {
-		return globalConfig.Auth.RefreshTokenExpireMinute
-	}
-	return 1440
-}

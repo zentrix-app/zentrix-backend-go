@@ -1,13 +1,13 @@
 package http
 
 import (
+	"net/http"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
-	_ "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
 )
 
@@ -32,8 +32,8 @@ func NewPayoutHandler(svc service.PayoutService, chainMode string, log logger.Lo
 // @Produce json
 // @Success 200 {object} response.ResponseModel{data=entity.PayoutHealthResponse} "payout service is healthy"
 // @Router /health [get]
-func (h *PayoutHandler) HealthCheck(c *fiber.Ctx) error {
-	return response.Success(c, fiber.StatusOK, "payout service is healthy", fiber.Map{
+func (h *PayoutHandler) HealthCheck(c echo.Context) error {
+	return response.Success(c, http.StatusOK, "payout service is healthy", echo.Map{
 		"service":        "payout-svc",
 		"status":         "UP",
 		"timestamp":      time.Now().UTC().Format(time.RFC3339),
@@ -50,12 +50,12 @@ func (h *PayoutHandler) HealthCheck(c *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel{data=entity.HotWalletBalanceResponse} "hot wallet balance retrieved"
 // @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /payouts/hot-wallet/balance [get]
-func (h *PayoutHandler) GetHotWalletBalance(c *fiber.Ctx) error {
-	balance, err := h.payoutSvc.GetHotWalletBalance(c.UserContext())
+func (h *PayoutHandler) GetHotWalletBalance(c echo.Context) error {
+	balance, err := h.payoutSvc.GetHotWalletBalance(c.Request().Context())
 	if err != nil {
 		return response.InternalError(c, "failed to query hot wallet balance", err)
 	}
-	return response.Success(c, fiber.StatusOK, "hot wallet balance retrieved", balance)
+	return response.Success(c, http.StatusOK, "hot wallet balance retrieved", balance)
 }
 
 // GetPayoutStatus handles GET /api/v1/payouts/:withdrawal_id
@@ -68,19 +68,19 @@ func (h *PayoutHandler) GetHotWalletBalance(c *fiber.Ctx) error {
 // @Failure 400 {object} response.ResponseModel "Invalid withdrawal_id"
 // @Failure 404 {object} response.ResponseModel "Payout transaction not found"
 // @Router /payouts/{withdrawal_id} [get]
-func (h *PayoutHandler) GetPayoutStatus(c *fiber.Ctx) error {
-	idStr := c.Params("withdrawal_id")
+func (h *PayoutHandler) GetPayoutStatus(c echo.Context) error {
+	idStr := c.Param("withdrawal_id")
 	withdrawalID, err := uuid.Parse(idStr)
 	if err != nil {
 		return response.BadRequest(c, "invalid withdrawal_id")
 	}
 
-	payout, err := h.payoutSvc.GetPayoutStatus(c.UserContext(), withdrawalID)
+	payout, err := h.payoutSvc.GetPayoutStatus(c.Request().Context(), withdrawalID)
 	if err != nil {
 		return response.NotFound(c, "payout transaction not found")
 	}
 
-	return response.Success(c, fiber.StatusOK, "payout transaction status retrieved", payout)
+	return response.Success(c, http.StatusOK, "payout transaction status retrieved", payout)
 }
 
 // RetryPayout handles POST /api/v1/payouts/:withdrawal_id/retry
@@ -93,18 +93,18 @@ func (h *PayoutHandler) GetPayoutStatus(c *fiber.Ctx) error {
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 404 {object} response.ResponseModel "Payout transaction not found"
 // @Router /payouts/{withdrawal_id}/retry [post]
-func (h *PayoutHandler) RetryPayout(c *fiber.Ctx) error {
-	idStr := c.Params("withdrawal_id")
+func (h *PayoutHandler) RetryPayout(c echo.Context) error {
+	idStr := c.Param("withdrawal_id")
 	withdrawalID, err := uuid.Parse(idStr)
 	if err != nil {
 		return response.BadRequest(c, "invalid withdrawal_id")
 	}
 
-	if err := h.payoutSvc.RetryPayout(c.UserContext(), withdrawalID); err != nil {
+	if err := h.payoutSvc.RetryPayout(c.Request().Context(), withdrawalID); err != nil {
 		return response.BadRequest(c, err.Error())
 	}
 
-	return response.Success(c, fiber.StatusOK, "payout re-broadcast initiated", fiber.Map{
+	return response.Success(c, http.StatusOK, "payout re-broadcast initiated", echo.Map{
 		"withdrawal_id": withdrawalID,
 		"status":        "BROADCAST",
 	})

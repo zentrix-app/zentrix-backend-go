@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/config"
@@ -60,17 +60,23 @@ var (
 	}
 )
 
-func setupTestApp(t *testing.T) *fiber.App {
-	app := fiber.New()
+func setupTestApp(t *testing.T) *echo.Echo {
+	e := echo.New()
 	testKeys = jwttest.NewPair(t)
 	testStore = &nopStore{}
 	log := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "info", Stdout: false}))
 	processor := service.NewProcessor(testStore, &nopPublisher{}, log)
-	puller := &service.StatementPuller{Processor: processor} // no pull sources configured
+	puller := &service.StatementPuller{Processor: processor}
 	handler := NewBrokerHandler(processor, puller, map[string]uuid.UUID{"exness": exnessTenant, "xm": xmTenant}, log)
 
-	SetupRoutes(app, handler, log, testKeys.Verifier, testWebhooks)
-	return app
+	SetupRoutes(e, handler, log, testKeys.Verifier, testWebhooks)
+	return e
+}
+
+func testRequest(e *echo.Echo, req *http.Request) *http.Response {
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	return rec.Result()
 }
 
 // signedWebhook builds a webhook request signed like a broker would.
@@ -103,25 +109,25 @@ func decodeResult(t *testing.T, resp *http.Response) service.Result {
 
 func TestHealthCheck(t *testing.T) {
 	app := setupTestApp(t)
-	resp, err := app.Test(httptest.NewRequest("GET", "/health", nil))
-	if err != nil || resp.StatusCode != fiber.StatusOK {
-		t.Fatalf("status %v err %v", resp.StatusCode, err)
+	resp := testRequest(app, httptest.NewRequest("GET", "/health", nil))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %v", resp.StatusCode)
 	}
 }
 
 func TestSwaggerEndpoint(t *testing.T) {
 	app := setupTestApp(t)
-	resp, err := app.Test(httptest.NewRequest("GET", "/swagger/index.html", nil))
-	if err != nil || resp.StatusCode != fiber.StatusOK {
-		t.Fatalf("status %v err %v", resp.StatusCode, err)
+	resp := testRequest(app, httptest.NewRequest("GET", "/swagger/index.html", nil))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %v", resp.StatusCode)
 	}
 }
 
 func TestWebhookIngest(t *testing.T) {
 	app := setupTestApp(t)
-	resp, err := app.Test(signedWebhook("exness", exnessSecret, tradeEnvelope("88812345"), time.Now()))
-	if err != nil || resp.StatusCode != fiber.StatusOK {
-		t.Fatalf("status %v err %v", resp.StatusCode, err)
+	resp := testRequest(app, signedWebhook("exness", exnessSecret, tradeEnvelope("88812345"), time.Now()))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %v", resp.StatusCode)
 	}
 	if res := decodeResult(t, resp); res.Accepted != 1 || res.Rejected != 0 {
 		t.Fatalf("result %+v", res)
@@ -147,22 +153,19 @@ func TestWebhookRejections(t *testing.T) {
 		req  *http.Request
 		want int
 	}{
-		"valid":                          {signedWebhook("exness", exnessSecret, body, now), fiber.StatusOK},
-		"unknown broker":                 {signedWebhook("fxpro", exnessSecret, body, now), fiber.StatusUnauthorized},
-		"signed with another broker key": {signedWebhook("exness", xmSecret, body, now), fiber.StatusUnauthorized},
-		"body changed after signing":     {tampered, fiber.StatusUnauthorized},
-		"missing signature":              {noSig, fiber.StatusUnauthorized},
-		"replayed after 10 minutes":      {signedWebhook("exness", exnessSecret, body, now.Add(-10*time.Minute)), fiber.StatusUnauthorized},
-		"timestamp in the future":        {signedWebhook("exness", exnessSecret, body, now.Add(10*time.Minute)), fiber.StatusUnauthorized},
+		"valid":                          {signedWebhook("exness", exnessSecret, body, now), http.StatusOK},
+		"unknown broker":                 {signedWebhook("fxpro", exnessSecret, body, now), http.StatusUnauthorized},
+		"signed with another broker key": {signedWebhook("exness", xmSecret, body, now), http.StatusUnauthorized},
+		"body changed after signing":     {tampered, http.StatusUnauthorized},
+		"missing signature":              {noSig, http.StatusUnauthorized},
+		"replayed after 10 minutes":      {signedWebhook("exness", exnessSecret, body, now.Add(-10*time.Minute)), http.StatusUnauthorized},
+		"timestamp in the future":        {signedWebhook("exness", exnessSecret, body, now.Add(10*time.Minute)), http.StatusUnauthorized},
 		// The tenant is never taken from the body: an extra field is refused.
-		"tenant_id in body": {signedWebhook("xm", xmSecret, []byte(`{"schema_version":"1.0","tenant_id":"`+exnessTenant.String()+`","events":[]}`), now), fiber.StatusBadRequest},
-		"wrong schema":      {signedWebhook("exness", exnessSecret, []byte(`{"schema_version":"0.9","events":[]}`), now), fiber.StatusBadRequest},
+		"tenant_id in body": {signedWebhook("xm", xmSecret, []byte(`{"schema_version":"1.0","tenant_id":"`+exnessTenant.String()+`","events":[]}`), now), http.StatusBadRequest},
+		"wrong schema":      {signedWebhook("exness", exnessSecret, []byte(`{"schema_version":"0.9","events":[]}`), now), http.StatusBadRequest},
 	}
 	for name, tc := range cases {
-		resp, err := app.Test(tc.req)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
+		resp := testRequest(app, tc.req)
 		if resp.StatusCode != tc.want {
 			t.Errorf("%s: status %d, want %d", name, resp.StatusCode, tc.want)
 		}
@@ -185,8 +188,8 @@ func TestStatementUpload(t *testing.T) {
 		"trades":[{"ticket":"T-1","account_number":"1","symbol":"EURUSD","lots":"1","close_time":"2026-10-22T10:00:00Z","rebate_amount":"8","rebate_currency":"USD"}],
 		"clawbacks":[],"totals":{"trade_count":1,"clawback_count":0,"rebate_total_usd":"8","clawback_total_usd":"0"}}`)
 
-	resp, _ := app.Test(adminRequest(t, "POST", "/api/v1/brokers/exness/statements", st, testKeys.AdminToken(t)))
-	if resp.StatusCode != fiber.StatusOK {
+	resp := testRequest(app, adminRequest(t, "POST", "/api/v1/brokers/exness/statements", st, testKeys.AdminToken(t)))
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("admin upload: %d", resp.StatusCode)
 	}
 	if res := decodeResult(t, resp); res.Accepted != 1 {
@@ -194,18 +197,18 @@ func TestStatementUpload(t *testing.T) {
 	}
 
 	bad := bytes.Replace(st, []byte(`"rebate_total_usd":"8"`), []byte(`"rebate_total_usd":"9"`), 1)
-	if resp, _ := app.Test(adminRequest(t, "POST", "/api/v1/brokers/exness/statements", bad, testKeys.AdminToken(t))); resp.StatusCode != fiber.StatusBadRequest {
+	if resp := testRequest(app, adminRequest(t, "POST", "/api/v1/brokers/exness/statements", bad, testKeys.AdminToken(t))); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("totals mismatch: %d", resp.StatusCode)
 	}
-	if resp, _ := app.Test(adminRequest(t, "POST", "/api/v1/brokers/fxpro/statements", st, testKeys.AdminToken(t))); resp.StatusCode != fiber.StatusNotFound {
+	if resp := testRequest(app, adminRequest(t, "POST", "/api/v1/brokers/fxpro/statements", st, testKeys.AdminToken(t))); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown broker: %d", resp.StatusCode)
 	}
 }
 
 func TestPullWithoutSource(t *testing.T) {
 	app := setupTestApp(t)
-	resp, _ := app.Test(adminRequest(t, "POST", "/api/v1/brokers/exness/statements/pull?date=2026-10-22", nil, testKeys.AdminToken(t)))
-	if resp.StatusCode != fiber.StatusNotFound {
+	resp := testRequest(app, adminRequest(t, "POST", "/api/v1/brokers/exness/statements/pull?date=2026-10-22", nil, testKeys.AdminToken(t)))
+	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 }
@@ -220,19 +223,19 @@ func TestAdminRoutesRequireAdmin(t *testing.T) {
 	}
 	for _, r := range routes {
 		for name, token := range map[string]string{"no token": "", "user token": testKeys.UserToken(t)} {
-			resp, _ := app.Test(adminRequest(t, r.method, r.path, nil, token))
-			if resp.StatusCode != fiber.StatusUnauthorized && resp.StatusCode != fiber.StatusForbidden {
+			resp := testRequest(app, adminRequest(t, r.method, r.path, nil, token))
+			if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 				t.Errorf("%s %s with %s: status %d", r.method, r.path, name, resp.StatusCode)
 			}
 		}
 	}
 
-	resp, _ := app.Test(adminRequest(t, "GET", "/api/v1/brokers/exness/partners", nil, testKeys.AdminToken(t)))
-	if resp.StatusCode != fiber.StatusOK {
+	resp := testRequest(app, adminRequest(t, "GET", "/api/v1/brokers/exness/partners", nil, testKeys.AdminToken(t)))
+	if resp.StatusCode != http.StatusOK {
 		t.Errorf("admin partners: %d", resp.StatusCode)
 	}
 	// An admin passes auth and reaches CSV validation (no form data -> 400).
-	if resp, _ := app.Test(adminRequest(t, "POST", "/api/v1/brokers/reports/csv", nil, testKeys.AdminToken(t))); resp.StatusCode != fiber.StatusBadRequest {
+	if resp := testRequest(app, adminRequest(t, "POST", "/api/v1/brokers/reports/csv", nil, testKeys.AdminToken(t))); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("admin csv: status %d, want 400", resp.StatusCode)
 	}
 }

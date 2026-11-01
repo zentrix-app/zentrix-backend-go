@@ -1,8 +1,10 @@
 package http
 
 import (
-	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/swagger"
+	"net/http"
+
+	"github.com/labstack/echo/v4"
+	echoSwagger "github.com/swaggo/echo-swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
@@ -16,33 +18,33 @@ type Handlers struct {
 }
 
 // SetupRoutes registers production API routes under /api/v1 and metrics.
-func SetupRoutes(app *fiber.App, handlers Handlers, metrics *telemetry.Metrics, jwtManager *security.JWTManager) {
-	app.Get("/swagger/*", swagger.HandlerDefault)
-	app.Get("/health", healthCheck)
+func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jwtManager *security.JWTManager) {
+	e.GET("/swagger/*", echoSwagger.WrapHandler)
+	e.GET("/health", healthCheck)
 	if metrics != nil {
-		app.Get("/metrics", metrics.Handler)
+		e.GET("/metrics", metrics.Handler)
 	}
 
-	api := app.Group("/api/v1")
-	api.Get("/health", healthCheck)
+	api := e.Group("/api/v1")
+	api.GET("/health", healthCheck)
 	if metrics != nil {
-		api.Get("/metrics", metrics.Handler)
+		api.GET("/metrics", metrics.Handler)
 	}
 
 	// Auth routes
 	authGroup := api.Group("/auth")
-	authGroup.Post("/login", handlers.AuthHandler.Login)
-	authGroup.Post("/admin/login", handlers.AuthHandler.AdminLogin)
-	authGroup.Post("/sso/authorize", handlers.AuthHandler.SSOAuthorize)
-	authGroup.Post("/sso/callback", handlers.AuthHandler.SSOLogin)
-	authGroup.Post("/token/refresh", handlers.AuthHandler.RefreshToken)
+	authGroup.POST("/login", handlers.AuthHandler.Login)
+	authGroup.POST("/admin/login", handlers.AuthHandler.AdminLogin)
+	authGroup.POST("/sso/authorize", handlers.AuthHandler.SSOAuthorize)
+	authGroup.POST("/sso/callback", handlers.AuthHandler.SSOLogin)
+	authGroup.POST("/token/refresh", handlers.AuthHandler.RefreshToken)
 
 	protected := authGroup.Group("", middleware.AuthMiddleware(jwtManager))
-	protected.Get("/me", handlers.AuthHandler.GetProfile)
+	protected.GET("/me", handlers.AuthHandler.GetProfile)
 }
 
-func healthCheck(c *fiber.Ctx) error {
-	return response.Success(c, fiber.StatusOK, "ok", fiber.Map{
+func healthCheck(c echo.Context) error {
+	return response.Success(c, http.StatusOK, "ok", echo.Map{
 		"service": "auth-svc",
 		"status":  "up",
 	})

@@ -3,8 +3,8 @@ package http
 import (
 	"time"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/swagger"
+	"github.com/labstack/echo/v4"
+	echoSwagger "github.com/swaggo/echo-swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
@@ -18,8 +18,8 @@ type Handlers struct {
 
 // SetupRoutes registers broker routes. Webhooks are authenticated per broker
 // with an HMAC signature (see webhook_auth.go); everything else is admin-only.
-func SetupRoutes(app *fiber.App, handler *BrokerHandler, appLogger logger.Logger, jwtManager *security.JWTManager, webhooks map[string]config.WebhookSource) {
-	app.Use(
+func SetupRoutes(e *echo.Echo, handler *BrokerHandler, appLogger logger.Logger, jwtManager *security.JWTManager, webhooks map[string]config.WebhookSource) {
+	e.Use(
 		middleware.RequestID(),
 		middleware.Logger(appLogger),
 		middleware.ErrorLogger(appLogger),
@@ -28,22 +28,22 @@ func SetupRoutes(app *fiber.App, handler *BrokerHandler, appLogger logger.Logger
 	)
 
 	// Swagger UI documentation
-	app.Get("/swagger/*", swagger.HandlerDefault)
+	e.GET("/swagger/*", echoSwagger.WrapHandler)
 
 	// Liveness / readiness probe
-	app.Get("/health", handler.HealthCheck)
+	e.GET("/health", handler.HealthCheck)
 
 	// API routes under /api/v1/brokers
-	api := app.Group("/api/v1/brokers")
-	api.Get("/health", handler.HealthCheck)
+	api := e.Group("/api/v1/brokers")
+	api.GET("/health", handler.HealthCheck)
 	admin := middleware.RequireAdminToken(jwtManager)
 
 	// Push: broker -> Zentrix, signed per broker.
-	api.Post("/webhooks/:broker", VerifyWebhookSignature(webhooks, time.Now), handler.WebhookIngest)
+	api.POST("/webhooks/:broker", handler.WebhookIngest, VerifyWebhookSignature(webhooks, time.Now))
 
 	// Admin: daily statement upload / on-demand pull, CSV trades, partner list.
-	api.Post("/reports/csv", admin, handler.UploadCSVReport)
-	api.Post("/:broker/statements", admin, handler.UploadStatement)
-	api.Post("/:broker/statements/pull", admin, handler.PullStatement)
-	api.Get("/:broker/partners", admin, handler.ListPartners)
+	api.POST("/reports/csv", handler.UploadCSVReport, admin)
+	api.POST("/:broker/statements", handler.UploadStatement, admin)
+	api.POST("/:broker/statements/pull", handler.PullStatement, admin)
+	api.GET("/:broker/partners", handler.ListPartners, admin)
 }

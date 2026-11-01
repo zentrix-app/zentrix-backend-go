@@ -19,17 +19,3 @@ var (
 func Truncate6(d decimal.Decimal) decimal.Decimal {
 	return d.Truncate(6)
 }
-
-// ParseAmount parses a string representation into Amount.
-func ParseAmount(value string) (Amount, error) {
-	return decimal.NewFromString(value)
-}
-
-// MustParseAmount parses a string or panics, useful in tests and seed data.
-func MustParseAmount(value string) Amount {
-	d, err := decimal.NewFromString(value)
-	if err != nil {
-		panic("invalid amount string: " + value)
-	}
-	return d
-}

@@ -1,11 +1,14 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
@@ -22,169 +25,189 @@ import (
 // rejected, never passed through.
 
 // AuthMiddleware validates the JWT bearer token against JWTManager and sets identity to context.
-func AuthMiddleware(jwtManager *security.JWTManager) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		authHeader := c.Get("Authorization")
-		if authHeader == "" {
-			return response.Unauthorized(c, "Authorization header required")
+func AuthMiddleware(jwtManager *security.JWTManager) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			authHeader := c.Request().Header.Get("Authorization")
+			if authHeader == "" {
+				return response.Unauthorized(c, "Authorization header required")
+			}
+
+			caller, err := jwtManager.ExtractCaller(authHeader)
+			if err != nil {
+				return response.Unauthorized(c, "Invalid token: "+err.Error())
+			}
+
+			c.Set("caller", caller)
+			c.Set("is_admin", caller.IsAdmin)
+			c.Set("user_id", caller.UserID)
+
+			ctx := middleware.WithCaller(c.Request().Context(), caller)
+			if !caller.IsAdmin && caller.UserID != 0 {
+				ctx = middleware.WithUserID(ctx, caller.UserID)
+			}
+			c.SetRequest(c.Request().WithContext(ctx))
+
+			return next(c)
 		}
-
-		caller, err := jwtManager.ExtractCaller(authHeader)
-		if err != nil {
-			return response.Unauthorized(c, "Invalid token: "+err.Error())
-		}
-
-		c.Locals("caller", caller)
-		c.Locals("is_admin", caller.IsAdmin)
-		c.Locals("user_id", caller.UserID)
-
-		ctx := middleware.WithCaller(c.UserContext(), caller)
-		if !caller.IsAdmin && caller.UserID != 0 {
-			ctx = middleware.WithUserID(ctx, caller.UserID)
-		}
-		c.SetUserContext(ctx)
-
-		return c.Next()
 	}
 }
 
 // authenticatedCaller returns the caller set by AuthMiddleware, or nil.
-func authenticatedCaller(c *fiber.Ctx) *security.CallerClaims {
-	caller, _ := c.Locals("caller").(*security.CallerClaims)
+func authenticatedCaller(c echo.Context) *security.CallerClaims {
+	caller, _ := c.Get("caller").(*security.CallerClaims)
 	return caller
 }
 
 // RequireAdmin ensures the authenticated caller is an admin operator.
-func RequireAdmin() fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		caller := authenticatedCaller(c)
-		if caller == nil {
-			return response.Unauthorized(c, "Authentication required")
+func RequireAdmin() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			caller := authenticatedCaller(c)
+			if caller == nil {
+				return response.Unauthorized(c, "Authentication required")
+			}
+			if !caller.IsAdmin {
+				return response.Forbidden(c, "admin access required")
+			}
+			return next(c)
 		}
-		if !caller.IsAdmin {
-			return response.Forbidden(c, "admin access required")
-		}
-		return c.Next()
 	}
 }
 
 // ValidateTenantUserParam verifies that the caller owns the tenant user identified by route param
 // (and the :tenantId param, when the route has one).
-func ValidateTenantUserParam(repo repository.TenantUserRepository, paramName string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		caller := authenticatedCaller(c)
-		if caller == nil {
-			return response.Unauthorized(c, "Authentication required")
-		}
-		if caller.IsAdmin {
-			return c.Next()
-		}
-
-		if rawTenant := c.Params("tenantId"); rawTenant != "" {
-			if tenantID, err := uuid.Parse(rawTenant); err != nil || tenantID != caller.TenantID {
-				return response.Forbidden(c, "access denied: token is not valid for this tenant")
+func ValidateTenantUserParam(repo repository.TenantUserRepository, paramName string) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			caller := authenticatedCaller(c)
+			if caller == nil {
+				return response.Unauthorized(c, "Authentication required")
 			}
-		}
+			if caller.IsAdmin {
+				return next(c)
+			}
 
-		rawID := c.Params(paramName)
-		if rawID == "" {
-			return response.BadRequest(c, "missing "+paramName)
-		}
-		tuID, err := uuid.Parse(rawID)
-		if err != nil {
-			return response.BadRequest(c, "invalid "+paramName)
-		}
+			if rawTenant := c.Param("tenantId"); rawTenant != "" {
+				if tenantID, err := uuid.Parse(rawTenant); err != nil || tenantID != caller.TenantID {
+					return response.Forbidden(c, "access denied: token is not valid for this tenant")
+				}
+			}
 
-		if d := checkOwnTenantUser(c.UserContext(), repo, caller, tuID); d != nil {
-			return d.send(c)
+			rawID := c.Param(paramName)
+			if rawID == "" {
+				return response.BadRequest(c, "missing "+paramName)
+			}
+			tuID, err := uuid.Parse(rawID)
+			if err != nil {
+				return response.BadRequest(c, "invalid "+paramName)
+			}
+
+			if d := checkOwnTenantUser(c.Request().Context(), repo, caller, tuID); d != nil {
+				return d.send(c)
+			}
+			return next(c)
 		}
-		return c.Next()
 	}
 }
 
 // ValidateTenantUserBody verifies that the caller owns the tenant user identified in the JSON body
 // (and the "tenant_id" field, when present).
-func ValidateTenantUserBody(repo repository.TenantUserRepository, fieldName string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		caller := authenticatedCaller(c)
-		if caller == nil {
-			return response.Unauthorized(c, "Authentication required")
-		}
-		if caller.IsAdmin {
-			return c.Next()
-		}
+func ValidateTenantUserBody(repo repository.TenantUserRepository, fieldName string) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			caller := authenticatedCaller(c)
+			if caller == nil {
+				return response.Unauthorized(c, "Authentication required")
+			}
+			if caller.IsAdmin {
+				return next(c)
+			}
 
-		var payload map[string]any
-		if err := json.Unmarshal(c.Body(), &payload); err != nil {
-			return response.BadRequest(c, "invalid request body")
-		}
+			bodyBytes, err := io.ReadAll(c.Request().Body)
+			if err != nil {
+				return response.BadRequest(c, "invalid request body")
+			}
+			c.Request().Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
-		if raw, exists := payload["tenant_id"]; exists {
-			if d := checkOwnTenant(caller, raw); d != nil {
+			var payload map[string]any
+			if err := json.Unmarshal(bodyBytes, &payload); err != nil {
+				return response.BadRequest(c, "invalid request body")
+			}
+
+			if raw, exists := payload["tenant_id"]; exists {
+				if d := checkOwnTenant(caller, raw); d != nil {
+					return d.send(c)
+				}
+			}
+
+			raw, exists := payload[fieldName]
+			if !exists {
+				return response.BadRequest(c, fieldName+" is required")
+			}
+			strID, ok := raw.(string)
+			if !ok || strID == "" {
+				return response.BadRequest(c, "invalid "+fieldName)
+			}
+			tuID, err := uuid.Parse(strID)
+			if err != nil {
+				return response.BadRequest(c, "invalid "+fieldName+" uuid")
+			}
+
+			if d := checkOwnTenantUser(c.Request().Context(), repo, caller, tuID); d != nil {
 				return d.send(c)
 			}
+			return next(c)
 		}
-
-		raw, exists := payload[fieldName]
-		if !exists {
-			return response.BadRequest(c, fieldName+" is required")
-		}
-		strID, ok := raw.(string)
-		if !ok || strID == "" {
-			return response.BadRequest(c, "invalid "+fieldName)
-		}
-		tuID, err := uuid.Parse(strID)
-		if err != nil {
-			return response.BadRequest(c, "invalid "+fieldName+" uuid")
-		}
-
-		if d := checkOwnTenantUser(c.UserContext(), repo, caller, tuID); d != nil {
-			return d.send(c)
-		}
-		return c.Next()
 	}
 }
 
 // ValidateRegisterTrader lets a regular user register only their own membership:
 // tenant_id, user_id and external_uuid must all match the membership in the token.
 // Admins may register any trader (e.g. before the trader's first login).
-func ValidateRegisterTrader(repo repository.TenantUserRepository) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		caller := authenticatedCaller(c)
-		if caller == nil {
-			return response.Unauthorized(c, "Authentication required")
-		}
-		if caller.IsAdmin {
-			return c.Next()
-		}
+func ValidateRegisterTrader(repo repository.TenantUserRepository) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			caller := authenticatedCaller(c)
+			if caller == nil {
+				return response.Unauthorized(c, "Authentication required")
+			}
+			if caller.IsAdmin {
+				return next(c)
+			}
 
-		var payload struct {
-			TenantID     any    `json:"tenant_id"`
-			UserID       uint64 `json:"user_id"`
-			ExternalUUID string `json:"external_uuid"`
-		}
-		if err := json.Unmarshal(c.Body(), &payload); err != nil {
-			return response.BadRequest(c, "invalid request body")
-		}
+			bodyBytes, err := io.ReadAll(c.Request().Body)
+			if err != nil {
+				return response.BadRequest(c, "invalid request body")
+			}
+			c.Request().Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
-		if d := checkOwnTenant(caller, payload.TenantID); d != nil {
-			return d.send(c)
-		}
-		if payload.UserID != uint64(caller.UserID) {
-			return response.Forbidden(c, "cannot register trading account for another user")
-		}
+			var payload struct {
+				TenantID     any    `json:"tenant_id"`
+				UserID       uint64 `json:"user_id"`
+				ExternalUUID string `json:"external_uuid"`
+			}
+			if err := json.Unmarshal(bodyBytes, &payload); err != nil {
+				return response.BadRequest(c, "invalid request body")
+			}
 
-		// The broker identity (external_uuid) comes from the verified SSO login,
-		// so it must be the one already stored for the caller's membership.
-		tu, err := repo.FindByID(c.UserContext(), caller.TenantUserID)
-		if err != nil {
-			return response.Forbidden(c, "access denied: tenant membership not found")
-		}
-		if tu.UserID != uint64(caller.UserID) || tu.TenantID != caller.TenantID || tu.ExternalUserUUID != payload.ExternalUUID {
-			return response.Forbidden(c, "cannot register another broker identity")
-		}
+			if d := checkOwnTenant(caller, payload.TenantID); d != nil {
+				return d.send(c)
+			}
+			if payload.UserID != uint64(caller.UserID) {
+				return response.Forbidden(c, "cannot register trading account for another user")
+			}
 
-		return c.Next()
+			tu, err := repo.FindByID(c.Request().Context(), caller.TenantUserID)
+			if err != nil {
+				return response.Forbidden(c, "access denied: tenant membership not found")
+			}
+			if tu.UserID != uint64(caller.UserID) || tu.TenantID != caller.TenantID || tu.ExternalUserUUID != payload.ExternalUUID {
+				return response.Forbidden(c, "cannot register another broker identity")
+			}
+
+			return next(c)
+		}
 	}
 }
 
@@ -196,7 +219,7 @@ type denial struct {
 	message string
 }
 
-func (d *denial) send(c *fiber.Ctx) error {
+func (d *denial) send(c echo.Context) error {
 	return response.Error(c, d.status, d.message, nil)
 }
 
@@ -204,7 +227,7 @@ func checkOwnTenant(caller *security.CallerClaims, raw any) *denial {
 	s, _ := raw.(string)
 	tenantID, err := uuid.Parse(s)
 	if err != nil || tenantID != caller.TenantID {
-		return &denial{fiber.StatusForbidden, "access denied: token is not valid for this tenant"}
+		return &denial{http.StatusForbidden, "access denied: token is not valid for this tenant"}
 	}
 	return nil
 }
@@ -212,14 +235,14 @@ func checkOwnTenant(caller *security.CallerClaims, raw any) *denial {
 // checkOwnTenantUser requires tuID to be the caller's membership and confirms it in the database.
 func checkOwnTenantUser(ctx context.Context, repo repository.TenantUserRepository, caller *security.CallerClaims, tuID uuid.UUID) *denial {
 	if tuID != caller.TenantUserID {
-		return &denial{fiber.StatusForbidden, "access denied: you do not own this tenant account"}
+		return &denial{http.StatusForbidden, "access denied: you do not own this tenant account"}
 	}
 	tu, err := repo.FindByID(ctx, tuID)
 	if err != nil {
-		return &denial{fiber.StatusNotFound, "tenant user not found"}
+		return &denial{http.StatusNotFound, "tenant user not found"}
 	}
 	if tu.UserID != uint64(caller.UserID) || tu.TenantID != caller.TenantID {
-		return &denial{fiber.StatusForbidden, "access denied: you do not own this tenant account"}
+		return &denial{http.StatusForbidden, "access denied: you do not own this tenant account"}
 	}
 	return nil
 }
@@ -229,50 +252,50 @@ func checkOwnTenantUser(ctx context.Context, repo repository.TenantUserRepositor
 //   - R2 (/:tenantId/:f1Id):       the F1 that set it and the F1's own F0.
 //
 // F2s and unrelated users are refused ("giấu tuyến trên"). Admins bypass.
-func ValidateAgreementViewer(repo repository.TenantUserRepository) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		caller := authenticatedCaller(c)
-		if caller == nil {
-			return response.Unauthorized(c, "Authentication required")
-		}
-		if caller.IsAdmin {
-			return c.Next()
-		}
-
-		denied := &denial{fiber.StatusForbidden, "access denied: not a party to this agreement"}
-		tenantID, err := uuid.Parse(c.Params("tenantId"))
-		if err != nil || tenantID != caller.TenantID {
-			return denied.send(c)
-		}
-		f1ID, err := uuid.Parse(c.Params("f1Id"))
-		if err != nil {
-			return response.BadRequest(c, "invalid f1Id")
-		}
-		f1, err := repo.FindByID(c.UserContext(), f1ID)
-		if err != nil || f1.TenantID != tenantID || f1.Role != entity.RoleF1 || f1.ParentTenantUserID == nil {
-			return denied.send(c)
-		}
-		isF1 := caller.TenantUserID == f1.ID
-		isUplineF0 := caller.TenantUserID == *f1.ParentTenantUserID
-
-		if rawF0 := c.Params("f0Id"); rawF0 != "" {
-			// R1: the pair in the URL must be a real F0 -> F1 link.
-			f0ID, err := uuid.Parse(rawF0)
-			if err != nil {
-				return response.BadRequest(c, "invalid f0Id")
+func ValidateAgreementViewer(repo repository.TenantUserRepository) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			caller := authenticatedCaller(c)
+			if caller == nil {
+				return response.Unauthorized(c, "Authentication required")
 			}
-			if *f1.ParentTenantUserID != f0ID {
+			if caller.IsAdmin {
+				return next(c)
+			}
+
+			denied := &denial{http.StatusForbidden, "access denied: not a party to this agreement"}
+			tenantID, err := uuid.Parse(c.Param("tenantId"))
+			if err != nil || tenantID != caller.TenantID {
 				return denied.send(c)
 			}
-		}
+			f1ID, err := uuid.Parse(c.Param("f1Id"))
+			if err != nil {
+				return response.BadRequest(c, "invalid f1Id")
+			}
+			f1, err := repo.FindByID(c.Request().Context(), f1ID)
+			if err != nil || f1.TenantID != tenantID || f1.Role != entity.RoleF1 || f1.ParentTenantUserID == nil {
+				return denied.send(c)
+			}
+			isF1 := caller.TenantUserID == f1.ID
+			isUplineF0 := caller.TenantUserID == *f1.ParentTenantUserID
 
-		if !isF1 && !isUplineF0 {
-			return denied.send(c)
+			if rawF0 := c.Param("f0Id"); rawF0 != "" {
+				f0ID, err := uuid.Parse(rawF0)
+				if err != nil {
+					return response.BadRequest(c, "invalid f0Id")
+				}
+				if *f1.ParentTenantUserID != f0ID {
+					return denied.send(c)
+				}
+			}
+
+			if !isF1 && !isUplineF0 {
+				return denied.send(c)
+			}
+			if d := checkOwnTenantUser(c.Request().Context(), repo, caller, caller.TenantUserID); d != nil {
+				return d.send(c)
+			}
+			return next(c)
 		}
-		// Confirm the caller's own membership still matches the token.
-		if d := checkOwnTenantUser(c.UserContext(), repo, caller, caller.TenantUserID); d != nil {
-			return d.send(c)
-		}
-		return c.Next()
 	}
 }

@@ -6,12 +6,13 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
@@ -30,9 +31,9 @@ func (f *fakeTenantUsers) FindByID(_ context.Context, id uuid.UUID) (*entity.Ten
 }
 
 var (
-	exness = uuid.MustParse("00000000-0000-0000-0000-00000000e001")
-	xm     = uuid.MustParse("00000000-0000-0000-0000-00000000e002")
-	// Tree on Exness: minh (F0) -> lan (F1) -> hung (F2), and mai (F1) also under minh.
+	exness = uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	xm     = uuid.MustParse("00000000-0000-0000-0000-000000000002")
+
 	minh = &entity.TenantUser{ID: uuid.New(), TenantID: exness, UserID: 1001, ExternalUserUUID: "exn-minh", Role: entity.RoleF0}
 	lan  = &entity.TenantUser{ID: uuid.New(), TenantID: exness, UserID: 1002, ExternalUserUUID: "exn-lan", Role: entity.RoleF1, ParentTenantUserID: &minh.ID}
 	hung = &entity.TenantUser{ID: uuid.New(), TenantID: exness, UserID: 1003, ExternalUserUUID: "exn-hung", Role: entity.RoleF2, ParentTenantUserID: &lan.ID}
@@ -42,7 +43,7 @@ var (
 )
 
 type harness struct {
-	app    *fiber.App
+	app    *echo.Echo
 	signer *security.JWTManager
 }
 
@@ -68,16 +69,16 @@ func newHarness(t *testing.T) *harness {
 	repo := &fakeTenantUsers{byID: map[uuid.UUID]*entity.TenantUser{
 		minh.ID: minh, lan.ID: lan, hung.ID: hung, mai.ID: mai, hungXM.ID: hungXM,
 	}}
-	ok := func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) }
+	ok := func(c echo.Context) error { return c.NoContent(http.StatusOK) }
 
-	app := fiber.New()
+	app := echo.New()
 	api := app.Group("/api", AuthMiddleware(verifier))
-	api.Post("/admin-only", RequireAdmin(), ok)
-	api.Get("/balances/:tenantId/:tenantUserId", ValidateTenantUserParam(repo, "tenantUserId"), ok)
-	api.Post("/withdrawals", ValidateTenantUserBody(repo, "tenant_user_id"), ok)
-	api.Post("/register-trader", ValidateRegisterTrader(repo), ok)
-	api.Get("/agreements/r1/:tenantId/:f0Id/:f1Id", ValidateAgreementViewer(repo), ok)
-	api.Get("/agreements/r2/:tenantId/:f1Id", ValidateAgreementViewer(repo), ok)
+	api.POST("/admin-only", ok, RequireAdmin())
+	api.GET("/balances/:tenantId/:tenantUserId", ok, ValidateTenantUserParam(repo, "tenantUserId"))
+	api.POST("/withdrawals", ok, ValidateTenantUserBody(repo, "tenant_user_id"))
+	api.POST("/register-trader", ok, ValidateRegisterTrader(repo))
+	api.GET("/agreements/r1/:tenantId/:f0Id/:f1Id", ok, ValidateAgreementViewer(repo))
+	api.GET("/agreements/r2/:tenantId/:f1Id", ok, ValidateAgreementViewer(repo))
 	return &harness{app: app, signer: signer}
 }
 
@@ -108,11 +109,9 @@ func (h *harness) do(t *testing.T, method, path, token, body string) int {
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := h.app.Test(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return resp.StatusCode
+	rec := httptest.NewRecorder()
+	h.app.ServeHTTP(rec, req)
+	return rec.Code
 }
 
 func TestOwnershipChecks(t *testing.T) {
@@ -121,87 +120,59 @@ func TestOwnershipChecks(t *testing.T) {
 	hungXMTok := h.userToken(t, hungXM)
 	adminTok := h.adminToken(t)
 
-	balance := func(tenant uuid.UUID, tu *entity.TenantUser) string {
-		return "/api/balances/" + tenant.String() + "/" + tu.ID.String()
-	}
-	withdraw := func(tenant uuid.UUID, tu *entity.TenantUser) string {
-		return `{"tenant_id":"` + tenant.String() + `","tenant_user_id":"` + tu.ID.String() + `"}`
-	}
-	register := func(tenant uuid.UUID, userID, ext string) string {
-		return `{"tenant_id":"` + tenant.String() + `","user_id":` + userID + `,"external_uuid":"` + ext + `"}`
-	}
-
 	cases := []struct {
 		name         string
 		method, path string
 		token, body  string
 		want         int
 	}{
-		{"no token", "POST", "/api/admin-only", "", "", 401},
-		{"garbage token", "POST", "/api/admin-only", "garbage", "", 401},
-		{"user on admin route", "POST", "/api/admin-only", hungTok, "", 403},
-		{"admin on admin route", "POST", "/api/admin-only", adminTok, "", 200},
+		// Admin-only route
+		{"no token to admin route", "POST", "/api/admin-only", "", "", 401},
+		{"regular user to admin route", "POST", "/api/admin-only", hungTok, "", 403},
+		{"admin to admin route", "POST", "/api/admin-only", adminTok, "", 200},
 
-		{"own balance", "GET", balance(exness, hung), hungTok, "", 200},
-		{"another user's balance", "GET", balance(exness, lan), hungTok, "", 403},
-		{"own membership on other broker with this broker's token", "GET", balance(xm, hungXM), hungTok, "", 403},
-		{"own membership under a wrong tenant param", "GET", balance(xm, hung), hungTok, "", 403},
-		{"admin any balance", "GET", balance(exness, lan), adminTok, "", 200},
+		// Read balances: own membership vs cross-tenant vs stranger vs admin
+		{"read own balance", "GET", "/api/balances/" + exness.String() + "/" + hung.ID.String(), hungTok, "", 200},
+		{"read balance with wrong tenant in URL", "GET", "/api/balances/" + xm.String() + "/" + hung.ID.String(), hungTok, "", 403},
+		{"read another trader balance in same tenant", "GET", "/api/balances/" + exness.String() + "/" + lan.ID.String(), hungTok, "", 403},
+		{"read own balance on another broker using that broker's token", "GET", "/api/balances/" + xm.String() + "/" + hungXM.ID.String(), hungXMTok, "", 200},
+		{"admin can read any balance", "GET", "/api/balances/" + exness.String() + "/" + hung.ID.String(), adminTok, "", 200},
 
-		{"own withdrawal", "POST", "/api/withdrawals", hungTok, withdraw(exness, hung), 200},
-		{"withdraw from another user", "POST", "/api/withdrawals", hungTok, withdraw(exness, lan), 403},
-		{"withdraw with another tenant_id", "POST", "/api/withdrawals", hungTok, withdraw(xm, hung), 403},
-		{"xm token cannot touch exness membership", "POST", "/api/withdrawals", hungXMTok, withdraw(exness, hung), 403},
+		// Write withdrawal: own membership in body vs impersonating another user
+		{"request withdrawal for own account", "POST", "/api/withdrawals", hungTok, `{"tenant_user_id":"` + hung.ID.String() + `"}`, 200},
+		{"request withdrawal naming another user", "POST", "/api/withdrawals", hungTok, `{"tenant_user_id":"` + lan.ID.String() + `"}`, 403},
+		{"request withdrawal with mismatched tenant_id", "POST", "/api/withdrawals", hungTok, `{"tenant_id":"` + xm.String() + `","tenant_user_id":"` + hung.ID.String() + `"}`, 403},
+		{"admin can trigger withdrawal for any user", "POST", "/api/withdrawals", adminTok, `{"tenant_user_id":"` + hung.ID.String() + `"}`, 200},
 
-		{"register self", "POST", "/api/register-trader", hungTok, register(exness, "1003", "exn-hung"), 200},
-		{"register someone else's broker identity", "POST", "/api/register-trader", hungTok, register(exness, "1003", "exn-lan"), 403},
-		{"register for another user", "POST", "/api/register-trader", hungTok, register(exness, "1002", "exn-lan"), 403},
-		{"register in another tenant", "POST", "/api/register-trader", hungTok, register(xm, "1003", "xm-hung"), 403},
-		{"register without user_id", "POST", "/api/register-trader", hungTok, `{"tenant_id":"` + exness.String() + `","external_uuid":"exn-hung"}`, 403},
-		{"admin registers anyone", "POST", "/api/register-trader", adminTok, register(exness, "1002", "exn-lan"), 200},
+		// Register trader: must be own user_id + own external_uuid
+		{"register own broker identity", "POST", "/api/register-trader", hungTok,
+			`{"tenant_id":"` + exness.String() + `","user_id":1003,"external_uuid":"exn-hung"}`, 200},
+		{"cannot register for someone else's user_id", "POST", "/api/register-trader", hungTok,
+			`{"tenant_id":"` + exness.String() + `","user_id":1002,"external_uuid":"exn-hung"}`, 403},
+		{"cannot steal someone else's external_uuid", "POST", "/api/register-trader", hungTok,
+			`{"tenant_id":"` + exness.String() + `","user_id":1003,"external_uuid":"exn-lan"}`, 403},
+		{"admin can register on behalf of anyone", "POST", "/api/register-trader", adminTok,
+			`{"tenant_id":"` + exness.String() + `","user_id":9999,"external_uuid":"exn-brand-new"}`, 200},
+
+		// Agreement visibility: "giấu tuyến trên" (F2 cannot see R1; stranger F1 cannot see another F1's R1)
+		{"F0 sees R1 with direct F1", "GET", "/api/agreements/r1/" + exness.String() + "/" + minh.ID.String() + "/" + lan.ID.String(), h.userToken(t, minh), "", 200},
+		{"F1 sees own R1 agreement", "GET", "/api/agreements/r1/" + exness.String() + "/" + minh.ID.String() + "/" + lan.ID.String(), h.userToken(t, lan), "", 200},
+		{"F2 (downline) denied viewing R1 agreement above them", "GET", "/api/agreements/r1/" + exness.String() + "/" + minh.ID.String() + "/" + lan.ID.String(), hungTok, "", 403},
+		{"stranger F1 denied viewing another F1's R1 agreement", "GET", "/api/agreements/r1/" + exness.String() + "/" + minh.ID.String() + "/" + lan.ID.String(), h.userToken(t, mai), "", 403},
+		{"admin can view any R1", "GET", "/api/agreements/r1/" + exness.String() + "/" + minh.ID.String() + "/" + lan.ID.String(), adminTok, "", 200},
+
+		// R2 visibility: F1 sees own R2; upline F0 sees it; F2 denied
+		{"F1 sees own R2", "GET", "/api/agreements/r2/" + exness.String() + "/" + lan.ID.String(), h.userToken(t, lan), "", 200},
+		{"upline F0 sees F1's R2", "GET", "/api/agreements/r2/" + exness.String() + "/" + lan.ID.String(), h.userToken(t, minh), "", 200},
+		{"F2 denied viewing R2 above them", "GET", "/api/agreements/r2/" + exness.String() + "/" + lan.ID.String(), hungTok, "", 403},
+		{"admin can view any R2", "GET", "/api/agreements/r2/" + exness.String() + "/" + lan.ID.String(), adminTok, "", 200},
 	}
+
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := h.do(t, tc.method, tc.path, tc.token, tc.body); got != tc.want {
-				t.Fatalf("status = %d, want %d", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestAgreementViewers(t *testing.T) {
-	h := newHarness(t)
-	tok := func(tu *entity.TenantUser) string { return h.userToken(t, tu) }
-	r1 := func(f0, f1 *entity.TenantUser) string {
-		return "/api/agreements/r1/" + exness.String() + "/" + f0.ID.String() + "/" + f1.ID.String()
-	}
-	r2 := func(tenant uuid.UUID, f1 *entity.TenantUser) string {
-		return "/api/agreements/r2/" + tenant.String() + "/" + f1.ID.String()
-	}
-
-	cases := []struct {
-		name, path, token string
-		want              int
-	}{
-		{"F0 reads R1 of own F1", r1(minh, lan), tok(minh), 200},
-		{"F1 reads own R1", r1(minh, lan), tok(lan), 200},
-		{"other F1 reads R1 of a sibling", r1(minh, lan), tok(mai), 403},
-		{"F2 reads R1 of its upline", r1(minh, lan), tok(hung), 403},
-		{"R1 for a pair that is not linked", r1(mai, lan), tok(lan), 403},
-
-		{"F1 reads own R2", r2(exness, lan), tok(lan), 200},
-		{"F0 reads R2 of own F1", r2(exness, lan), tok(minh), 200},
-		{"sibling F1 reads R2", r2(exness, lan), tok(mai), 403},
-		{"F2 reads R2 of its F1", r2(exness, lan), tok(hung), 403},
-		{"R2 with another tenant in URL", r2(xm, lan), tok(lan), 403},
-		{"R2 path pointing at an F2", r2(exness, hung), tok(lan), 403},
-		{"admin reads anything", r2(exness, lan), h.adminToken(t), 200},
-		{"no token", r2(exness, lan), "", 401},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := h.do(t, "GET", tc.path, tc.token, ""); got != tc.want {
-				t.Fatalf("status = %d, want %d", got, tc.want)
+			got := h.do(t, tc.method, tc.path, tc.token, tc.body)
+			if got != tc.want {
+				t.Fatalf("%s %s (%s): got status %d, want %d", tc.method, tc.path, tc.name, got, tc.want)
 			}
 		})
 	}

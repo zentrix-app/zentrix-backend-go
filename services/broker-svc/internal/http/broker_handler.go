@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
@@ -16,11 +18,10 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/service"
 )
 
-// BrokerHandler serves the broker data contract v1 (docs/business/broker-data-contract.md).
 type BrokerHandler struct {
 	processor *service.Processor
 	puller    *service.StatementPuller
-	tenants   map[string]uuid.UUID // broker code -> tenant
+	tenants   map[string]uuid.UUID
 	logger    logger.Logger
 }
 
@@ -29,8 +30,8 @@ func NewBrokerHandler(processor *service.Processor, puller *service.StatementPul
 }
 
 // HealthCheck handles GET /health and /api/v1/brokers/health
-func (h *BrokerHandler) HealthCheck(c *fiber.Ctx) error {
-	return response.Success(c, fiber.StatusOK, "broker adapter service is healthy", fiber.Map{
+func (h *BrokerHandler) HealthCheck(c echo.Context) error {
+	return response.Success(c, http.StatusOK, "broker adapter service is healthy", echo.Map{
 		"service":   "broker-svc",
 		"status":    "UP",
 		"timestamp": time.Now().UTC().Format(time.RFC3339),
@@ -51,7 +52,7 @@ func (h *BrokerHandler) HealthCheck(c *fiber.Ctx) error {
 // @Security BearerAuth
 // @Failure 401 {object} response.ResponseModel "Admin token required"
 // @Router /brokers/reports/csv [post]
-func (h *BrokerHandler) UploadCSVReport(ctx *fiber.Ctx) error {
+func (h *BrokerHandler) UploadCSVReport(ctx echo.Context) error {
 	tenantID, err := uuid.Parse(ctx.FormValue("tenant_id"))
 	if err != nil {
 		return response.BadRequest(ctx, "tenant_id form field must be a tenant UUID")
@@ -72,11 +73,11 @@ func (h *BrokerHandler) UploadCSVReport(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "CSV parsing failed: "+err.Error())
 	}
 
-	res, err := h.processor.IngestTrades(ctx.UserContext(), tenantID, trades)
+	res, err := h.processor.IngestTrades(ctx.Request().Context(), tenantID, trades)
 	if err != nil {
 		return h.fail(ctx, err)
 	}
-	return response.Success(ctx, fiber.StatusOK, "broker CSV report processed", res)
+	return response.Success(ctx, http.StatusOK, "broker CSV report processed", res)
 }
 
 // WebhookIngest handles POST /api/v1/brokers/webhooks/{broker}
@@ -94,22 +95,27 @@ func (h *BrokerHandler) UploadCSVReport(ctx *fiber.Ctx) error {
 // @Failure 401 {object} response.ResponseModel "Invalid signature"
 // @Failure 503 {object} response.ResponseModel "Database or Kafka unavailable, retry"
 // @Router /brokers/webhooks/{broker} [post]
-func (h *BrokerHandler) WebhookIngest(ctx *fiber.Ctx) error {
+func (h *BrokerHandler) WebhookIngest(ctx echo.Context) error {
 	tenantID, ok := webhookTenant(ctx)
 	if !ok {
 		return response.Unauthorized(ctx, "webhook not authenticated")
 	}
 
+	bodyBytes, err := io.ReadAll(ctx.Request().Body)
+	if err != nil {
+		return response.BadRequest(ctx, "failed to read request body")
+	}
+
 	var env entity.WebhookEnvelope
-	if err := decodeBody(ctx.Body(), &env); err != nil {
+	if err := decodeBody(bodyBytes, &env); err != nil {
 		return response.BadRequest(ctx, "invalid JSON envelope: "+err.Error())
 	}
 
-	res, err := h.processor.ProcessWebhook(ctx.UserContext(), tenantID, &env)
+	res, err := h.processor.ProcessWebhook(ctx.Request().Context(), tenantID, &env)
 	if err != nil {
 		return h.fail(ctx, err)
 	}
-	return response.Success(ctx, fiber.StatusOK, "webhook processed", res)
+	return response.Success(ctx, http.StatusOK, "webhook processed", res)
 }
 
 // UploadStatement handles POST /api/v1/brokers/{broker}/statements
@@ -125,22 +131,27 @@ func (h *BrokerHandler) WebhookIngest(ctx *fiber.Ctx) error {
 // @Failure 404 {object} response.ResponseModel "Unknown broker"
 // @Security BearerAuth
 // @Router /brokers/{broker}/statements [post]
-func (h *BrokerHandler) UploadStatement(ctx *fiber.Ctx) error {
-	tenantID, ok := h.tenants[strings.ToLower(ctx.Params("broker"))]
+func (h *BrokerHandler) UploadStatement(ctx echo.Context) error {
+	tenantID, ok := h.tenants[strings.ToLower(ctx.Param("broker"))]
 	if !ok {
 		return response.NotFound(ctx, "unknown broker")
 	}
 
+	bodyBytes, err := io.ReadAll(ctx.Request().Body)
+	if err != nil {
+		return response.BadRequest(ctx, "failed to read request body")
+	}
+
 	var st entity.Statement
-	if err := decodeBody(ctx.Body(), &st); err != nil {
+	if err := decodeBody(bodyBytes, &st); err != nil {
 		return response.BadRequest(ctx, "invalid JSON statement: "+err.Error())
 	}
 
-	res, err := h.processor.ProcessStatement(ctx.UserContext(), tenantID, &st, entity.StatementSourceUpload)
+	res, err := h.processor.ProcessStatement(ctx.Request().Context(), tenantID, &st, entity.StatementSourceUpload)
 	if err != nil {
 		return h.fail(ctx, err)
 	}
-	return response.Success(ctx, fiber.StatusOK, "statement processed", res)
+	return response.Success(ctx, http.StatusOK, "statement processed", res)
 }
 
 // PullStatement handles POST /api/v1/brokers/{broker}/statements/pull
@@ -156,12 +167,12 @@ func (h *BrokerHandler) UploadStatement(ctx *fiber.Ctx) error {
 // @Failure 503 {object} response.ResponseModel "Broker endpoint, database or Kafka unavailable"
 // @Security BearerAuth
 // @Router /brokers/{broker}/statements/pull [post]
-func (h *BrokerHandler) PullStatement(ctx *fiber.Ctx) error {
-	res, err := h.puller.PullNow(ctx.UserContext(), strings.ToLower(ctx.Params("broker")), ctx.Query("date"))
+func (h *BrokerHandler) PullStatement(ctx echo.Context) error {
+	res, err := h.puller.PullNow(ctx.Request().Context(), strings.ToLower(ctx.Param("broker")), ctx.QueryParam("date"))
 	if err != nil {
 		return h.fail(ctx, err)
 	}
-	return response.Success(ctx, fiber.StatusOK, "statement pulled and processed", res)
+	return response.Success(ctx, http.StatusOK, "statement pulled and processed", res)
 }
 
 // ListPartners handles GET /api/v1/brokers/{broker}/partners
@@ -174,19 +185,19 @@ func (h *BrokerHandler) PullStatement(ctx *fiber.Ctx) error {
 // @Failure 404 {object} response.ResponseModel "Unknown broker"
 // @Security BearerAuth
 // @Router /brokers/{broker}/partners [get]
-func (h *BrokerHandler) ListPartners(ctx *fiber.Ctx) error {
-	tenantID, ok := h.tenants[strings.ToLower(ctx.Params("broker"))]
+func (h *BrokerHandler) ListPartners(ctx echo.Context) error {
+	tenantID, ok := h.tenants[strings.ToLower(ctx.Param("broker"))]
 	if !ok {
 		return response.NotFound(ctx, "unknown broker")
 	}
-	partners, err := h.processor.ListPartners(ctx.UserContext(), tenantID)
+	partners, err := h.processor.ListPartners(ctx.Request().Context(), tenantID)
 	if err != nil {
 		return h.fail(ctx, err)
 	}
-	return response.Success(ctx, fiber.StatusOK, "broker partners", partners)
+	return response.Success(ctx, http.StatusOK, "broker partners", partners)
 }
 
-func (h *BrokerHandler) fail(ctx *fiber.Ctx, err error) error {
+func (h *BrokerHandler) fail(ctx echo.Context, err error) error {
 	switch {
 	case errors.Is(err, service.ErrInvalidEnvelope):
 		return response.BadRequest(ctx, err.Error())
@@ -197,7 +208,7 @@ func (h *BrokerHandler) fail(ctx *fiber.Ctx, err error) error {
 			h.logger.Error("broker ingestion failed", logger.Error(err))
 		}
 		// Infrastructure failure: nothing is lost, the sender retries.
-		return response.Error(ctx, fiber.StatusServiceUnavailable, "temporarily unavailable, retry later", nil)
+		return response.Error(ctx, http.StatusServiceUnavailable, "temporarily unavailable, retry later", nil)
 	}
 }
 

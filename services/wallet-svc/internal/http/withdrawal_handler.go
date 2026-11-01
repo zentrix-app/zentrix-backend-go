@@ -1,8 +1,10 @@
 package http
 
 import (
-	"github.com/gofiber/fiber/v2"
+	"net/http"
+
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
@@ -33,9 +35,9 @@ func NewWithdrawalHandler(log logger.Logger, walletSvc service.WalletService) *W
 // @Success 201 {object} response.ResponseModel "Withdrawal requested"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /withdrawals/request [post]
-func (h *WithdrawalHandler) RequestWithdrawal(ctx *fiber.Ctx) error {
+func (h *WithdrawalHandler) RequestWithdrawal(ctx echo.Context) error {
 	var body dto.RequestWithdrawalRequest
-	if err := ctx.BodyParser(&body); err != nil {
+	if err := ctx.Bind(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
@@ -56,7 +58,7 @@ func (h *WithdrawalHandler) RequestWithdrawal(ctx *fiber.Ctx) error {
 		return response.BadRequest(ctx, "invalid amount")
 	}
 
-	w, err := h.walletSvc.RequestWithdrawal(ctx.UserContext(), service.RequestWithdrawalCommand{
+	w, err := h.walletSvc.RequestWithdrawal(ctx.Request().Context(), service.RequestWithdrawalCommand{
 		TenantID:       tID,
 		TenantUserID:   tuID,
 		UserWalletID:   uwID,
@@ -65,10 +67,10 @@ func (h *WithdrawalHandler) RequestWithdrawal(ctx *fiber.Ctx) error {
 		WalletAddress:  body.WalletAddress,
 	})
 	if err != nil {
-		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
+		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
 	}
 
-	return response.Success(ctx, fiber.StatusCreated, "withdrawal requested", w)
+	return response.Success(ctx, http.StatusCreated, "withdrawal requested", w)
 }
 
 // ConfirmWithdrawal godoc
@@ -82,23 +84,23 @@ func (h *WithdrawalHandler) RequestWithdrawal(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Withdrawal confirmed"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /withdrawals/{id}/confirm [post]
-func (h *WithdrawalHandler) ConfirmWithdrawal(ctx *fiber.Ctx) error {
-	wID, err := uuid.Parse(ctx.Params("id"))
+func (h *WithdrawalHandler) ConfirmWithdrawal(ctx echo.Context) error {
+	wID, err := uuid.Parse(ctx.Param("id"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid withdrawal id")
 	}
 
 	var body dto.ConfirmWithdrawalRequest
-	if err := ctx.BodyParser(&body); err != nil {
+	if err := ctx.Bind(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
-	w, err := h.walletSvc.ConfirmWithdrawal(ctx.UserContext(), wID, body.BlockNumber, body.TxHash)
+	w, err := h.walletSvc.ConfirmWithdrawal(ctx.Request().Context(), wID, body.BlockNumber, body.TxHash)
 	if err != nil {
-		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
+		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, "withdrawal confirmed", w)
+	return response.Success(ctx, http.StatusOK, "withdrawal confirmed", w)
 }
 
 // FailWithdrawal godoc
@@ -112,21 +114,21 @@ func (h *WithdrawalHandler) ConfirmWithdrawal(ctx *fiber.Ctx) error {
 // @Success 200 {object} response.ResponseModel "Withdrawal failed and refunded"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /withdrawals/{id}/fail [post]
-func (h *WithdrawalHandler) FailWithdrawal(ctx *fiber.Ctx) error {
-	wID, err := uuid.Parse(ctx.Params("id"))
+func (h *WithdrawalHandler) FailWithdrawal(ctx echo.Context) error {
+	wID, err := uuid.Parse(ctx.Param("id"))
 	if err != nil {
 		return response.BadRequest(ctx, "invalid withdrawal id")
 	}
 
 	var body dto.FailWithdrawalRequest
-	if err := ctx.BodyParser(&body); err != nil {
+	if err := ctx.Bind(&body); err != nil {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
-	w, err := h.walletSvc.FailWithdrawal(ctx.UserContext(), wID, body.Reason)
+	w, err := h.walletSvc.FailWithdrawal(ctx.Request().Context(), wID, body.Reason)
 	if err != nil {
-		return response.Error(ctx, fiber.StatusBadRequest, err.Error(), err)
+		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
 	}
 
-	return response.Success(ctx, fiber.StatusOK, "withdrawal failed and refunded", w)
+	return response.Success(ctx, http.StatusOK, "withdrawal failed and refunded", w)
 }
