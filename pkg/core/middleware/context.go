@@ -3,7 +3,7 @@ package middleware
 import (
 	"context"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 )
 
@@ -21,55 +21,62 @@ const (
 	DefaultTimezone = "UTC"
 )
 
-// Context extracts IP, timezone and user-agent into locals and user context.
-//
-// The client IP comes from c.IP(). Behind a gateway, configure fiber.Config
-// ProxyHeader and TrustedProxies so c.IP() reports the real client instead of
-// the gateway; raw forwarding headers are never trusted here.
-func Context() fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		ip := c.IP()
+// Context extracts IP, timezone and user-agent into echo context and request context.
+func Context() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			ip := c.RealIP()
 
-		tz := c.Get("X-Timezone")
-		if tz == "" {
-			tz = DefaultTimezone
+			tz := c.Request().Header.Get("X-Timezone")
+			if tz == "" {
+				tz = DefaultTimezone
+			}
+
+			ua := c.Request().UserAgent()
+
+			c.Set(string(IPAddressKey), ip)
+			c.Set(string(TimezoneKey), tz)
+			c.Set(string(UserAgentKey), ua)
+
+			ctx := c.Request().Context()
+			ctx = context.WithValue(ctx, IPAddressKey, ip)
+			ctx = context.WithValue(ctx, TimezoneKey, tz)
+			ctx = context.WithValue(ctx, UserAgentKey, ua)
+			c.SetRequest(c.Request().WithContext(ctx))
+
+			return next(c)
 		}
-
-		ua := c.Get("User-Agent")
-
-		c.Locals(string(IPAddressKey), ip)
-		c.Locals(string(TimezoneKey), tz)
-		c.Locals(string(UserAgentKey), ua)
-
-		ctx := c.UserContext()
-		ctx = context.WithValue(ctx, IPAddressKey, ip)
-		ctx = context.WithValue(ctx, TimezoneKey, tz)
-		ctx = context.WithValue(ctx, UserAgentKey, ua)
-		c.SetUserContext(ctx)
-
-		return c.Next()
 	}
 }
 
-// GetIPAddress gets IP from fiber ctx
-func GetIPAddress(c *fiber.Ctx) string {
-	if v, ok := c.Locals(string(IPAddressKey)).(string); ok {
+// GetIPAddress gets IP from echo context
+func GetIPAddress(c echo.Context) string {
+	if c == nil {
+		return ""
+	}
+	if v, ok := c.Get(string(IPAddressKey)).(string); ok {
 		return v
 	}
 	return ""
 }
 
-// GetTimezone gets timezone from fiber ctx
-func GetTimezone(c *fiber.Ctx) string {
-	if v, ok := c.Locals(string(TimezoneKey)).(string); ok {
+// GetTimezone gets timezone from echo context
+func GetTimezone(c echo.Context) string {
+	if c == nil {
+		return DefaultTimezone
+	}
+	if v, ok := c.Get(string(TimezoneKey)).(string); ok {
 		return v
 	}
 	return DefaultTimezone
 }
 
-// GetUserAgent gets user agent from fiber ctx
-func GetUserAgent(c *fiber.Ctx) string {
-	if v, ok := c.Locals(string(UserAgentKey)).(string); ok {
+// GetUserAgent gets user agent from echo context
+func GetUserAgent(c echo.Context) string {
+	if c == nil {
+		return ""
+	}
+	if v, ok := c.Get(string(UserAgentKey)).(string); ok {
 		return v
 	}
 	return ""

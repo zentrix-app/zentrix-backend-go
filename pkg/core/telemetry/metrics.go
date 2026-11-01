@@ -8,12 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/labstack/echo/v4"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"github.com/valyala/fasthttp"
-	"github.com/valyala/fasthttp/fasthttpadaptor"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 )
 
@@ -36,8 +34,7 @@ type Metrics struct {
 	rawGaugeVecs   map[string]*prometheus.GaugeVec
 	rawGauges      map[string]prometheus.Gauge
 
-	httpHandler     http.Handler
-	fasthttpHandler fasthttp.RequestHandler
+	httpHandler http.Handler
 }
 
 // NewMetrics initializes an official Prometheus registry with Go and Process runtime collectors.
@@ -86,7 +83,6 @@ func NewMetrics(servicePrefix string) *Metrics {
 		rawGaugeVecs:           make(map[string]*prometheus.GaugeVec),
 		rawGauges:              make(map[string]prometheus.Gauge),
 		httpHandler:            promHandler,
-		fasthttpHandler:        fasthttpadaptor.NewFastHTTPHandler(promHandler),
 	}
 }
 
@@ -101,26 +97,28 @@ func (m *Metrics) HTTPHandler() http.Handler {
 }
 
 // Middleware records HTTP request count, error count, and latency using Prometheus collectors.
-func (m *Metrics) Middleware() fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		started := time.Now()
-		err := c.Next()
-		duration := time.Since(started).Seconds()
+func (m *Metrics) Middleware() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			started := time.Now()
+			err := next(c)
+			duration := time.Since(started).Seconds()
 
-		status := response.StatusFor(c, err)
-		m.httpRequestsTotal.Inc()
-		if status >= 500 {
-			m.httpRequestErrorsTotal.Inc()
+			status := response.StatusFor(c, err)
+			m.httpRequestsTotal.Inc()
+			if status >= 500 {
+				m.httpRequestErrorsTotal.Inc()
+			}
+
+			route := c.Path()
+			if route == "" {
+				route = "unmatched"
+			}
+			statusStr := strconv.Itoa(status)
+			m.httpRequestDurations.WithLabelValues(c.Request().Method, route, statusStr).Observe(duration)
+
+			return err
 		}
-
-		route := c.Route().Path
-		if route == "" {
-			route = "unmatched"
-		}
-		statusStr := strconv.Itoa(status)
-		m.httpRequestDurations.WithLabelValues(c.Method(), route, statusStr).Observe(duration)
-
-		return err
 	}
 }
 
@@ -215,8 +213,8 @@ func (m *Metrics) SetRawGauge(fullName, help string, val int64) {
 }
 
 // Handler outputs metrics using the official Prometheus HTTP handler.
-func (m *Metrics) Handler(c *fiber.Ctx) error {
-	m.fasthttpHandler(c.Context())
+func (m *Metrics) Handler(c echo.Context) error {
+	m.httpHandler.ServeHTTP(c.Response(), c.Request())
 	return nil
 }
 

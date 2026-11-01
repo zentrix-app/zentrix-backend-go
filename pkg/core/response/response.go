@@ -2,11 +2,12 @@ package response
 
 import (
 	"errors"
+	"net/http"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/labstack/echo/v4"
 )
 
-// ErrorLocalsKey is the fiber.Ctx Locals key under which Error stores the
+// ErrorLocalsKey is the echo.Context key under which Error stores the
 // underlying error, so request logging can record it even when it is hidden
 // from the client.
 const ErrorLocalsKey = "response_error"
@@ -40,8 +41,8 @@ type Pagination struct {
 }
 
 // Success returns a standard 2xx response
-func Success(c *fiber.Ctx, statusCode int, message string, data interface{}) error {
-	return c.Status(statusCode).JSON(ResponseModel{
+func Success(c echo.Context, statusCode int, message string, data interface{}) error {
+	return c.JSON(statusCode, ResponseModel{
 		StatusCode: statusCode,
 		Message:    message,
 		Data:       data,
@@ -49,8 +50,8 @@ func Success(c *fiber.Ctx, statusCode int, message string, data interface{}) err
 }
 
 // SuccessPagination returns a standard paginated response
-func SuccessPagination(c *fiber.Ctx, statusCode int, message string, pagination Pagination, data interface{}) error {
-	return c.Status(statusCode).JSON(ResponsePaginationModel{
+func SuccessPagination(c echo.Context, statusCode int, message string, pagination Pagination, data interface{}) error {
+	return c.JSON(statusCode, ResponsePaginationModel{
 		StatusCode: statusCode,
 		Message:    message,
 		Data:       data,
@@ -59,29 +60,29 @@ func SuccessPagination(c *fiber.Ctx, statusCode int, message string, pagination 
 }
 
 // Created returns a standard 201 Created response
-func Created(c *fiber.Ctx, message string, data interface{}) error {
-	return Success(c, fiber.StatusCreated, message, data)
+func Created(c echo.Context, message string, data interface{}) error {
+	return Success(c, http.StatusCreated, message, data)
 }
 
 // NoContent returns a standard 204 No Content response
-func NoContent(c *fiber.Ctx) error {
-	return c.SendStatus(fiber.StatusNoContent)
+func NoContent(c echo.Context) error {
+	return c.NoContent(http.StatusNoContent)
 }
 
 // Error returns a standardized error response. For 5xx statuses the error
 // detail is replaced with a generic message; the real error is kept in
-// c.Locals(ErrorLocalsKey) for logging.
-func Error(c *fiber.Ctx, statusCode int, message string, err error) error {
+// c.Set(ErrorLocalsKey, err) for logging.
+func Error(c echo.Context, statusCode int, message string, err error) error {
 	var errStr *string
 	if err != nil {
-		c.Locals(ErrorLocalsKey, err)
+		c.Set(ErrorLocalsKey, err)
 		s := err.Error()
-		if statusCode >= fiber.StatusInternalServerError {
+		if statusCode >= http.StatusInternalServerError {
 			s = internalErrorMessage
 		}
 		errStr = &s
 	}
-	return c.Status(statusCode).JSON(ResponseModel{
+	return c.JSON(statusCode, ResponseModel{
 		StatusCode: statusCode,
 		Message:    message,
 		Error:      errStr,
@@ -90,7 +91,7 @@ func Error(c *fiber.Ctx, statusCode int, message string, err error) error {
 }
 
 // clientError builds a 4xx response whose error defaults to the message.
-func clientError(c *fiber.Ctx, statusCode int, message string, err []error) error {
+func clientError(c echo.Context, statusCode int, message string, err []error) error {
 	var e error
 	if len(err) > 0 {
 		e = err[0]
@@ -101,58 +102,62 @@ func clientError(c *fiber.Ctx, statusCode int, message string, err []error) erro
 }
 
 // BadRequest (400)
-func BadRequest(c *fiber.Ctx, message string, err ...error) error {
-	return clientError(c, fiber.StatusBadRequest, message, err)
+func BadRequest(c echo.Context, message string, err ...error) error {
+	return clientError(c, http.StatusBadRequest, message, err)
 }
 
 // Unauthorized (401)
-func Unauthorized(c *fiber.Ctx, message string, err ...error) error {
-	return clientError(c, fiber.StatusUnauthorized, message, err)
+func Unauthorized(c echo.Context, message string, err ...error) error {
+	return clientError(c, http.StatusUnauthorized, message, err)
 }
 
 // Forbidden (403)
-func Forbidden(c *fiber.Ctx, message string, err ...error) error {
-	return clientError(c, fiber.StatusForbidden, message, err)
+func Forbidden(c echo.Context, message string, err ...error) error {
+	return clientError(c, http.StatusForbidden, message, err)
 }
 
 // NotFound (404)
-func NotFound(c *fiber.Ctx, message string, err ...error) error {
-	return clientError(c, fiber.StatusNotFound, message, err)
+func NotFound(c echo.Context, message string, err ...error) error {
+	return clientError(c, http.StatusNotFound, message, err)
 }
 
 // Conflict (409)
-func Conflict(c *fiber.Ctx, message string, err ...error) error {
-	return clientError(c, fiber.StatusConflict, message, err)
+func Conflict(c echo.Context, message string, err ...error) error {
+	return clientError(c, http.StatusConflict, message, err)
 }
 
 // UnprocessableEntity (422)
-func UnprocessableEntity(c *fiber.Ctx, message string, err ...error) error {
-	return clientError(c, fiber.StatusUnprocessableEntity, message, err)
+func UnprocessableEntity(c echo.Context, message string, err ...error) error {
+	return clientError(c, http.StatusUnprocessableEntity, message, err)
 }
 
 // TooManyRequests (429)
-func TooManyRequests(c *fiber.Ctx, message string, err ...error) error {
-	return clientError(c, fiber.StatusTooManyRequests, message, err)
+func TooManyRequests(c echo.Context, message string, err ...error) error {
+	return clientError(c, http.StatusTooManyRequests, message, err)
 }
 
 // InternalError (500)
-func InternalError(c *fiber.Ctx, message string, err error) error {
-	return Error(c, fiber.StatusInternalServerError, message, err)
+func InternalError(c echo.Context, message string, err error) error {
+	return Error(c, http.StatusInternalServerError, message, err)
 }
 
-// StatusFor returns the HTTP status a request will end with once Fiber's error
-// handler has run: the code of a returned *fiber.Error, 500 for any other
+// StatusFor returns the HTTP status a request will end with once Echo's error
+// handler has run: the code of a returned *echo.HTTPError, 500 for any other
 // returned error, otherwise the status already written to the response.
-func StatusFor(c *fiber.Ctx, err error) int {
+func StatusFor(c echo.Context, err error) int {
 	if err == nil {
-		if c == nil {
-			return fiber.StatusOK
+		if c == nil || c.Response() == nil {
+			return http.StatusOK
 		}
-		return c.Response().StatusCode()
+		status := c.Response().Status
+		if status == 0 {
+			return http.StatusOK
+		}
+		return status
 	}
-	var fe *fiber.Error
-	if errors.As(err, &fe) {
-		return fe.Code
+	var he *echo.HTTPError
+	if errors.As(err, &he) {
+		return he.Code
 	}
-	return fiber.StatusInternalServerError
+	return http.StatusInternalServerError
 }

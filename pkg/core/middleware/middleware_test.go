@@ -4,24 +4,25 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
 
-func newObservedApp() (*fiber.App, *observer.ObservedLogs) {
+func newObservedApp() (*echo.Echo, *observer.ObservedLogs) {
 	core, logs := observer.New(zap.InfoLevel)
 	log := logger.NewZapLogger(zap.New(core))
-	app := fiber.New()
-	app.Use(RequestID(), Logger(log), ErrorLogger(log), Recover(log), Context())
-	return app, logs
+	e := echo.New()
+	e.Use(RequestID(), Logger(log), ErrorLogger(log), Recover(log), Context())
+	return e, logs
 }
 
 func statusLogged(logs *observer.ObservedLogs, msg string) []int64 {
@@ -33,14 +34,15 @@ func statusLogged(logs *observer.ObservedLogs, msg string) []int64 {
 }
 
 func TestRecover_PanicBecomes500AndIsLogged(t *testing.T) {
-	app, logs := newObservedApp()
-	app.Get("/panic", func(c *fiber.Ctx) error { panic("nil deref") })
+	e, logs := newObservedApp()
+	e.GET("/panic", func(c echo.Context) error { panic("nil deref") })
 
-	resp, err := app.Test(httptest.NewRequest("GET", "/panic", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.StatusCode != 500 {
+	req := httptest.NewRequest(http.MethodGet, "/panic", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	resp := rec.Result()
+
+	if resp.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", resp.StatusCode)
 	}
 	body, _ := io.ReadAll(resp.Body)
@@ -56,15 +58,16 @@ func TestRecover_PanicBecomes500AndIsLogged(t *testing.T) {
 }
 
 func TestLogger_UsesStatusOfReturnedError(t *testing.T) {
-	app, logs := newObservedApp()
-	app.Get("/missing", func(c *fiber.Ctx) error { return fiber.ErrNotFound })
-	app.Get("/boom", func(c *fiber.Ctx) error { return errors.New("db exploded") })
+	e, logs := newObservedApp()
+	e.GET("/missing", func(c echo.Context) error { return echo.ErrNotFound })
+	e.GET("/boom", func(c echo.Context) error { return errors.New("db exploded") })
 
 	for path, want := range map[string]int64{"/missing": 404, "/boom": 500} {
 		logs.TakeAll()
-		if _, err := app.Test(httptest.NewRequest("GET", path, nil)); err != nil {
-			t.Fatal(err)
-		}
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+
 		if got := statusLogged(logs, "HTTP Request"); len(got) != 1 || got[0] != want {
 			t.Errorf("%s: logged status %v, want %d", path, got, want)
 		}
@@ -72,12 +75,16 @@ func TestLogger_UsesStatusOfReturnedError(t *testing.T) {
 }
 
 func TestInternalError_HiddenFromClientButLogged(t *testing.T) {
-	app, logs := newObservedApp()
-	app.Get("/db", func(c *fiber.Ctx) error {
+	e, logs := newObservedApp()
+	e.GET("/db", func(c echo.Context) error {
 		return response.InternalError(c, "get wallet failed", errors.New(`pq: relation "wallets" does not exist`))
 	})
 
-	resp, _ := app.Test(httptest.NewRequest("GET", "/db", nil))
+	req := httptest.NewRequest(http.MethodGet, "/db", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	resp := rec.Result()
+
 	var body response.ResponseModel
 	_ = json.NewDecoder(resp.Body).Decode(&body)
 	if body.Error == nil || strings.Contains(*body.Error, "relation") {
@@ -90,14 +97,17 @@ func TestInternalError_HiddenFromClientButLogged(t *testing.T) {
 }
 
 func TestRequestID_RejectsUnsafeClientValue(t *testing.T) {
-	app, _ := newObservedApp()
-	app.Get("/", func(c *fiber.Ctx) error {
-		return c.SendString(logger.RequestIDFromContext(c.UserContext()))
+	e, _ := newObservedApp()
+	e.GET("/", func(c echo.Context) error {
+		return c.String(http.StatusOK, logger.RequestIDFromContext(c.Request().Context()))
 	})
 
-	req := httptest.NewRequest("GET", "/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set(HeaderXRequestID, "abc\nINFO forged log line")
-	resp, _ := app.Test(req)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	resp := rec.Result()
+
 	body, _ := io.ReadAll(resp.Body)
 	if strings.ContainsAny(string(body), "\n ") || resp.Header.Get(HeaderXRequestID) != string(body) {
 		t.Fatalf("request id not sanitized: %q", body)
@@ -110,9 +120,12 @@ func TestRequestID_RejectsUnsafeClientValue(t *testing.T) {
 		t.Fatalf("generated request id version = %d, want 7", parsed.Version())
 	}
 
-	req = httptest.NewRequest("GET", "/", nil)
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set(HeaderXRequestID, "trace-123")
-	resp, _ = app.Test(req)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	resp = rec.Result()
+
 	body, _ = io.ReadAll(resp.Body)
 	if string(body) != "trace-123" {
 		t.Fatalf("valid request id not kept: %q", body)
@@ -120,22 +133,22 @@ func TestRequestID_RejectsUnsafeClientValue(t *testing.T) {
 }
 
 func TestGetRequestID(t *testing.T) {
-	app := fiber.New()
+	e := echo.New()
 
 	var capturedID string
-	app.Use(RequestID())
-	app.Get("/check", func(c *fiber.Ctx) error {
+	e.Use(RequestID())
+	e.GET("/check", func(c echo.Context) error {
 		capturedID = GetRequestID(c)
-		return c.SendString(capturedID)
+		return c.String(http.StatusOK, capturedID)
 	})
 
-	req := httptest.NewRequest("GET", "/check", nil)
+	req := httptest.NewRequest(http.MethodGet, "/check", nil)
 	req.Header.Set(HeaderXRequestID, "test-corr-id-42")
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.StatusCode != 200 {
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	resp := rec.Result()
+
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
 	if capturedID != "test-corr-id-42" {

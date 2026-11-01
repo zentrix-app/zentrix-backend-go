@@ -3,36 +3,38 @@ package telemetry
 import (
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/labstack/echo/v4"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-func scrape(t *testing.T, app *fiber.App) string {
+func scrape(t *testing.T, e *echo.Echo) string {
 	t.Helper()
-	resp, err := app.Test(httptest.NewRequest("GET", "/metrics", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	resp := rec.Result()
 	b, _ := io.ReadAll(resp.Body)
 	return string(b)
 }
 
 func TestMetrics_HistogramAndStatus(t *testing.T) {
 	m := NewMetrics("wallet-svc")
-	app := fiber.New()
-	app.Use(m.Middleware())
-	app.Get("/metrics", m.Handler)
-	app.Get("/missing", func(c *fiber.Ctx) error { return fiber.ErrNotFound })
+	e := echo.New()
+	e.Use(m.Middleware())
+	e.GET("/metrics", m.Handler)
+	e.GET("/missing", func(c echo.Context) error { return echo.ErrNotFound })
 
-	if _, err := app.Test(httptest.NewRequest("GET", "/missing", nil)); err != nil {
-		t.Fatal(err)
-	}
-	out := scrape(t, app)
+	req := httptest.NewRequest(http.MethodGet, "/missing", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	out := scrape(t, e)
 
 	for _, want := range []string{
 		"# TYPE wallet_svc_http_request_duration_seconds histogram",
@@ -50,9 +52,9 @@ func TestMetrics_RawGaugeHasTypeAndEscapedHelp(t *testing.T) {
 	m := NewMetrics("svc")
 	m.SetRawGauge(`outbox_pending_messages{service="a"}`, "line1\nline2", 3)
 	m.SetRawGauge(`outbox_pending_messages{service="b"}`, "line1\nline2", 4)
-	app := fiber.New()
-	app.Get("/metrics", m.Handler)
-	out := scrape(t, app)
+	e := echo.New()
+	e.GET("/metrics", m.Handler)
+	out := scrape(t, e)
 
 	if strings.Count(out, "# TYPE outbox_pending_messages gauge") != 1 {
 		t.Errorf("expected one TYPE line for the family:\n%s", out)
@@ -64,10 +66,10 @@ func TestMetrics_RawGaugeHasTypeAndEscapedHelp(t *testing.T) {
 
 func TestMetrics_ConcurrentRequests(t *testing.T) {
 	m := NewMetrics("test-svc")
-	app := fiber.New()
-	app.Use(m.Middleware())
-	app.Get("/users/:id", func(c *fiber.Ctx) error { return c.SendStatus(200) })
-	app.Get("/orders/:id", func(c *fiber.Ctx) error { return c.SendStatus(200) })
+	e := echo.New()
+	e.Use(m.Middleware())
+	e.GET("/users/:id", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+	e.GET("/orders/:id", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
 
 	var wg sync.WaitGroup
 	workers := 20
@@ -82,9 +84,11 @@ func TestMetrics_ConcurrentRequests(t *testing.T) {
 				path = fmt.Sprintf("/orders/%d", id)
 			}
 			for range iterations {
-				_, err := app.Test(httptest.NewRequest("GET", path, nil))
-				if err != nil {
-					t.Errorf("request error: %v", err)
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				rec := httptest.NewRecorder()
+				e.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Errorf("request error: status %d", rec.Code)
 					return
 				}
 				m.IncCounter("hits", "hits count")
@@ -95,8 +99,8 @@ func TestMetrics_ConcurrentRequests(t *testing.T) {
 
 	wg.Wait()
 
-	app.Get("/metrics", m.Handler)
-	out := scrape(t, app)
+	e.GET("/metrics", m.Handler)
+	out := scrape(t, e)
 	expectedTotal := uint64(workers * iterations)
 	if !strings.Contains(out, fmt.Sprintf("test_svc_http_requests_total %d", expectedTotal)) {
 		t.Errorf("expected total requests %d in metrics:\n%s", expectedTotal, out)
@@ -105,9 +109,9 @@ func TestMetrics_ConcurrentRequests(t *testing.T) {
 
 func TestMetrics_IncludesGoRuntimeMetrics(t *testing.T) {
 	m := NewMetrics("wallet")
-	app := fiber.New()
-	app.Get("/metrics", m.Handler)
-	out := scrape(t, app)
+	e := echo.New()
+	e.GET("/metrics", m.Handler)
+	out := scrape(t, e)
 
 	// Official Prometheus Go collector includes go_goroutines
 	if !strings.Contains(out, "go_goroutines") {
@@ -138,9 +142,9 @@ func TestMetrics_CustomVectors(t *testing.T) {
 	}, []string{"algo"})
 	histVec.WithLabelValues("RS256").Observe(0.002)
 
-	app := fiber.New()
-	app.Get("/metrics", m.Handler)
-	out := scrape(t, app)
+	e := echo.New()
+	e.GET("/metrics", m.Handler)
+	out := scrape(t, e)
 
 	if !strings.Contains(out, `auth_logins_total{provider="google",status="success"} 1`) {
 		t.Errorf("missing custom counter in output:\n%s", out)
@@ -161,10 +165,10 @@ func TestMetrics_HTTPHandler(t *testing.T) {
 	m.IncCounter("orders_total", "Total orders")
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/metrics", nil)
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	m.HTTPHandler().ServeHTTP(rec, req)
 
-	if rec.Code != 200 {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("expected HTTP 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()

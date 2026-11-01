@@ -1,19 +1,20 @@
 package middleware_test
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
 )
 
 func TestRequireAdminToken(t *testing.T) {
 	keys := jwttest.NewPair(t)
-	app := fiber.New()
-	app.Get("/x", middleware.RequireAdminToken(keys.Verifier), func(c *fiber.Ctx) error { return c.SendStatus(200) })
-	app.Get("/nil", middleware.RequireAdminToken(nil), func(c *fiber.Ctx) error { return c.SendStatus(200) })
+	e := echo.New()
+	e.GET("/x", func(c echo.Context) error { return c.NoContent(http.StatusOK) }, middleware.RequireAdminToken(keys.Verifier))
+	e.GET("/nil", func(c echo.Context) error { return c.NoContent(http.StatusOK) }, middleware.RequireAdminToken(nil))
 
 	cases := []struct {
 		name, path, token string
@@ -30,10 +31,9 @@ func TestRequireAdminToken(t *testing.T) {
 		if tc.token != "" {
 			req.Header.Set("Authorization", "Bearer "+tc.token)
 		}
-		resp, err := app.Test(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		resp := rec.Result()
 		if resp.StatusCode != tc.want {
 			t.Errorf("%s: status %d, want %d", tc.name, resp.StatusCode, tc.want)
 		}
