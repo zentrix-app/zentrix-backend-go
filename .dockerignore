@@ -1,0 +1,33 @@
+.git
+.gitignore
+.dockerignore
+.agents
+
+# Binaries & build outputs
+bin/
+migrate
+broker-sim
+auth-svc
+wallet-svc
+broker-svc
+payout-svc
+notification-svc
+*.exe
+*.test
+*.out
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+.keys/
+*.pem
+.sim.env
+.sim-seed.sql
+.sim-state.json
+.sim-state.json.tmp
+
+# Logs
+*.log
+log/
+*/log/

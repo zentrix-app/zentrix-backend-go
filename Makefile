@@ -168,4 +168,4 @@ stop-infra:
 
 # Clean build artifacts
 clean:
-	rm -rf bin/
+	rm -rf bin/ migrate broker-sim auth-svc wallet-svc broker-svc payout-svc notification-svc

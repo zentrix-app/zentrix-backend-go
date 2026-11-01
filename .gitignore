@@ -8,6 +8,15 @@ bin/
 *.so
 *.dylib
 
+
+# Project binaries if accidentally compiled in root or service dirs
+/migrate
+/broker-sim
+/auth-svc
+/wallet-svc
+/broker-svc
+/payout-svc
+/notification-svc
 # Test binary, built with `go test -c`
 *.test
 
