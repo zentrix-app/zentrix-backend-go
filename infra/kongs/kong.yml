@@ -250,6 +250,7 @@ plugins:
         - X-Request-ID
         - X-Zentrix-Signature
         - X-Zentrix-Timestamp
+        - X-Timezone
       exposed_headers:
         - X-Request-ID
       credentials: false
