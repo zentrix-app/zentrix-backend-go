@@ -1,41 +1,86 @@
 groups:
-  - name: go-core-service-availability
+  - name: zentrix-service-availability
     interval: 30s
     rules:
       - alert: ServiceUnavailable
-        expr: min_over_time(up{job=~"go-core-.+"}[2m]) == 0
-        for: 5m
+        expr: min_over_time(up{job=~"go-core-.+|zentrix-.+|.*-svc"}[2m]) == 0
+        for: 3m
         labels:
           severity: critical
         annotations:
           summary: "{{ $labels.job }} is unavailable"
-          description: "Prometheus has been unable to scrape {{ $labels.instance }} for 5 minutes."
+          description: "Prometheus has been unable to scrape instance {{ $labels.instance }} of {{ $labels.job }} for 3 minutes."
 
       - alert: ServiceHighErrorRate
         expr: |
           (
-            sum by (job) (rate(http_requests_total{job=~"go-core-.+",status=~"5.."}[5m]))
-            /
-            clamp_min(sum by (job) (rate(http_requests_total{job=~"go-core-.+"}[5m])), 0.001)
-          ) > 0.05
+            (
+              sum by (job) (rate({__name__=~".+_http_request_errors_total",job=~"go-core-.+|zentrix-.+|.*-svc"}[5m]))
+              /
+              clamp_min(sum by (job) (rate({__name__=~".+_http_requests_total",job=~"go-core-.+|zentrix-.+|.*-svc"}[5m])), 0.001)
+            ) > 0.05
+          )
+          or
+          (
+            (
+              sum by (job) (rate(http_requests_total{job=~"go-core-.+|zentrix-.+|.*-svc",status=~"5.."}[5m]))
+              /
+              clamp_min(sum by (job) (rate(http_requests_total{job=~"go-core-.+|zentrix-.+|.*-svc"}[5m])), 0.001)
+            ) > 0.05
+          )
         for: 10m
         labels:
           severity: critical
         annotations:
-          summary: "{{ $labels.job }} has a high HTTP error rate"
-          description: "More than 5% of requests returned 5xx responses for 10 minutes."
+          summary: "{{ $labels.job }} has a high HTTP 5xx error rate"
+          description: "More than 5% of requests to {{ $labels.job }} resulted in 5xx errors over the last 10 minutes."
 
-  - name: go-core-streaming-and-outbox
+      - alert: ServiceHighLatencyP99
+        expr: |
+          (
+            histogram_quantile(0.99, sum by (le, job) (
+              rate({__name__=~".+_http_request_duration_seconds_bucket|http_request_duration_seconds_bucket",job=~"go-core-.+|zentrix-.+|.*-svc"}[5m])
+            ))
+          ) > 1.0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} p99 latency is high (> 1s)"
+          description: "99th percentile HTTP latency for {{ $labels.job }} has exceeded 1 second for 5 minutes."
+
+  - name: zentrix-runtime-and-resources
     interval: 30s
     rules:
-      - alert: KafkaConsumerLagHigh
-        expr: max by (consumergroup, topic) (kafka_consumergroup_lag) > 10000
+      - alert: GoroutineLeakSuspected
+        expr: go_goroutines{job=~"go-core-.+|zentrix-.+|.*-svc"} > 5000
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "Kafka lag is high for {{ $labels.consumergroup }}"
-          description: "Consumer lag on {{ $labels.topic }} has exceeded 10,000 messages for 10 minutes."
+          summary: "Potential goroutine leak on {{ $labels.job }}"
+          description: "Goroutine count for {{ $labels.instance }} has stayed above 5,000 for 10 minutes."
+
+      - alert: ServiceMemoryHigh
+        expr: process_resident_memory_bytes{job=~"go-core-.+|zentrix-.+|.*-svc"} > 1073741824
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory usage on {{ $labels.job }}"
+          description: "Resident memory (RSS) for {{ $labels.instance }} has exceeded 1 GiB for 10 minutes."
+
+  - name: zentrix-streaming-and-outbox
+    interval: 30s
+    rules:
+      - alert: KafkaConsumerLagHigh
+        expr: max by (consumergroup, topic) (kafka_consumergroup_lag or kafka_consumer_lag_records) > 10000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kafka consumer lag is high for {{ $labels.consumergroup }}"
+          description: "Consumer lag on topic {{ $labels.topic }} has exceeded 10,000 messages for 10 minutes."
 
       - alert: OutboxBacklogHigh
         expr: sum by (service) (outbox_pending_messages) > 1000
@@ -44,7 +89,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.service }} outbox backlog is high"
-          description: "More than 1,000 unpublished outbox rows have remained for 10 minutes."
+          description: "More than 1,000 unpublished outbox messages remain pending for 10 minutes in {{ $labels.service }}."
 
       - alert: OutboxOldestMessageStale
         expr: max by (service) (outbox_oldest_pending_age_seconds) > 300
@@ -52,43 +97,83 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "{{ $labels.service }} outbox publishing is stalled"
-          description: "The oldest unpublished outbox row is more than 5 minutes old."
+          summary: "{{ $labels.service }} outbox publisher is stalled"
+          description: "The oldest unpublished outbox record for {{ $labels.service }} is older than 5 minutes."
 
-  - name: go-core-trading-and-accounting
+  - name: zentrix-trading-and-accounting
     interval: 30s
     rules:
       - alert: ReconciliationMismatchDetected
         expr: reconciliation_mismatch_count > 0
-        for: 5m
+        for: 3m
         labels:
           severity: critical
         annotations:
           summary: "Reconciliation mismatch detected"
-          description: "{{ $value }} reconciliation mismatches are reported for {{ $labels.service }}."
+          description: "{{ $value }} balance or transaction reconciliation mismatches reported for {{ $labels.service }}."
 
-  - name: go-core-database
+      - alert: NegativeWalletBalanceDetected
+        expr: wallet_negative_balances_count > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Negative wallet balance detected"
+          description: "Integrity violation: {{ $value }} wallet accounts with negative balance detected in ledger."
+
+      - alert: PayoutStuckPendingHigh
+        expr: payout_stuck_pending_count > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Stuck blockchain payouts in payout-svc"
+          description: "{{ $value }} payout transactions have been in pending state for over 10 minutes."
+
+  - name: zentrix-database-and-storage
     interval: 30s
     rules:
       - alert: DatabasePoolNearCapacity
         expr: |
           (
-            db_pool_connections{state="in_use"}
-            /
-            clamp_min(db_pool_max_connections, 1)
-          ) > 0.85
+            (
+              db_pool_connections{state="in_use"}
+              /
+              clamp_min(db_pool_max_connections, 1)
+            ) > 0.85
+          )
+          or
+          (
+            (
+              go_sql_db_connections_in_use
+              /
+              clamp_min(go_sql_db_connections_max_open, 1)
+            ) > 0.85
+          )
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "{{ $labels.service }} database pool is near capacity"
-          description: "More than 85% of database connections have been in use for 10 minutes."
+          summary: "{{ $labels.service }} database connection pool is near capacity"
+          description: "More than 85% of PostgreSQL database pool connections have been in use for 10 minutes."
 
       - alert: DatabasePoolWaitsHigh
-        expr: rate(db_pool_wait_count_total[5m]) > 5
+        expr: |
+          rate(db_pool_wait_count_total[5m]) > 5
+          or
+          rate(go_sql_db_connections_wait_count_total[5m]) > 5
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "{{ $labels.service }} database pool waits are high"
-          description: "The pool has averaged more than 5 connection waits per second for 10 minutes."
+          summary: "{{ $labels.service }} database pool wait rate is high"
+          description: "Database connection pool has averaged more than 5 connection waits/sec for 10 minutes."
+
+      - alert: PostgresDeadlocksDetected
+        expr: rate(pg_stat_database_deadlocks[5m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL deadlocks detected on {{ $labels.datname }}"
+          description: "Deadlocks are occurring in PostgreSQL database {{ $labels.datname }}."
