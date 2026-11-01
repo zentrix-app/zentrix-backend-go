@@ -71,7 +71,7 @@ zentrix-backend-go/
 │       ├── database/      # GORM connection pool & Migration engine tự động
 │       ├── logger/        # Zap structured logger + log rotation (Lumberjack)
 │       ├── messaging/     # Kafka producer/consumer client
-│       ├── middleware/    # Fiber middlewares: RequestID, Logger, Context
+│       ├── middleware/    # Echo middlewares: RequestID, Logger, Context
 │       ├── redis/         # Redis connection pool & Caching helper
 │       ├── response/      # Chuẩn hóa JSON Response Envelope (Success, Error, BadRequest)
 │       ├── security/      # AES-256 cipher, JWTManager (HMAC-SHA256), Bcrypt hasher
