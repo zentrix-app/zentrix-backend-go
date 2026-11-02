@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
@@ -57,9 +58,11 @@ type TestSendRequest struct {
 // @Tags Notifications
 // @Accept json
 // @Produce json
+// @Security BearerAuth
 // @Param payload body TestSendRequest true "Notification test send payload"
 // @Success 200 {object} response.ResponseModel{data=entity.TestSendResponse} "test email sent successfully"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 401 {object} response.ResponseModel "Admin token required"
 // @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /notifications/test-send [post]
 func (h *NotificationHandler) SendTestEmail(c echo.Context) error {
@@ -76,18 +79,18 @@ func (h *NotificationHandler) SendTestEmail(c echo.Context) error {
 		req.Data = make(map[string]any)
 	}
 
-	templateID := entity.TemplateID(req.Template)
+	templateID := contracts.TemplateID(req.Template)
 	if templateID == "" {
-		templateID = entity.TemplateWalletOtp
+		templateID = contracts.TemplateWalletOtp
 		if _, ok := req.Data["otp_code"]; !ok {
 			req.Data["otp_code"] = "888999"
 			req.Data["expired_minutes"] = 15
 		}
 	}
 
-	event := &entity.NotificationEvent{
+	event := &contracts.NotificationEvent{
 		ID:        uuid.New().String(),
-		Channel:   entity.ChannelEmail,
+		Channel:   contracts.ChannelEmail,
 		Template:  templateID,
 		Recipient: req.Recipient,
 		Subject:   req.Subject,
@@ -118,9 +121,11 @@ type PreviewRequest struct {
 // @Tags Notifications
 // @Accept json
 // @Produce json
+// @Security BearerAuth
 // @Param payload body PreviewRequest true "Template preview payload"
 // @Success 200 {object} response.ResponseModel{data=template.RenderedEmail} "template preview rendered"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 401 {object} response.ResponseModel "Admin token required"
 // @Router /notifications/preview [post]
 func (h *NotificationHandler) PreviewTemplate(c echo.Context) error {
 	var req PreviewRequest
@@ -134,7 +139,7 @@ func (h *NotificationHandler) PreviewTemplate(c echo.Context) error {
 
 	var rendered *template.RenderedEmail
 	var err error
-	rendered, err = h.notifSvc.RenderPreview(entity.TemplateID(req.Template), req.Data)
+	rendered, err = h.notifSvc.RenderPreview(contracts.TemplateID(req.Template), req.Data)
 	if err != nil {
 		return response.BadRequest(c, "failed to render template: "+err.Error())
 	}

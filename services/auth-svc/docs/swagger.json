@@ -102,6 +102,11 @@
         },
         "/auth/me": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieves profile information of the authenticated user from JWT token.",
                 "produces": [
                     "application/json"
@@ -123,12 +128,7 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/sso/authorize": {

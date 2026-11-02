@@ -6,7 +6,6 @@
         "contact": {},
         "version": "1.0"
     },
-    "host": "localhost:8084",
     "basePath": "/api/v1",
     "paths": {
         "/health": {
@@ -43,6 +42,11 @@
         },
         "/notifications/preview": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Render and preview HTML and plain text email content for a given template and dataset.",
                 "consumes": [
                     "application/json"
@@ -89,12 +93,23 @@
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
                 }
             }
         },
         "/notifications/test-send": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Dispatch a test email directly via the configured email provider (SMTP or Mock).",
                 "consumes": [
                     "application/json"
@@ -142,6 +157,12 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "500": {
                         "description": "Internal server error",
                         "schema": {
@@ -153,6 +174,19 @@
         }
     },
     "definitions": {
+        "contracts.TemplateID": {
+            "type": "string",
+            "enum": [
+                "WALLET_OTP",
+                "PAYOUT_RECEIPT",
+                "ADMIN_ALERT"
+            ],
+            "x-enum-varnames": [
+                "TemplateWalletOtp",
+                "TemplatePayoutReceipt",
+                "TemplateAdminAlert"
+            ]
+        },
         "entity.NotificationHealthResponse": {
             "type": "object",
             "properties": {
@@ -174,19 +208,6 @@
                 }
             }
         },
-        "entity.TemplateID": {
-            "type": "string",
-            "enum": [
-                "WALLET_OTP",
-                "PAYOUT_RECEIPT",
-                "ADMIN_ALERT"
-            ],
-            "x-enum-varnames": [
-                "TemplateWalletOtp",
-                "TemplatePayoutReceipt",
-                "TemplateAdminAlert"
-            ]
-        },
         "entity.TestSendResponse": {
             "type": "object",
             "properties": {
@@ -201,7 +222,7 @@
                 "template": {
                     "allOf": [
                         {
-                            "$ref": "#/definitions/entity.TemplateID"
+                            "$ref": "#/definitions/contracts.TemplateID"
                         }
                     ],
                     "example": "WALLET_OTP"
@@ -283,6 +304,14 @@
                     "example": "Mã OTP xác thực đăng ký ví Zentrix của bạn là: 888999 (Hết hạn trong 15 phút)."
                 }
             }
+        }
+    },
+    "securityDefinitions": {
+        "BearerAuth": {
+            "description": "Type \"Bearer\" followed by a space and JWT token.",
+            "type": "apiKey",
+            "name": "Authorization",
+            "in": "header"
         }
     }
 }

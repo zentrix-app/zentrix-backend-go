@@ -6,15 +6,15 @@ RACE_FLAG ?= -race
 # Generate Swagger documentation for all services
 swagger:
 	@echo "==> Generating Swagger docs for auth-svc..."
-	@cd services/auth-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
+	@cd services/auth-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/contracts/brokerv1,../../pkg/core/response
 	@echo "==> Generating Swagger docs for wallet-svc..."
-	@cd services/wallet-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
+	@cd services/wallet-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/contracts/brokerv1,../../pkg/core/response
 	@echo "==> Generating Swagger docs for broker-svc..."
-	@cd services/broker-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
+	@cd services/broker-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/contracts/brokerv1,../../pkg/core/response
 	@echo "==> Generating Swagger docs for payout-svc..."
-	@cd services/payout-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
+	@cd services/payout-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/contracts/brokerv1,../../pkg/core/response
 	@echo "==> Generating Swagger docs for notification-svc..."
-	@cd services/notification-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/response
+	@cd services/notification-svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/contracts/brokerv1,../../pkg/core/response
 	@echo "==> Swagger docs successfully generated!"
 
 # Default target
