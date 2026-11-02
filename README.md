@@ -161,9 +161,9 @@ sequenceDiagram
 
 | Dịch vụ | Container Name | Port Host | Port Nội bộ | Mục đích & Ghi chú |
 |---|---|---|---|---|
-| **Kong Gateway (Proxy)** | `kong` | `8000` | `8000` | Điểm tiếp nhận API duy nhất từ bên ngoài |
-| **Kong Gateway (Admin)** | `kong` | `8001` | `8001` | Quản trị cấu hình Kong declarative (decK) |
-| **PostgreSQL 16** | `zentrix-postgres` | `5433` | `5432` | Cơ sở dữ liệu chính (DB: `auth-service`, User: `admin`) |
+| **Kong Gateway (Proxy)** | `zentrix-kong` | `8000` | `8000` | Điểm tiếp nhận API duy nhất từ bên ngoài |
+| **Kong Gateway (Admin)** | `zentrix-kong` | `8001` | `8001` | Quản trị cấu hình Kong declarative (decK) |
+| **PostgreSQL 16** | `zentrix-postgres` | `5433` | `5432` | Cơ sở dữ liệu chính (DB: `zentrix`, User: `admin`) |
 | **Redis 7** | `zentrix-redis` | `6379` | `6379` | Cache rate-limit của Kong và Blacklist token |
 | **Kafka KRaft Broker** | `zentrix-kafka` | `9094` | `9092` | Event Streaming KRaft không ZooKeeper |
 | **Prometheus** | `zentrix-prometheus`| `9090` | `9090` | Thu thập metrics từ `/metrics` của 5 microservices |
@@ -205,10 +205,12 @@ make migrate-build
 
 #### Bước 3: Đồng bộ cấu hình Kong API Gateway (decK)
 ```bash
+make kong-sync
+# Hoặc thực hiện thủ công:
 export DECK_ZENTRIX_JWT_PUBLIC_KEY="$(cat .keys/jwt_public.pem)"
 export DECK_REDIS_HOST=localhost
 export DECK_REDIS_PASSWORD=redispass
-deck gateway sync infra/kongs/kong.yml
+deck gateway sync --kong-addr http://localhost:8001 infra/kongs/kong.yml
 ```
 
 #### Bước 4: Chạy kiểm thử toàn bộ hệ thống

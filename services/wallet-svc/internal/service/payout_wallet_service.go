@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
@@ -29,7 +30,7 @@ var (
 
 var evmAddressRegex = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 
-const NotificationTopic = "notification-events"
+const NotificationTopic = contracts.TopicNotificationEvents
 
 type PayoutWalletService interface {
 	RegisterWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID, walletAddress string) (*entity.UserWallet, string, error)
@@ -154,16 +155,16 @@ func (s *payoutWalletService) RegisterWallet(
 
 		// Enqueue Transactional Outbox message atomically with OTP creation
 		if s.outboxRepo != nil && recipientEmail != "" {
-			eventPayload, _ := json.Marshal(map[string]interface{}{
-				"id":        uuid.New().String(),
-				"channel":   "EMAIL",
-				"template":  "WALLET_OTP",
-				"recipient": recipientEmail,
-				"data": map[string]interface{}{
+			eventPayload, _ := json.Marshal(contracts.NotificationEvent{
+				ID:        uuid.New().String(),
+				Channel:   contracts.ChannelEmail,
+				Template:  contracts.TemplateWalletOtp,
+				Recipient: recipientEmail,
+				Data: map[string]interface{}{
 					"otp_code":        plaintextOtp,
 					"expired_minutes": 15,
 				},
-				"created_at": time.Now().UTC().Format(time.RFC3339),
+				CreatedAt: time.Now().UTC().Format(time.RFC3339),
 			})
 
 			outboxMsg := &database.OutboxMessage{
@@ -185,16 +186,16 @@ func (s *payoutWalletService) RegisterWallet(
 
 	// Dispatch notification event directly only as fallback when outbox is not configured
 	if err == nil && s.outboxRepo == nil && s.publisher != nil && recipientEmail != "" {
-		eventPayload, _ := json.Marshal(map[string]interface{}{
-			"id":        uuid.New().String(),
-			"channel":   "EMAIL",
-			"template":  "WALLET_OTP",
-			"recipient": recipientEmail,
-			"data": map[string]interface{}{
+		eventPayload, _ := json.Marshal(contracts.NotificationEvent{
+			ID:        uuid.New().String(),
+			Channel:   contracts.ChannelEmail,
+			Template:  contracts.TemplateWalletOtp,
+			Recipient: recipientEmail,
+			Data: map[string]interface{}{
 				"otp_code":        plaintextOtp,
 				"expired_minutes": 15,
 			},
-			"created_at": time.Now().UTC().Format(time.RFC3339),
+			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		})
 		_ = s.publisher.Publish(ctx, NotificationTopic, userWallet.ID.String(), eventPayload)
 	}

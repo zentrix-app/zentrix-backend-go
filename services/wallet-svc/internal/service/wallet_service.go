@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
@@ -176,23 +177,23 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 				}
 			}
 
-			reqEvent, _ := json.Marshal(map[string]interface{}{
-				"withdrawal_id":   withdrawal.ID,
-				"tenant_id":       withdrawal.TenantID,
-				"tenant_user_id":  withdrawal.TenantUserID,
-				"recipient_email": recipientEmail,
-				"to_address":      withdrawal.WalletAddress,
-				"amount":          withdrawal.Amount,
-				"fee":             withdrawal.Fee,
-				"receive_amount":  withdrawal.ReceiveAmount,
-				"network":         withdrawal.Network,
-				"idempotency_key": withdrawal.IdempotencyKey,
+			reqEvent, _ := json.Marshal(contracts.WithdrawalRequestEvent{
+				WithdrawalID:   withdrawal.ID,
+				TenantID:       withdrawal.TenantID,
+				TenantUserID:   withdrawal.TenantUserID,
+				RecipientEmail: recipientEmail,
+				ToAddress:      withdrawal.WalletAddress,
+				Amount:         withdrawal.Amount,
+				Fee:            withdrawal.Fee,
+				ReceiveAmount:  withdrawal.ReceiveAmount,
+				Network:        withdrawal.Network,
+				IdempotencyKey: withdrawal.IdempotencyKey,
 			})
 
 			outboxMsg := &database.OutboxMessage{
 				ID:        uuid.New(),
 				Service:   "wallet_svc",
-				Topic:     "withdrawals-requested",
+				Topic:     contracts.TopicWithdrawalsRequested,
 				Key:       withdrawal.TenantUserID.String(),
 				Payload:   reqEvent,
 				Status:    database.OutboxStatusPending,
@@ -219,19 +220,19 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			}
 		}
 
-		reqEvent, _ := json.Marshal(map[string]interface{}{
-			"withdrawal_id":   withdrawal.ID,
-			"tenant_id":       withdrawal.TenantID,
-			"tenant_user_id":  withdrawal.TenantUserID,
-			"recipient_email": recipientEmail,
-			"to_address":      withdrawal.WalletAddress,
-			"amount":          withdrawal.Amount,
-			"fee":             withdrawal.Fee,
-			"receive_amount":  withdrawal.ReceiveAmount,
-			"network":         withdrawal.Network,
-			"idempotency_key": withdrawal.IdempotencyKey,
+		reqEvent, _ := json.Marshal(contracts.WithdrawalRequestEvent{
+			WithdrawalID:   withdrawal.ID,
+			TenantID:       withdrawal.TenantID,
+			TenantUserID:   withdrawal.TenantUserID,
+			RecipientEmail: recipientEmail,
+			ToAddress:      withdrawal.WalletAddress,
+			Amount:         withdrawal.Amount,
+			Fee:            withdrawal.Fee,
+			ReceiveAmount:  withdrawal.ReceiveAmount,
+			Network:        withdrawal.Network,
+			IdempotencyKey: withdrawal.IdempotencyKey,
 		})
-		_ = s.publisher.Publish(ctx, "withdrawals-requested", withdrawal.TenantUserID.String(), reqEvent)
+		_ = s.publisher.Publish(ctx, contracts.TopicWithdrawalsRequested, withdrawal.TenantUserID.String(), reqEvent)
 	}
 
 	return withdrawal, err

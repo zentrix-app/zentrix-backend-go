@@ -107,7 +107,7 @@ func LoadConfig() *Config {
 	config.Database.Port = getEnv("DB_PORT", defaultString(config.Database.Port, "5433"))
 	config.Database.User = getEnv("DB_USER", defaultString(config.Database.User, "admin"))
 	config.Database.Password = getEnv("DB_PASSWORD", defaultString(config.Database.Password, "admin123"))
-	config.Database.DBName = getEnv("DB_NAME", defaultString(config.Database.DBName, "auth-service"))
+	config.Database.DBName = getEnv("DB_NAME", defaultString(config.Database.DBName, "zentrix"))
 	config.Database.SSLMode = getEnv("DB_SSLMODE", defaultString(config.Database.SSLMode, "disable"))
 
 	if moc := os.Getenv("DB_MAX_OPEN_CONNS"); moc != "" {

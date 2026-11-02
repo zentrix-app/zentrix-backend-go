@@ -52,12 +52,14 @@ updated: 2026-11-01
 
 ## Infrastructure & API Gateway
 - **Docker Compose (`docker-compose.yml`)**:
-  - Container prefix: `zentrix-*` (`zentrix-postgres`, `zentrix-redis`, `zentrix-kafka`, `zentrix-prometheus`, `zentrix-alertmanager`) trên bridge network `zentrix-net`.
-  - PostgreSQL 16: container `zentrix-postgres`, port `5433:5432` (database: `auth-service`, user: `admin`, pass: `admin123`, tự động chạy script init tại `scripts/postgres/init-databases.sh`).
+  - Container prefix: `zentrix-*` (`zentrix-postgres`, `zentrix-redis`, `zentrix-kafka`, `zentrix-prometheus`, `zentrix-alertmanager`, `zentrix-kong`) trên bridge network `zentrix-net`.
+  - Kong API Gateway v3.6: container `zentrix-kong`, port `8000:8000` (Proxy) và `8001:8001` (Admin API, DB-less mode).
+  - PostgreSQL 16: container `zentrix-postgres`, port `5433:5432` (database: `zentrix`, user: `admin`, pass: `admin123`, tự động chạy script init tại `scripts/postgres/init-databases.sh`).
   - Redis 7: container `zentrix-redis`, port `6379:6379` (password: `redispass`).
   - Apache Kafka KRaft 3.9: container `zentrix-kafka`, port `9094:9094`.
   - Prometheus v2.51.0: container `zentrix-prometheus`, port `9090:9090` (scrape `/metrics` của cả 5 microservices).
   - Alertmanager v0.27.0: container `zentrix-alertmanager`, port `9093:9093`.
+- **Kafka Contracts (`pkg/core/contracts`)**: Nguồn chân lý duy nhất cho toàn bộ Kafka events đa dịch vụ (`broker.rebate-events`, `withdrawals-requested`, `withdrawals-status-updated`, `notification-events`).
 - **Prometheus Alerting**: Định nghĩa tập trung tại `monitoring/prometheus/production-alerts.yml` (ServiceUnavailable, ServiceHighErrorRate, ServiceHighLatencyP99, OutboxWorkerLag, KafkaConsumerLag, PayoutConfirmations). Regex job filter chuẩn hóa theo `zentrix-.+|.*-svc`.
 - **Kong API Gateway (`infra/kongs/kong.yml`)**: Cổng 8000 định tuyến và xác thực:
   - Route `/api/v1/auth/admin/login`: Rate limit chặt chẽ theo IP (5 req/min, 30 req/hr) chống brute-force 2FA.

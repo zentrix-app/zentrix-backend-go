@@ -1,4 +1,7 @@
-.PHONY: all test build lint tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger
+.PHONY: all test build lint tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger hooks kong-sync
+
+# Configurable race detector flag (defaults to -race, pass RACE_FLAG="" if CGO is not available)
+RACE_FLAG ?= -race
 
 # Generate Swagger documentation for all services
 swagger:
@@ -17,27 +20,27 @@ swagger:
 # Default target
 all: build
 
-# Run all unit tests with race detector across all workspace modules
+# Run all unit tests across all workspace modules
 test:
 	@echo "==> Running tests in pkg/core..."
-	@cd pkg/core && go test -v -race ./...
+	@cd pkg/core && go test -v $(RACE_FLAG) ./...
 	@echo "==> Running tests in services/auth-svc..."
-	@cd services/auth-svc && go test -v ./...
+	@cd services/auth-svc && go test -v $(RACE_FLAG) ./...
 	@echo "==> Running tests in services/wallet-svc..."
-	@cd services/wallet-svc && go test -v ./...
+	@cd services/wallet-svc && go test -v $(RACE_FLAG) ./...
 	@echo "==> Running tests in services/notification-svc..."
-	@cd services/notification-svc && go test -v ./...
+	@cd services/notification-svc && go test -v $(RACE_FLAG) ./...
 	@echo "==> Running tests in services/payout-svc..."
-	@cd services/payout-svc && go test -v ./...
+	@cd services/payout-svc && go test -v $(RACE_FLAG) ./...
 	@echo "==> Running tests in services/broker-svc..."
-	@cd services/broker-svc && go test -v ./...
+	@cd services/broker-svc && go test -v $(RACE_FLAG) ./...
 	@echo "==> Running tests in tools/broker-sim..."
-	@cd tools/broker-sim && go test -v ./...
+	@cd tools/broker-sim && go test -v $(RACE_FLAG) ./...
 	@echo "==> Running tests in cmd/migrate..."
-	@cd cmd/migrate && go test -v ./...
+	@cd cmd/migrate && go test -v $(RACE_FLAG) ./...
 	@echo "==> All tests passed across all modules!"
 
-# Build binaries for all services
+# Build binaries for all services and tools
 build:
 	@mkdir -p bin
 	@echo "==> Building services/auth-svc..."
@@ -52,7 +55,9 @@ build:
 	@go build -o bin/notification-svc ./services/notification-svc/cmd/main.go
 	@echo "==> Building cmd/migrate..."
 	@go build -o bin/migrate ./cmd/migrate
-	@echo "==> All 6 binaries successfully built in bin/!"
+	@echo "==> Building tools/broker-sim..."
+	@go build -o bin/broker-sim ./tools/broker-sim
+	@echo "==> All 7 binaries successfully built in bin/!"
 
 # Run go vet across all modules
 lint:
@@ -116,7 +121,7 @@ migrate:
 	 DB_PORT=$${DB_PORT:-5433} \
 	 DB_USER=$${DB_USER:-admin} \
 	 DB_PASSWORD=$${DB_PASSWORD:-admin123} \
-	 DB_NAME=$${DB_NAME:-auth-service} \
+	 DB_NAME=$${DB_NAME:-zentrix} \
 	 go run ./cmd/migrate
 
 # Build database migration tool
@@ -124,6 +129,20 @@ migrate-build:
 	@mkdir -p bin
 	@echo "==> Building cmd/migrate..."
 	@go build -o bin/migrate ./cmd/migrate
+
+# Configure local git pre-commit hook
+hooks:
+	@git config core.hooksPath scripts
+	@chmod +x scripts/pre-commit
+	@echo "==> Git pre-commit hooks configured successfully!"
+
+# Sync declarative config to Kong Gateway via decK
+kong-sync:
+	@test -f .keys/jwt_public.pem || $(MAKE) jwt-keys
+	@DECK_ZENTRIX_JWT_PUBLIC_KEY="$$(cat .keys/jwt_public.pem 2>/dev/null)" \
+	 DECK_REDIS_HOST=localhost \
+	 DECK_REDIS_PASSWORD=redispass \
+	 deck gateway sync --kong-addr http://localhost:8001 infra/kongs/kong.yml
 
 # Generate a local RS256 key pair for JWT (auth-svc signs, wallet-svc/Kong verify).
 # Production keys come from a secret manager, never from this target.
@@ -145,7 +164,7 @@ sim-setup:
 	@$(MAKE) --no-print-directory sim-seed-db
 
 sim-seed-db:
-	@docker exec -i zentrix-postgres psql -q -U admin -d auth-service -v ON_ERROR_STOP=1 < .sim-seed.sql \
+	@docker exec -i zentrix-postgres psql -q -U admin -d zentrix -v ON_ERROR_STOP=1 < .sim-seed.sql \
 		&& echo "==> Seeded tenant 'sim' and admin@sim.local (password in .sim.env)" \
 		|| (echo "!! Seeding failed: is Postgres up (make run-infra) and has auth-svc run its migrations?"; exit 1)
 

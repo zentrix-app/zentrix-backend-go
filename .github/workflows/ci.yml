@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [ "master", "dev", "feat/*", "feature/*", "fix/*" ]
+  pull_request:
+    branches: [ "master", "dev" ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-test-build:
+    name: Lint, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: true
+
+      - name: Print Go version
+        run: go version
+
+      - name: Run Workspace Vet & Lint
+        run: make lint
+
+      - name: Run Unit & Contract Tests
+        run: make test RACE_FLAG=""
+
+      - name: Build All Binaries
+        run: make build
+
+      - name: Verify Built Binaries
+        run: |
+          ls -lh bin/
+          test -f bin/auth-svc
+          test -f bin/wallet-svc
+          test -f bin/broker-svc
+          test -f bin/payout-svc
+          test -f bin/notification-svc
+          test -f bin/migrate
+          test -f bin/broker-sim
+          echo "==> All 7 binaries successfully verified!"

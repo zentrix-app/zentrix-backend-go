@@ -165,7 +165,7 @@ func LoadConfig() *Config {
 	config.Database.Port = getEnv("DB_PORT", defaultString(config.Database.Port, "5433"))
 	config.Database.User = getEnv("DB_USER", defaultString(config.Database.User, "admin"))
 	config.Database.Password = getEnv("DB_PASSWORD", defaultString(config.Database.Password, "admin123"))
-	config.Database.DBName = getEnv("DB_NAME", defaultString(config.Database.DBName, "auth-service"))
+	config.Database.DBName = getEnv("DB_NAME", defaultString(config.Database.DBName, "zentrix"))
 	config.Database.SSLMode = getEnv("DB_SSLMODE", defaultString(config.Database.SSLMode, "disable"))
 	config.Redis.Default.Address = getEnv("REDIS_ADDRESS", defaultString(config.Redis.Default.Address, "127.0.0.1:6379"))
 	config.Redis.Default.Password = getEnv("REDIS_PASSWORD", defaultString(config.Redis.Default.Password, "redispass"))

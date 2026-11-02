@@ -1,30 +1,24 @@
 package entity
 
-type Channel string
+import "github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+
+type Channel = contracts.Channel
 
 const (
-	ChannelEmail    Channel = "EMAIL"
-	ChannelTelegram Channel = "TELEGRAM"
+	ChannelEmail    = contracts.ChannelEmail
+	ChannelTelegram = contracts.ChannelTelegram
 )
 
-type TemplateID string
+type TemplateID = contracts.TemplateID
 
 const (
-	TemplateWalletOtp     TemplateID = "WALLET_OTP"
-	TemplatePayoutReceipt TemplateID = "PAYOUT_RECEIPT"
-	TemplateAdminAlert    TemplateID = "ADMIN_ALERT"
+	TemplateWalletOtp     = contracts.TemplateWalletOtp
+	TemplatePayoutReceipt = contracts.TemplatePayoutReceipt
+	TemplateAdminAlert    = contracts.TemplateAdminAlert
 )
 
 // NotificationEvent represents the incoming Kafka message contract.
-type NotificationEvent struct {
-	ID        string                 `json:"id"`
-	Channel   Channel                `json:"channel"`
-	Template  TemplateID             `json:"template"`
-	Recipient string                 `json:"recipient"` // Email address or Telegram Chat ID
-	Subject   string                 `json:"subject,omitempty"`
-	Data      map[string]interface{} `json:"data"`
-	CreatedAt string                 `json:"created_at"`
-}
+type NotificationEvent = contracts.NotificationEvent
 
 // NotificationHealthResponse represents health check status of notification service.
 type NotificationHealthResponse struct {

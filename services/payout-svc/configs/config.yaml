@@ -13,7 +13,7 @@ database:
   port: "5433"
   user: "admin"
   password: "admin123"
-  dbname: "auth-service"
+  dbname: "zentrix"
   sslmode: "disable"
   max_open_conns: 20
   max_idle_conns: 5

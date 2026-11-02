@@ -5,31 +5,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 )
 
 // WithdrawalRequestEvent is received from Kafka topic "withdrawals-requested".
-type WithdrawalRequestEvent struct {
-	WithdrawalID   uuid.UUID       `json:"withdrawal_id"`
-	TenantID       uuid.UUID       `json:"tenant_id"`
-	TenantUserID   uuid.UUID       `json:"tenant_user_id"`
-	RecipientEmail string          `json:"recipient_email"`
-	ToAddress      string          `json:"to_address"`
-	Amount         decimal.Decimal `json:"amount"`
-	Fee            decimal.Decimal `json:"fee"`
-	ReceiveAmount  decimal.Decimal `json:"receive_amount"`
-	Network        string          `json:"network"`
-	IdempotencyKey string          `json:"idempotency_key"`
-}
+type WithdrawalRequestEvent = contracts.WithdrawalRequestEvent
 
 // WithdrawalStatusUpdateEvent is published to Kafka topic "withdrawals-status-updated".
-type WithdrawalStatusUpdateEvent struct {
-	WithdrawalID  uuid.UUID `json:"withdrawal_id"`
-	Status        string    `json:"status"` // BROADCAST, CONFIRMED, FAILED, NEEDS_REVIEW
-	TxHash        *string   `json:"tx_hash,omitempty"`
-	BlockNumber   *int64    `json:"block_number,omitempty"`
-	FailureReason *string   `json:"failure_reason,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at"`
-}
+type WithdrawalStatusUpdateEvent = contracts.WithdrawalStatusUpdateEvent
 
 // TrackedPayout represents the database and in-memory state of broadcast transactions awaiting 15-block confirmation.
 type TrackedPayout struct {
