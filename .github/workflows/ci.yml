@@ -3,8 +3,26 @@ name: CI
 on:
   push:
     branches: [ "master", "dev", "feat/*", "feature/*", "fix/*" ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.agents/**'
+      - '**.drawio'
+      - '.gitignore'
+      - '.gitattributes'
+      - 'LICENSE'
+      - '.editorconfig'
   pull_request:
     branches: [ "master", "dev" ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.agents/**'
+      - '**.drawio'
+      - '.gitignore'
+      - '.gitattributes'
+      - 'LICENSE'
+      - '.editorconfig'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
