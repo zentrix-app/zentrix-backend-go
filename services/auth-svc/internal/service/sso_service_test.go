@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
-	_const "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/const"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/sso"
@@ -38,7 +37,7 @@ func (f *fakeStore) addUser(email, status string) *entity.User {
 }
 
 func (f *fakeStore) addMembership(tenantID uuid.UUID, sub string, userID uint64) *entity.TenantUser {
-	tu := &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, ExternalUserUUID: sub, UserID: userID, Role: roleF2, Status: statusActive}
+	tu := &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, ExternalUserUUID: sub, UserID: userID, Role: entity.RoleF2, Status: entity.TenantUserStatusActive}
 	f.memberships = append(f.memberships, tu)
 	return tu
 }
@@ -129,16 +128,16 @@ func newTestService(store *fakeStore) *authService {
 
 var exness = uuid.MustParse("00000000-0000-0000-0000-00000000e001")
 
-func wantErr(t *testing.T, err error, code interface{ Message() string }) {
+func wantErr(t *testing.T, err error, want error) {
 	t.Helper()
-	if err == nil || err.Error() != code.Message() {
-		t.Fatalf("want %q, got %v", code.Message(), err)
+	if err == nil || (!errors.Is(err, want) && err.Error() != want.Error()) {
+		t.Fatalf("want %q, got %v", want.Error(), err)
 	}
 }
 
 func TestResolveExistingMembershipUsesSubNotEmail(t *testing.T) {
 	store := newFakeStore()
-	hung := store.addUser("hung@gmail.com", statusActive)
+	hung := store.addUser("hung@gmail.com", entity.UserStatusActive)
 	tu := store.addMembership(exness, "exn-8f3a21", hung.ID)
 	svc := newTestService(store)
 
@@ -174,7 +173,7 @@ func TestResolveFirstLoginProvisionsUnlinkedF2(t *testing.T) {
 	if user.ID == 0 || user.Email != "lan@gmail.com" || !user.EmailVerified {
 		t.Fatalf("user not provisioned: %+v", user)
 	}
-	if membership.Role != roleF2 || membership.ExternalUserUUID != "exn-new" || membership.TenantID != exness || membership.UserID != user.ID {
+	if membership.Role != entity.RoleF2 || membership.ExternalUserUUID != "exn-new" || membership.TenantID != exness || membership.UserID != user.ID {
 		t.Fatalf("membership not provisioned as unlinked F2: %+v", membership)
 	}
 	if membership.TreePath != membership.ID.String() {
@@ -184,7 +183,7 @@ func TestResolveFirstLoginProvisionsUnlinkedF2(t *testing.T) {
 
 func TestResolveLinksVerifiedEmailFromAnotherBroker(t *testing.T) {
 	store := newFakeStore()
-	hung := store.addUser("hung@gmail.com", statusActive)
+	hung := store.addUser("hung@gmail.com", entity.UserStatusActive)
 	store.addMembership(uuid.New(), "xm-123", hung.ID) // known from XM
 	svc := newTestService(store)
 
@@ -200,13 +199,13 @@ func TestResolveLinksVerifiedEmailFromAnotherBroker(t *testing.T) {
 
 func TestResolveRejectsUnverifiedEmailTakeover(t *testing.T) {
 	store := newFakeStore()
-	victim := store.addUser("victim@gmail.com", statusActive)
+	victim := store.addUser("victim@gmail.com", entity.UserStatusActive)
 	store.addMembership(uuid.New(), "xm-victim", victim.ID)
 	svc := newTestService(store)
 
 	_, _, err := svc.resolveSSOUser(context.Background(), exness,
 		&sso.Identity{Subject: "exn-attacker", Email: "victim@gmail.com", EmailVerified: false}, true)
-	wantErr(t, err, _const.CodeSSOEmailNotVerified)
+	wantErr(t, err, ErrSSOEmailNotVerified)
 	if store.creates != 0 {
 		t.Fatal("must not link an unverified email to an existing user")
 	}
@@ -215,28 +214,28 @@ func TestResolveRejectsUnverifiedEmailTakeover(t *testing.T) {
 func TestResolveRejections(t *testing.T) {
 	t.Run("locked user via membership", func(t *testing.T) {
 		store := newFakeStore()
-		u := store.addUser("a@gmail.com", "LOCKED")
+		u := store.addUser("a@gmail.com", entity.UserStatusLocked)
 		store.addMembership(exness, "sub-a", u.ID)
 		_, _, err := newTestService(store).resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
-		wantErr(t, err, _const.CodeLockingAccount)
+		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("suspended membership", func(t *testing.T) {
 		store := newFakeStore()
-		u := store.addUser("a@gmail.com", statusActive)
-		store.addMembership(exness, "sub-a", u.ID).Status = "SUSPENDED"
+		u := store.addUser("a@gmail.com", entity.UserStatusActive)
+		store.addMembership(exness, "sub-a", u.ID).Status = entity.TenantUserStatusSuspended
 		_, _, err := newTestService(store).resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
-		wantErr(t, err, _const.CodeLockingAccount)
+		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("locked user via email", func(t *testing.T) {
 		store := newFakeStore()
-		store.addUser("a@gmail.com", "LOCKED")
+		store.addUser("a@gmail.com", entity.UserStatusLocked)
 		_, _, err := newTestService(store).resolveSSOUser(context.Background(), exness,
 			&sso.Identity{Subject: "sub-a", Email: "a@gmail.com", EmailVerified: true}, true)
-		wantErr(t, err, _const.CodeLockingAccount)
+		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("first login without email", func(t *testing.T) {
 		_, _, err := newTestService(newFakeStore()).resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
-		wantErr(t, err, _const.CodeSSOEmailRequired)
+		wantErr(t, err, ErrSSOEmailRequired)
 	})
 }
 
@@ -246,7 +245,7 @@ func TestResolveConcurrentFirstLoginRetriesOnce(t *testing.T) {
 	// Another request inserts the same identity first; ours hits the unique index.
 	store.onCreate = func(*entity.User, *entity.TenantUser) error {
 		store.onCreate = nil
-		winner := store.addUser("lan@gmail.com", statusActive)
+		winner := store.addUser("lan@gmail.com", entity.UserStatusActive)
 		store.addMembership(exness, "exn-new", winner.ID)
 		return repository.ErrDuplicate
 	}
@@ -268,7 +267,7 @@ func TestResolveSecondSubForSameUserInTenantConflicts(t *testing.T) {
 
 	_, _, err := svc.resolveSSOUser(context.Background(), exness,
 		&sso.Identity{Subject: "exn-other", Email: "lan@gmail.com", EmailVerified: true}, true)
-	wantErr(t, err, _const.CodeSSOConflict)
+	wantErr(t, err, ErrSSOConflict)
 	if store.creates != 2 {
 		t.Fatalf("must retry exactly once, got %d attempts", store.creates)
 	}

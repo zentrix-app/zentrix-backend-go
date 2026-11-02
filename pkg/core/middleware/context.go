@@ -16,6 +16,12 @@ const (
 	UserIDKey       contextKey = "user_id"
 	CallerKey       contextKey = "caller_claims"
 	DefaultTimezone            = "UTC"
+
+	HeaderXTimezone = "X-Timezone"
+
+	LocalsCaller  = "caller"
+	LocalsIsAdmin = "is_admin"
+	LocalsUserID  = "user_id"
 )
 
 func Context() echo.MiddlewareFunc {
@@ -23,7 +29,7 @@ func Context() echo.MiddlewareFunc {
 		return func(c echo.Context) error {
 			ip := c.RealIP()
 
-			tz := c.Request().Header.Get("X-Timezone")
+			tz := c.Request().Header.Get(HeaderXTimezone)
 			if tz == "" {
 				tz = DefaultTimezone
 			}

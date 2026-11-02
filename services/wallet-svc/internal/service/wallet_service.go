@@ -68,11 +68,11 @@ func NewWalletService(
 }
 
 func (s *walletService) GetWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error) {
-	return s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, "USD")
+	return s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
 }
 
 func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error) {
-	minAmount := decimal.NewFromInt(10)
+	minAmount := decimal.NewFromFloat(entity.MinWithdrawalAmountUSDT)
 	if cmd.Amount.LessThan(minAmount) {
 		return nil, ErrInvalidWithdrawalAmount
 	}
@@ -90,7 +90,7 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return nil
 		}
 
-		wallet, err := s.walletRepo.GetOrCreate(txCtx, cmd.TenantID, cmd.TenantUserID, "USD")
+		wallet, err := s.walletRepo.GetOrCreate(txCtx, cmd.TenantID, cmd.TenantUserID, contracts.CurrencyUSD)
 		if err != nil {
 			return err
 		}
@@ -107,7 +107,7 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 		}
 
 		// Calculate fixed fee 0.2 USDT per Section 6
-		fee := decimal.NewFromFloat(0.2)
+		fee := decimal.NewFromFloat(entity.WithdrawalFeeUSDT)
 		receiveAmount := cmd.Amount.Sub(fee)
 		if !receiveAmount.IsPositive() {
 			return fmt.Errorf("receive amount must be positive after 0.2 USDT fee")
@@ -135,7 +135,7 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			Amount:          cmd.Amount,
 			Fee:             fee,
 			ReceiveAmount:   receiveAmount,
-			Network:         "BEP20",
+			Network:         entity.NetworkBEP20,
 			WalletAddress:   cmd.WalletAddress,
 			Status:          entity.WithdrawalStatusPending,
 			IdempotencyKey:  cmd.IdempotencyKey,
@@ -192,7 +192,7 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 
 			outboxMsg := &database.OutboxMessage{
 				ID:        uuid.New(),
-				Service:   "wallet_svc",
+				Service:   contracts.ServiceWallet,
 				Topic:     contracts.TopicWithdrawalsRequested,
 				Key:       withdrawal.TenantUserID.String(),
 				Payload:   reqEvent,
@@ -254,7 +254,7 @@ func (s *walletService) ConfirmWithdrawal(ctx context.Context, withdrawalID uuid
 			return fmt.Errorf("cannot confirm withdrawal in %s state", w.Status)
 		}
 
-		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, "USD")
+		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, contracts.CurrencyUSD)
 		if err != nil {
 			return err
 		}
@@ -321,7 +321,7 @@ func (s *walletService) FailWithdrawal(ctx context.Context, withdrawalID uuid.UU
 			return fmt.Errorf("cannot fail withdrawal in %s state", w.Status)
 		}
 
-		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, "USD")
+		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, contracts.CurrencyUSD)
 		if err != nil {
 			return err
 		}

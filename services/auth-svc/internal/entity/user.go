@@ -6,6 +6,22 @@ import (
 	"github.com/google/uuid"
 )
 
+// User statuses
+const (
+	UserStatusActive   = "ACTIVE"
+	UserStatusLocked   = "LOCKED"
+	UserStatusDisabled = "DISABLED"
+)
+
+// Admin roles and statuses
+const (
+	AdminRoleSuperAdmin = "SUPER_ADMIN"
+	AdminRoleOperator   = "OPERATOR"
+
+	AdminStatusActive   = "ACTIVE"
+	AdminStatusDisabled = "DISABLED"
+)
+
 // User represents a trader or IB logging in via Tenant SSO. Users do not have passwords.
 type User struct {
 	ID            uint64     `json:"id"`
@@ -16,10 +32,6 @@ type User struct {
 	LastLoginAt   *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
-}
-
-func (User) TableName() string {
-	return "users"
 }
 
 // Admin represents an internal operator/super admin authenticated via email + bcrypt + 2FA TOTP.
@@ -33,8 +45,4 @@ type Admin struct {
 	LastLoginAt   *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
-}
-
-func (Admin) TableName() string {
-	return "admins"
 }

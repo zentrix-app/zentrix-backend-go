@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
@@ -182,7 +183,7 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 				R2Used:                  split.R2Rate,
 				BaseAmount:              rebateUsd,
 				CommissionAmount:        split.F0Amount,
-				Currency:                "USD",
+				Currency:                contracts.CurrencyUSD,
 				Status:                  entity.CommissionStatusPosted,
 			}
 			commTxs = append(commTxs, f0Comm)
@@ -205,7 +206,7 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 				R2Used:                  split.R2Rate,
 				BaseAmount:              rebateUsd,
 				CommissionAmount:        split.F1Amount,
-				Currency:                "USD",
+				Currency:                contracts.CurrencyUSD,
 				Status:                  entity.CommissionStatusPosted,
 			}
 			commTxs = append(commTxs, f1Comm)
@@ -228,7 +229,7 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 				R2Used:                  split.R2Rate,
 				BaseAmount:              rebateUsd,
 				CommissionAmount:        split.F2Amount,
-				Currency:                "USD",
+				Currency:                contracts.CurrencyUSD,
 				Status:                  entity.CommissionStatusPosted,
 			}
 			commTxs = append(commTxs, f2Comm)
@@ -364,7 +365,7 @@ func (s *affiliateService) postCommissionToWallet(
 	var lastErr error
 
 	for attempt := range 5 {
-		w, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, "USD")
+		w, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
 		if err != nil {
 			return err
 		}
@@ -466,7 +467,7 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 			Lots:                  decimal.Zero,
 			CloseTime:             origTx.CloseTime, // retain original close time for auditing
 			RebateAmount:          negativeRebate,
-			RebateCurrency:        "USD",
+			RebateCurrency:        contracts.CurrencyUSD,
 			RebateUsd:             negativeRebate,
 			Status:                entity.TransactionStatusProcessed,
 			ReceivedAt:            time.Now().UTC(),
@@ -529,7 +530,7 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 				R2Used:                  r2Used,
 				BaseAmount:              negativeRebate,
 				CommissionAmount:        f0Claw.Neg(), // negative
-				Currency:                "USD",
+				Currency:                contracts.CurrencyUSD,
 				Status:                  entity.CommissionStatusPosted,
 				ReversalOfID:            &f0Comm.ID,
 			}
@@ -552,7 +553,7 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 					R2Used:                  r2Used,
 					BaseAmount:              negativeRebate,
 					CommissionAmount:        f1ClawFinal.Neg(), // negative
-					Currency:                "USD",
+					Currency:                contracts.CurrencyUSD,
 					Status:                  entity.CommissionStatusPosted,
 					ReversalOfID:            &f1Comm.ID,
 				}
@@ -576,7 +577,7 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 					R2Used:                  r2Used,
 					BaseAmount:              negativeRebate,
 					CommissionAmount:        f2Claw.Neg(), // negative
-					Currency:                "USD",
+					Currency:                contracts.CurrencyUSD,
 					Status:                  entity.CommissionStatusPosted,
 					ReversalOfID:            &f2Comm.ID,
 				}
@@ -596,7 +597,7 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 				Role:                    single.Role,
 				BaseAmount:              negativeRebate,
 				CommissionAmount:        recallAmount.Neg(),
-				Currency:                "USD",
+				Currency:                contracts.CurrencyUSD,
 				Status:                  entity.CommissionStatusPosted,
 				ReversalOfID:            &single.ID,
 			}
@@ -623,7 +624,7 @@ func (s *affiliateService) postClawbackToWallet(
 	var lastErr error
 
 	for attempt := range 5 {
-		w, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, "USD")
+		w, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
 		if err != nil {
 			return err
 		}

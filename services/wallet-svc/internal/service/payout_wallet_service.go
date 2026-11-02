@@ -104,7 +104,7 @@ func (s *payoutWalletService) RegisterWallet(
 				ID:            uuid.New(),
 				TenantID:      tenantID,
 				TenantUserID:  tenantUserID,
-				Network:       "BEP20",
+				Network:       contracts.NetworkBEP20,
 				WalletAddress: normalizedAddr,
 				Status:        entity.UserWalletStatusPendingOtp,
 				IsDefault:     false,
@@ -133,8 +133,8 @@ func (s *payoutWalletService) RegisterWallet(
 			ID:             uuid.New(),
 			UserWalletID:   userWallet.ID,
 			OtpHash:        string(hash),
-			ExpiresAt:      now.Add(15 * time.Minute), // 15 mins validity
-			FailedAttempts: 0,                         // Max 5 attempts
+			ExpiresAt:      now.Add(entity.OtpValidityDuration), // 15 mins validity
+			FailedAttempts: 0,                                  // Max 5 attempts
 			CreatedAt:      now,
 		}
 
@@ -162,14 +162,14 @@ func (s *payoutWalletService) RegisterWallet(
 				Recipient: recipientEmail,
 				Data: map[string]interface{}{
 					"otp_code":        plaintextOtp,
-					"expired_minutes": 15,
+					"expired_minutes": int(entity.OtpValidityDuration / time.Minute),
 				},
 				CreatedAt: time.Now().UTC().Format(time.RFC3339),
 			})
 
 			outboxMsg := &database.OutboxMessage{
 				ID:        uuid.New(),
-				Service:   "wallet_svc",
+				Service:   contracts.ServiceWallet,
 				Topic:     NotificationTopic,
 				Key:       userWallet.ID.String(),
 				Payload:   eventPayload,
@@ -233,7 +233,7 @@ func (s *payoutWalletService) VerifyWalletOtp(
 		}
 
 		// 2. Max attempts check: 5
-		if otp.FailedAttempts >= 5 {
+		if otp.FailedAttempts >= entity.OtpMaxFailedAttempts {
 			return ErrOtpTooManyFailedAttempts
 		}
 
@@ -241,7 +241,7 @@ func (s *payoutWalletService) VerifyWalletOtp(
 		if err := bcrypt.CompareHashAndPassword([]byte(otp.OtpHash), []byte(strings.TrimSpace(otpCode))); err != nil {
 			otp.FailedAttempts++
 			_ = s.walletOtpRepo.Update(txCtx, otp)
-			if otp.FailedAttempts >= 5 {
+			if otp.FailedAttempts >= entity.OtpMaxFailedAttempts {
 				return ErrOtpTooManyFailedAttempts
 			}
 			return ErrInvalidOtp

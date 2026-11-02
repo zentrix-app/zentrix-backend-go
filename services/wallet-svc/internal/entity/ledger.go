@@ -36,7 +36,3 @@ type WalletLedger struct {
 	ReferenceID     uuid.UUID       `json:"reference_id"`
 	CreatedAt       time.Time       `json:"created_at"`
 }
-
-func (WalletLedger) TableName() string {
-	return "wallet_ledgers"
-}

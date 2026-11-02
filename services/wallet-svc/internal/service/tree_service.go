@@ -254,7 +254,7 @@ func (s *treeService) LinkReferral(
 
 		now := time.Now().UTC()
 		user.ParentTenantUserID = &parent.ID
-		user.TreePath = parent.TreePath + "/" + user.ID.String()
+		user.TreePath = parent.TreePath + entity.TreePathSeparator + user.ID.String()
 		user.LinkedAt = &now
 		user.UpdatedAt = now
 
@@ -263,7 +263,7 @@ func (s *treeService) LinkReferral(
 			user.Role = entity.RoleF1
 			if user.ReferralCode == nil {
 				// Generate F1 referral code if absent
-				generatedCode := fmt.Sprintf("REF-%s", strings.ToUpper(user.ID.String()[:8]))
+				generatedCode := fmt.Sprintf("%s%s", entity.ReferralCodePrefix, strings.ToUpper(user.ID.String()[:entity.ReferralCodePrefixLen]))
 				user.ReferralCode = &generatedCode
 			}
 		} else if parent.Role == entity.RoleF1 {

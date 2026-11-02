@@ -11,7 +11,7 @@ import (
 func AuthMiddleware(jwtManager *security.JWTManager) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			authHeader := c.Request().Header.Get("Authorization")
+			authHeader := c.Request().Header.Get(echo.HeaderAuthorization)
 			if authHeader == "" {
 				return response.Unauthorized(c, "Authorization header required")
 			}
@@ -21,6 +21,7 @@ func AuthMiddleware(jwtManager *security.JWTManager) echo.MiddlewareFunc {
 				return response.Unauthorized(c, "Invalid token: "+err.Error())
 			}
 
+			c.Set(middleware.LocalsUserID, userID)
 			c.Set("userID", userID)
 			ctx := middleware.WithUserID(c.Request().Context(), userID)
 			c.SetRequest(c.Request().WithContext(ctx))

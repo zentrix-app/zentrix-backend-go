@@ -28,7 +28,7 @@ import (
 func AuthMiddleware(jwtManager *security.JWTManager) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			authHeader := c.Request().Header.Get("Authorization")
+			authHeader := c.Request().Header.Get(echo.HeaderAuthorization)
 			if authHeader == "" {
 				return response.Unauthorized(c, "Authorization header required")
 			}
@@ -38,9 +38,9 @@ func AuthMiddleware(jwtManager *security.JWTManager) echo.MiddlewareFunc {
 				return response.Unauthorized(c, "Invalid token: "+err.Error())
 			}
 
-			c.Set("caller", caller)
-			c.Set("is_admin", caller.IsAdmin)
-			c.Set("user_id", caller.UserID)
+			c.Set(middleware.LocalsCaller, caller)
+			c.Set(middleware.LocalsIsAdmin, caller.IsAdmin)
+			c.Set(middleware.LocalsUserID, caller.UserID)
 
 			ctx := middleware.WithCaller(c.Request().Context(), caller)
 			if !caller.IsAdmin && caller.UserID != 0 {
@@ -55,7 +55,7 @@ func AuthMiddleware(jwtManager *security.JWTManager) echo.MiddlewareFunc {
 
 // authenticatedCaller returns the caller set by AuthMiddleware, or nil.
 func authenticatedCaller(c echo.Context) *security.CallerClaims {
-	caller, _ := c.Get("caller").(*security.CallerClaims)
+	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
 	return caller
 }
 

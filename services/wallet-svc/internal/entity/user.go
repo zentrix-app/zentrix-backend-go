@@ -7,7 +7,3 @@ type User struct {
 	EmailVerified bool   `json:"email_verified"`
 	Status        string `json:"status"`
 }
-
-func (User) TableName() string {
-	return "users"
-}

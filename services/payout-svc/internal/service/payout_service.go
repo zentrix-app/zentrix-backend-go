@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
@@ -123,12 +124,12 @@ func (s *payoutService) ProcessWithdrawalRequest(ctx context.Context, req *entit
 	now := time.Now().UTC()
 	if err != nil {
 		reason := fmt.Sprintf("failed to broadcast transaction: %v", err)
-		s.publishStatusUpdate(ctx, req.WithdrawalID, "FAILED", nil, nil, &reason)
+		s.publishStatusUpdate(ctx, req.WithdrawalID, contracts.WithdrawalStatusFailed, nil, nil, &reason)
 		return err
 	}
 
 	// 2. Publish BROADCAST status update to Kafka
-	s.publishStatusUpdate(ctx, req.WithdrawalID, "BROADCAST", &txHash, nil, nil)
+	s.publishStatusUpdate(ctx, req.WithdrawalID, contracts.WithdrawalStatusBroadcast, &txHash, nil, nil)
 
 	// 3. Register into database and in-memory tracking queue for block confirmation
 	tracked := &entity.TrackedPayout{
@@ -139,7 +140,7 @@ func (s *payoutService) ProcessWithdrawalRequest(ctx context.Context, req *entit
 		ToAddress:      req.ToAddress,
 		ReceiveAmount:  req.ReceiveAmount,
 		TxHash:         txHash,
-		Status:         "BROADCAST",
+		Status:         contracts.WithdrawalStatusBroadcast,
 		BroadcastAt:    now,
 		UpdatedAt:      now,
 	}
@@ -171,11 +172,11 @@ func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
 		// 1. Timeout Check (> 2 hours per user-spec.md Section 6)
 		if now.Sub(item.BroadcastAt) > s.timeoutDuration {
 			reason := "unconfirmed transaction exceeded 2-hour timeout"
-			s.publishStatusUpdate(ctx, item.WithdrawalID, "NEEDS_REVIEW", &item.TxHash, nil, &reason)
+			s.publishStatusUpdate(ctx, item.WithdrawalID, contracts.WithdrawalStatusNeedsReview, &item.TxHash, nil, &reason)
 			s.publishAdminAlert(ctx, item.WithdrawalID, item.TxHash, reason)
 
 			if s.repo != nil {
-				_ = s.repo.UpdateStatus(ctx, item.WithdrawalID, "NEEDS_REVIEW", nil, &reason, now)
+				_ = s.repo.UpdateStatus(ctx, item.WithdrawalID, contracts.WithdrawalStatusNeedsReview, nil, &reason, now)
 			}
 
 			s.mu.Lock()
@@ -193,19 +194,19 @@ func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
 		if confirmed {
 			if success {
 				// CONFIRMED (15 blocks reached)
-				s.publishStatusUpdate(ctx, item.WithdrawalID, "CONFIRMED", &item.TxHash, &blockNum, nil)
+				s.publishStatusUpdate(ctx, item.WithdrawalID, contracts.WithdrawalStatusConfirmed, &item.TxHash, &blockNum, nil)
 				s.publishPayoutReceipt(ctx, item)
 
 				if s.repo != nil {
-					_ = s.repo.UpdateStatus(ctx, item.WithdrawalID, "CONFIRMED", &blockNum, nil, now)
+					_ = s.repo.UpdateStatus(ctx, item.WithdrawalID, contracts.WithdrawalStatusConfirmed, &blockNum, nil, now)
 				}
 			} else {
 				// FAILED (reverted on-chain)
 				reason := "transaction failed or reverted on BNB Smart Chain"
-				s.publishStatusUpdate(ctx, item.WithdrawalID, "FAILED", &item.TxHash, &blockNum, &reason)
+				s.publishStatusUpdate(ctx, item.WithdrawalID, contracts.WithdrawalStatusFailed, &item.TxHash, &blockNum, &reason)
 
 				if s.repo != nil {
-					_ = s.repo.UpdateStatus(ctx, item.WithdrawalID, "FAILED", &blockNum, &reason, now)
+					_ = s.repo.UpdateStatus(ctx, item.WithdrawalID, contracts.WithdrawalStatusFailed, &blockNum, &reason, now)
 				}
 			}
 
@@ -257,7 +258,7 @@ func (s *payoutService) RetryPayout(ctx context.Context, withdrawalID uuid.UUID)
 	if err != nil {
 		return err
 	}
-	if payout.Status == "CONFIRMED" {
+	if payout.Status == contracts.WithdrawalStatusConfirmed {
 		return fmt.Errorf("payout is already confirmed")
 	}
 
@@ -268,7 +269,7 @@ func (s *payoutService) RetryPayout(ctx context.Context, withdrawalID uuid.UUID)
 		RecipientEmail: payout.RecipientEmail,
 		ToAddress:      payout.ToAddress,
 		ReceiveAmount:  payout.ReceiveAmount,
-		Network:        "BEP20",
+		Network:        contracts.NetworkBEP20,
 	}
 	return s.ProcessWithdrawalRequest(ctx, req)
 }
@@ -310,19 +311,19 @@ func (s *payoutService) publishPayoutReceipt(ctx context.Context, item *entity.T
 		recipient = "trader@gmail.com"
 	}
 
-	notifPayload, err := json.Marshal(map[string]interface{}{
-		"id":        uuid.New().String(),
-		"channel":   "EMAIL",
-		"template":  "PAYOUT_RECEIPT",
-		"recipient": recipient,
-		"data": map[string]interface{}{
+	notifPayload, err := json.Marshal(contracts.NotificationEvent{
+		ID:        uuid.New().String(),
+		Channel:   contracts.ChannelEmail,
+		Template:  contracts.TemplatePayoutReceipt,
+		Recipient: recipient,
+		Data: map[string]interface{}{
 			"amount":         item.ReceiveAmount.String(),
 			"fee":            "0.200000",
 			"receive_amount": item.ReceiveAmount.String(),
 			"wallet_address": item.ToAddress,
 			"tx_hash":        item.TxHash,
 		},
-		"created_at": time.Now().UTC().Format(time.RFC3339),
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	})
 	if err == nil {
 		_ = s.publisher.Publish(ctx, s.notifTopic, item.WithdrawalID.String(), notifPayload)
@@ -334,18 +335,18 @@ func (s *payoutService) publishAdminAlert(ctx context.Context, withdrawalID uuid
 		return
 	}
 
-	alertPayload, err := json.Marshal(map[string]interface{}{
-		"id":        uuid.New().String(),
-		"channel":   "TELEGRAM",
-		"template":  "ADMIN_ALERT",
-		"recipient": "admin-alert-group",
-		"data": map[string]interface{}{
+	alertPayload, err := json.Marshal(contracts.NotificationEvent{
+		ID:        uuid.New().String(),
+		Channel:   contracts.ChannelTelegram,
+		Template:  contracts.TemplateAdminAlert,
+		Recipient: "admin-alert-group",
+		Data: map[string]interface{}{
 			"withdrawal_id": withdrawalID.String(),
 			"tx_hash":       txHash,
 			"reason":        reason,
 			"severity":      "HIGH",
 		},
-		"created_at": time.Now().UTC().Format(time.RFC3339),
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	})
 	if err == nil {
 		_ = s.publisher.Publish(ctx, s.notifTopic, withdrawalID.String(), alertPayload)

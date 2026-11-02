@@ -13,6 +13,20 @@ const (
 	TopicWithdrawalsStatusUpdated = "withdrawals-status-updated"
 )
 
+// Withdrawal statuses across services
+const (
+	WithdrawalStatusPending     = "PENDING"
+	WithdrawalStatusBroadcast   = "BROADCAST"
+	WithdrawalStatusConfirmed   = "CONFIRMED"
+	WithdrawalStatusFailed      = "FAILED"
+	WithdrawalStatusNeedsReview = "NEEDS_REVIEW"
+)
+
+// Supported blockchain networks for payouts
+const (
+	NetworkBEP20 = "BEP20"
+)
+
 // WithdrawalRequestEvent is published to Kafka topic "withdrawals-requested".
 type WithdrawalRequestEvent struct {
 	WithdrawalID   uuid.UUID       `json:"withdrawal_id"`

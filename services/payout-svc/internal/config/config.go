@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
 	"gopkg.in/yaml.v3"
 )
 
@@ -145,9 +147,9 @@ func LoadConfig() *Config {
 	}
 
 	config.Kafka.GroupID = getEnv("KAFKA_PAYOUT_GROUP", defaultString(config.Kafka.GroupID, "payout-service-group"))
-	config.Kafka.Topics.Request = getEnv("KAFKA_WITHDRAWAL_REQUEST_TOPIC", defaultString(config.Kafka.Topics.Request, "withdrawals-requested"))
-	config.Kafka.Topics.Status = getEnv("KAFKA_WITHDRAWAL_STATUS_TOPIC", defaultString(config.Kafka.Topics.Status, "withdrawals-status-updated"))
-	config.Kafka.Topics.Notification = getEnv("KAFKA_NOTIFICATION_TOPIC", defaultString(config.Kafka.Topics.Notification, "notification-events"))
+	config.Kafka.Topics.Request = getEnv("KAFKA_WITHDRAWAL_REQUEST_TOPIC", defaultString(config.Kafka.Topics.Request, contracts.TopicWithdrawalsRequested))
+	config.Kafka.Topics.Status = getEnv("KAFKA_WITHDRAWAL_STATUS_TOPIC", defaultString(config.Kafka.Topics.Status, contracts.TopicWithdrawalsStatusUpdated))
+	config.Kafka.Topics.Notification = getEnv("KAFKA_NOTIFICATION_TOPIC", defaultString(config.Kafka.Topics.Notification, contracts.TopicNotificationEvents))
 
 	config.Blockchain.Mode = getEnv("CHAIN_MODE", defaultString(config.Blockchain.Mode, "mock"))
 	config.Blockchain.BSCRPCURL = getEnv("BSC_RPC_URL", defaultString(config.Blockchain.BSCRPCURL, "https://data-seed-prebsc-1-s1.binance.org:8545/"))
@@ -160,7 +162,7 @@ func LoadConfig() *Config {
 		}
 	}
 	if config.Blockchain.RequiredConfirmations <= 0 {
-		config.Blockchain.RequiredConfirmations = 15
+		config.Blockchain.RequiredConfirmations = blockchain.DefaultRequiredConfirmations
 	}
 
 	if to := os.Getenv("PAYOUT_TIMEOUT_MINUTES"); to != "" {

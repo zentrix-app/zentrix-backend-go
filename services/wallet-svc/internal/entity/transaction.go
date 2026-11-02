@@ -39,7 +39,3 @@ type Transaction struct {
 	CreatedAt             time.Time       `json:"created_at"`
 	UpdatedAt             time.Time       `json:"updated_at"`
 }
-
-func (Transaction) TableName() string {
-	return "transactions"
-}

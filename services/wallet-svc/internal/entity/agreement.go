@@ -21,7 +21,3 @@ type CommissionAgreement struct {
 	CreatedBy          uuid.UUID       `json:"created_by"`
 	CreatedAt          time.Time       `json:"created_at"`
 }
-
-func (CommissionAgreement) TableName() string {
-	return "commission_agreements"
-}
