@@ -30,6 +30,9 @@ jobs:
       - name: Run Workspace Vet & Lint
         run: make lint
 
+      - name: Run Gohawk Static Analysis (Concurrency & Resources)
+        run: make hawk
+
       - name: Run Unit & Contract Tests
         run: make test RACE_FLAG=""
 

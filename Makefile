@@ -1,7 +1,11 @@
-.PHONY: all test build lint tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger hooks kong-sync
+.PHONY: all test build lint hawk hawk-install lint-all tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger hooks kong-sync
 
 # Configurable race detector flag (defaults to -race, pass RACE_FLAG="" if CGO is not available)
 RACE_FLAG ?= -race
+
+# Path to gohawk binary (defaults to PATH or GOPATH/bin/gohawk)
+GOHAWK ?= $(shell which gohawk 2>/dev/null || echo $(shell go env GOPATH)/bin/gohawk)
+HAWK_FLAGS ?=
 
 # Generate Swagger documentation for all services
 swagger:
@@ -71,6 +75,36 @@ lint:
 	@cd tools/broker-sim && go vet ./...
 	@cd cmd/migrate && go vet ./...
 	@echo "==> Vet checks passed!"
+
+# Install gohawk static analysis tool if not present
+hawk-install:
+	@if [ ! -x "$(GOHAWK)" ]; then \
+		echo "==> Installing gohawk with Go 1.27 toolchain..."; \
+		GOTOOLCHAIN=go1.27.2 go install github.com/kojah/gohawk@latest; \
+	else \
+		echo "==> gohawk found at $(GOHAWK)"; \
+	fi
+
+# Run gohawk deep static analysis across production modules
+hawk: hawk-install
+	@echo "==> Running gohawk deep static analysis on pkg/core and microservices..."
+	@echo "  -> Analyzing pkg/core..."
+	@cd pkg/core && $(GOHAWK) $(HAWK_FLAGS) ./...
+	@echo "  -> Analyzing services/auth-svc..."
+	@cd services/auth-svc && $(GOHAWK) $(HAWK_FLAGS) ./...
+	@echo "  -> Analyzing services/wallet-svc..."
+	@cd services/wallet-svc && $(GOHAWK) $(HAWK_FLAGS) ./...
+	@echo "  -> Analyzing services/broker-svc..."
+	@cd services/broker-svc && $(GOHAWK) $(HAWK_FLAGS) ./...
+	@echo "  -> Analyzing services/payout-svc..."
+	@cd services/payout-svc && $(GOHAWK) $(HAWK_FLAGS) ./...
+	@echo "  -> Analyzing services/notification-svc..."
+	@cd services/notification-svc && $(GOHAWK) $(HAWK_FLAGS) ./...
+	@echo "==> Gohawk checks passed! Zero resource leaks & concurrency safety verified."
+
+# Run all workspace linters and static analyzers (go vet + gohawk)
+lint-all: lint hawk
+	@echo "==> All static analysis checks passed successfully!"
 
 # Run services locally
 run-auth:
