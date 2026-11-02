@@ -1,7 +1,6 @@
 // @title Zentrix Wallet & Affiliate Service API
 // @version 1.0
 // @description Microservice Quản lý Sổ cái, Cây Affiliate F0/F1/F2, Giao kèo hoa hồng R1/R2 và Rút tiền BEP-20.
-// @host localhost:8081
 // @BasePath /api/v1/wallet
 // @securityDefinitions.apikey BearerAuth
 // @in header

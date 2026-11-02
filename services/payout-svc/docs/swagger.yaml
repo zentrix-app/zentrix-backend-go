@@ -79,7 +79,6 @@ definitions:
       status_code:
         type: integer
     type: object
-host: localhost:8083
 info:
   contact: {}
   description: Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT và Đối soát
@@ -132,10 +131,16 @@ paths:
           description: Invalid withdrawal_id
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Admin token required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "404":
           description: Payout transaction not found
           schema:
             $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
       summary: Get Payout Transaction Status
       tags:
       - Payouts
@@ -166,10 +171,16 @@ paths:
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Admin token required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "404":
           description: Payout transaction not found
           schema:
             $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
       summary: Retry Payout Broadcast
       tags:
       - Payouts
@@ -189,11 +200,23 @@ paths:
                 data:
                   $ref: '#/definitions/entity.HotWalletBalanceResponse'
               type: object
+        "401":
+          description: Admin token required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "500":
           description: Internal server error
           schema:
             $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
       summary: Get Hot Wallet Balance
       tags:
       - Payouts
+securityDefinitions:
+  BearerAuth:
+    description: Type "Bearer" followed by a space and JWT token.
+    in: header
+    name: Authorization
+    type: apiKey
 swagger: "2.0"

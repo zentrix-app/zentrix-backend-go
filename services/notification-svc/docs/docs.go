@@ -49,6 +49,11 @@ const docTemplate = `{
         },
         "/notifications/preview": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Render and preview HTML and plain text email content for a given template and dataset.",
                 "consumes": [
                     "application/json"
@@ -95,12 +100,23 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
                 }
             }
         },
         "/notifications/test-send": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Dispatch a test email directly via the configured email provider (SMTP or Mock).",
                 "consumes": [
                     "application/json"
@@ -148,6 +164,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "500": {
                         "description": "Internal server error",
                         "schema": {
@@ -159,6 +181,19 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "contracts.TemplateID": {
+            "type": "string",
+            "enum": [
+                "WALLET_OTP",
+                "PAYOUT_RECEIPT",
+                "ADMIN_ALERT"
+            ],
+            "x-enum-varnames": [
+                "TemplateWalletOtp",
+                "TemplatePayoutReceipt",
+                "TemplateAdminAlert"
+            ]
+        },
         "entity.NotificationHealthResponse": {
             "type": "object",
             "properties": {
@@ -180,19 +215,6 @@ const docTemplate = `{
                 }
             }
         },
-        "entity.TemplateID": {
-            "type": "string",
-            "enum": [
-                "WALLET_OTP",
-                "PAYOUT_RECEIPT",
-                "ADMIN_ALERT"
-            ],
-            "x-enum-varnames": [
-                "TemplateWalletOtp",
-                "TemplatePayoutReceipt",
-                "TemplateAdminAlert"
-            ]
-        },
         "entity.TestSendResponse": {
             "type": "object",
             "properties": {
@@ -207,7 +229,7 @@ const docTemplate = `{
                 "template": {
                     "allOf": [
                         {
-                            "$ref": "#/definitions/entity.TemplateID"
+                            "$ref": "#/definitions/contracts.TemplateID"
                         }
                     ],
                     "example": "WALLET_OTP"
@@ -290,13 +312,21 @@ const docTemplate = `{
                 }
             }
         }
+    },
+    "securityDefinitions": {
+        "BearerAuth": {
+            "description": "Type \"Bearer\" followed by a space and JWT token.",
+            "type": "apiKey",
+            "name": "Authorization",
+            "in": "header"
+        }
     }
 }`
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
 	Version:          "1.0",
-	Host:             "localhost:8084",
+	Host:             "",
 	BasePath:         "/api/v1",
 	Schemes:          []string{},
 	Title:            "Zentrix Notification & Alert Service API",

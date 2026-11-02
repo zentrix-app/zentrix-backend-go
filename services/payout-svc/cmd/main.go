@@ -1,8 +1,11 @@
 // @title Zentrix Blockchain Payout Service API
 // @version 1.0
 // @description Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT và Đối soát xác nhận 15 block BNB Smart Chain.
-// @host localhost:8083
 // @BasePath /api/v1
+// @securityDefinitions.apikey BearerAuth
+// @in header
+// @name Authorization
+// @description Type "Bearer" followed by a space and JWT token.
 package main
 
 import (

@@ -1,6 +1,7 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,7 +10,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
-	_const "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/const"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
 )
@@ -57,7 +57,7 @@ func (h *AuthHandler) Login(ctx echo.Context) error {
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), result)
+	return response.Success(ctx, http.StatusOK, service.SuccessMessage, result)
 }
 
 // AdminLogin godoc
@@ -91,7 +91,7 @@ func (h *AuthHandler) AdminLogin(ctx echo.Context) error {
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), result)
+	return response.Success(ctx, http.StatusOK, service.SuccessMessage, result)
 }
 
 // SSOAuthorize godoc
@@ -121,7 +121,7 @@ func (h *AuthHandler) SSOAuthorize(ctx echo.Context) error {
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), result)
+	return response.Success(ctx, http.StatusOK, service.SuccessMessage, result)
 }
 
 // SSOLogin godoc
@@ -151,7 +151,7 @@ func (h *AuthHandler) SSOLogin(ctx echo.Context) error {
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), result)
+	return response.Success(ctx, http.StatusOK, service.SuccessMessage, result)
 }
 
 // RefreshToken godoc
@@ -180,7 +180,7 @@ func (h *AuthHandler) RefreshToken(ctx echo.Context) error {
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), result)
+	return response.Success(ctx, http.StatusOK, service.SuccessMessage, result)
 }
 
 // GetProfile godoc
@@ -195,13 +195,16 @@ func (h *AuthHandler) RefreshToken(ctx echo.Context) error {
 func (h *AuthHandler) GetProfile(ctx echo.Context) error {
 	userID, ok := middleware.GetUserID(ctx.Request().Context())
 	if !ok {
-		if id, exists := ctx.Get("userID").(uint); exists {
+		if id, exists := ctx.Get(middleware.LocalsUserID).(uint); exists {
+			userID = id
+			ok = true
+		} else if id, exists := ctx.Get("userID").(uint); exists {
 			userID = id
 			ok = true
 		}
 	}
 	if !ok || userID == 0 {
-		return response.Unauthorized(ctx, _const.CodeUnauthorized.Message())
+		return response.Unauthorized(ctx, service.ErrUnauthorized.Error())
 	}
 
 	profile, err := h.authService.GetProfile(ctx.Request().Context(), userID)
@@ -210,31 +213,29 @@ func (h *AuthHandler) GetProfile(ctx echo.Context) error {
 		return mapAuthError(ctx, err)
 	}
 
-	return response.Success(ctx, http.StatusOK, _const.CodeSuccess.Message(), profile)
+	return response.Success(ctx, http.StatusOK, service.SuccessMessage, profile)
 }
 
 func mapAuthError(ctx echo.Context, err error) error {
-	msg := err.Error()
-	switch msg {
-	case _const.CodeWrongPassword.Message(),
-		_const.CodeUserNotFound.Message():
-		return response.Unauthorized(ctx, msg)
-	case _const.CodeUserNotActivated.Message(),
-		_const.CodeLockingAccount.Message(),
-		_const.CodeSSOEmailRequired.Message(),
-		_const.CodeSSOEmailNotVerified.Message():
-		return response.Error(ctx, http.StatusForbidden, msg, err)
-	case _const.CodeSSOFailed.Message(),
-		_const.CodeUnauthorized.Message():
-		return response.Unauthorized(ctx, msg)
-	case _const.CodeSSOConflict.Message():
-		return response.Error(ctx, http.StatusConflict, msg, err)
-	case _const.CodeSSOProviderError.Message():
-		return response.Error(ctx, http.StatusBadGateway, msg, err)
-	case _const.CodeDBError.Message(),
-		_const.CodeInternalError.Message():
-		return response.InternalError(ctx, msg, err)
+	switch {
+	case errors.Is(err, service.ErrWrongPassword),
+		errors.Is(err, service.ErrUserNotFound),
+		errors.Is(err, service.ErrUnauthorized),
+		errors.Is(err, service.ErrSSOFailed):
+		return response.Unauthorized(ctx, err.Error())
+	case errors.Is(err, service.ErrUserNotActivated),
+		errors.Is(err, service.ErrAccountLocked),
+		errors.Is(err, service.ErrSSOEmailRequired),
+		errors.Is(err, service.ErrSSOEmailNotVerified):
+		return response.Error(ctx, http.StatusForbidden, err.Error(), err)
+	case errors.Is(err, service.ErrSSOConflict):
+		return response.Error(ctx, http.StatusConflict, err.Error(), err)
+	case errors.Is(err, service.ErrSSOProviderError):
+		return response.Error(ctx, http.StatusBadGateway, err.Error(), err)
+	case errors.Is(err, service.ErrDBError),
+		errors.Is(err, service.ErrInternal):
+		return response.InternalError(ctx, err.Error(), err)
 	default:
-		return response.Error(ctx, http.StatusBadRequest, msg, err)
+		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
 	}
 }

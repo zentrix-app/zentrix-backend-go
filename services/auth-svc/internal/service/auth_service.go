@@ -7,8 +7,8 @@ import (
 
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
-	_const "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/const"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/sso"
 	"golang.org/x/crypto/bcrypt"
@@ -59,18 +59,18 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 	admin, err := s.adminRepo.FindByEmail(ctx, req.Email)
 	if err != nil {
 		if errors.Is(err, repository.ErrAdminNotFound) {
-			return nil, errors.New(_const.CodeUserNotFound.Message())
+			return nil, ErrUserNotFound
 		}
 		s.logger.Error("find admin by email failed", logger.Error(err))
-		return nil, errors.New(_const.CodeDBError.Message())
+		return nil, ErrDBError
 	}
 
-	if admin.Status != "ACTIVE" {
-		return nil, errors.New(_const.CodeLockingAccount.Message())
+	if admin.Status != entity.AdminStatusActive {
+		return nil, ErrAccountLocked
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)); err != nil {
-		return nil, errors.New(_const.CodeWrongPassword.Message())
+		return nil, ErrWrongPassword
 	}
 
 	// Update LastLoginAt
@@ -81,12 +81,12 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 	accessToken, err := s.jwtManager.GenerateAdminAccessToken(admin.ID.String(), admin.Role)
 	if err != nil {
 		s.logger.Error("generate admin access token failed", logger.Error(err))
-		return nil, errors.New(_const.CodeInternalError.Message())
+		return nil, ErrInternal
 	}
 	refreshToken, err := s.jwtManager.GenerateAdminRefreshToken(admin.ID.String(), admin.Role)
 	if err != nil {
 		s.logger.Error("generate admin refresh token failed", logger.Error(err))
-		return nil, errors.New(_const.CodeInternalError.Message())
+		return nil, ErrInternal
 	}
 
 	return &dto.AdminLoginResponse{
@@ -120,16 +120,16 @@ func (s *authService) Login(ctx context.Context, req *dto.LoginRequest) (*dto.Lo
 		return nil, errors.New("users must authenticate via broker SSO per user-spec.md Section 2 (users do not have passwords)")
 	}
 
-	return nil, errors.New(_const.CodeUserNotFound.Message())
+	return nil, ErrUserNotFound
 }
 func (s *authService) GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error) {
 	user, err := s.userRepo.FindByID(ctx, uint64(userID))
 	if err != nil {
 		if errors.Is(err, repository.ErrUserNotFound) {
-			return nil, errors.New(_const.CodeUserNotFound.Message())
+			return nil, ErrUserNotFound
 		}
 		s.logger.Error("find user by id failed", logger.Error(err))
-		return nil, errors.New(_const.CodeDBError.Message())
+		return nil, ErrDBError
 	}
 
 	return &dto.GetProfileResponse{

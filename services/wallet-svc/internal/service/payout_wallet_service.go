@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
@@ -29,7 +30,7 @@ var (
 
 var evmAddressRegex = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 
-const NotificationTopic = "notification-events"
+const NotificationTopic = contracts.TopicNotificationEvents
 
 type PayoutWalletService interface {
 	RegisterWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID, walletAddress string) (*entity.UserWallet, string, error)
@@ -103,7 +104,7 @@ func (s *payoutWalletService) RegisterWallet(
 				ID:            uuid.New(),
 				TenantID:      tenantID,
 				TenantUserID:  tenantUserID,
-				Network:       "BEP20",
+				Network:       contracts.NetworkBEP20,
 				WalletAddress: normalizedAddr,
 				Status:        entity.UserWalletStatusPendingOtp,
 				IsDefault:     false,
@@ -132,8 +133,8 @@ func (s *payoutWalletService) RegisterWallet(
 			ID:             uuid.New(),
 			UserWalletID:   userWallet.ID,
 			OtpHash:        string(hash),
-			ExpiresAt:      now.Add(15 * time.Minute), // 15 mins validity
-			FailedAttempts: 0,                         // Max 5 attempts
+			ExpiresAt:      now.Add(entity.OtpValidityDuration), // 15 mins validity
+			FailedAttempts: 0,                                  // Max 5 attempts
 			CreatedAt:      now,
 		}
 
@@ -154,21 +155,21 @@ func (s *payoutWalletService) RegisterWallet(
 
 		// Enqueue Transactional Outbox message atomically with OTP creation
 		if s.outboxRepo != nil && recipientEmail != "" {
-			eventPayload, _ := json.Marshal(map[string]interface{}{
-				"id":        uuid.New().String(),
-				"channel":   "EMAIL",
-				"template":  "WALLET_OTP",
-				"recipient": recipientEmail,
-				"data": map[string]interface{}{
+			eventPayload, _ := json.Marshal(contracts.NotificationEvent{
+				ID:        uuid.New().String(),
+				Channel:   contracts.ChannelEmail,
+				Template:  contracts.TemplateWalletOtp,
+				Recipient: recipientEmail,
+				Data: map[string]interface{}{
 					"otp_code":        plaintextOtp,
-					"expired_minutes": 15,
+					"expired_minutes": int(entity.OtpValidityDuration / time.Minute),
 				},
-				"created_at": time.Now().UTC().Format(time.RFC3339),
+				CreatedAt: time.Now().UTC().Format(time.RFC3339),
 			})
 
 			outboxMsg := &database.OutboxMessage{
 				ID:        uuid.New(),
-				Service:   "wallet_svc",
+				Service:   contracts.ServiceWallet,
 				Topic:     NotificationTopic,
 				Key:       userWallet.ID.String(),
 				Payload:   eventPayload,
@@ -185,16 +186,16 @@ func (s *payoutWalletService) RegisterWallet(
 
 	// Dispatch notification event directly only as fallback when outbox is not configured
 	if err == nil && s.outboxRepo == nil && s.publisher != nil && recipientEmail != "" {
-		eventPayload, _ := json.Marshal(map[string]interface{}{
-			"id":        uuid.New().String(),
-			"channel":   "EMAIL",
-			"template":  "WALLET_OTP",
-			"recipient": recipientEmail,
-			"data": map[string]interface{}{
+		eventPayload, _ := json.Marshal(contracts.NotificationEvent{
+			ID:        uuid.New().String(),
+			Channel:   contracts.ChannelEmail,
+			Template:  contracts.TemplateWalletOtp,
+			Recipient: recipientEmail,
+			Data: map[string]interface{}{
 				"otp_code":        plaintextOtp,
 				"expired_minutes": 15,
 			},
-			"created_at": time.Now().UTC().Format(time.RFC3339),
+			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		})
 		_ = s.publisher.Publish(ctx, NotificationTopic, userWallet.ID.String(), eventPayload)
 	}
@@ -232,7 +233,7 @@ func (s *payoutWalletService) VerifyWalletOtp(
 		}
 
 		// 2. Max attempts check: 5
-		if otp.FailedAttempts >= 5 {
+		if otp.FailedAttempts >= entity.OtpMaxFailedAttempts {
 			return ErrOtpTooManyFailedAttempts
 		}
 
@@ -240,7 +241,7 @@ func (s *payoutWalletService) VerifyWalletOtp(
 		if err := bcrypt.CompareHashAndPassword([]byte(otp.OtpHash), []byte(strings.TrimSpace(otpCode))); err != nil {
 			otp.FailedAttempts++
 			_ = s.walletOtpRepo.Update(txCtx, otp)
-			if otp.FailedAttempts >= 5 {
+			if otp.FailedAttempts >= entity.OtpMaxFailedAttempts {
 				return ErrOtpTooManyFailedAttempts
 			}
 			return ErrInvalidOtp

@@ -5,14 +5,23 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 )
 
+// Withdrawal statuses
 const (
-	WithdrawalStatusPending     = "PENDING"
-	WithdrawalStatusBroadcast   = "BROADCAST"
-	WithdrawalStatusConfirmed   = "CONFIRMED"
-	WithdrawalStatusFailed      = "FAILED"
-	WithdrawalStatusNeedsReview = "NEEDS_REVIEW"
+	WithdrawalStatusPending     = contracts.WithdrawalStatusPending
+	WithdrawalStatusBroadcast   = contracts.WithdrawalStatusBroadcast
+	WithdrawalStatusConfirmed   = contracts.WithdrawalStatusConfirmed
+	WithdrawalStatusFailed      = contracts.WithdrawalStatusFailed
+	WithdrawalStatusNeedsReview = contracts.WithdrawalStatusNeedsReview
+)
+
+// Financial thresholds and network defaults for withdrawals
+const (
+	MinWithdrawalAmountUSDT = 10.0
+	WithdrawalFeeUSDT       = 0.2
+	NetworkBEP20            = contracts.NetworkBEP20
 )
 
 // Withdrawal represents a payout request to BEP-20 USDT.
@@ -38,8 +47,4 @@ type Withdrawal struct {
 	ReviewedBy      *uuid.UUID      `json:"reviewed_by,omitempty"`
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
-}
-
-func (Withdrawal) TableName() string {
-	return "withdrawals"
 }

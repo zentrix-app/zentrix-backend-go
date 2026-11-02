@@ -12,7 +12,7 @@ import (
 func RequireAdminToken(jwtManager *security.JWTManager) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			authHeader := c.Request().Header.Get("Authorization")
+			authHeader := c.Request().Header.Get(echo.HeaderAuthorization)
 			if authHeader == "" {
 				return response.Unauthorized(c, "Authorization header required")
 			}
@@ -23,7 +23,7 @@ func RequireAdminToken(jwtManager *security.JWTManager) echo.MiddlewareFunc {
 			if !caller.IsAdmin {
 				return response.Forbidden(c, "admin access required")
 			}
-			c.Set("caller", caller)
+			c.Set(LocalsCaller, caller)
 			ctx := WithCaller(c.Request().Context(), caller)
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)

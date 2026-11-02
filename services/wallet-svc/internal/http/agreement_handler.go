@@ -24,7 +24,17 @@ func NewAgreementHandler(log logger.Logger, agreementSvc service.AgreementServic
 	}
 }
 
-// SetR1 handles POST /api/v1/wallet/agreements/r1 (F0 sets % for F1).
+// SetR1 godoc
+// @Summary Set R1 Commission Agreement (F0 -> F1)
+// @Description F0 sets custom commission percentage for an assigned F1 partner.
+// @Tags Agreements
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body dto.SetR1Request true "R1 Agreement Payload"
+// @Success 200 {object} response.ResponseModel "R1 agreement set successfully"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /agreements/r1 [post]
 func (h *AgreementHandler) SetR1(ctx echo.Context) error {
 	var body dto.SetR1Request
 	if err := ctx.Bind(&body); err != nil {

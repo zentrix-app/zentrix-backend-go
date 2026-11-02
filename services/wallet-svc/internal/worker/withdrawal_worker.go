@@ -5,27 +5,20 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
 const (
-	WithdrawalStatusTopic = "withdrawals-status-updated"
+	WithdrawalStatusTopic = contracts.TopicWithdrawalsStatusUpdated
 	WithdrawalStatusGroup = "wallet-withdrawal-status-group"
 )
 
-type WithdrawalStatusUpdateEvent struct {
-	WithdrawalID  uuid.UUID  `json:"withdrawal_id"`
-	Status        string     `json:"status"` // BROADCAST, CONFIRMED, FAILED, NEEDS_REVIEW
-	TxHash        *string    `json:"tx_hash,omitempty"`
-	BlockNumber   *int64     `json:"block_number,omitempty"`
-	FailureReason *string    `json:"failure_reason,omitempty"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-}
+type WithdrawalStatusUpdateEvent = contracts.WithdrawalStatusUpdateEvent
 
 // WithdrawalStatusWorker consumes asynchronous status events published by payout-svc.
 type WithdrawalStatusWorker struct {

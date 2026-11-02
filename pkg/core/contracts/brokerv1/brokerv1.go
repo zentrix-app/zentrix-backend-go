@@ -115,7 +115,7 @@ type WebhookEvent struct {
 	EventID    string          `json:"event_id"`
 	EventType  string          `json:"event_type"`
 	OccurredAt time.Time       `json:"occurred_at"`
-	Data       json.RawMessage `json:"data"`
+	Data       json.RawMessage `json:"data" swaggertype:"object"`
 }
 
 // Statement is the broker's daily statement.

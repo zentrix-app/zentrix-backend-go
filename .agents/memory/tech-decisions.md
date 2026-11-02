@@ -1,7 +1,7 @@
 ---
 type: project
 created: 2026-07-18
-updated: 2026-11-01
+updated: 2026-11-02
 ---
 
 # Technical Decisions
@@ -23,3 +23,4 @@ updated: 2026-11-01
 - [2026-11-01] Docker Compose & Monitoring Infrastructure Setup: Added complete local orchestration via `docker-compose.yml` with PostgreSQL 16 (`scripts/postgres/init-databases.sh`), Redis 7, KRaft Kafka 3.9, Prometheus v2.51.0, and Alertmanager v0.27.0. Integrated production-grade Prometheus alerting rules (`monitoring/prometheus/production-alerts.yml`) covering service availability, P99 latency (> 1s), 5xx error rate (> 5%), Outbox processing delay, Kafka consumer lag, and pending payout backlog.
 - [2026-11-01] Broker Data Contract & Simulator Tooling: Established formal broker data contract (`docs/business/broker-data-contract.md`) with dual-ingestion model (push webhook HMAC and daily statement pull) and implemented `tools/broker-sim` (:9100) as the reference broker simulator for end-to-end testing of OIDC SSO, webhook events, and daily reconciliations. Unassigned trading accounts allocate 100% rebate to tenant F0.
 - [2026-11-01] Auth Swagger Documentation Synchronization: Synchronized OpenAPI annotations and generated Swagger UI documentation for `auth-svc` via `make swagger`, validating route schemas and response models against Echo v4 transport.
+- [2026-11-02] Monorepo Swagger Pipeline & Security Standardization: Standardized OpenAPI/Swagger documentation across all 5 microservices, added missing SetR1 endpoint documentation in wallet-svc, unified BearerAuth security definitions across all services, deduplicated TemplateID enums, removed hardcoded @host definitions for reverse-proxy / Kong gateway compatibility, and updated Makefile swagger target with shared contract directories.

@@ -30,7 +30,3 @@ type CommissionTransaction struct {
 	ReversalOfID            *uuid.UUID       `json:"reversal_of_id,omitempty"`
 	CreatedAt               time.Time        `json:"created_at"`
 }
-
-func (CommissionTransaction) TableName() string {
-	return "commission_transactions"
-}

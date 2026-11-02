@@ -9,16 +9,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
-	_const "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/const"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/sso"
-)
-
-const (
-	statusActive = "ACTIVE"
-	roleF2       = "F2"
 )
 
 // SSOAuthorize returns the broker login URL for a tenant plus the encrypted login ticket.
@@ -64,12 +58,12 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 	accessToken, err := s.jwtManager.GenerateAccessToken(claims)
 	if err != nil {
 		s.logger.Error("generate user access token failed", logger.Error(err))
-		return nil, errors.New(_const.CodeInternalError.Message())
+		return nil, ErrInternal
 	}
 	refreshToken, err := s.jwtManager.GenerateRefreshToken(claims)
 	if err != nil {
 		s.logger.Error("generate user refresh token failed", logger.Error(err))
-		return nil, errors.New(_const.CodeInternalError.Message())
+		return nil, ErrInternal
 	}
 
 	return &dto.SSOLoginResponse{
@@ -86,14 +80,14 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.Tenant, sso.Tenant, error) {
 	tenant, err := s.ssoRepo.FindTenantByCode(ctx, code)
 	if errors.Is(err, repository.ErrTenantNotFound) {
-		return nil, sso.Tenant{}, errors.New(_const.CodeSSOTenantNotFound.Message())
+		return nil, sso.Tenant{}, ErrSSOTenantNotFound
 	}
 	if err != nil {
 		s.logger.Error("find tenant failed", logger.Error(err))
-		return nil, sso.Tenant{}, errors.New(_const.CodeDBError.Message())
+		return nil, sso.Tenant{}, ErrDBError
 	}
-	if tenant.Status != statusActive || tenant.SsoIssuer == "" || tenant.SsoClientID == "" {
-		return nil, sso.Tenant{}, errors.New(_const.CodeSSOTenantNotFound.Message())
+	if tenant.Status != entity.TenantStatusActive || tenant.SsoIssuer == "" || tenant.SsoClientID == "" {
+		return nil, sso.Tenant{}, ErrSSOTenantNotFound
 	}
 
 	// An empty secret is allowed for brokers that register Zentrix as a public (PKCE-only) client.
@@ -101,12 +95,12 @@ func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.T
 	if tenant.SsoClientSecretEnc != "" {
 		if s.secretCipher == nil {
 			s.logger.Error("tenant has an encrypted SSO secret but DATA_ENCRYPTION_KEY is not set", logger.String("tenant", tenant.Code))
-			return nil, sso.Tenant{}, errors.New(_const.CodeInternalError.Message())
+			return nil, sso.Tenant{}, ErrInternal
 		}
 		plain, err := s.secretCipher.DecryptWithAAD(tenant.SsoClientSecretEnc, sso.ClientSecretAAD)
 		if err != nil {
 			s.logger.Error("decrypt tenant SSO secret failed", logger.String("tenant", tenant.Code), logger.Error(err))
-			return nil, sso.Tenant{}, errors.New(_const.CodeInternalError.Message())
+			return nil, sso.Tenant{}, ErrInternal
 		}
 		clientSecret = string(plain)
 	}
@@ -130,10 +124,10 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 		user, err := s.ssoRepo.FindUserByIDAnyStatus(ctx, membership.UserID)
 		if err != nil {
 			s.logger.Error("find user of tenant membership failed", logger.Error(err))
-			return nil, nil, errors.New(_const.CodeDBError.Message())
+			return nil, nil, ErrDBError
 		}
-		if user.Status != statusActive || membership.Status != statusActive {
-			return nil, nil, errors.New(_const.CodeLockingAccount.Message())
+		if user.Status != entity.UserStatusActive || membership.Status != entity.TenantUserStatusActive {
+			return nil, nil, ErrAccountLocked
 		}
 		// The email is the account key across brokers, so a broker-side email
 		// change is not copied here; only the display data is refreshed.
@@ -151,12 +145,12 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 
 	case !errors.Is(err, repository.ErrTenantUserNotFound):
 		s.logger.Error("find tenant membership failed", logger.Error(err))
-		return nil, nil, errors.New(_const.CodeDBError.Message())
+		return nil, nil, ErrDBError
 	}
 
 	// First login in this tenant.
 	if identity.Email == "" {
-		return nil, nil, errors.New(_const.CodeSSOEmailRequired.Message())
+		return nil, nil, ErrSSOEmailRequired
 	}
 
 	user, err := s.ssoRepo.FindUserByEmailAnyStatus(ctx, identity.Email)
@@ -165,10 +159,10 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 		// Same person already known from another broker. Only link when this
 		// broker vouches for the email, otherwise anyone could claim it.
 		if !identity.EmailVerified {
-			return nil, nil, errors.New(_const.CodeSSOEmailNotVerified.Message())
+			return nil, nil, ErrSSOEmailNotVerified
 		}
-		if user.Status != statusActive {
-			return nil, nil, errors.New(_const.CodeLockingAccount.Message())
+		if user.Status != entity.UserStatusActive {
+			return nil, nil, ErrAccountLocked
 		}
 		user.LastLoginAt = &now
 	case errors.Is(err, repository.ErrUserNotFound):
@@ -176,12 +170,12 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 			Name:          identity.Name,
 			Email:         identity.Email,
 			EmailVerified: identity.EmailVerified,
-			Status:        statusActive,
+			Status:        entity.UserStatusActive,
 			LastLoginAt:   &now,
 		}
 	default:
 		s.logger.Error("find user by email failed", logger.Error(err))
-		return nil, nil, errors.New(_const.CodeDBError.Message())
+		return nil, nil, ErrDBError
 	}
 
 	id := uuid.New()
@@ -189,9 +183,9 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 		ID:               id,
 		TenantID:         tenantID,
 		ExternalUserUUID: identity.Subject,
-		Role:             roleF2, // unlinked until a referral code is entered
+		Role:             entity.RoleF2, // unlinked until a referral code is entered
 		TreePath:         id.String(),
-		Status:           statusActive,
+		Status:           entity.TenantUserStatusActive,
 		CreatedAt:        now,
 		UpdatedAt:        now,
 	}
@@ -204,11 +198,11 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 			return s.resolveSSOUser(ctx, tenantID, identity, false)
 		}
 		s.logger.Warn("sso membership conflict", logger.String("tenant", tenantID.String()))
-		return nil, nil, errors.New(_const.CodeSSOConflict.Message())
+		return nil, nil, ErrSSOConflict
 	}
 	if err != nil {
 		s.logger.Error("create sso membership failed", logger.Error(err))
-		return nil, nil, errors.New(_const.CodeDBError.Message())
+		return nil, nil, ErrDBError
 	}
 	if !isNewUser {
 		if err := s.userRepo.Update(ctx, user); err != nil {
@@ -223,16 +217,16 @@ func (s *authService) mapSSOError(err error, tenant *entity.Tenant) error {
 	s.logger.Warn("sso failed", logger.String("tenant", tenant.Code), logger.Error(err))
 	switch {
 	case errors.Is(err, sso.ErrRedirectNotAllowed):
-		return errors.New(_const.CodeSSORedirectNotAllowed.Message())
+		return ErrSSORedirectNotAllowed
 	case errors.Is(err, sso.ErrTenantNotSSO):
-		return errors.New(_const.CodeSSOTenantNotFound.Message())
+		return ErrSSOTenantNotFound
 	case errors.Is(err, sso.ErrInvalidTicket),
 		errors.Is(err, sso.ErrStateMismatch),
 		errors.Is(err, sso.ErrTokenExchange),
 		errors.Is(err, sso.ErrInvalidIDToken):
-		return errors.New(_const.CodeSSOFailed.Message())
+		return ErrSSOFailed
 	default:
 		// OIDC discovery / network failure towards the broker.
-		return errors.New(_const.CodeSSOProviderError.Message())
+		return ErrSSOProviderError
 	}
 }

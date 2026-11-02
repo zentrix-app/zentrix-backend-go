@@ -1,5 +1,15 @@
 basePath: /api/v1
 definitions:
+  contracts.TemplateID:
+    enum:
+    - WALLET_OTP
+    - PAYOUT_RECEIPT
+    - ADMIN_ALERT
+    type: string
+    x-enum-varnames:
+    - TemplateWalletOtp
+    - TemplatePayoutReceipt
+    - TemplateAdminAlert
   entity.NotificationHealthResponse:
     properties:
       provider:
@@ -15,16 +25,6 @@ definitions:
         example: "2026-10-26T00:00:00Z"
         type: string
     type: object
-  entity.TemplateID:
-    enum:
-    - WALLET_OTP
-    - PAYOUT_RECEIPT
-    - ADMIN_ALERT
-    type: string
-    x-enum-varnames:
-    - TemplateWalletOtp
-    - TemplatePayoutReceipt
-    - TemplateAdminAlert
   entity.TestSendResponse:
     properties:
       provider:
@@ -35,7 +35,7 @@ definitions:
         type: string
       template:
         allOf:
-        - $ref: '#/definitions/entity.TemplateID'
+        - $ref: '#/definitions/contracts.TemplateID'
         example: WALLET_OTP
     type: object
   http.PreviewRequest:
@@ -93,7 +93,6 @@ definitions:
           15 phút).'
         type: string
     type: object
-host: localhost:8084
 info:
   contact: {}
   description: Microservice Gửi OTP Email, Biên lai rút tiền on-chain & Alert cảnh
@@ -148,6 +147,12 @@ paths:
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Admin token required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
       summary: Preview Rendered Email Template
       tags:
       - Notifications
@@ -180,11 +185,23 @@ paths:
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Admin token required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "500":
           description: Internal server error
           schema:
             $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
       summary: Send Test Notification Email
       tags:
       - Notifications
+securityDefinitions:
+  BearerAuth:
+    description: Type "Bearer" followed by a space and JWT token.
+    in: header
+    name: Authorization
+    type: apiKey
 swagger: "2.0"

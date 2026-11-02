@@ -11,6 +11,11 @@ const (
 	RoleF0 = "F0" // Master IB (created by Admin, 1 per broker)
 	RoleF1 = "F1" // Tier 1 IB
 	RoleF2 = "F2" // Trader (lowest tier)
+
+	// Tree and referral code conventions
+	TreePathSeparator     = "/"
+	ReferralCodePrefix    = "REF-"
+	ReferralCodePrefixLen = 8
 )
 
 // TenantUser represents a user's role and placement in a tenant's affiliate tree.
@@ -27,8 +32,4 @@ type TenantUser struct {
 	Status             string     `json:"status"`
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`
-}
-
-func (TenantUser) TableName() string {
-	return "tenant_users"
 }

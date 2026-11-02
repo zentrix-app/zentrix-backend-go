@@ -48,7 +48,9 @@ func (h *PayoutHandler) HealthCheck(c echo.Context) error {
 // @Description Query current native gas (BNB) and USDT liquidity in the BSC hot wallet.
 // @Tags Payouts
 // @Produce json
+// @Security BearerAuth
 // @Success 200 {object} response.ResponseModel{data=entity.HotWalletBalanceResponse} "hot wallet balance retrieved"
+// @Failure 401 {object} response.ResponseModel "Admin token required"
 // @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /payouts/hot-wallet/balance [get]
 func (h *PayoutHandler) GetHotWalletBalance(c echo.Context) error {
@@ -64,9 +66,11 @@ func (h *PayoutHandler) GetHotWalletBalance(c echo.Context) error {
 // @Description Query on-chain broadcast and confirmation status for a withdrawal transaction.
 // @Tags Payouts
 // @Produce json
+// @Security BearerAuth
 // @Param withdrawal_id path string true "Withdrawal UUID" default(a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11)
 // @Success 200 {object} response.ResponseModel{data=entity.TrackedPayout} "payout transaction status retrieved"
 // @Failure 400 {object} response.ResponseModel "Invalid withdrawal_id"
+// @Failure 401 {object} response.ResponseModel "Admin token required"
 // @Failure 404 {object} response.ResponseModel "Payout transaction not found"
 // @Router /payouts/{withdrawal_id} [get]
 func (h *PayoutHandler) GetPayoutStatus(c echo.Context) error {
@@ -89,9 +93,11 @@ func (h *PayoutHandler) GetPayoutStatus(c echo.Context) error {
 // @Description Manually re-broadcast a failed or stuck payout transaction to the blockchain.
 // @Tags Payouts
 // @Produce json
+// @Security BearerAuth
 // @Param withdrawal_id path string true "Withdrawal UUID" default(a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11)
 // @Success 200 {object} response.ResponseModel{data=entity.RetryPayoutResponse} "payout re-broadcast initiated"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 401 {object} response.ResponseModel "Admin token required"
 // @Failure 404 {object} response.ResponseModel "Payout transaction not found"
 // @Router /payouts/{withdrawal_id}/retry [post]
 func (h *PayoutHandler) RetryPayout(c echo.Context) error {

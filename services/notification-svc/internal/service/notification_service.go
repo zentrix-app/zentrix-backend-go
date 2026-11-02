@@ -4,15 +4,15 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
-	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/template"
 )
 
 type NotificationService interface {
-	ProcessNotification(ctx context.Context, event *entity.NotificationEvent) error
+	ProcessNotification(ctx context.Context, event *contracts.NotificationEvent) error
 	SendCustomEmail(ctx context.Context, recipient, subject, htmlBody, textBody string) error
-	RenderPreview(templateID entity.TemplateID, data map[string]interface{}) (*template.RenderedEmail, error)
+	RenderPreview(templateID contracts.TemplateID, data map[string]interface{}) (*template.RenderedEmail, error)
 }
 
 type notificationService struct {
@@ -27,13 +27,13 @@ func NewNotificationService(emailSender EmailSender, log logger.Logger) Notifica
 	}
 }
 
-func (s *notificationService) ProcessNotification(ctx context.Context, event *entity.NotificationEvent) error {
+func (s *notificationService) ProcessNotification(ctx context.Context, event *contracts.NotificationEvent) error {
 	if event == nil {
 		return fmt.Errorf("notification event is nil")
 	}
 
 	switch event.Channel {
-	case entity.ChannelEmail:
+	case contracts.ChannelEmail:
 		return s.handleEmailNotification(ctx, event)
 	default:
 		if s.logger != nil {
@@ -47,11 +47,11 @@ func (s *notificationService) SendCustomEmail(ctx context.Context, recipient, su
 	return s.emailSender.SendEmail(ctx, recipient, subject, htmlBody, textBody)
 }
 
-func (s *notificationService) RenderPreview(templateID entity.TemplateID, data map[string]interface{}) (*template.RenderedEmail, error) {
+func (s *notificationService) RenderPreview(templateID contracts.TemplateID, data map[string]interface{}) (*template.RenderedEmail, error) {
 	switch templateID {
-	case entity.TemplateWalletOtp:
+	case contracts.TemplateWalletOtp:
 		return template.RenderWalletOtp(data)
-	case entity.TemplatePayoutReceipt:
+	case contracts.TemplatePayoutReceipt:
 		return template.RenderPayoutReceipt(data)
 	default:
 		message := "Thông báo mẫu Zentrix"
@@ -66,14 +66,14 @@ func (s *notificationService) RenderPreview(templateID entity.TemplateID, data m
 	}
 }
 
-func (s *notificationService) handleEmailNotification(ctx context.Context, event *entity.NotificationEvent) error {
+func (s *notificationService) handleEmailNotification(ctx context.Context, event *contracts.NotificationEvent) error {
 	var rendered *template.RenderedEmail
 	var err error
 
 	switch event.Template {
-	case entity.TemplateWalletOtp:
+	case contracts.TemplateWalletOtp:
 		rendered, err = template.RenderWalletOtp(event.Data)
-	case entity.TemplatePayoutReceipt:
+	case contracts.TemplatePayoutReceipt:
 		rendered, err = template.RenderPayoutReceipt(event.Data)
 	default:
 		subject := event.Subject

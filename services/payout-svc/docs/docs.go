@@ -49,6 +49,11 @@ const docTemplate = `{
         },
         "/payouts/hot-wallet/balance": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Query current native gas (BNB) and USDT liquidity in the BSC hot wallet.",
                 "produces": [
                     "application/json"
@@ -76,6 +81,12 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "500": {
                         "description": "Internal server error",
                         "schema": {
@@ -87,6 +98,11 @@ const docTemplate = `{
         },
         "/payouts/{withdrawal_id}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Query on-chain broadcast and confirmation status for a withdrawal transaction.",
                 "produces": [
                     "application/json"
@@ -130,6 +146,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "404": {
                         "description": "Payout transaction not found",
                         "schema": {
@@ -141,6 +163,11 @@ const docTemplate = `{
         },
         "/payouts/{withdrawal_id}/retry": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Manually re-broadcast a failed or stuck payout transaction to the blockchain.",
                 "produces": [
                     "application/json"
@@ -180,6 +207,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Admin token required",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -310,13 +343,21 @@ const docTemplate = `{
                 }
             }
         }
+    },
+    "securityDefinitions": {
+        "BearerAuth": {
+            "description": "Type \"Bearer\" followed by a space and JWT token.",
+            "type": "apiKey",
+            "name": "Authorization",
+            "in": "header"
+        }
     }
 }`
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
 	Version:          "1.0",
-	Host:             "localhost:8083",
+	Host:             "",
 	BasePath:         "/api/v1",
 	Schemes:          []string{},
 	Title:            "Zentrix Blockchain Payout Service API",

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
@@ -67,11 +68,11 @@ func NewWalletService(
 }
 
 func (s *walletService) GetWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error) {
-	return s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, "USD")
+	return s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
 }
 
 func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error) {
-	minAmount := decimal.NewFromInt(10)
+	minAmount := decimal.NewFromFloat(entity.MinWithdrawalAmountUSDT)
 	if cmd.Amount.LessThan(minAmount) {
 		return nil, ErrInvalidWithdrawalAmount
 	}
@@ -89,7 +90,7 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return nil
 		}
 
-		wallet, err := s.walletRepo.GetOrCreate(txCtx, cmd.TenantID, cmd.TenantUserID, "USD")
+		wallet, err := s.walletRepo.GetOrCreate(txCtx, cmd.TenantID, cmd.TenantUserID, contracts.CurrencyUSD)
 		if err != nil {
 			return err
 		}
@@ -106,7 +107,7 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 		}
 
 		// Calculate fixed fee 0.2 USDT per Section 6
-		fee := decimal.NewFromFloat(0.2)
+		fee := decimal.NewFromFloat(entity.WithdrawalFeeUSDT)
 		receiveAmount := cmd.Amount.Sub(fee)
 		if !receiveAmount.IsPositive() {
 			return fmt.Errorf("receive amount must be positive after 0.2 USDT fee")
@@ -134,7 +135,7 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			Amount:          cmd.Amount,
 			Fee:             fee,
 			ReceiveAmount:   receiveAmount,
-			Network:         "BEP20",
+			Network:         entity.NetworkBEP20,
 			WalletAddress:   cmd.WalletAddress,
 			Status:          entity.WithdrawalStatusPending,
 			IdempotencyKey:  cmd.IdempotencyKey,
@@ -176,23 +177,23 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 				}
 			}
 
-			reqEvent, _ := json.Marshal(map[string]interface{}{
-				"withdrawal_id":   withdrawal.ID,
-				"tenant_id":       withdrawal.TenantID,
-				"tenant_user_id":  withdrawal.TenantUserID,
-				"recipient_email": recipientEmail,
-				"to_address":      withdrawal.WalletAddress,
-				"amount":          withdrawal.Amount,
-				"fee":             withdrawal.Fee,
-				"receive_amount":  withdrawal.ReceiveAmount,
-				"network":         withdrawal.Network,
-				"idempotency_key": withdrawal.IdempotencyKey,
+			reqEvent, _ := json.Marshal(contracts.WithdrawalRequestEvent{
+				WithdrawalID:   withdrawal.ID,
+				TenantID:       withdrawal.TenantID,
+				TenantUserID:   withdrawal.TenantUserID,
+				RecipientEmail: recipientEmail,
+				ToAddress:      withdrawal.WalletAddress,
+				Amount:         withdrawal.Amount,
+				Fee:            withdrawal.Fee,
+				ReceiveAmount:  withdrawal.ReceiveAmount,
+				Network:        withdrawal.Network,
+				IdempotencyKey: withdrawal.IdempotencyKey,
 			})
 
 			outboxMsg := &database.OutboxMessage{
 				ID:        uuid.New(),
-				Service:   "wallet_svc",
-				Topic:     "withdrawals-requested",
+				Service:   contracts.ServiceWallet,
+				Topic:     contracts.TopicWithdrawalsRequested,
 				Key:       withdrawal.TenantUserID.String(),
 				Payload:   reqEvent,
 				Status:    database.OutboxStatusPending,
@@ -219,19 +220,19 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			}
 		}
 
-		reqEvent, _ := json.Marshal(map[string]interface{}{
-			"withdrawal_id":   withdrawal.ID,
-			"tenant_id":       withdrawal.TenantID,
-			"tenant_user_id":  withdrawal.TenantUserID,
-			"recipient_email": recipientEmail,
-			"to_address":      withdrawal.WalletAddress,
-			"amount":          withdrawal.Amount,
-			"fee":             withdrawal.Fee,
-			"receive_amount":  withdrawal.ReceiveAmount,
-			"network":         withdrawal.Network,
-			"idempotency_key": withdrawal.IdempotencyKey,
+		reqEvent, _ := json.Marshal(contracts.WithdrawalRequestEvent{
+			WithdrawalID:   withdrawal.ID,
+			TenantID:       withdrawal.TenantID,
+			TenantUserID:   withdrawal.TenantUserID,
+			RecipientEmail: recipientEmail,
+			ToAddress:      withdrawal.WalletAddress,
+			Amount:         withdrawal.Amount,
+			Fee:            withdrawal.Fee,
+			ReceiveAmount:  withdrawal.ReceiveAmount,
+			Network:        withdrawal.Network,
+			IdempotencyKey: withdrawal.IdempotencyKey,
 		})
-		_ = s.publisher.Publish(ctx, "withdrawals-requested", withdrawal.TenantUserID.String(), reqEvent)
+		_ = s.publisher.Publish(ctx, contracts.TopicWithdrawalsRequested, withdrawal.TenantUserID.String(), reqEvent)
 	}
 
 	return withdrawal, err
@@ -253,7 +254,7 @@ func (s *walletService) ConfirmWithdrawal(ctx context.Context, withdrawalID uuid
 			return fmt.Errorf("cannot confirm withdrawal in %s state", w.Status)
 		}
 
-		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, "USD")
+		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, contracts.CurrencyUSD)
 		if err != nil {
 			return err
 		}
@@ -320,7 +321,7 @@ func (s *walletService) FailWithdrawal(ctx context.Context, withdrawalID uuid.UU
 			return fmt.Errorf("cannot fail withdrawal in %s state", w.Status)
 		}
 
-		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, "USD")
+		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, contracts.CurrencyUSD)
 		if err != nil {
 			return err
 		}

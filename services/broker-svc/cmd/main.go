@@ -1,8 +1,11 @@
 // @title Zentrix Broker Ingestion Service API
 // @version 1.0
 // @description Microservice Ingestion & Adapter tiếp nhận báo cáo sàn (MT4/MT5 CSV & Webhooks) cho hệ thống Zentrix Affiliate.
-// @host localhost:8082
 // @BasePath /api/v1
+// @securityDefinitions.apikey BearerAuth
+// @in header
+// @name Authorization
+// @description Type "Bearer" followed by a space and JWT token.
 package main
 
 import (

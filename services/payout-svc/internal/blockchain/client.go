@@ -11,6 +11,11 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 )
 
+const (
+	// DefaultRequiredConfirmations defines the default confirmation block depth required on BNB Smart Chain.
+	DefaultRequiredConfirmations int64 = 15
+)
+
 type ChainClient interface {
 	SendToken(ctx context.Context, toAddress string, amount decimal.Decimal) (txHash string, err error)
 	GetTransactionReceipt(ctx context.Context, txHash string) (confirmed bool, success bool, blockNumber int64, currentBlock int64, err error)
@@ -67,7 +72,7 @@ func (m *MockChainClient) GetTransactionReceipt(ctx context.Context, txHash stri
 	}
 
 	confs := m.currentHeight - txBlock
-	if confs >= 15 {
+	if confs >= DefaultRequiredConfirmations {
 		return true, true, txBlock, m.currentHeight, nil
 	}
 

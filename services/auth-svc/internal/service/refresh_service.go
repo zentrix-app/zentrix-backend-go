@@ -7,8 +7,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
-	_const "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/const"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 )
 
@@ -19,11 +19,9 @@ import (
 // Refresh tokens are not stored, so they cannot be revoked one by one; a
 // locked user or suspended membership is cut off at the next refresh instead.
 func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenRequest) (*dto.RefreshTokenResponse, error) {
-	unauthorized := errors.New(_const.CodeUnauthorized.Message())
-
 	tokenType, err := s.jwtManager.TokenType(req.RefreshToken)
 	if err != nil {
-		return nil, unauthorized
+		return nil, ErrUnauthorized
 	}
 
 	switch tokenType {
@@ -33,51 +31,48 @@ func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenReq
 		return s.refreshAdmin(ctx, req.RefreshToken)
 	default:
 		// Access tokens are not accepted here.
-		return nil, unauthorized
+		return nil, ErrUnauthorized
 	}
 }
 
 func (s *authService) refreshUser(ctx context.Context, token string) (*dto.RefreshTokenResponse, error) {
-	unauthorized := errors.New(_const.CodeUnauthorized.Message())
-	locked := errors.New(_const.CodeLockingAccount.Message())
-
 	claims, err := s.jwtManager.ExtractRefreshUser(token)
 	if err != nil {
-		return nil, unauthorized
+		return nil, ErrUnauthorized
 	}
 
 	user, err := s.ssoRepo.FindUserByIDAnyStatus(ctx, uint64(claims.UserID))
 	if errors.Is(err, repository.ErrUserNotFound) {
-		return nil, unauthorized
+		return nil, ErrUnauthorized
 	}
 	if err != nil {
 		s.logger.Error("refresh: find user failed", logger.Error(err))
-		return nil, errors.New(_const.CodeDBError.Message())
+		return nil, ErrDBError
 	}
 
 	membership, err := s.ssoRepo.FindTenantUserByID(ctx, claims.TenantUserID)
 	if errors.Is(err, repository.ErrTenantUserNotFound) {
-		return nil, unauthorized
+		return nil, ErrUnauthorized
 	}
 	if err != nil {
 		s.logger.Error("refresh: find membership failed", logger.Error(err))
-		return nil, errors.New(_const.CodeDBError.Message())
+		return nil, ErrDBError
 	}
 	if membership.UserID != user.ID || membership.TenantID != claims.TenantID {
-		return nil, unauthorized
+		return nil, ErrUnauthorized
 	}
 
 	tenant, err := s.ssoRepo.FindTenantByID(ctx, claims.TenantID)
 	if errors.Is(err, repository.ErrTenantNotFound) {
-		return nil, unauthorized
+		return nil, ErrUnauthorized
 	}
 	if err != nil {
 		s.logger.Error("refresh: find tenant failed", logger.Error(err))
-		return nil, errors.New(_const.CodeDBError.Message())
+		return nil, ErrDBError
 	}
 
-	if user.Status != statusActive || membership.Status != statusActive || tenant.Status != statusActive {
-		return nil, locked
+	if user.Status != entity.UserStatusActive || membership.Status != entity.TenantUserStatusActive || tenant.Status != entity.TenantStatusActive {
+		return nil, ErrAccountLocked
 	}
 
 	fresh := security.UserTokenClaims{
@@ -90,33 +85,31 @@ func (s *authService) refreshUser(ctx context.Context, token string) (*dto.Refre
 }
 
 func (s *authService) refreshAdmin(ctx context.Context, token string) (*dto.RefreshTokenResponse, error) {
-	unauthorized := errors.New(_const.CodeUnauthorized.Message())
-
 	adminID, _, err := s.jwtManager.ExtractAdminRefreshClaims(token)
 	if err != nil {
-		return nil, unauthorized
+		return nil, ErrUnauthorized
 	}
 	id, err := uuid.Parse(adminID)
 	if err != nil {
-		return nil, unauthorized
+		return nil, ErrUnauthorized
 	}
 	// FindByID only returns ACTIVE admins, so a disabled admin cannot refresh.
 	admin, err := s.adminRepo.FindByID(ctx, id)
 	if errors.Is(err, repository.ErrAdminNotFound) {
-		return nil, unauthorized
+		return nil, ErrUnauthorized
 	}
 	if err != nil {
 		s.logger.Error("refresh: find admin failed", logger.Error(err))
-		return nil, errors.New(_const.CodeDBError.Message())
+		return nil, ErrDBError
 	}
 
 	access, err := s.jwtManager.GenerateAdminAccessToken(admin.ID.String(), admin.Role)
 	if err != nil {
-		return nil, errors.New(_const.CodeInternalError.Message())
+		return nil, ErrInternal
 	}
 	refresh, err := s.jwtManager.GenerateAdminRefreshToken(admin.ID.String(), admin.Role)
 	if err != nil {
-		return nil, errors.New(_const.CodeInternalError.Message())
+		return nil, ErrInternal
 	}
 	return &dto.RefreshTokenResponse{Status: true, AccessToken: access, RefreshToken: refresh}, nil
 }
@@ -125,12 +118,12 @@ func (s *authService) issueUserPair(claims security.UserTokenClaims) (*dto.Refre
 	access, err := s.jwtManager.GenerateAccessToken(claims)
 	if err != nil {
 		s.logger.Error("generate user access token failed", logger.Error(err))
-		return nil, errors.New(_const.CodeInternalError.Message())
+		return nil, ErrInternal
 	}
 	refresh, err := s.jwtManager.GenerateRefreshToken(claims)
 	if err != nil {
 		s.logger.Error("generate user refresh token failed", logger.Error(err))
-		return nil, errors.New(_const.CodeInternalError.Message())
+		return nil, ErrInternal
 	}
 	return &dto.RefreshTokenResponse{Status: true, AccessToken: access, RefreshToken: refresh}, nil
 }

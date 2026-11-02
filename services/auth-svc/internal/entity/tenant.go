@@ -6,6 +6,24 @@ import (
 	"github.com/google/uuid"
 )
 
+// Tenant statuses
+const (
+	TenantStatusActive    = "ACTIVE"
+	TenantStatusSuspended = "SUSPENDED"
+	TenantStatusDisabled  = "DISABLED"
+)
+
+// Affiliate roles and membership statuses
+const (
+	RoleF0 = "F0"
+	RoleF1 = "F1"
+	RoleF2 = "F2"
+
+	TenantUserStatusActive    = "ACTIVE"
+	TenantUserStatusSuspended = "SUSPENDED"
+	TenantUserStatusDisabled  = "DISABLED"
+)
+
 // Tenant is a broker (Exness, XM...) with its own OIDC SSO configuration.
 type Tenant struct {
 	ID                 uuid.UUID `json:"id"`
@@ -17,10 +35,6 @@ type Tenant struct {
 	SsoClientSecretEnc string    `json:"-"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
-}
-
-func (Tenant) TableName() string {
-	return "tenants"
 }
 
 // TenantUser maps a broker identity (tenant + OIDC "sub") to a Zentrix user.
@@ -36,8 +50,4 @@ type TenantUser struct {
 	Status           string    `json:"status"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
-}
-
-func (TenantUser) TableName() string {
-	return "tenant_users"
 }
