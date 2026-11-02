@@ -6,6 +6,7 @@ RACE_FLAG ?= -race
 # Path to gohawk binary (defaults to PATH or GOPATH/bin/gohawk)
 GOHAWK ?= $(shell which gohawk 2>/dev/null || echo $(shell go env GOPATH)/bin/gohawk)
 HAWK_FLAGS ?=
+CURRENT_GOTOOLCHAIN ?= $(shell go version 2>/dev/null | awk '{print $$3}')
 
 # Generate Swagger documentation for all services
 swagger:
@@ -79,8 +80,8 @@ lint:
 # Install gohawk static analysis tool if not present
 hawk-install:
 	@if [ ! -x "$(GOHAWK)" ]; then \
-		echo "==> Installing gohawk with Go 1.27 toolchain..."; \
-		GOTOOLCHAIN=go1.27.2 go install github.com/kojah/gohawk@latest; \
+		echo "==> Installing gohawk with toolchain $(CURRENT_GOTOOLCHAIN)..."; \
+		GOTOOLCHAIN=$(CURRENT_GOTOOLCHAIN) go install github.com/kojah/gohawk@latest; \
 	else \
 		echo "==> gohawk found at $(GOHAWK)"; \
 	fi

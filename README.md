@@ -231,3 +231,19 @@ make hawk
 # Chạy toàn bộ các bước kiểm tra phân tích tĩnh
 make lint-all
 ```
+
+##### 💡 Gohawk Cheatsheet & Hướng dẫn xử lý cho Developer:
+```bash
+# Xem danh sách tất cả analyzers và nhóm phân loại
+gohawk list
+
+# Tra cứu tài liệu và quy chuẩn của từng rule cụ thể
+gohawk doc lockorder
+gohawk doc cancellationownership
+
+# Bỏ qua (suppress) một analyzer khi cần thiết (ví dụ deferinloop)
+make hawk HAWK_FLAGS="-disable=deferinloop"
+
+# Chỉ quét riêng nhóm concurrency hoặc resources
+make hawk HAWK_FLAGS="-enable-groups=concurrency"
+```

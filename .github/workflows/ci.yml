@@ -30,6 +30,13 @@ jobs:
       - name: Run Workspace Vet & Lint
         run: make lint
 
+      - name: Cache Gohawk Binary
+        id: cache-gohawk
+        uses: actions/cache@v4
+        with:
+          path: ~/go/bin/gohawk
+          key: ${{ runner.os }}-gohawk-v0.7.1-go1.27
+
       - name: Run Gohawk Static Analysis (Concurrency & Resources)
         run: make hawk
 
