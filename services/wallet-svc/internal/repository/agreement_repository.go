@@ -11,6 +11,63 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
+const (
+	queryAgreementFindEffectiveR1 = `
+		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
+		FROM commission_agreements
+		WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id = $3
+		  AND effective_from <= $4 AND (effective_to IS NULL OR effective_to > $4)
+		ORDER BY effective_from DESC
+		LIMIT 1
+	`
+
+	queryAgreementFindEffectiveR2 = `
+		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
+		FROM commission_agreements
+		WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id IS NULL
+		  AND effective_from <= $3 AND (effective_to IS NULL OR effective_to > $3)
+		ORDER BY effective_from DESC
+		LIMIT 1
+	`
+
+	queryAgreementCreate = `
+		INSERT INTO commission_agreements (
+			id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate,
+			effective_from, effective_to, created_by, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING created_at
+	`
+
+	queryAgreementClose = `
+		UPDATE commission_agreements
+		SET effective_to = $1
+		WHERE id = $2 AND effective_to IS NULL
+	`
+
+	queryAgreementFindCurrentR1 = `
+		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
+		FROM commission_agreements
+		WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id = $3 AND effective_to IS NULL
+		ORDER BY effective_from DESC
+		LIMIT 1
+	`
+
+	queryAgreementFindCurrentR2 = `
+		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
+		FROM commission_agreements
+		WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id IS NULL AND effective_to IS NULL
+		ORDER BY effective_from DESC
+		LIMIT 1
+	`
+
+	queryAgreementListHistory = `
+		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
+		FROM commission_agreements
+		WHERE tenant_id = $1 AND parent_tenant_user_id = $2
+		ORDER BY effective_from DESC
+	`
+)
+
 type AgreementRepository interface {
 	FindEffectiveR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error)
 	FindEffectiveR2(ctx context.Context, tenantID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error)
@@ -31,16 +88,8 @@ func NewAgreementRepository(db database.DBTX) AgreementRepository {
 
 func (r *agreementRepository) FindEffectiveR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
-		FROM commission_agreements
-		WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id = $3
-		  AND effective_from <= $4 AND (effective_to IS NULL OR effective_to > $4)
-		ORDER BY effective_from DESC
-		LIMIT 1
-	`
 	var agreement entity.CommissionAgreement
-	err := executor.QueryRow(ctx, query, tenantID, f0ID, f1ID, closeTime).Scan(
+	err := executor.QueryRow(ctx, queryAgreementFindEffectiveR1, tenantID, f0ID, f1ID, closeTime).Scan(
 		&agreement.ID,
 		&agreement.TenantID,
 		&agreement.ParentTenantUserID,
@@ -62,16 +111,8 @@ func (r *agreementRepository) FindEffectiveR1(ctx context.Context, tenantID, f0I
 
 func (r *agreementRepository) FindEffectiveR2(ctx context.Context, tenantID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
-		FROM commission_agreements
-		WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id IS NULL
-		  AND effective_from <= $3 AND (effective_to IS NULL OR effective_to > $3)
-		ORDER BY effective_from DESC
-		LIMIT 1
-	`
 	var agreement entity.CommissionAgreement
-	err := executor.QueryRow(ctx, query, tenantID, f1ID, closeTime).Scan(
+	err := executor.QueryRow(ctx, queryAgreementFindEffectiveR2, tenantID, f1ID, closeTime).Scan(
 		&agreement.ID,
 		&agreement.TenantID,
 		&agreement.ParentTenantUserID,
@@ -101,14 +142,7 @@ func (r *agreementRepository) Create(ctx context.Context, agreement *entity.Comm
 		agreement.CreatedAt = now
 	}
 
-	const query = `
-		INSERT INTO commission_agreements (
-			id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate,
-			effective_from, effective_to, created_by, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		RETURNING created_at
-	`
-	return executor.QueryRow(ctx, query,
+	return executor.QueryRow(ctx, queryAgreementCreate,
 		agreement.ID,
 		agreement.TenantID,
 		agreement.ParentTenantUserID,
@@ -123,26 +157,14 @@ func (r *agreementRepository) Create(ctx context.Context, agreement *entity.Comm
 
 func (r *agreementRepository) CloseAgreement(ctx context.Context, id uuid.UUID, effectiveTo time.Time) error {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		UPDATE commission_agreements
-		SET effective_to = $1
-		WHERE id = $2 AND effective_to IS NULL
-	`
-	_, err := executor.Exec(ctx, query, effectiveTo, id)
+	_, err := executor.Exec(ctx, queryAgreementClose, effectiveTo, id)
 	return err
 }
 
 func (r *agreementRepository) FindCurrentR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID) (*entity.CommissionAgreement, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
-		FROM commission_agreements
-		WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id = $3 AND effective_to IS NULL
-		ORDER BY effective_from DESC
-		LIMIT 1
-	`
 	var agreement entity.CommissionAgreement
-	err := executor.QueryRow(ctx, query, tenantID, f0ID, f1ID).Scan(
+	err := executor.QueryRow(ctx, queryAgreementFindCurrentR1, tenantID, f0ID, f1ID).Scan(
 		&agreement.ID,
 		&agreement.TenantID,
 		&agreement.ParentTenantUserID,
@@ -164,15 +186,8 @@ func (r *agreementRepository) FindCurrentR1(ctx context.Context, tenantID, f0ID,
 
 func (r *agreementRepository) FindCurrentR2(ctx context.Context, tenantID, f1ID uuid.UUID) (*entity.CommissionAgreement, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
-		FROM commission_agreements
-		WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id IS NULL AND effective_to IS NULL
-		ORDER BY effective_from DESC
-		LIMIT 1
-	`
 	var agreement entity.CommissionAgreement
-	err := executor.QueryRow(ctx, query, tenantID, f1ID).Scan(
+	err := executor.QueryRow(ctx, queryAgreementFindCurrentR2, tenantID, f1ID).Scan(
 		&agreement.ID,
 		&agreement.TenantID,
 		&agreement.ParentTenantUserID,
@@ -194,13 +209,7 @@ func (r *agreementRepository) FindCurrentR2(ctx context.Context, tenantID, f1ID 
 
 func (r *agreementRepository) ListHistory(ctx context.Context, tenantID, parentID uuid.UUID) ([]*entity.CommissionAgreement, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
-		FROM commission_agreements
-		WHERE tenant_id = $1 AND parent_tenant_user_id = $2
-		ORDER BY effective_from DESC
-	`
-	rows, err := executor.Query(ctx, query, tenantID, parentID)
+	rows, err := executor.Query(ctx, queryAgreementListHistory, tenantID, parentID)
 	if err != nil {
 		return nil, err
 	}

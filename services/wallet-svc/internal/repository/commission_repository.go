@@ -9,6 +9,32 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
+const (
+	queryCommissionCreateTransactions = `
+		INSERT INTO commission_transactions (
+			id, tenant_id, transaction_id, beneficiary_tenant_user_id, role,
+			r1_agreement_id, r2_agreement_id, r1_used, r2_used, base_amount,
+			commission_amount, currency, status, reversal_of_id, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+	`
+
+	queryCommissionFindByTransactionID = `
+		SELECT id, tenant_id, transaction_id, beneficiary_tenant_user_id, role,
+		       r1_agreement_id, r2_agreement_id, r1_used, r2_used, base_amount,
+		       commission_amount, currency, status, reversal_of_id, created_at
+		FROM commission_transactions
+		WHERE transaction_id = $1
+	`
+
+	queryCommissionFindOriginalTransactions = `
+		SELECT id, tenant_id, transaction_id, beneficiary_tenant_user_id, role,
+		       r1_agreement_id, r2_agreement_id, r1_used, r2_used, base_amount,
+		       commission_amount, currency, status, reversal_of_id, created_at
+		FROM commission_transactions
+		WHERE transaction_id = $1 AND status = '` + entity.CommissionStatusPosted + `'
+	`
+)
+
 type CommissionRepository interface {
 	CreateCommissionTransactions(ctx context.Context, items []*entity.CommissionTransaction) error
 	FindByTransactionID(ctx context.Context, transactionID uuid.UUID) ([]*entity.CommissionTransaction, error)
@@ -29,13 +55,6 @@ func (r *commissionRepository) CreateCommissionTransactions(ctx context.Context,
 	}
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	now := time.Now().UTC()
-	const query = `
-		INSERT INTO commission_transactions (
-			id, tenant_id, transaction_id, beneficiary_tenant_user_id, role,
-			r1_agreement_id, r2_agreement_id, r1_used, r2_used, base_amount,
-			commission_amount, currency, status, reversal_of_id, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-	`
 	for _, item := range items {
 		if item.ID == uuid.Nil {
 			item.ID = uuid.New()
@@ -43,7 +62,7 @@ func (r *commissionRepository) CreateCommissionTransactions(ctx context.Context,
 		if item.CreatedAt.IsZero() {
 			item.CreatedAt = now
 		}
-		_, err := executor.Exec(ctx, query,
+		_, err := executor.Exec(ctx, queryCommissionCreateTransactions,
 			item.ID,
 			item.TenantID,
 			item.TransactionID,
@@ -69,14 +88,7 @@ func (r *commissionRepository) CreateCommissionTransactions(ctx context.Context,
 
 func (r *commissionRepository) FindByTransactionID(ctx context.Context, transactionID uuid.UUID) ([]*entity.CommissionTransaction, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		SELECT id, tenant_id, transaction_id, beneficiary_tenant_user_id, role,
-		       r1_agreement_id, r2_agreement_id, r1_used, r2_used, base_amount,
-		       commission_amount, currency, status, reversal_of_id, created_at
-		FROM commission_transactions
-		WHERE transaction_id = $1
-	`
-	rows, err := executor.Query(ctx, query, transactionID)
+	rows, err := executor.Query(ctx, queryCommissionFindByTransactionID, transactionID)
 	if err != nil {
 		return nil, err
 	}
@@ -111,14 +123,7 @@ func (r *commissionRepository) FindByTransactionID(ctx context.Context, transact
 
 func (r *commissionRepository) FindOriginalCommissionTransactions(ctx context.Context, originalTxID uuid.UUID) ([]*entity.CommissionTransaction, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		SELECT id, tenant_id, transaction_id, beneficiary_tenant_user_id, role,
-		       r1_agreement_id, r2_agreement_id, r1_used, r2_used, base_amount,
-		       commission_amount, currency, status, reversal_of_id, created_at
-		FROM commission_transactions
-		WHERE transaction_id = $1 AND status = 'POSTED'
-	`
-	rows, err := executor.Query(ctx, query, originalTxID)
+	rows, err := executor.Query(ctx, queryCommissionFindOriginalTransactions, originalTxID)
 	if err != nil {
 		return nil, err
 	}

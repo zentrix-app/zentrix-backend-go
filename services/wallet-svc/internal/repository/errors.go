@@ -15,3 +15,9 @@ var (
 	ErrOtpExpired           = errors.New("otp expired or invalid")
 	ErrWithdrawalNotFound   = errors.New("withdrawal not found")
 )
+
+// rowScanner abstracts pgx.Row and pgx.Rows for single-row scanning functions.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+

@@ -8,9 +8,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/testutil"
 )
 
 type memOutbox struct {
@@ -67,7 +69,7 @@ func (m *testWallets) GetOrCreate(_ context.Context, tenantID, tuID uuid.UUID, c
 		cp := *w
 		return &cp, nil
 	}
-	w := &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tuID, Currency: curr, Status: "ACTIVE", RowVersion: 1}
+	w := &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tuID, Currency: curr, Status: entity.WalletStatusActive, RowVersion: 1}
 	m.add(w)
 	cp := *w
 	return &cp, nil
@@ -165,12 +167,12 @@ func TestWalletService_RequestWithdrawal_WithOutbox(t *testing.T) {
 		ID:               walletID,
 		TenantID:         tenantID,
 		TenantUserID:     tenantUserID,
-		Currency:         "USD",
+		Currency:         contracts.CurrencyUSD,
 		AvailableBalance: decimal.NewFromInt(100),
 		PendingBalance:   decimal.Zero,
 		TotalWithdrawn:   decimal.Zero,
 		RowVersion:       1,
-		Status:           "ACTIVE",
+		Status:           entity.WalletStatusActive,
 	})
 	withdrawals := &memWithdrawals{}
 	users := &memUsers{
@@ -178,15 +180,15 @@ func TestWalletService_RequestWithdrawal_WithOutbox(t *testing.T) {
 			1001: {ID: 1001, Email: "trader@example.com"},
 		},
 	}
-	tenantUsers := &memTenantUsers{
-		rows: []*entity.TenantUser{
-			{ID: tenantUserID, TenantID: tenantID, UserID: 1001},
-		},
-	}
+	tenantUsers := testutil.NewMockTenantUserRepository(&entity.TenantUser{
+		ID:       tenantUserID,
+		TenantID: tenantID,
+		UserID:   1001,
+	})
 	outbox := &memOutbox{}
 	pub := &memPublisher{}
 
-	svc := NewWalletService(inlineTx{}, wallets, withdrawals, tenantUsers, users, pub, outbox)
+	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, withdrawals, tenantUsers, users, pub, outbox)
 
 	w, err := svc.RequestWithdrawal(ctx, RequestWithdrawalCommand{
 		TenantID:       tenantID,
@@ -260,11 +262,11 @@ func TestWalletService_RequestWithdrawal_FallbackPublisherWhenNoOutbox(t *testin
 		ID:               walletID,
 		TenantID:         tenantID,
 		TenantUserID:     tenantUserID,
-		Currency:         "USD",
+		Currency:         contracts.CurrencyUSD,
 		AvailableBalance: decimal.NewFromInt(100),
 		PendingBalance:   decimal.Zero,
 		RowVersion:       1,
-		Status:           "ACTIVE",
+		Status:           entity.WalletStatusActive,
 	})
 	withdrawals := &memWithdrawals{}
 	users := &memUsers{
@@ -272,15 +274,15 @@ func TestWalletService_RequestWithdrawal_FallbackPublisherWhenNoOutbox(t *testin
 			1001: {ID: 1001, Email: "trader@example.com"},
 		},
 	}
-	tenantUsers := &memTenantUsers{
-		rows: []*entity.TenantUser{
-			{ID: tenantUserID, TenantID: tenantID, UserID: 1001},
-		},
-	}
+	tenantUsers := testutil.NewMockTenantUserRepository(&entity.TenantUser{
+		ID:       tenantUserID,
+		TenantID: tenantID,
+		UserID:   1001,
+	})
 	pub := &memPublisher{}
 
 	// outbox is nil -> fallback to direct pub
-	svc := NewWalletService(inlineTx{}, wallets, withdrawals, tenantUsers, users, pub, nil)
+	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, withdrawals, tenantUsers, users, pub, nil)
 
 	_, err := svc.RequestWithdrawal(ctx, RequestWithdrawalCommand{
 		TenantID:       tenantID,
@@ -311,11 +313,11 @@ func TestWalletService_RequestWithdrawal_ValidationErrors(t *testing.T) {
 		ID:               uuid.New(),
 		TenantID:         tenantID,
 		TenantUserID:     tenantUserID,
-		Currency:         "USD",
+		Currency:         contracts.CurrencyUSD,
 		AvailableBalance: decimal.NewFromInt(50),
 		RowVersion:       1,
 	})
-	svc := NewWalletService(inlineTx{}, wallets, &memWithdrawals{}, &memTenantUsers{}, &memUsers{}, nil, nil)
+	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, &memWithdrawals{}, &testutil.MockTenantUserRepository{}, &memUsers{}, nil, nil)
 
 	// Under 10 USDT
 	_, err := svc.RequestWithdrawal(ctx, RequestWithdrawalCommand{
@@ -345,9 +347,9 @@ func TestWalletService_RequestWithdrawal_ValidationErrors(t *testing.T) {
 		ID:               uuid.New(),
 		TenantID:         tenantID,
 		TenantUserID:     frozenUserID,
-		Currency:         "USD",
+		Currency:         contracts.CurrencyUSD,
 		AvailableBalance: decimal.NewFromInt(100),
-		Status:           "FROZEN",
+		Status:           entity.WalletStatusFrozen,
 		RowVersion:       1,
 	})
 	_, err = svc.RequestWithdrawal(ctx, RequestWithdrawalCommand{
@@ -373,12 +375,12 @@ func TestWalletService_ConfirmAndFailWithdrawal(t *testing.T) {
 		ID:               walletID,
 		TenantID:         tenantID,
 		TenantUserID:     tenantUserID,
-		Currency:         "USD",
+		Currency:         contracts.CurrencyUSD,
 		AvailableBalance: decimal.NewFromInt(50),
 		PendingBalance:   decimal.NewFromInt(50),
 		TotalWithdrawn:   decimal.Zero,
 		RowVersion:       1,
-		Status:           "ACTIVE",
+		Status:           entity.WalletStatusActive,
 	})
 	withdrawals := &memWithdrawals{
 		rows: []*entity.Withdrawal{
@@ -394,7 +396,7 @@ func TestWalletService_ConfirmAndFailWithdrawal(t *testing.T) {
 		},
 	}
 
-	svc := NewWalletService(inlineTx{}, wallets, withdrawals, &memTenantUsers{}, &memUsers{}, nil, nil)
+	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, withdrawals, &testutil.MockTenantUserRepository{}, &memUsers{}, nil, nil)
 
 	// Confirm withdrawal
 	confirmed, err := svc.ConfirmWithdrawal(ctx, withdrawalID, 123456, "0xtxhash")

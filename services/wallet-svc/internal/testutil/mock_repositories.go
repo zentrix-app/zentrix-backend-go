@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,11 +33,23 @@ type MockTenantUserRepository struct {
 	FindByUserIDFn       func(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error)
 	FindF0ByTenantFn     func(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error)
 	FindChildrenFn       func(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
+
+	Rows        []*entity.TenantUser
+	CreateCount int
+}
+
+func NewMockTenantUserRepository(rows ...*entity.TenantUser) *MockTenantUserRepository {
+	return &MockTenantUserRepository{Rows: rows}
 }
 
 func (m *MockTenantUserRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error) {
 	if m.FindByIDFn != nil {
 		return m.FindByIDFn(ctx, id)
+	}
+	for _, r := range m.Rows {
+		if r.ID == id {
+			return r, nil
+		}
 	}
 	return nil, repository.ErrTenantUserNotFound
 }
@@ -45,12 +58,22 @@ func (m *MockTenantUserRepository) FindByExternalUUID(ctx context.Context, tenan
 	if m.FindByExternalUUIDFn != nil {
 		return m.FindByExternalUUIDFn(ctx, tenantID, externalUUID)
 	}
+	for _, r := range m.Rows {
+		if r.TenantID == tenantID && r.ExternalUserUUID == externalUUID {
+			return r, nil
+		}
+	}
 	return nil, repository.ErrTenantUserNotFound
 }
 
 func (m *MockTenantUserRepository) FindByReferralCode(ctx context.Context, tenantID uuid.UUID, referralCode string) (*entity.TenantUser, error) {
 	if m.FindByReferralCodeFn != nil {
 		return m.FindByReferralCodeFn(ctx, tenantID, referralCode)
+	}
+	for _, r := range m.Rows {
+		if r.TenantID == tenantID && r.ReferralCode != nil && strings.EqualFold(*r.ReferralCode, strings.TrimSpace(referralCode)) {
+			return r, nil
+		}
 	}
 	return nil, repository.ErrTenantUserNotFound
 }
@@ -59,12 +82,20 @@ func (m *MockTenantUserRepository) Create(ctx context.Context, user *entity.Tena
 	if m.CreateFn != nil {
 		return m.CreateFn(ctx, user)
 	}
+	m.CreateCount++
+	m.Rows = append(m.Rows, user)
 	return nil
 }
 
 func (m *MockTenantUserRepository) Update(ctx context.Context, user *entity.TenantUser) error {
 	if m.UpdateFn != nil {
 		return m.UpdateFn(ctx, user)
+	}
+	for i, existing := range m.Rows {
+		if existing.ID == user.ID {
+			m.Rows[i] = user
+			return nil
+		}
 	}
 	return nil
 }
@@ -73,12 +104,22 @@ func (m *MockTenantUserRepository) FindByUserID(ctx context.Context, tenantID uu
 	if m.FindByUserIDFn != nil {
 		return m.FindByUserIDFn(ctx, tenantID, userID)
 	}
+	for _, r := range m.Rows {
+		if r.TenantID == tenantID && r.UserID == userID {
+			return r, nil
+		}
+	}
 	return nil, repository.ErrTenantUserNotFound
 }
 
 func (m *MockTenantUserRepository) FindF0ByTenant(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error) {
 	if m.FindF0ByTenantFn != nil {
 		return m.FindF0ByTenantFn(ctx, tenantID)
+	}
+	for _, r := range m.Rows {
+		if r.TenantID == tenantID && r.Role == entity.RoleF0 {
+			return r, nil
+		}
 	}
 	return nil, repository.ErrTenantUserNotFound
 }
@@ -87,7 +128,13 @@ func (m *MockTenantUserRepository) FindChildren(ctx context.Context, parentID uu
 	if m.FindChildrenFn != nil {
 		return m.FindChildrenFn(ctx, parentID)
 	}
-	return nil, nil
+	var out []*entity.TenantUser
+	for _, r := range m.Rows {
+		if r.ParentTenantUserID != nil && *r.ParentTenantUserID == parentID {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // MockUserRepository is a mock implementation of repository.UserRepository.
@@ -163,11 +210,22 @@ type MockUserWalletRepository struct {
 	CreateFn            func(ctx context.Context, w *entity.UserWallet) error
 	UpdateFn            func(ctx context.Context, w *entity.UserWallet) error
 	ClearDefaultsFn     func(ctx context.Context, tenantID, tenantUserID, exceptWalletID uuid.UUID) error
+
+	Wallets []*entity.UserWallet
+}
+
+func NewMockUserWalletRepository(wallets ...*entity.UserWallet) *MockUserWalletRepository {
+	return &MockUserWalletRepository{Wallets: wallets}
 }
 
 func (m *MockUserWalletRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.UserWallet, error) {
 	if m.FindByIDFn != nil {
 		return m.FindByIDFn(ctx, id)
+	}
+	for _, w := range m.Wallets {
+		if w.ID == id {
+			return w, nil
+		}
 	}
 	return nil, repository.ErrWalletNotFound
 }
@@ -176,12 +234,28 @@ func (m *MockUserWalletRepository) FindByTenantUser(ctx context.Context, tenantI
 	if m.FindByTenantUserFn != nil {
 		return m.FindByTenantUserFn(ctx, tenantID, tenantUserID)
 	}
-	return nil, nil
+	var out []*entity.UserWallet
+	for _, w := range m.Wallets {
+		if w.TenantID == tenantID && w.TenantUserID == tenantUserID {
+			out = append(out, w)
+		}
+	}
+	return out, nil
 }
 
 func (m *MockUserWalletRepository) FindActiveDefault(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.UserWallet, error) {
 	if m.FindActiveDefaultFn != nil {
 		return m.FindActiveDefaultFn(ctx, tenantID, tenantUserID)
+	}
+	for _, w := range m.Wallets {
+		if w.TenantID == tenantID && w.TenantUserID == tenantUserID && w.Status == entity.UserWalletStatusActive && w.IsDefault {
+			return w, nil
+		}
+	}
+	for _, w := range m.Wallets {
+		if w.TenantID == tenantID && w.TenantUserID == tenantUserID && w.Status == entity.UserWalletStatusActive {
+			return w, nil
+		}
 	}
 	return nil, repository.ErrWalletNotFound
 }
@@ -190,6 +264,11 @@ func (m *MockUserWalletRepository) FindByAddress(ctx context.Context, tenantID, 
 	if m.FindByAddressFn != nil {
 		return m.FindByAddressFn(ctx, tenantID, tenantUserID, address)
 	}
+	for _, w := range m.Wallets {
+		if w.TenantID == tenantID && w.TenantUserID == tenantUserID && strings.EqualFold(w.WalletAddress, address) {
+			return w, nil
+		}
+	}
 	return nil, nil
 }
 
@@ -197,6 +276,7 @@ func (m *MockUserWalletRepository) Create(ctx context.Context, w *entity.UserWal
 	if m.CreateFn != nil {
 		return m.CreateFn(ctx, w)
 	}
+	m.Wallets = append(m.Wallets, w)
 	return nil
 }
 
@@ -204,12 +284,24 @@ func (m *MockUserWalletRepository) Update(ctx context.Context, w *entity.UserWal
 	if m.UpdateFn != nil {
 		return m.UpdateFn(ctx, w)
 	}
+	for i, existing := range m.Wallets {
+		if existing.ID == w.ID {
+			m.Wallets[i] = w
+			return nil
+		}
+	}
 	return nil
 }
 
 func (m *MockUserWalletRepository) ClearDefaults(ctx context.Context, tenantID, tenantUserID, exceptWalletID uuid.UUID) error {
 	if m.ClearDefaultsFn != nil {
 		return m.ClearDefaultsFn(ctx, tenantID, tenantUserID, exceptWalletID)
+	}
+	for _, w := range m.Wallets {
+		if w.TenantID == tenantID && w.TenantUserID == tenantUserID && w.ID != exceptWalletID {
+			w.IsDefault = false
+			w.Status = entity.UserWalletStatusDisabled
+		}
 	}
 	return nil
 }
@@ -219,11 +311,24 @@ type MockWalletOtpRepository struct {
 	FindLatestActiveFn func(ctx context.Context, userWalletID uuid.UUID) (*entity.WalletOtp, error)
 	CreateFn           func(ctx context.Context, otp *entity.WalletOtp) error
 	UpdateFn           func(ctx context.Context, otp *entity.WalletOtp) error
+
+	Otps []*entity.WalletOtp
+}
+
+func NewMockWalletOtpRepository(otps ...*entity.WalletOtp) *MockWalletOtpRepository {
+	return &MockWalletOtpRepository{Otps: otps}
 }
 
 func (m *MockWalletOtpRepository) FindLatestActive(ctx context.Context, userWalletID uuid.UUID) (*entity.WalletOtp, error) {
 	if m.FindLatestActiveFn != nil {
 		return m.FindLatestActiveFn(ctx, userWalletID)
+	}
+	now := time.Now().UTC()
+	for i := len(m.Otps) - 1; i >= 0; i-- {
+		o := m.Otps[i]
+		if o.UserWalletID == userWalletID && o.UsedAt == nil && o.ExpiresAt.After(now) {
+			return o, nil
+		}
 	}
 	return nil, repository.ErrOtpExpired
 }
@@ -232,12 +337,19 @@ func (m *MockWalletOtpRepository) Create(ctx context.Context, otp *entity.Wallet
 	if m.CreateFn != nil {
 		return m.CreateFn(ctx, otp)
 	}
+	m.Otps = append(m.Otps, otp)
 	return nil
 }
 
 func (m *MockWalletOtpRepository) Update(ctx context.Context, otp *entity.WalletOtp) error {
 	if m.UpdateFn != nil {
 		return m.UpdateFn(ctx, otp)
+	}
+	for i, existing := range m.Otps {
+		if existing.ID == otp.ID {
+			m.Otps[i] = otp
+			return nil
+		}
 	}
 	return nil
 }

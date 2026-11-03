@@ -11,6 +11,77 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
+const (
+	queryWithdrawalFindByID = `
+		SELECT id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
+		       receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
+		       requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
+		       reviewed_by, created_at, updated_at
+		FROM withdrawals
+		WHERE id = $1
+		LIMIT 1
+	`
+
+	queryWithdrawalFindByIdempotencyKey = `
+		SELECT id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
+		       receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
+		       requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
+		       reviewed_by, created_at, updated_at
+		FROM withdrawals
+		WHERE tenant_id = $1 AND idempotency_key = $2
+		LIMIT 1
+	`
+
+	queryWithdrawalCreate = `
+		INSERT INTO withdrawals (
+			id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
+			receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
+			requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
+			reviewed_by, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+		RETURNING requested_at, created_at, updated_at
+	`
+
+	queryWithdrawalUpdateStatus = `
+		UPDATE withdrawals
+		SET status = $1,
+		    tx_hash = COALESCE($2, tx_hash),
+		    failure_reason = COALESCE($3, failure_reason),
+		    updated_at = $4
+		WHERE id = $5
+	`
+)
+
+func scanWithdrawal(s rowScanner) (*entity.Withdrawal, error) {
+	var w entity.Withdrawal
+	if err := s.Scan(
+		&w.ID,
+		&w.TenantID,
+		&w.TenantUserID,
+		&w.WalletAccountID,
+		&w.UserWalletID,
+		&w.Amount,
+		&w.Fee,
+		&w.ReceiveAmount,
+		&w.Network,
+		&w.WalletAddress,
+		&w.Status,
+		&w.TxHash,
+		&w.IdempotencyKey,
+		&w.RequestedAt,
+		&w.BroadcastAt,
+		&w.ConfirmedBlock,
+		&w.CompletedAt,
+		&w.FailureReason,
+		&w.ReviewedBy,
+		&w.CreatedAt,
+		&w.UpdatedAt,
+	); err != nil {
+		return nil, err
+	}
+	return &w, nil
+}
+
 type WithdrawalRepository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error)
 	FindByIdempotencyKey(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error)
@@ -28,87 +99,26 @@ func NewWithdrawalRepository(db database.DBTX) WithdrawalRepository {
 
 func (r *withdrawalRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		SELECT id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
-		       receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
-		       requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
-		       reviewed_by, created_at, updated_at
-		FROM withdrawals
-		WHERE id = $1
-		LIMIT 1
-	`
-	var w entity.Withdrawal
-	err := executor.QueryRow(ctx, query, id).Scan(
-		&w.ID,
-		&w.TenantID,
-		&w.TenantUserID,
-		&w.WalletAccountID,
-		&w.UserWalletID,
-		&w.Amount,
-		&w.Fee,
-		&w.ReceiveAmount,
-		&w.Network,
-		&w.WalletAddress,
-		&w.Status,
-		&w.TxHash,
-		&w.IdempotencyKey,
-		&w.RequestedAt,
-		&w.BroadcastAt,
-		&w.ConfirmedBlock,
-		&w.CompletedAt,
-		&w.FailureReason,
-		&w.ReviewedBy,
-		&w.CreatedAt,
-		&w.UpdatedAt,
-	)
+	w, err := scanWithdrawal(executor.QueryRow(ctx, queryWithdrawalFindByID, id))
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrWithdrawalNotFound
+		}
 		return nil, err
 	}
-	return &w, nil
+	return w, nil
 }
 
 func (r *withdrawalRepository) FindByIdempotencyKey(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		SELECT id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
-		       receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
-		       requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
-		       reviewed_by, created_at, updated_at
-		FROM withdrawals
-		WHERE tenant_id = $1 AND idempotency_key = $2
-		LIMIT 1
-	`
-	var w entity.Withdrawal
-	err := executor.QueryRow(ctx, query, tenantID, key).Scan(
-		&w.ID,
-		&w.TenantID,
-		&w.TenantUserID,
-		&w.WalletAccountID,
-		&w.UserWalletID,
-		&w.Amount,
-		&w.Fee,
-		&w.ReceiveAmount,
-		&w.Network,
-		&w.WalletAddress,
-		&w.Status,
-		&w.TxHash,
-		&w.IdempotencyKey,
-		&w.RequestedAt,
-		&w.BroadcastAt,
-		&w.ConfirmedBlock,
-		&w.CompletedAt,
-		&w.FailureReason,
-		&w.ReviewedBy,
-		&w.CreatedAt,
-		&w.UpdatedAt,
-	)
+	w, err := scanWithdrawal(executor.QueryRow(ctx, queryWithdrawalFindByIdempotencyKey, tenantID, key))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	return &w, nil
+	return w, nil
 }
 
 func (r *withdrawalRepository) Create(ctx context.Context, w *entity.Withdrawal) error {
@@ -125,16 +135,7 @@ func (r *withdrawalRepository) Create(ctx context.Context, w *entity.Withdrawal)
 	}
 	w.UpdatedAt = now
 
-	const query = `
-		INSERT INTO withdrawals (
-			id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
-			receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
-			requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
-			reviewed_by, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
-		RETURNING requested_at, created_at, updated_at
-	`
-	return executor.QueryRow(ctx, query,
+	return executor.QueryRow(ctx, queryWithdrawalCreate,
 		w.ID,
 		w.TenantID,
 		w.TenantUserID,
@@ -162,14 +163,6 @@ func (r *withdrawalRepository) Create(ctx context.Context, w *entity.Withdrawal)
 func (r *withdrawalRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status string, txHash *string, failureReason *string) error {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	now := time.Now().UTC()
-	const query = `
-		UPDATE withdrawals
-		SET status = $1,
-		    tx_hash = COALESCE($2, tx_hash),
-		    failure_reason = COALESCE($3, failure_reason),
-		    updated_at = $4
-		WHERE id = $5
-	`
-	_, err := executor.Exec(ctx, query, status, txHash, failureReason, now, id)
+	_, err := executor.Exec(ctx, queryWithdrawalUpdateStatus, status, txHash, failureReason, now, id)
 	return err
 }

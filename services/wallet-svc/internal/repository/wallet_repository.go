@@ -12,6 +12,96 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
+const (
+	queryWalletFindByTenantUser = `
+		SELECT id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
+		       total_withdrawn, row_version, status, created_at, updated_at
+		FROM wallet_accounts
+		WHERE tenant_id = $1 AND tenant_user_id = $2 AND currency = $3
+		LIMIT 1
+	`
+
+	queryWalletInsert = `
+		INSERT INTO wallet_accounts (
+			id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
+			total_withdrawn, row_version, status, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, 0, 0, 0, 1, '` + entity.WalletStatusActive + `', $5, $5)
+		ON CONFLICT (tenant_id, tenant_user_id, currency) DO NOTHING
+	`
+
+	queryWalletFindByTenantUserForUpdate = `
+		SELECT id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
+		       total_withdrawn, row_version, status, created_at, updated_at
+		FROM wallet_accounts
+		WHERE tenant_id = $1 AND tenant_user_id = $2 AND currency = $3
+		FOR UPDATE
+		LIMIT 1
+	`
+
+	queryWalletUpdateBalancesAtomic = `
+		UPDATE wallet_accounts
+		SET available_balance = available_balance + $1,
+		    pending_balance = pending_balance + $2,
+		    total_withdrawn = total_withdrawn + $3,
+		    row_version = row_version + 1,
+		    updated_at = $4
+		WHERE id = $5
+		RETURNING id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
+		          total_withdrawn, row_version, status, created_at, updated_at
+	`
+
+	queryWalletFindByID = `
+		SELECT id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
+		       total_withdrawn, row_version, status, created_at, updated_at
+		FROM wallet_accounts
+		WHERE id = $1
+		LIMIT 1
+	`
+
+	queryWalletUpdateBalancesOptimistic = `
+		UPDATE wallet_accounts
+		SET available_balance = $1, pending_balance = $2, total_withdrawn = $3,
+		    row_version = $4, updated_at = $5
+		WHERE id = $6 AND row_version = $7
+	`
+
+	queryWalletLedgerCreate = `
+		INSERT INTO wallet_ledgers (
+			id, tenant_id, wallet_account_id, type, amount, available_before, available_after,
+			pending_before, pending_after, reference_type, reference_id, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		RETURNING created_at
+	`
+
+	queryWalletLedgerList = `
+		SELECT id, tenant_id, wallet_account_id, type, amount, available_before, available_after,
+		       pending_before, pending_after, reference_type, reference_id, created_at
+		FROM wallet_ledgers
+		WHERE wallet_account_id = $1
+		ORDER BY created_at ASC
+	`
+)
+
+func scanWalletAccount(s rowScanner) (*entity.WalletAccount, error) {
+	var wallet entity.WalletAccount
+	if err := s.Scan(
+		&wallet.ID,
+		&wallet.TenantID,
+		&wallet.TenantUserID,
+		&wallet.Currency,
+		&wallet.AvailableBalance,
+		&wallet.PendingBalance,
+		&wallet.TotalWithdrawn,
+		&wallet.RowVersion,
+		&wallet.Status,
+		&wallet.CreatedAt,
+		&wallet.UpdatedAt,
+	); err != nil {
+		return nil, err
+	}
+	return &wallet, nil
+}
+
 type WalletRepository interface {
 	FindByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
 	GetOrCreate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
@@ -31,34 +121,14 @@ func NewWalletRepository(db database.DBTX) WalletRepository {
 
 func (r *walletRepository) FindByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		SELECT id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-		       total_withdrawn, row_version, status, created_at, updated_at
-		FROM wallet_accounts
-		WHERE tenant_id = $1 AND tenant_user_id = $2 AND currency = $3
-		LIMIT 1
-	`
-	var wallet entity.WalletAccount
-	err := executor.QueryRow(ctx, query, tenantID, tenantUserID, currency).Scan(
-		&wallet.ID,
-		&wallet.TenantID,
-		&wallet.TenantUserID,
-		&wallet.Currency,
-		&wallet.AvailableBalance,
-		&wallet.PendingBalance,
-		&wallet.TotalWithdrawn,
-		&wallet.RowVersion,
-		&wallet.Status,
-		&wallet.CreatedAt,
-		&wallet.UpdatedAt,
-	)
+	wallet, err := scanWalletAccount(executor.QueryRow(ctx, queryWalletFindByTenantUser, tenantID, tenantUserID, currency))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrWalletNotFound
 		}
 		return nil, err
 	}
-	return &wallet, nil
+	return wallet, nil
 }
 
 func (r *walletRepository) GetOrCreate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error) {
@@ -66,14 +136,7 @@ func (r *walletRepository) GetOrCreate(ctx context.Context, tenantID, tenantUser
 	id := uuid.New()
 	now := time.Now().UTC()
 
-	const query = `
-		INSERT INTO wallet_accounts (
-			id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-			total_withdrawn, row_version, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 0, 0, 0, 1, 'ACTIVE', $5, $5)
-		ON CONFLICT (tenant_id, tenant_user_id, currency) DO NOTHING
-	`
-	if _, err := executor.Exec(ctx, query, id, tenantID, tenantUserID, currency, now); err != nil {
+	if _, err := executor.Exec(ctx, queryWalletInsert, id, tenantID, tenantUserID, currency, now); err != nil {
 		return nil, err
 	}
 
@@ -85,43 +148,18 @@ func (r *walletRepository) GetOrCreateForUpdate(ctx context.Context, tenantID, t
 	id := uuid.New()
 	now := time.Now().UTC()
 
-	const insertQuery = `
-		INSERT INTO wallet_accounts (
-			id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-			total_withdrawn, row_version, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 0, 0, 0, 1, 'ACTIVE', $5, $5)
-		ON CONFLICT (tenant_id, tenant_user_id, currency) DO NOTHING
-	`
-	if _, err := executor.Exec(ctx, insertQuery, id, tenantID, tenantUserID, currency, now); err != nil {
+	if _, err := executor.Exec(ctx, queryWalletInsert, id, tenantID, tenantUserID, currency, now); err != nil {
 		return nil, err
 	}
 
-	const selectQuery = `
-		SELECT id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-		       total_withdrawn, row_version, status, created_at, updated_at
-		FROM wallet_accounts
-		WHERE tenant_id = $1 AND tenant_user_id = $2 AND currency = $3
-		FOR UPDATE
-		LIMIT 1
-	`
-	var wallet entity.WalletAccount
-	err := executor.QueryRow(ctx, selectQuery, tenantID, tenantUserID, currency).Scan(
-		&wallet.ID,
-		&wallet.TenantID,
-		&wallet.TenantUserID,
-		&wallet.Currency,
-		&wallet.AvailableBalance,
-		&wallet.PendingBalance,
-		&wallet.TotalWithdrawn,
-		&wallet.RowVersion,
-		&wallet.Status,
-		&wallet.CreatedAt,
-		&wallet.UpdatedAt,
-	)
+	wallet, err := scanWalletAccount(executor.QueryRow(ctx, queryWalletFindByTenantUserForUpdate, tenantID, tenantUserID, currency))
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrWalletNotFound
+		}
 		return nil, err
 	}
-	return &wallet, nil
+	return wallet, nil
 }
 
 func (r *walletRepository) UpdateBalances(
@@ -134,31 +172,7 @@ func (r *walletRepository) UpdateBalances(
 	now := time.Now().UTC()
 
 	if expectedVersion <= 0 {
-		const atomicQuery = `
-			UPDATE wallet_accounts
-			SET available_balance = available_balance + $1,
-			    pending_balance = pending_balance + $2,
-			    total_withdrawn = total_withdrawn + $3,
-			    row_version = row_version + 1,
-			    updated_at = $4
-			WHERE id = $5
-			RETURNING id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-			          total_withdrawn, row_version, status, created_at, updated_at
-		`
-		var updated entity.WalletAccount
-		err := executor.QueryRow(ctx, atomicQuery, availDelta, pendDelta, withDelta, now, walletID).Scan(
-			&updated.ID,
-			&updated.TenantID,
-			&updated.TenantUserID,
-			&updated.Currency,
-			&updated.AvailableBalance,
-			&updated.PendingBalance,
-			&updated.TotalWithdrawn,
-			&updated.RowVersion,
-			&updated.Status,
-			&updated.CreatedAt,
-			&updated.UpdatedAt,
-		)
+		updated, err := scanWalletAccount(executor.QueryRow(ctx, queryWalletUpdateBalancesAtomic, availDelta, pendDelta, withDelta, now, walletID))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, ErrWalletNotFound
@@ -171,30 +185,10 @@ func (r *walletRepository) UpdateBalances(
 		if updated.TotalWithdrawn.IsNegative() {
 			return nil, errors.New("total withdrawn cannot be negative")
 		}
-		return &updated, nil
+		return updated, nil
 	}
 
-	const selectQuery = `
-		SELECT id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-		       total_withdrawn, row_version, status, created_at, updated_at
-		FROM wallet_accounts
-		WHERE id = $1
-		LIMIT 1
-	`
-	var current entity.WalletAccount
-	err := executor.QueryRow(ctx, selectQuery, walletID).Scan(
-		&current.ID,
-		&current.TenantID,
-		&current.TenantUserID,
-		&current.Currency,
-		&current.AvailableBalance,
-		&current.PendingBalance,
-		&current.TotalWithdrawn,
-		&current.RowVersion,
-		&current.Status,
-		&current.CreatedAt,
-		&current.UpdatedAt,
-	)
+	current, err := scanWalletAccount(executor.QueryRow(ctx, queryWalletFindByID, walletID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrWalletNotFound
@@ -217,13 +211,7 @@ func (r *walletRepository) UpdateBalances(
 		return nil, errors.New("total withdrawn cannot be negative")
 	}
 
-	const updateQuery = `
-		UPDATE wallet_accounts
-		SET available_balance = $1, pending_balance = $2, total_withdrawn = $3,
-		    row_version = $4, updated_at = $5
-		WHERE id = $6 AND row_version = $7
-	`
-	cmd, err := executor.Exec(ctx, updateQuery, newAvail, newPend, newWith, expectedVersion+1, now, walletID, expectedVersion)
+	cmd, err := executor.Exec(ctx, queryWalletUpdateBalancesOptimistic, newAvail, newPend, newWith, expectedVersion+1, now, walletID, expectedVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +224,7 @@ func (r *walletRepository) UpdateBalances(
 	current.TotalWithdrawn = newWith
 	current.RowVersion = expectedVersion + 1
 	current.UpdatedAt = now
-	return &current, nil
+	return current, nil
 }
 
 func (r *walletRepository) CreateLedger(ctx context.Context, ledger *entity.WalletLedger) error {
@@ -248,14 +236,7 @@ func (r *walletRepository) CreateLedger(ctx context.Context, ledger *entity.Wall
 		ledger.CreatedAt = time.Now().UTC()
 	}
 
-	const query = `
-		INSERT INTO wallet_ledgers (
-			id, tenant_id, wallet_account_id, type, amount, available_before, available_after,
-			pending_before, pending_after, reference_type, reference_id, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		RETURNING created_at
-	`
-	return executor.QueryRow(ctx, query,
+	return executor.QueryRow(ctx, queryWalletLedgerCreate,
 		ledger.ID,
 		ledger.TenantID,
 		ledger.WalletAccountID,
@@ -273,14 +254,7 @@ func (r *walletRepository) CreateLedger(ctx context.Context, ledger *entity.Wall
 
 func (r *walletRepository) ListLedgers(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	const query = `
-		SELECT id, tenant_id, wallet_account_id, type, amount, available_before, available_after,
-		       pending_before, pending_after, reference_type, reference_id, created_at
-		FROM wallet_ledgers
-		WHERE wallet_account_id = $1
-		ORDER BY created_at ASC
-	`
-	rows, err := executor.Query(ctx, query, walletAccountID)
+	rows, err := executor.Query(ctx, queryWalletLedgerList, walletAccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -309,3 +283,4 @@ func (r *walletRepository) ListLedgers(ctx context.Context, walletAccountID uuid
 	}
 	return ledgers, rows.Err()
 }
+

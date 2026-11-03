@@ -10,10 +10,10 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/testutil"
 )
 
-// In-memory repositories for the affiliate flow. They reuse memTenantUsers
-// and inlineTx from tree_service_test.go.
+// In-memory repositories for the affiliate flow.
 
 type memAgreements struct {
 	repository.AgreementRepository
@@ -139,8 +139,8 @@ func newAffiliateFixture() *affiliateFixture {
 	txs := &memTxs{}
 	wallets := &memWallets{byUser: map[uuid.UUID]*entity.WalletAccount{}}
 	svc := &affiliateService{
-		txManager:      inlineTx{},
-		tenantUserRepo: &memTenantUsers{rows: []*entity.TenantUser{minh, lan, hung, unlinked}},
+		txManager:      &testutil.MockTransactionManager{},
+		tenantUserRepo: testutil.NewMockTenantUserRepository(minh, lan, hung, unlinked),
 		agreementRepo:  &memAgreements{r1: r1, r2: r2},
 		txRepo:         txs,
 		commRepo:       &memComms{},
