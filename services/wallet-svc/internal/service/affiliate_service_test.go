@@ -97,6 +97,10 @@ func (m *memWallets) GetOrCreate(_ context.Context, tenantID, tuID uuid.UUID, _ 
 	return &cp, nil
 }
 
+func (m *memWallets) GetOrCreateForUpdate(ctx context.Context, tenantID, tuID uuid.UUID, curr string) (*entity.WalletAccount, error) {
+	return m.GetOrCreate(ctx, tenantID, tuID, curr)
+}
+
 func (m *memWallets) UpdateBalances(_ context.Context, walletID uuid.UUID, _ int64, avail, pend, with decimal.Decimal) (*entity.WalletAccount, error) {
 	for _, w := range m.byUser {
 		if w.ID == walletID {

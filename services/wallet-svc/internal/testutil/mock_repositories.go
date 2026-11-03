@@ -1,0 +1,411 @@
+package testutil
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
+)
+
+// MockTransactionManager executes the transaction closure inline.
+type MockTransactionManager struct {
+	WithinTransactionFn func(ctx context.Context, fn func(context.Context) error) error
+}
+
+func (m *MockTransactionManager) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
+	if m.WithinTransactionFn != nil {
+		return m.WithinTransactionFn(ctx, fn)
+	}
+	return fn(ctx)
+}
+
+// MockTenantUserRepository is a mock implementation of repository.TenantUserRepository.
+type MockTenantUserRepository struct {
+	FindByIDFn           func(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error)
+	FindByExternalUUIDFn func(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error)
+	FindByReferralCodeFn func(ctx context.Context, tenantID uuid.UUID, referralCode string) (*entity.TenantUser, error)
+	CreateFn             func(ctx context.Context, user *entity.TenantUser) error
+	UpdateFn             func(ctx context.Context, user *entity.TenantUser) error
+	FindByUserIDFn       func(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error)
+	FindF0ByTenantFn     func(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error)
+	FindChildrenFn       func(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
+}
+
+func (m *MockTenantUserRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error) {
+	if m.FindByIDFn != nil {
+		return m.FindByIDFn(ctx, id)
+	}
+	return nil, repository.ErrTenantUserNotFound
+}
+
+func (m *MockTenantUserRepository) FindByExternalUUID(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error) {
+	if m.FindByExternalUUIDFn != nil {
+		return m.FindByExternalUUIDFn(ctx, tenantID, externalUUID)
+	}
+	return nil, repository.ErrTenantUserNotFound
+}
+
+func (m *MockTenantUserRepository) FindByReferralCode(ctx context.Context, tenantID uuid.UUID, referralCode string) (*entity.TenantUser, error) {
+	if m.FindByReferralCodeFn != nil {
+		return m.FindByReferralCodeFn(ctx, tenantID, referralCode)
+	}
+	return nil, repository.ErrTenantUserNotFound
+}
+
+func (m *MockTenantUserRepository) Create(ctx context.Context, user *entity.TenantUser) error {
+	if m.CreateFn != nil {
+		return m.CreateFn(ctx, user)
+	}
+	return nil
+}
+
+func (m *MockTenantUserRepository) Update(ctx context.Context, user *entity.TenantUser) error {
+	if m.UpdateFn != nil {
+		return m.UpdateFn(ctx, user)
+	}
+	return nil
+}
+
+func (m *MockTenantUserRepository) FindByUserID(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error) {
+	if m.FindByUserIDFn != nil {
+		return m.FindByUserIDFn(ctx, tenantID, userID)
+	}
+	return nil, repository.ErrTenantUserNotFound
+}
+
+func (m *MockTenantUserRepository) FindF0ByTenant(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error) {
+	if m.FindF0ByTenantFn != nil {
+		return m.FindF0ByTenantFn(ctx, tenantID)
+	}
+	return nil, repository.ErrTenantUserNotFound
+}
+
+func (m *MockTenantUserRepository) FindChildren(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error) {
+	if m.FindChildrenFn != nil {
+		return m.FindChildrenFn(ctx, parentID)
+	}
+	return nil, nil
+}
+
+// MockUserRepository is a mock implementation of repository.UserRepository.
+type MockUserRepository struct {
+	FindByIDFn func(ctx context.Context, id uint64) (*entity.User, error)
+}
+
+func (m *MockUserRepository) FindByID(ctx context.Context, id uint64) (*entity.User, error) {
+	if m.FindByIDFn != nil {
+		return m.FindByIDFn(ctx, id)
+	}
+	return &entity.User{ID: id, Email: "test@example.com"}, nil
+}
+
+// MockWalletRepository is a mock implementation of repository.WalletRepository.
+type MockWalletRepository struct {
+	FindByTenantUserFn     func(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
+	GetOrCreateFn          func(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
+	GetOrCreateForUpdateFn func(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
+	UpdateBalancesFn       func(ctx context.Context, walletID uuid.UUID, expectedVersion int64, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error)
+	CreateLedgerFn         func(ctx context.Context, ledger *entity.WalletLedger) error
+	ListLedgersFn          func(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error)
+}
+
+func (m *MockWalletRepository) FindByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error) {
+	if m.FindByTenantUserFn != nil {
+		return m.FindByTenantUserFn(ctx, tenantID, tenantUserID, currency)
+	}
+	return nil, repository.ErrWalletNotFound
+}
+
+func (m *MockWalletRepository) GetOrCreate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error) {
+	if m.GetOrCreateFn != nil {
+		return m.GetOrCreateFn(ctx, tenantID, tenantUserID, currency)
+	}
+	return &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tenantUserID, Currency: currency}, nil
+}
+
+func (m *MockWalletRepository) GetOrCreateForUpdate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error) {
+	if m.GetOrCreateForUpdateFn != nil {
+		return m.GetOrCreateForUpdateFn(ctx, tenantID, tenantUserID, currency)
+	}
+	return &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tenantUserID, Currency: currency}, nil
+}
+
+func (m *MockWalletRepository) UpdateBalances(ctx context.Context, walletID uuid.UUID, expectedVersion int64, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error) {
+	if m.UpdateBalancesFn != nil {
+		return m.UpdateBalancesFn(ctx, walletID, expectedVersion, availDelta, pendDelta, withDelta)
+	}
+	return &entity.WalletAccount{ID: walletID}, nil
+}
+
+func (m *MockWalletRepository) CreateLedger(ctx context.Context, ledger *entity.WalletLedger) error {
+	if m.CreateLedgerFn != nil {
+		return m.CreateLedgerFn(ctx, ledger)
+	}
+	return nil
+}
+
+func (m *MockWalletRepository) ListLedgers(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error) {
+	if m.ListLedgersFn != nil {
+		return m.ListLedgersFn(ctx, walletAccountID)
+	}
+	return nil, nil
+}
+
+// MockUserWalletRepository is a mock implementation of repository.UserWalletRepository.
+type MockUserWalletRepository struct {
+	FindByIDFn          func(ctx context.Context, id uuid.UUID) (*entity.UserWallet, error)
+	FindByTenantUserFn  func(ctx context.Context, tenantID, tenantUserID uuid.UUID) ([]*entity.UserWallet, error)
+	FindActiveDefaultFn func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.UserWallet, error)
+	FindByAddressFn     func(ctx context.Context, tenantID, tenantUserID uuid.UUID, address string) (*entity.UserWallet, error)
+	CreateFn            func(ctx context.Context, w *entity.UserWallet) error
+	UpdateFn            func(ctx context.Context, w *entity.UserWallet) error
+	ClearDefaultsFn     func(ctx context.Context, tenantID, tenantUserID, exceptWalletID uuid.UUID) error
+}
+
+func (m *MockUserWalletRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.UserWallet, error) {
+	if m.FindByIDFn != nil {
+		return m.FindByIDFn(ctx, id)
+	}
+	return nil, repository.ErrWalletNotFound
+}
+
+func (m *MockUserWalletRepository) FindByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID) ([]*entity.UserWallet, error) {
+	if m.FindByTenantUserFn != nil {
+		return m.FindByTenantUserFn(ctx, tenantID, tenantUserID)
+	}
+	return nil, nil
+}
+
+func (m *MockUserWalletRepository) FindActiveDefault(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.UserWallet, error) {
+	if m.FindActiveDefaultFn != nil {
+		return m.FindActiveDefaultFn(ctx, tenantID, tenantUserID)
+	}
+	return nil, repository.ErrWalletNotFound
+}
+
+func (m *MockUserWalletRepository) FindByAddress(ctx context.Context, tenantID, tenantUserID uuid.UUID, address string) (*entity.UserWallet, error) {
+	if m.FindByAddressFn != nil {
+		return m.FindByAddressFn(ctx, tenantID, tenantUserID, address)
+	}
+	return nil, nil
+}
+
+func (m *MockUserWalletRepository) Create(ctx context.Context, w *entity.UserWallet) error {
+	if m.CreateFn != nil {
+		return m.CreateFn(ctx, w)
+	}
+	return nil
+}
+
+func (m *MockUserWalletRepository) Update(ctx context.Context, w *entity.UserWallet) error {
+	if m.UpdateFn != nil {
+		return m.UpdateFn(ctx, w)
+	}
+	return nil
+}
+
+func (m *MockUserWalletRepository) ClearDefaults(ctx context.Context, tenantID, tenantUserID, exceptWalletID uuid.UUID) error {
+	if m.ClearDefaultsFn != nil {
+		return m.ClearDefaultsFn(ctx, tenantID, tenantUserID, exceptWalletID)
+	}
+	return nil
+}
+
+// MockWalletOtpRepository is a mock implementation of repository.WalletOtpRepository.
+type MockWalletOtpRepository struct {
+	FindLatestActiveFn func(ctx context.Context, userWalletID uuid.UUID) (*entity.WalletOtp, error)
+	CreateFn           func(ctx context.Context, otp *entity.WalletOtp) error
+	UpdateFn           func(ctx context.Context, otp *entity.WalletOtp) error
+}
+
+func (m *MockWalletOtpRepository) FindLatestActive(ctx context.Context, userWalletID uuid.UUID) (*entity.WalletOtp, error) {
+	if m.FindLatestActiveFn != nil {
+		return m.FindLatestActiveFn(ctx, userWalletID)
+	}
+	return nil, repository.ErrOtpExpired
+}
+
+func (m *MockWalletOtpRepository) Create(ctx context.Context, otp *entity.WalletOtp) error {
+	if m.CreateFn != nil {
+		return m.CreateFn(ctx, otp)
+	}
+	return nil
+}
+
+func (m *MockWalletOtpRepository) Update(ctx context.Context, otp *entity.WalletOtp) error {
+	if m.UpdateFn != nil {
+		return m.UpdateFn(ctx, otp)
+	}
+	return nil
+}
+
+// MockWithdrawalRepository is a mock implementation of repository.WithdrawalRepository.
+type MockWithdrawalRepository struct {
+	FindByIDFn             func(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error)
+	FindByIdempotencyKeyFn func(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error)
+	CreateFn               func(ctx context.Context, w *entity.Withdrawal) error
+	UpdateStatusFn         func(ctx context.Context, id uuid.UUID, status string, txHash *string, failureReason *string) error
+}
+
+func (m *MockWithdrawalRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error) {
+	if m.FindByIDFn != nil {
+		return m.FindByIDFn(ctx, id)
+	}
+	return nil, repository.ErrWithdrawalNotFound
+}
+
+func (m *MockWithdrawalRepository) FindByIdempotencyKey(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error) {
+	if m.FindByIdempotencyKeyFn != nil {
+		return m.FindByIdempotencyKeyFn(ctx, tenantID, key)
+	}
+	return nil, nil
+}
+
+func (m *MockWithdrawalRepository) Create(ctx context.Context, w *entity.Withdrawal) error {
+	if m.CreateFn != nil {
+		return m.CreateFn(ctx, w)
+	}
+	return nil
+}
+
+func (m *MockWithdrawalRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status string, txHash *string, failureReason *string) error {
+	if m.UpdateStatusFn != nil {
+		return m.UpdateStatusFn(ctx, id, status, txHash, failureReason)
+	}
+	return nil
+}
+
+// MockTransactionRepository is a mock implementation of repository.TransactionRepository.
+type MockTransactionRepository struct {
+	FindByIDFn         func(ctx context.Context, id uuid.UUID) (*entity.Transaction, error)
+	FindByExternalIDFn func(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
+	CreateFn           func(ctx context.Context, tx *entity.Transaction) error
+	SumClawbackUsdFn   func(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
+	UpdateStatusFn     func(ctx context.Context, id uuid.UUID, status string) error
+}
+
+func (m *MockTransactionRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Transaction, error) {
+	if m.FindByIDFn != nil {
+		return m.FindByIDFn(ctx, id)
+	}
+	return nil, repository.ErrTransactionNotFound
+}
+
+func (m *MockTransactionRepository) FindByExternalID(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error) {
+	if m.FindByExternalIDFn != nil {
+		return m.FindByExternalIDFn(ctx, tenantID, externalID)
+	}
+	return nil, repository.ErrTransactionNotFound
+}
+
+func (m *MockTransactionRepository) Create(ctx context.Context, tx *entity.Transaction) error {
+	if m.CreateFn != nil {
+		return m.CreateFn(ctx, tx)
+	}
+	return nil
+}
+
+func (m *MockTransactionRepository) SumClawbackUsd(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error) {
+	if m.SumClawbackUsdFn != nil {
+		return m.SumClawbackUsdFn(ctx, originalTxID)
+	}
+	return decimal.Zero, nil
+}
+
+func (m *MockTransactionRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status string) error {
+	if m.UpdateStatusFn != nil {
+		return m.UpdateStatusFn(ctx, id, status)
+	}
+	return nil
+}
+
+// MockCommissionRepository is a mock implementation of repository.CommissionRepository.
+type MockCommissionRepository struct {
+	CreateCommissionTransactionsFn       func(ctx context.Context, items []*entity.CommissionTransaction) error
+	FindByTransactionIDFn                func(ctx context.Context, transactionID uuid.UUID) ([]*entity.CommissionTransaction, error)
+	FindOriginalCommissionTransactionsFn func(ctx context.Context, originalTxID uuid.UUID) ([]*entity.CommissionTransaction, error)
+}
+
+func (m *MockCommissionRepository) CreateCommissionTransactions(ctx context.Context, items []*entity.CommissionTransaction) error {
+	if m.CreateCommissionTransactionsFn != nil {
+		return m.CreateCommissionTransactionsFn(ctx, items)
+	}
+	return nil
+}
+
+func (m *MockCommissionRepository) FindByTransactionID(ctx context.Context, transactionID uuid.UUID) ([]*entity.CommissionTransaction, error) {
+	if m.FindByTransactionIDFn != nil {
+		return m.FindByTransactionIDFn(ctx, transactionID)
+	}
+	return nil, nil
+}
+
+func (m *MockCommissionRepository) FindOriginalCommissionTransactions(ctx context.Context, originalTxID uuid.UUID) ([]*entity.CommissionTransaction, error) {
+	if m.FindOriginalCommissionTransactionsFn != nil {
+		return m.FindOriginalCommissionTransactionsFn(ctx, originalTxID)
+	}
+	return nil, nil
+}
+
+// MockAgreementRepository is a mock implementation of repository.AgreementRepository.
+type MockAgreementRepository struct {
+	FindEffectiveR1Fn func(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error)
+	FindEffectiveR2Fn func(ctx context.Context, tenantID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error)
+	CreateFn          func(ctx context.Context, agreement *entity.CommissionAgreement) error
+	CloseAgreementFn  func(ctx context.Context, id uuid.UUID, effectiveTo time.Time) error
+	FindCurrentR1Fn   func(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
+	FindCurrentR2Fn   func(ctx context.Context, tenantID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
+	ListHistoryFn     func(ctx context.Context, tenantID, parentID uuid.UUID) ([]*entity.CommissionAgreement, error)
+}
+
+func (m *MockAgreementRepository) FindEffectiveR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error) {
+	if m.FindEffectiveR1Fn != nil {
+		return m.FindEffectiveR1Fn(ctx, tenantID, f0ID, f1ID, closeTime)
+	}
+	return nil, nil
+}
+
+func (m *MockAgreementRepository) FindEffectiveR2(ctx context.Context, tenantID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error) {
+	if m.FindEffectiveR2Fn != nil {
+		return m.FindEffectiveR2Fn(ctx, tenantID, f1ID, closeTime)
+	}
+	return nil, nil
+}
+
+func (m *MockAgreementRepository) Create(ctx context.Context, agreement *entity.CommissionAgreement) error {
+	if m.CreateFn != nil {
+		return m.CreateFn(ctx, agreement)
+	}
+	return nil
+}
+
+func (m *MockAgreementRepository) CloseAgreement(ctx context.Context, id uuid.UUID, effectiveTo time.Time) error {
+	if m.CloseAgreementFn != nil {
+		return m.CloseAgreementFn(ctx, id, effectiveTo)
+	}
+	return nil
+}
+
+func (m *MockAgreementRepository) FindCurrentR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID) (*entity.CommissionAgreement, error) {
+	if m.FindCurrentR1Fn != nil {
+		return m.FindCurrentR1Fn(ctx, tenantID, f0ID, f1ID)
+	}
+	return nil, repository.ErrAgreementNotFound
+}
+
+func (m *MockAgreementRepository) FindCurrentR2(ctx context.Context, tenantID, f1ID uuid.UUID) (*entity.CommissionAgreement, error) {
+	if m.FindCurrentR2Fn != nil {
+		return m.FindCurrentR2Fn(ctx, tenantID, f1ID)
+	}
+	return nil, repository.ErrAgreementNotFound
+}
+
+func (m *MockAgreementRepository) ListHistory(ctx context.Context, tenantID, parentID uuid.UUID) ([]*entity.CommissionAgreement, error) {
+	if m.ListHistoryFn != nil {
+		return m.ListHistoryFn(ctx, tenantID, parentID)
+	}
+	return nil, nil
+}

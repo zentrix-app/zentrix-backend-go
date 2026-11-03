@@ -1,0 +1,17 @@
+package repository
+
+import "errors"
+
+var (
+	ErrTenantUserNotFound   = errors.New("tenant user not found")
+	ErrAgreementNotFound    = errors.New("commission agreement not found")
+	ErrTransactionNotFound  = errors.New("transaction not found")
+	ErrWalletNotFound       = errors.New("wallet account not found")
+	ErrOptimisticLockFailed = errors.New("wallet optimistic lock failed (concurrent update)")
+	ErrInsufficientBalance  = errors.New("insufficient available balance")
+	ErrNegativeBalanceBlock = errors.New("negative balance blocks withdrawals")
+	ErrWalletFrozen         = errors.New("wallet account is frozen")
+	ErrDuplicateWithdrawal  = errors.New("duplicate withdrawal request")
+	ErrOtpExpired           = errors.New("otp expired or invalid")
+	ErrWithdrawalNotFound   = errors.New("withdrawal not found")
+)

@@ -67,10 +67,14 @@ func (m *testWallets) GetOrCreate(_ context.Context, tenantID, tuID uuid.UUID, c
 		cp := *w
 		return &cp, nil
 	}
-	w := &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tuID, Currency: curr, RowVersion: 1}
+	w := &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tuID, Currency: curr, Status: "ACTIVE", RowVersion: 1}
 	m.add(w)
 	cp := *w
 	return &cp, nil
+}
+
+func (m *testWallets) GetOrCreateForUpdate(ctx context.Context, tenantID, tuID uuid.UUID, curr string) (*entity.WalletAccount, error) {
+	return m.GetOrCreate(ctx, tenantID, tuID, curr)
 }
 
 func (m *testWallets) FindByTenantUser(_ context.Context, tenantID, tuID uuid.UUID, _ string) (*entity.WalletAccount, error) {
@@ -333,6 +337,27 @@ func TestWalletService_RequestWithdrawal_ValidationErrors(t *testing.T) {
 	})
 	if err != repository.ErrInsufficientBalance {
 		t.Errorf("expected ErrInsufficientBalance, got %v", err)
+	}
+
+	// Frozen wallet account
+	frozenUserID := uuid.New()
+	wallets.add(&entity.WalletAccount{
+		ID:               uuid.New(),
+		TenantID:         tenantID,
+		TenantUserID:     frozenUserID,
+		Currency:         "USD",
+		AvailableBalance: decimal.NewFromInt(100),
+		Status:           "FROZEN",
+		RowVersion:       1,
+	})
+	_, err = svc.RequestWithdrawal(ctx, RequestWithdrawalCommand{
+		TenantID:       tenantID,
+		TenantUserID:   frozenUserID,
+		Amount:         decimal.NewFromInt(20),
+		IdempotencyKey: "frozen-wallet",
+	})
+	if err != repository.ErrWalletFrozen {
+		t.Errorf("expected ErrWalletFrozen, got %v", err)
 	}
 }
 

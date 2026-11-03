@@ -90,18 +90,23 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return nil
 		}
 
-		wallet, err := s.walletRepo.GetOrCreate(txCtx, cmd.TenantID, cmd.TenantUserID, contracts.CurrencyUSD)
+		wallet, err := s.walletRepo.GetOrCreateForUpdate(txCtx, cmd.TenantID, cmd.TenantUserID, contracts.CurrencyUSD)
 		if err != nil {
 			return err
 		}
 
-		// 2. Rule from Section 6 & 7:
+		// 2. Cannot withdraw if wallet account is frozen
+		if wallet.Status == "FROZEN" {
+			return repository.ErrWalletFrozen
+		}
+
+		// 3. Rule from Section 6 & 7:
 		// Cannot withdraw if AvailableBalance is negative (due to clawbacks)
 		if wallet.AvailableBalance.IsNegative() {
 			return repository.ErrNegativeBalanceBlock
 		}
 
-		// 3. Must have sufficient available balance
+		// 4. Must have sufficient available balance
 		if wallet.AvailableBalance.LessThan(cmd.Amount) {
 			return repository.ErrInsufficientBalance
 		}
@@ -113,11 +118,11 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return fmt.Errorf("receive amount must be positive after 0.2 USDT fee")
 		}
 
-		// Step 1 of lifecycle: Available - W, Pending + W
+		// Step 1 of lifecycle: Available - W, Pending + W (atomic delta update protected by FOR UPDATE row lock)
 		updatedWallet, err := s.walletRepo.UpdateBalances(
 			txCtx,
 			wallet.ID,
-			wallet.RowVersion,
+			0,                // atomic delta mode; row lock prevents race conditions
 			cmd.Amount.Neg(), // AvailDelta: -Amount
 			cmd.Amount,       // PendDelta: +Amount
 			decimal.Zero,     // WithDelta: 0
@@ -259,14 +264,14 @@ func (s *walletService) ConfirmWithdrawal(ctx context.Context, withdrawalID uuid
 			return err
 		}
 
-		// Step 3 of lifecycle: Pending - W, TotalWithdrawn + W
+		// Step 3 of lifecycle: Pending - W, TotalWithdrawn + W (atomic delta update)
 		updatedWallet, err := s.walletRepo.UpdateBalances(
 			txCtx,
 			wallet.ID,
-			wallet.RowVersion,
-			decimal.Zero, // AvailDelta: 0
+			0,              // atomic delta update without optimistic lock collision
+			decimal.Zero,   // AvailDelta: 0
 			w.Amount.Neg(), // PendDelta: -Amount
-			w.Amount,     // WithDelta: +Amount
+			w.Amount,       // WithDelta: +Amount
 		)
 		if err != nil {
 			return err
@@ -326,11 +331,11 @@ func (s *walletService) FailWithdrawal(ctx context.Context, withdrawalID uuid.UU
 			return err
 		}
 
-		// Step 4 of lifecycle: Pending - W, Available + W (refund)
+		// Step 4 of lifecycle: Pending - W, Available + W (refund via atomic delta update)
 		updatedWallet, err := s.walletRepo.UpdateBalances(
 			txCtx,
 			wallet.ID,
-			wallet.RowVersion,
+			0,              // atomic delta update without optimistic lock collision
 			w.Amount,       // AvailDelta: +Amount (refunded)
 			w.Amount.Neg(), // PendDelta: -Amount
 			decimal.Zero,   // WithDelta: 0

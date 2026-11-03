@@ -253,6 +253,11 @@ func (s *payoutWalletService) VerifyWalletOtp(
 			return err
 		}
 
+		// Deactivate any previously active default wallet for this user so only 1 default exists
+		if err := s.userWalletRepo.ClearDefaults(txCtx, tenantID, tenantUserID, wallet.ID); err != nil {
+			return err
+		}
+
 		wallet.Status = entity.UserWalletStatusActive
 		wallet.VerifiedAt = &now
 		wallet.IsDefault = true

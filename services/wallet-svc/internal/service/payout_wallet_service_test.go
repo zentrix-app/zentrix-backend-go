@@ -59,6 +59,16 @@ func (m *memUserWallets) FindByTenantUser(_ context.Context, tenantID, tenantUse
 	return out, nil
 }
 
+func (m *memUserWallets) ClearDefaults(_ context.Context, tenantID, tenantUserID, exceptWalletID uuid.UUID) error {
+	for _, w := range m.wallets {
+		if w.TenantID == tenantID && w.TenantUserID == tenantUserID && w.ID != exceptWalletID {
+			w.IsDefault = false
+			w.Status = entity.UserWalletStatusDisabled
+		}
+	}
+	return nil
+}
+
 type memWalletOtps struct {
 	repository.WalletOtpRepository
 	otps []*entity.WalletOtp
@@ -158,5 +168,27 @@ func TestPayoutWalletService_RegisterWallet_WithOutbox(t *testing.T) {
 	}
 	if verified.Status != entity.UserWalletStatusActive {
 		t.Errorf("expected ACTIVE status after OTP verification, got %s", verified.Status)
+	}
+	if !verified.IsDefault {
+		t.Errorf("expected verified wallet to be default")
+	}
+
+	// Register and verify a second wallet, ensuring single active default rule
+	wallet2, otp2, err := svc.RegisterWallet(ctx, tenantID, tenantUserID, "0x71c6bfb773ab57324c0ed4fe3a2e33938862b535")
+	if err != nil {
+		t.Fatalf("unexpected error registering second wallet: %v", err)
+	}
+	verified2, err := svc.VerifyWalletOtp(ctx, tenantID, tenantUserID, wallet2.ID, otp2)
+	if err != nil {
+		t.Fatalf("unexpected verify error for second wallet: %v", err)
+	}
+	if !verified2.IsDefault {
+		t.Errorf("expected second verified wallet to be default")
+	}
+	if wallet.IsDefault {
+		t.Errorf("expected first wallet to no longer be default")
+	}
+	if wallet.Status != entity.UserWalletStatusDisabled {
+		t.Errorf("expected first wallet status to be DISABLED, got %s", wallet.Status)
 	}
 }
