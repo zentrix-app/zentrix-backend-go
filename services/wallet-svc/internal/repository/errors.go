@@ -11,7 +11,6 @@ var (
 	ErrInsufficientBalance  = errors.New("insufficient available balance")
 	ErrNegativeBalanceBlock = errors.New("negative balance blocks withdrawals")
 	ErrWalletFrozen         = errors.New("wallet account is frozen")
-	ErrDuplicateWithdrawal  = errors.New("duplicate withdrawal request")
 	ErrOtpExpired           = errors.New("otp expired or invalid")
 	ErrWithdrawalNotFound   = errors.New("withdrawal not found")
 )

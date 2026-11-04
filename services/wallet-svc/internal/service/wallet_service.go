@@ -18,7 +18,6 @@ import (
 
 var (
 	ErrInvalidWithdrawalAmount = errors.New("withdrawal amount must be at least 10 USDT")
-	ErrInactiveWallet          = errors.New("user payout wallet is not in ACTIVE state")
 )
 
 type RequestWithdrawalCommand struct {

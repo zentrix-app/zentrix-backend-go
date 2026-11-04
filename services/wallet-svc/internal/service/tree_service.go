@@ -19,7 +19,6 @@ var (
 	ErrF2HasNoReferralCode    = errors.New("F2 has no referral code and cannot have downlines")
 	ErrCircularTreeDependency = errors.New("cannot link to a downline in the tree")
 	ErrF2CannotViewTree       = errors.New("F2 is not permitted to view the affiliate tree")
-	ErrUnauthorizedTreeAction = errors.New("unauthorized action on affiliate tree")
 	ErrAlreadyF0              = errors.New("user is already the F0 of this tenant")
 	ErrTenantHasF0            = errors.New("this tenant already has an F0")
 	ErrPromoteLinkedUser      = errors.New("cannot make F0: user already has an upline or downline in the tree")
