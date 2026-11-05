@@ -325,10 +325,6 @@ func TestIsUniqueViolation_AdversarialCodes(t *testing.T) {
 			if actual != tc.expected {
 				t.Errorf("IsUniqueViolation(%v) = %v, expected %v", tc.err, actual, tc.expected)
 			}
-			internalActual := isUniqueViolation(tc.err)
-			if internalActual != tc.expected {
-				t.Errorf("isUniqueViolation(%v) = %v, expected %v", tc.err, internalActual, tc.expected)
-			}
 		})
 	}
 }

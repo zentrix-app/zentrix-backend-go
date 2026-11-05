@@ -298,29 +298,26 @@ func TestSentinelErrors(t *testing.T) {
 
 func TestIsUniqueViolation(t *testing.T) {
 	pgErr23505 := &pgconn.PgError{Code: "23505"}
-	if !isUniqueViolation(pgErr23505) {
-		t.Errorf("expected isUniqueViolation to be true for code 23505")
-	}
 	if !IsUniqueViolation(pgErr23505) {
 		t.Errorf("expected IsUniqueViolation to be true for code 23505")
 	}
 
 	wrapped := fmt.Errorf("outer: %w", pgErr23505)
-	if !isUniqueViolation(wrapped) {
-		t.Errorf("expected isUniqueViolation to be true for wrapped code 23505")
+	if !IsUniqueViolation(wrapped) {
+		t.Errorf("expected IsUniqueViolation to be true for wrapped code 23505")
 	}
 
 	pgErrOther := &pgconn.PgError{Code: "23503"}
-	if isUniqueViolation(pgErrOther) {
-		t.Errorf("expected isUniqueViolation to be false for code 23503")
+	if IsUniqueViolation(pgErrOther) {
+		t.Errorf("expected IsUniqueViolation to be false for code 23503")
 	}
 
 	genericErr := errors.New("some other error")
-	if isUniqueViolation(genericErr) {
-		t.Errorf("expected isUniqueViolation to be false for generic error")
+	if IsUniqueViolation(genericErr) {
+		t.Errorf("expected IsUniqueViolation to be false for generic error")
 	}
 
-	if isUniqueViolation(nil) {
-		t.Errorf("expected isUniqueViolation to be false for nil error")
+	if IsUniqueViolation(nil) {
+		t.Errorf("expected IsUniqueViolation to be false for nil error")
 	}
 }

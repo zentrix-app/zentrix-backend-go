@@ -21,7 +21,7 @@ type Handlers struct {
 // SetupRoutes registers production API routes under /api/v1 and metrics.
 func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jwtManager *security.JWTManager) {
 	if handlers.AuthHandler != nil && handlers.AuthHandler.jwtManager == nil {
-		handlers.AuthHandler.jwtManager = jwtManager
+		handlers.AuthHandler.WithJWTManager(jwtManager)
 	}
 
 	e.GET("/swagger", func(c echo.Context) error {

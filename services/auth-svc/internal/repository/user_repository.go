@@ -136,7 +136,7 @@ func (r *userRepository) Create(ctx context.Context, user *entity.User) error {
 		user.UpdatedAt,
 	).Scan(&user.ID, &user.CreatedAt, &user.UpdatedAt)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if IsUniqueViolation(err) {
 			return ErrDuplicate
 		}
 		return err
@@ -157,7 +157,7 @@ func (r *userRepository) Update(ctx context.Context, user *entity.User) error {
 		user.ID,
 	)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if IsUniqueViolation(err) {
 			return ErrDuplicate
 		}
 		return err

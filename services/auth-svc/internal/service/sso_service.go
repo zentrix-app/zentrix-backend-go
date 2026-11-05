@@ -113,14 +113,6 @@ func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.T
 	}, nil
 }
 
-// ResolveSSOUser provides access to resolveSSOUser for concurrency and race testing.
-func ResolveSSOUser(svc AuthService, ctx context.Context, tenantID uuid.UUID, identity *sso.Identity, retry bool) (*entity.User, *entity.TenantUser, error) {
-	if a, ok := svc.(*authService); ok {
-		return a.resolveSSOUser(ctx, tenantID, identity, retry)
-	}
-	return nil, nil, errors.New("unsupported auth service implementation")
-}
-
 // resolveSSOUser finds the user behind (tenant, sub), or provisions the user and
 // an unlinked F2 membership on first login in this tenant.
 func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, identity *sso.Identity, retry bool) (*entity.User, *entity.TenantUser, error) {

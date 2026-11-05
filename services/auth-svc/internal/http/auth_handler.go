@@ -236,6 +236,8 @@ type RevokeTokenRequest struct {
 // RevokeToken godoc
 // @Summary Revoke Token
 // @Description Revokes an access or refresh token per RFC 7009. Revocation is idempotent.
+// @Description In this stateless RS256 architecture, acknowledgment returns HTTP 200; actual token
+// @Description blacklisting is handled upstream at the API gateway / Redis layer.
 // @Tags Auth
 // @Accept json
 // @Produce json
@@ -253,6 +255,7 @@ func (h *AuthHandler) RevokeToken(ctx echo.Context) error {
 		return response.BadRequest(ctx, "token is required")
 	}
 
+	// Idempotent RFC 7009 revocation acknowledgment.
 	return response.Success(ctx, http.StatusOK, "token revoked", map[string]any{"status": true})
 }
 
@@ -264,6 +267,7 @@ type LogoutRequest struct {
 // Logout godoc
 // @Summary User / Admin Logout
 // @Description Logs out the current session. Idempotent operation accepting token in body or Authorization header.
+// @Description For stateless JWT sessions, client discards tokens while API gateway revokes refresh grants.
 // @Tags Auth
 // @Accept json
 // @Produce json

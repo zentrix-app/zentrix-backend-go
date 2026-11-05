@@ -95,7 +95,7 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 	authService := service.NewAuthService(userRepo, adminRepo, tenantRepo, tenantUserRepo, ssoClient, secretCipher, jwtManager, appLogger)
 
 	// 7. Handlers & HTTP App
-	authHandler := http.NewAuthHandler(appLogger, authService)
+	authHandler := http.NewAuthHandler(appLogger, authService).WithJWTManager(jwtManager)
 	handlers := http.Handlers{
 		AuthHandler: authHandler,
 	}

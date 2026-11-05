@@ -102,7 +102,7 @@ func (r *adminRepository) Create(ctx context.Context, admin *entity.Admin) error
 		admin.UpdatedAt,
 	).Scan(&admin.CreatedAt, &admin.UpdatedAt)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if IsUniqueViolation(err) {
 			return ErrDuplicate
 		}
 		return err
@@ -124,7 +124,7 @@ func (r *adminRepository) Update(ctx context.Context, admin *entity.Admin) error
 		admin.ID,
 	)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if IsUniqueViolation(err) {
 			return ErrDuplicate
 		}
 		return err

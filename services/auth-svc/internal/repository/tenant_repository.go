@@ -102,7 +102,7 @@ func (r *tenantRepository) Create(ctx context.Context, tenant *entity.Tenant) er
 		tenant.UpdatedAt,
 	).Scan(&tenant.CreatedAt, &tenant.UpdatedAt)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if IsUniqueViolation(err) {
 			return ErrDuplicate
 		}
 		return err
@@ -124,7 +124,7 @@ func (r *tenantRepository) Update(ctx context.Context, tenant *entity.Tenant) er
 		tenant.ID,
 	)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if IsUniqueViolation(err) {
 			return ErrDuplicate
 		}
 		return err

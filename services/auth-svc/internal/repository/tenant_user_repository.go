@@ -122,7 +122,7 @@ func (r *tenantUserRepository) Create(ctx context.Context, tu *entity.TenantUser
 		tu.UpdatedAt,
 	).Scan(&tu.CreatedAt, &tu.UpdatedAt)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if IsUniqueViolation(err) {
 			return ErrDuplicate
 		}
 		return err
@@ -185,7 +185,7 @@ func (r *tenantUserRepository) CreateMembership(ctx context.Context, user *entit
 			membership.UpdatedAt,
 		).Scan(&membership.CreatedAt, &membership.UpdatedAt)
 	})
-	if isUniqueViolation(err) {
+	if IsUniqueViolation(err) {
 		return ErrDuplicate
 	}
 	return err
@@ -205,7 +205,7 @@ func (r *tenantUserRepository) Update(ctx context.Context, tu *entity.TenantUser
 		tu.ID,
 	)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if IsUniqueViolation(err) {
 			return ErrDuplicate
 		}
 		return err

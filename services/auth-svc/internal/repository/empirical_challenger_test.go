@@ -117,9 +117,6 @@ func TestChallenger_IsUniqueViolation_Matrix(t *testing.T) {
 		if IsUniqueViolation(nil) {
 			t.Errorf("expected IsUniqueViolation(nil) == false")
 		}
-		if isUniqueViolation(nil) {
-			t.Errorf("expected isUniqueViolation(nil) == false")
-		}
 	})
 
 	t.Run("exact pg 23505 returns true", func(t *testing.T) {
