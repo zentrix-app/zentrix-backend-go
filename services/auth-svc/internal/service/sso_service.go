@@ -78,7 +78,7 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 }
 
 func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.Tenant, sso.Tenant, error) {
-	tenant, err := s.ssoRepo.FindTenantByCode(ctx, code)
+	tenant, err := s.tenantRepo.FindByCode(ctx, code)
 	if errors.Is(err, repository.ErrTenantNotFound) {
 		return nil, sso.Tenant{}, ErrSSOTenantNotFound
 	}
@@ -113,15 +113,23 @@ func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.T
 	}, nil
 }
 
+// ResolveSSOUser provides access to resolveSSOUser for concurrency and race testing.
+func ResolveSSOUser(svc AuthService, ctx context.Context, tenantID uuid.UUID, identity *sso.Identity, retry bool) (*entity.User, *entity.TenantUser, error) {
+	if a, ok := svc.(*authService); ok {
+		return a.resolveSSOUser(ctx, tenantID, identity, retry)
+	}
+	return nil, nil, errors.New("unsupported auth service implementation")
+}
+
 // resolveSSOUser finds the user behind (tenant, sub), or provisions the user and
 // an unlinked F2 membership on first login in this tenant.
 func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, identity *sso.Identity, retry bool) (*entity.User, *entity.TenantUser, error) {
 	now := time.Now().UTC()
 
-	membership, err := s.ssoRepo.FindTenantUserByExternalUUID(ctx, tenantID, identity.Subject)
+	membership, err := s.tenantUserRepo.FindByExternalUUID(ctx, tenantID, identity.Subject)
 	switch {
 	case err == nil:
-		user, err := s.ssoRepo.FindUserByIDAnyStatus(ctx, membership.UserID)
+		user, err := s.userRepo.FindByIDAnyStatus(ctx, membership.UserID)
 		if err != nil {
 			s.logger.Error("find user of tenant membership failed", logger.Error(err))
 			return nil, nil, ErrDBError
@@ -153,7 +161,7 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 		return nil, nil, ErrSSOEmailRequired
 	}
 
-	user, err := s.ssoRepo.FindUserByEmailAnyStatus(ctx, identity.Email)
+	user, err := s.userRepo.FindByEmailAnyStatus(ctx, identity.Email)
 	switch {
 	case err == nil:
 		// Same person already known from another broker. Only link when this
@@ -190,7 +198,7 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 		UpdatedAt:        now,
 	}
 	isNewUser := user.ID == 0
-	err = s.ssoRepo.CreateMembership(ctx, user, membership)
+	err = s.tenantUserRepo.CreateMembership(ctx, user, membership)
 	if errors.Is(err, repository.ErrDuplicate) {
 		// Either a concurrent first login won the race (retry finds its rows), or
 		// this user already has a different sub in this tenant (retry fails again).
