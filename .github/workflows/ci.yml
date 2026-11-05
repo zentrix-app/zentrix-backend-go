@@ -3,8 +3,26 @@ name: CI
 on:
   push:
     branches: [ "master", "dev", "feat/*", "feature/*", "fix/*" ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.agents/**'
+      - '**.drawio'
+      - '.gitignore'
+      - '.gitattributes'
+      - 'LICENSE'
+      - '.editorconfig'
   pull_request:
     branches: [ "master", "dev" ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.agents/**'
+      - '**.drawio'
+      - '.gitignore'
+      - '.gitattributes'
+      - 'LICENSE'
+      - '.editorconfig'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -29,6 +47,16 @@ jobs:
 
       - name: Run Workspace Vet & Lint
         run: make lint
+
+      - name: Cache Gohawk Binary
+        id: cache-gohawk
+        uses: actions/cache@v4
+        with:
+          path: ~/go/bin/gohawk
+          key: ${{ runner.os }}-gohawk-v0.7.1-go1.27
+
+      - name: Run Gohawk Static Analysis (Concurrency & Resources)
+        run: make hawk
 
       - name: Run Unit & Contract Tests
         run: make test RACE_FLAG=""

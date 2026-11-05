@@ -218,3 +218,32 @@ deck gateway sync --kong-addr http://localhost:8001 infra/kongs/kong.yml
 make test
 ```
 *Tất cả unit test, integration test và contract test trên toàn bộ 9 module trong Go Workspace phải vượt qua (PASS) trước khi merge.*
+
+#### Bước 5: Kiểm tra chất lượng mã nguồn & Phân tích tĩnh (Static Analysis & Gohawk)
+Hệ thống sử dụng kết hợp `go vet` cho toàn bộ workspace và `gohawk` (symbolic heap concurrency & resource leak analyzer) cho `pkg/core` cùng 5 microservices:
+```bash
+# Kiểm tra go vet cho toàn bộ workspace
+make lint
+
+# Chạy phân tích tĩnh chuyên sâu Gohawk (phát hiện rò rỉ goroutine, rò rỉ DB/context, deadlock lockorder)
+make hawk
+
+# Chạy toàn bộ các bước kiểm tra phân tích tĩnh
+make lint-all
+```
+
+##### 💡 Gohawk Cheatsheet & Hướng dẫn xử lý cho Developer:
+```bash
+# Xem danh sách tất cả analyzers và nhóm phân loại
+gohawk list
+
+# Tra cứu tài liệu và quy chuẩn của từng rule cụ thể
+gohawk doc lockorder
+gohawk doc cancellationownership
+
+# Bỏ qua (suppress) một analyzer khi cần thiết (ví dụ deferinloop)
+make hawk HAWK_FLAGS="-disable=deferinloop"
+
+# Chỉ quét riêng nhóm concurrency hoặc resources
+make hawk HAWK_FLAGS="-enable-groups=concurrency"
+```
