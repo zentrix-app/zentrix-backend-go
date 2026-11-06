@@ -107,14 +107,9 @@ func (h *BrokerHandler) WebhookIngest(ctx echo.Context) error {
 		return response.Unauthorized(ctx, "webhook not authenticated")
 	}
 
-	bodyBytes, err := io.ReadAll(ctx.Request().Body)
-	if err != nil {
-		return response.BadRequest(ctx, "failed to read request body")
-	}
-
 	var env entity.WebhookEnvelope
-	if err := decodeBody(bodyBytes, &env); err != nil {
-		return response.BadRequest(ctx, "invalid JSON envelope: "+err.Error())
+	if err := bindStrictJSON(ctx, &env, "envelope"); err != nil {
+		return err
 	}
 
 	res, err := h.processor.ProcessWebhook(ctx.Request().Context(), tenantID, &env)
@@ -143,14 +138,9 @@ func (h *BrokerHandler) UploadStatement(ctx echo.Context) error {
 		return response.NotFound(ctx, "unknown broker")
 	}
 
-	bodyBytes, err := io.ReadAll(ctx.Request().Body)
-	if err != nil {
-		return response.BadRequest(ctx, "failed to read request body")
-	}
-
 	var st entity.Statement
-	if err := decodeBody(bodyBytes, &st); err != nil {
-		return response.BadRequest(ctx, "invalid JSON statement: "+err.Error())
+	if err := bindStrictJSON(ctx, &st, "statement"); err != nil {
+		return err
 	}
 
 	res, err := h.processor.ProcessStatement(ctx.Request().Context(), tenantID, &st, entity.StatementSourceUpload)
@@ -205,9 +195,12 @@ func (h *BrokerHandler) ListPartners(ctx echo.Context) error {
 
 func (h *BrokerHandler) fail(ctx echo.Context, err error) error {
 	switch {
-	case errors.Is(err, service.ErrInvalidEnvelope):
+	case errors.Is(err, service.ErrInvalidEnvelope),
+		errors.Is(err, service.ErrAccountOwnerConflict),
+		errors.Is(err, service.ErrAccountTypeChange):
 		return response.BadRequest(ctx, err.Error())
-	case errors.Is(err, service.ErrUnknownSource):
+	case errors.Is(err, service.ErrUnknownSource),
+		errors.Is(err, service.ErrUnknownAccount):
 		return response.NotFound(ctx, err.Error())
 	default:
 		if h.logger != nil {
@@ -216,6 +209,18 @@ func (h *BrokerHandler) fail(ctx echo.Context, err error) error {
 		// Infrastructure failure: nothing is lost, the sender retries.
 		return response.Error(ctx, http.StatusServiceUnavailable, "temporarily unavailable, retry later", nil)
 	}
+}
+
+// bindStrictJSON reads the request body and strictly decodes JSON into v, rejecting unknown fields.
+func bindStrictJSON(ctx echo.Context, v any, entityName string) error {
+	bodyBytes, err := io.ReadAll(ctx.Request().Body)
+	if err != nil {
+		return response.BadRequest(ctx, "failed to read request body")
+	}
+	if err := decodeBody(bodyBytes, v); err != nil {
+		return response.BadRequest(ctx, "invalid JSON "+entityName+": "+err.Error())
+	}
+	return nil
 }
 
 // decodeBody rejects unknown fields so a misspelled field is reported instead
