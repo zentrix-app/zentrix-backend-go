@@ -15,29 +15,31 @@ type Handlers struct {
 }
 
 // SetupRoutes registers notification routes. test-send and preview are admin-only:
-// test-send mails an arbitrary address, so an open endpoint is a spam relay.
-func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, provider string, appLogger logger.Logger, jwtManager *security.JWTManager) {
+// test-send dispatches emails/alerts to arbitrary addresses/chats (anti-spam protection),
+// and preview allows administrative inspection of rendered templates.
+func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvider string, log logger.Logger, jwtManager *security.JWTManager) {
 	e.Use(
 		middleware.RequestID(),
-		middleware.Logger(appLogger),
-		middleware.ErrorLogger(appLogger),
-		middleware.Recover(appLogger),
+		middleware.Logger(log),
+		middleware.ErrorLogger(log),
+		middleware.Recover(log),
 		middleware.Context(),
 	)
 
 	// Swagger UI documentation
 	e.GET("/swagger/*", echoSwagger.WrapHandler)
 
-	handler := NewNotificationHandler(notifSvc, provider, appLogger)
+	handler := NewNotificationHandler(notifSvc, emailProvider, log)
 
-	// Liveness / readiness probe
+	// Liveness / readiness probes (Public)
 	e.GET("/health", handler.HealthCheck)
 	e.GET("/api/v1/health", handler.HealthCheck)
 
 	// Operational and testing APIs under /api/v1/notifications
 	api := e.Group("/api/v1/notifications")
 	api.GET("/health", handler.HealthCheck)
+
 	admin := middleware.RequireAdminToken(jwtManager)
-	api.POST("/test-send", handler.SendTestEmail, admin)
+	api.POST("/test-send", handler.SendTestNotification, admin)
 	api.POST("/preview", handler.PreviewTemplate, admin)
 }
