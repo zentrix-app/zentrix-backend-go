@@ -379,7 +379,7 @@ func TestChallenge_Channel_Routing_Safety(t *testing.T) {
 
 // TestChallenge_RenderPreview_Comprehensive verifies all template preview permutations.
 func TestChallenge_RenderPreview_Comprehensive(t *testing.T) {
-	svc := service.NewNotificationService(nil, nil)
+	svc := service.NewNotificationService(nil, nil, nil, "", nil)
 
 	// 1. TemplateWalletOtp with dual keys
 	t.Run("WalletOtp_With_otp_code", func(t *testing.T) {
@@ -552,7 +552,7 @@ func (f *failingDeduplicatorMock) Close() error {
 
 // TestChallenge_MissingSender_Configuration verifies proper errors when senders are unconfigured.
 func TestChallenge_MissingSender_Configuration(t *testing.T) {
-	svc := service.NewNotificationService(nil, nil)
+	svc := service.NewNotificationService(nil, nil, nil, "", nil)
 
 	// Email without EmailSender
 	err := svc.ProcessNotification(context.Background(), &contracts.NotificationEvent{
@@ -669,7 +669,7 @@ func TestChallenge_ContextCancellation(t *testing.T) {
 // in template data are safely escaped by html/template and do not execute raw HTML/script tags.
 func TestChallenge_Adversarial_HTML_Escaping(t *testing.T) {
 	mockEmail := sender.NewMockEmailSender(nil)
-	svc := service.NewNotificationService(mockEmail, nil)
+	svc := service.NewNotificationService(mockEmail, nil, nil, "", nil)
 
 	event := &contracts.NotificationEvent{
 		ID:        "evt-xss-test",

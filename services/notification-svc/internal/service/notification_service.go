@@ -12,28 +12,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/template"
 )
 
-// Deprecated: EmailSender is an alias for sender.EmailSender for backwards compatibility.
-type EmailSender = sender.EmailSender
-
-// Deprecated: SentRecord is an alias for sender.SentRecord for backwards compatibility.
-type SentRecord = sender.SentRecord
-
-// Deprecated: MockEmailSender is an alias for sender.MockEmailSender for backwards compatibility.
-type MockEmailSender = sender.MockEmailSender
-
-// Deprecated: SMTPEmailSender is an alias for sender.SMTPEmailSender for backwards compatibility.
-type SMTPEmailSender = sender.SMTPEmailSender
-
-// Deprecated: NewMockEmailSender aliases sender.NewMockEmailSender for backwards compatibility until M3.
-func NewMockEmailSender(log logger.Logger) *sender.MockEmailSender {
-	return sender.NewMockEmailSender(log)
-}
-
-// Deprecated: NewSMTPEmailSender aliases sender.NewSMTPEmailSender for backwards compatibility until M3.
-func NewSMTPEmailSender(host, port, user, pass, fromEmail, fromName string, log logger.Logger) *sender.SMTPEmailSender {
-	return sender.NewSMTPEmailSender(host, port, user, pass, fromEmail, fromName, log)
-}
-
 // NotificationService defines the business logic contract for multi-channel notification delivery.
 type NotificationService interface {
 	ProcessNotification(ctx context.Context, event *contracts.NotificationEvent) error
@@ -50,46 +28,20 @@ type notificationService struct {
 }
 
 // NewNotificationService constructs a NotificationService with sender, telegram, deduplication, and logger dependencies.
-// It supports both:
-// 1. Full 5-parameter call: NewNotificationService(emailSender, tgSender, deduplicator, adminChatID, log)
-// 2. Backward-compatible 2-parameter call: NewNotificationService(emailSender, log)
 func NewNotificationService(
 	emailSender sender.EmailSender,
-	firstArg any,
-	rest ...any,
+	telegramSender sender.TelegramSender,
+	deduplicator idempotency.Deduplicator,
+	adminChatID string,
+	log logger.Logger,
 ) NotificationService {
-	s := &notificationService{
-		emailSender: emailSender,
+	return &notificationService{
+		emailSender:    emailSender,
+		telegramSender: telegramSender,
+		deduplicator:   deduplicator,
+		adminChatID:    strings.TrimSpace(adminChatID),
+		logger:         log,
 	}
-
-	if len(rest) == 0 {
-		// Legacy call: NewNotificationService(emailSender, log)
-		if l, ok := firstArg.(logger.Logger); ok {
-			s.logger = l
-		}
-		return s
-	}
-
-	// Full call: NewNotificationService(emailSender, tgSender, dedup, adminChatID, log)
-	if tg, ok := firstArg.(sender.TelegramSender); ok {
-		s.telegramSender = tg
-	}
-	if len(rest) > 0 {
-		if d, ok := rest[0].(idempotency.Deduplicator); ok {
-			s.deduplicator = d
-		}
-	}
-	if len(rest) > 1 {
-		if chatID, ok := rest[1].(string); ok {
-			s.adminChatID = strings.TrimSpace(chatID)
-		}
-	}
-	if len(rest) > 2 {
-		if l, ok := rest[2].(logger.Logger); ok {
-			s.logger = l
-		}
-	}
-	return s
 }
 
 // ProcessNotification processes an incoming notification event with idempotency checking and multi-channel routing.

@@ -405,30 +405,30 @@ func TestNotificationService_SendCustomEmail(t *testing.T) {
 	}
 }
 
-func TestNotificationService_LegacyConstructor(t *testing.T) {
-	mockEmail := service.NewMockEmailSender(nil)
-	legacySvc := service.NewNotificationService(mockEmail, nil)
+func TestNotificationService_MinimalConfiguration(t *testing.T) {
+	mockEmail := sender.NewMockEmailSender(nil)
+	svc := service.NewNotificationService(mockEmail, nil, nil, "", nil)
 
 	event := &contracts.NotificationEvent{
-		ID:        "evt-legacy-001",
+		ID:        "evt-minimal-001",
 		Channel:   contracts.ChannelEmail,
 		Template:  contracts.TemplateWalletOtp,
-		Recipient: "legacy@zentrix.com",
+		Recipient: "minimal@zentrix.com",
 		Data: map[string]interface{}{
 			"otp_code": "999888",
 		},
 	}
 
-	err := legacySvc.ProcessNotification(context.Background(), event)
+	err := svc.ProcessNotification(context.Background(), event)
 	if err != nil {
-		t.Fatalf("legacy service failed to process notification: %v", err)
+		t.Fatalf("minimal service failed to process notification: %v", err)
 	}
 
 	sentMails := mockEmail.GetSentMails()
 	if len(sentMails) != 1 {
 		t.Fatalf("expected 1 sent mail, got: %d", len(sentMails))
 	}
-	if sentMails[0].To != "legacy@zentrix.com" {
-		t.Errorf("expected recipient legacy@zentrix.com, got: %s", sentMails[0].To)
+	if sentMails[0].To != "minimal@zentrix.com" {
+		t.Errorf("expected recipient minimal@zentrix.com, got: %s", sentMails[0].To)
 	}
 }

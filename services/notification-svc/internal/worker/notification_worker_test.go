@@ -155,9 +155,9 @@ func TestNotificationWorker_ConstructorDefaults(t *testing.T) {
 	assert.Equal(t, worker.DefaultQueueSize, w.QueueSize(), "expected fallback to DefaultQueueSize (100)")
 }
 
-func TestNotificationWorker_LegacyConstructor(t *testing.T) {
+func TestNotificationWorker_NegativeParametersFallback(t *testing.T) {
 	log := logger.NewNopLogger()
-	w := worker.NewNotificationWorker(nil, nil, "topic", "group", log)
+	w := worker.NewNotificationWorker(nil, nil, "topic", "group", -5, -20, log)
 	assert.Equal(t, worker.DefaultWorkerCount, w.WorkerCount())
 	assert.Equal(t, worker.DefaultQueueSize, w.QueueSize())
 }

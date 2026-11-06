@@ -54,47 +54,15 @@ type NotificationWorker struct {
 }
 
 // NewNotificationWorker constructs a NotificationWorker with configurable concurrency and queue size.
-// It supports both:
-// 1. Full 7-parameter call: NewNotificationWorker(sub, notifSvc, topic, groupID, workerCount, queueSize, log)
-// 2. Backward-compatible 5-parameter call: NewNotificationWorker(sub, notifSvc, topic, groupID, log)
 func NewNotificationWorker(
 	sub messaging.Subscriber,
 	notifSvc service.NotificationService,
 	topic string,
 	groupID string,
-	firstArg any,
-	rest ...any,
+	workerCount int,
+	queueSize int,
+	log logger.Logger,
 ) *NotificationWorker {
-	workerCount := DefaultWorkerCount
-	queueSize := DefaultQueueSize
-	var log logger.Logger
-
-	if wc, ok := firstArg.(int); ok {
-		workerCount = wc
-		if len(rest) > 0 {
-			if qs, ok := rest[0].(int); ok {
-				queueSize = qs
-			}
-		}
-		if len(rest) > 1 {
-			if l, ok := rest[1].(logger.Logger); ok {
-				log = l
-			}
-		}
-	} else if l, ok := firstArg.(logger.Logger); ok {
-		log = l
-		if len(rest) > 0 {
-			if wc, ok := rest[0].(int); ok {
-				workerCount = wc
-			}
-		}
-		if len(rest) > 1 {
-			if qs, ok := rest[1].(int); ok {
-				queueSize = qs
-			}
-		}
-	}
-
 	if workerCount <= 0 {
 		workerCount = DefaultWorkerCount
 	}
