@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -28,24 +29,70 @@ type MockChainClient struct {
 	mu            sync.RWMutex
 	txBlocks      map[string]int64
 	currentHeight int64
+
+	currentNonce     uint64
+	txNonces         map[string]uint64
+	sendCalls        int64
+	inFlight         int32
+	rejectConcurrent bool
 }
 
 func NewMockChainClient(log logger.Logger) *MockChainClient {
 	return &MockChainClient{
 		logger:        log,
 		txBlocks:      make(map[string]int64),
+		txNonces:      make(map[string]uint64),
 		currentHeight: 40000000,
+		currentNonce:  0,
 	}
 }
 
+func (m *MockChainClient) SetRejectConcurrent(reject bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rejectConcurrent = reject
+}
+
+func (m *MockChainClient) GetSendCalls() int64 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sendCalls
+}
+
+func (m *MockChainClient) GetCurrentNonce() uint64 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.currentNonce
+}
+
+func (m *MockChainClient) GetTxNonce(txHash string) (uint64, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	n, ok := m.txNonces[txHash]
+	return n, ok
+}
+
 func (m *MockChainClient) SendToken(ctx context.Context, toAddress string, amount decimal.Decimal) (string, error) {
+	inFlight := atomic.AddInt32(&m.inFlight, 1)
+	defer atomic.AddInt32(&m.inFlight, -1)
+
+	m.mu.Lock()
+	if m.rejectConcurrent && inFlight > 1 {
+		m.mu.Unlock()
+		return "", fmt.Errorf("EVM nonce collision: concurrent transaction broadcast detected")
+	}
+
+	m.sendCalls++
+	m.currentNonce++
+	assignedNonce := m.currentNonce
+	m.currentHeight += 1
+
 	bytes := make([]byte, 32)
 	_, _ = rand.Read(bytes)
 	txHash := "0x" + hex.EncodeToString(bytes)
 
-	m.mu.Lock()
-	m.currentHeight += 1
 	m.txBlocks[txHash] = m.currentHeight
+	m.txNonces[txHash] = assignedNonce
 	m.mu.Unlock()
 
 	if m.logger != nil {
@@ -53,6 +100,7 @@ func (m *MockChainClient) SendToken(ctx context.Context, toAddress string, amoun
 			logger.String("to", toAddress),
 			logger.String("amount", amount.String()),
 			logger.String("tx_hash", txHash),
+			logger.Any("nonce", assignedNonce),
 		)
 	}
 
