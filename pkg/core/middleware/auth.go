@@ -10,24 +10,15 @@ import (
 // internal services (payout, notification, broker admin APIs) that no
 // trader or IB should ever call. It fails closed when jwtManager is nil.
 func RequireAdminToken(jwtManager *security.JWTManager) echo.MiddlewareFunc {
+	authMiddleware := RequireAuth(jwtManager)
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c echo.Context) error {
-			authHeader := c.Request().Header.Get(echo.HeaderAuthorization)
-			if authHeader == "" {
-				return response.Unauthorized(c, "Authorization header required")
-			}
-			caller, err := jwtManager.ExtractCaller(authHeader)
-			if err != nil {
-				return response.Unauthorized(c, "Invalid token")
-			}
-			if !caller.IsAdmin {
+		return authMiddleware(func(c echo.Context) error {
+			caller, _ := c.Get(LocalsCaller).(*security.CallerClaims)
+			if caller == nil || !caller.IsAdmin {
 				return response.Forbidden(c, "admin access required")
 			}
-			c.Set(LocalsCaller, caller)
-			ctx := WithCaller(c.Request().Context(), caller)
-			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
-		}
+		})
 	}
 }
 
