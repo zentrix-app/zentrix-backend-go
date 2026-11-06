@@ -7,7 +7,9 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	coremw "github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
@@ -83,6 +85,7 @@ func (h *WithdrawalHandler) RequestWithdrawal(ctx echo.Context) error {
 // @Param request body dto.ConfirmWithdrawalRequest true "On-chain Confirmation Details"
 // @Success 200 {object} response.ResponseModel "Withdrawal confirmed"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 403 {object} response.ResponseModel "Admin identity required"
 // @Router /withdrawals/{id}/confirm [post]
 func (h *WithdrawalHandler) ConfirmWithdrawal(ctx echo.Context) error {
 	wID, err := uuid.Parse(ctx.Param("id"))
@@ -95,7 +98,12 @@ func (h *WithdrawalHandler) ConfirmWithdrawal(ctx echo.Context) error {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
-	w, err := h.walletSvc.ConfirmWithdrawal(ctx.Request().Context(), wID, body.BlockNumber, body.TxHash)
+	adminID, ok := reviewerID(ctx)
+	if !ok {
+		return response.Forbidden(ctx, "admin identity required")
+	}
+
+	w, err := h.walletSvc.AdminConfirmWithdrawal(ctx.Request().Context(), wID, body.BlockNumber, body.TxHash, adminID)
 	if err != nil {
 		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
 	}
@@ -113,6 +121,7 @@ func (h *WithdrawalHandler) ConfirmWithdrawal(ctx echo.Context) error {
 // @Param request body dto.FailWithdrawalRequest true "Failure Reason"
 // @Success 200 {object} response.ResponseModel "Withdrawal failed and refunded"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 403 {object} response.ResponseModel "Admin identity required"
 // @Router /withdrawals/{id}/fail [post]
 func (h *WithdrawalHandler) FailWithdrawal(ctx echo.Context) error {
 	wID, err := uuid.Parse(ctx.Param("id"))
@@ -125,10 +134,25 @@ func (h *WithdrawalHandler) FailWithdrawal(ctx echo.Context) error {
 		return response.BadRequest(ctx, "invalid request body")
 	}
 
-	w, err := h.walletSvc.FailWithdrawal(ctx.Request().Context(), wID, body.Reason)
+	adminID, ok := reviewerID(ctx)
+	if !ok {
+		return response.Forbidden(ctx, "admin identity required")
+	}
+
+	w, err := h.walletSvc.AdminFailWithdrawal(ctx.Request().Context(), wID, body.Reason, adminID)
 	if err != nil {
 		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
 	}
 
 	return response.Success(ctx, http.StatusOK, "withdrawal failed and refunded", w)
+}
+
+// reviewerID returns the admin from the access token, recorded as withdrawals.reviewed_by.
+func reviewerID(c echo.Context) (uuid.UUID, bool) {
+	caller, _ := c.Get(coremw.LocalsCaller).(*security.CallerClaims)
+	if caller == nil || !caller.IsAdmin {
+		return uuid.Nil, false
+	}
+	id, err := uuid.Parse(caller.AdminID)
+	return id, err == nil
 }

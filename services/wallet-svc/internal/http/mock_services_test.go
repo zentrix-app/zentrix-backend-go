@@ -18,6 +18,7 @@ type mockWalletService struct {
 	requestWithdrawalFn func(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error)
 	confirmWithdrawalFn func(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error)
 	failWithdrawalFn    func(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error)
+	lastAdminID         uuid.UUID
 }
 
 func (m *mockWalletService) GetWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error) {
@@ -46,6 +47,20 @@ func (m *mockWalletService) FailWithdrawal(ctx context.Context, withdrawalID uui
 		return m.failWithdrawalFn(ctx, withdrawalID, reason)
 	}
 	return &entity.Withdrawal{ID: withdrawalID, Status: "FAILED", FailureReason: &reason}, nil
+}
+
+func (m *mockWalletService) MarkWithdrawalNeedsReview(context.Context, uuid.UUID, string) error {
+	return nil
+}
+
+func (m *mockWalletService) AdminConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string, adminID uuid.UUID) (*entity.Withdrawal, error) {
+	m.lastAdminID = adminID
+	return m.ConfirmWithdrawal(ctx, withdrawalID, blockNumber, txHash)
+}
+
+func (m *mockWalletService) AdminFailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string, adminID uuid.UUID) (*entity.Withdrawal, error) {
+	m.lastAdminID = adminID
+	return m.FailWithdrawal(ctx, withdrawalID, reason)
 }
 
 type mockPayoutWalletService struct {

@@ -360,13 +360,8 @@ func (s *affiliateService) postCommissionToWallet(
 	amount decimal.Decimal,
 	commTxID uuid.UUID,
 ) error {
-	wallet, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
-	if err != nil {
-		return err
-	}
-
-	// Atomic balance credit: AvailableBalance += amount without optimistic version contention
-	updatedWallet, err := s.walletRepo.UpdateBalances(ctx, wallet.ID, 0, amount, decimal.Zero, decimal.Zero)
+	// Create-or-credit in one statement: AvailableBalance += amount
+	updatedWallet, err := s.walletRepo.ApplyAvailableDelta(ctx, tenantID, tenantUserID, contracts.CurrencyUSD, amount)
 	if err != nil {
 		return fmt.Errorf("post commission to wallet failed: %w", err)
 	}
@@ -375,7 +370,7 @@ func (s *affiliateService) postCommissionToWallet(
 	ledger := &entity.WalletLedger{
 		ID:              uuid.New(),
 		TenantID:        tenantID,
-		WalletAccountID: wallet.ID,
+		WalletAccountID: updatedWallet.ID,
 		Type:            entity.LedgerTypeCommission,
 		Amount:          amount,
 		AvailableBefore: updatedWallet.AvailableBalance.Sub(amount),
@@ -603,13 +598,8 @@ func (s *affiliateService) postClawbackToWallet(
 	deductAmount decimal.Decimal,
 	commTxID uuid.UUID,
 ) error {
-	wallet, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
-	if err != nil {
-		return err
-	}
-
-	// Atomic balance deduction: AvailableBalance -= deductAmount (can go negative!)
-	updatedWallet, err := s.walletRepo.UpdateBalances(ctx, wallet.ID, 0, deductAmount.Neg(), decimal.Zero, decimal.Zero)
+	// Create-or-debit in one statement: AvailableBalance -= deductAmount (can go negative!)
+	updatedWallet, err := s.walletRepo.ApplyAvailableDelta(ctx, tenantID, tenantUserID, contracts.CurrencyUSD, deductAmount.Neg())
 	if err != nil {
 		return fmt.Errorf("post clawback to wallet failed: %w", err)
 	}
@@ -618,7 +608,7 @@ func (s *affiliateService) postClawbackToWallet(
 	ledger := &entity.WalletLedger{
 		ID:              uuid.New(),
 		TenantID:        tenantID,
-		WalletAccountID: wallet.ID,
+		WalletAccountID: updatedWallet.ID,
 		Type:            entity.LedgerTypeClawback,
 		Amount:          deductAmount, // stored positive
 		AvailableBefore: updatedWallet.AvailableBalance.Add(deductAmount),

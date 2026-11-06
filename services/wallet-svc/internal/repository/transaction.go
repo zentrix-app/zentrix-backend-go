@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
@@ -24,7 +25,7 @@ func NewTransactionManager(pool *pgxpool.Pool) TransactionManager {
 
 func (m *pgxTransactionManager) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
 	if m.pool == nil {
-		return fn(ctx)
+		return errors.New("transaction manager: nil pool")
 	}
 	return database.WithinTransaction(ctx, m.pool, fn)
 }

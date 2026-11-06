@@ -3,6 +3,7 @@ package testutil
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -146,22 +147,114 @@ func (m *MockUserRepository) FindByID(ctx context.Context, id uint64) (*entity.U
 	if m.FindByIDFn != nil {
 		return m.FindByIDFn(ctx, id)
 	}
-	return &entity.User{ID: id, Email: "test@example.com"}, nil
+	return &entity.User{ID: id, Email: "test@example.com", EmailVerified: true}, nil
 }
 
-// MockWalletRepository is a mock implementation of repository.WalletRepository.
+// MockWalletRepository is an in-memory repository.WalletRepository; Fn fields override methods.
+// Like the DB CHECKs, negative pending/withdrawn returns ErrBalanceInvariant. Reads return copies.
 type MockWalletRepository struct {
 	FindByTenantUserFn     func(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
 	GetOrCreateFn          func(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
 	GetOrCreateForUpdateFn func(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
-	UpdateBalancesFn       func(ctx context.Context, walletID uuid.UUID, expectedVersion int64, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error)
+	AdjustBalancesFn       func(ctx context.Context, walletID uuid.UUID, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error)
+	ApplyAvailableDeltaFn  func(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string, delta decimal.Decimal) (*entity.WalletAccount, error)
 	CreateLedgerFn         func(ctx context.Context, ledger *entity.WalletLedger) error
 	ListLedgersFn          func(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error)
+
+	mu      sync.Mutex
+	Wallets map[uuid.UUID]*entity.WalletAccount // keyed by wallet ID
+	Ledgers []*entity.WalletLedger
+}
+
+// NewMockWalletRepository returns an in-memory wallet repository seeded with wallets.
+func NewMockWalletRepository(wallets ...*entity.WalletAccount) *MockWalletRepository {
+	m := &MockWalletRepository{}
+	for _, w := range wallets {
+		m.Add(w)
+	}
+	return m
+}
+
+// Add stores w as-is (tests may keep the pointer to inspect balances later).
+func (m *MockWalletRepository) Add(w *entity.WalletAccount) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Wallets == nil {
+		m.Wallets = make(map[uuid.UUID]*entity.WalletAccount)
+	}
+	m.Wallets[w.ID] = w
+}
+
+// ByTenantUser returns the stored wallet of a user, or nil. It is a test helper.
+func (m *MockWalletRepository) ByTenantUser(tenantUserID uuid.UUID) *entity.WalletAccount {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.findLocked(uuid.Nil, tenantUserID, "")
+}
+
+// findLocked matches on tenantUserID and, when non-zero, tenantID and currency.
+func (m *MockWalletRepository) findLocked(tenantID, tenantUserID uuid.UUID, currency string) *entity.WalletAccount {
+	for _, w := range m.Wallets {
+		if w.TenantUserID != tenantUserID {
+			continue
+		}
+		if tenantID != uuid.Nil && w.TenantID != tenantID {
+			continue
+		}
+		if currency != "" && w.Currency != "" && w.Currency != currency {
+			continue
+		}
+		return w
+	}
+	return nil
+}
+
+func (m *MockWalletRepository) getOrCreateLocked(tenantID, tenantUserID uuid.UUID, currency string) *entity.WalletAccount {
+	if w := m.findLocked(tenantID, tenantUserID, currency); w != nil {
+		return w
+	}
+	now := time.Now().UTC()
+	w := &entity.WalletAccount{
+		ID:           uuid.New(),
+		TenantID:     tenantID,
+		TenantUserID: tenantUserID,
+		Currency:     currency,
+		Status:       entity.WalletStatusActive,
+		RowVersion:   1,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if m.Wallets == nil {
+		m.Wallets = make(map[uuid.UUID]*entity.WalletAccount)
+	}
+	m.Wallets[w.ID] = w
+	return w
+}
+
+func (m *MockWalletRepository) adjustLocked(w *entity.WalletAccount, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error) {
+	newPend := w.PendingBalance.Add(pendDelta)
+	newWith := w.TotalWithdrawn.Add(withDelta)
+	if newPend.IsNegative() || newWith.IsNegative() {
+		return nil, repository.ErrBalanceInvariant
+	}
+	w.AvailableBalance = w.AvailableBalance.Add(availDelta)
+	w.PendingBalance = newPend
+	w.TotalWithdrawn = newWith
+	w.RowVersion++
+	w.UpdatedAt = time.Now().UTC()
+	cp := *w
+	return &cp, nil
 }
 
 func (m *MockWalletRepository) FindByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error) {
 	if m.FindByTenantUserFn != nil {
 		return m.FindByTenantUserFn(ctx, tenantID, tenantUserID, currency)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if w := m.findLocked(tenantID, tenantUserID, currency); w != nil {
+		cp := *w
+		return &cp, nil
 	}
 	return nil, repository.ErrWalletNotFound
 }
@@ -170,27 +263,49 @@ func (m *MockWalletRepository) GetOrCreate(ctx context.Context, tenantID, tenant
 	if m.GetOrCreateFn != nil {
 		return m.GetOrCreateFn(ctx, tenantID, tenantUserID, currency)
 	}
-	return &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tenantUserID, Currency: currency}, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := *m.getOrCreateLocked(tenantID, tenantUserID, currency)
+	return &cp, nil
 }
 
 func (m *MockWalletRepository) GetOrCreateForUpdate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error) {
 	if m.GetOrCreateForUpdateFn != nil {
 		return m.GetOrCreateForUpdateFn(ctx, tenantID, tenantUserID, currency)
 	}
-	return &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tenantUserID, Currency: currency}, nil
+	return m.GetOrCreate(ctx, tenantID, tenantUserID, currency)
 }
 
-func (m *MockWalletRepository) UpdateBalances(ctx context.Context, walletID uuid.UUID, expectedVersion int64, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error) {
-	if m.UpdateBalancesFn != nil {
-		return m.UpdateBalancesFn(ctx, walletID, expectedVersion, availDelta, pendDelta, withDelta)
+func (m *MockWalletRepository) AdjustBalances(ctx context.Context, walletID uuid.UUID, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error) {
+	if m.AdjustBalancesFn != nil {
+		return m.AdjustBalancesFn(ctx, walletID, availDelta, pendDelta, withDelta)
 	}
-	return &entity.WalletAccount{ID: walletID}, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, ok := m.Wallets[walletID]
+	if !ok {
+		return nil, repository.ErrWalletNotFound
+	}
+	return m.adjustLocked(w, availDelta, pendDelta, withDelta)
+}
+
+func (m *MockWalletRepository) ApplyAvailableDelta(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string, delta decimal.Decimal) (*entity.WalletAccount, error) {
+	if m.ApplyAvailableDeltaFn != nil {
+		return m.ApplyAvailableDeltaFn(ctx, tenantID, tenantUserID, currency, delta)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w := m.getOrCreateLocked(tenantID, tenantUserID, currency)
+	return m.adjustLocked(w, delta, decimal.Zero, decimal.Zero)
 }
 
 func (m *MockWalletRepository) CreateLedger(ctx context.Context, ledger *entity.WalletLedger) error {
 	if m.CreateLedgerFn != nil {
 		return m.CreateLedgerFn(ctx, ledger)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Ledgers = append(m.Ledgers, ledger)
 	return nil
 }
 
@@ -198,7 +313,15 @@ func (m *MockWalletRepository) ListLedgers(ctx context.Context, walletAccountID 
 	if m.ListLedgersFn != nil {
 		return m.ListLedgersFn(ctx, walletAccountID)
 	}
-	return nil, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []entity.WalletLedger
+	for _, l := range m.Ledgers {
+		if l.WalletAccountID == walletAccountID {
+			out = append(out, *l)
+		}
+	}
+	return out, nil
 }
 
 // MockUserWalletRepository is a mock implementation of repository.UserWalletRepository.
@@ -210,6 +333,7 @@ type MockUserWalletRepository struct {
 	CreateFn            func(ctx context.Context, w *entity.UserWallet) error
 	UpdateFn            func(ctx context.Context, w *entity.UserWallet) error
 	ClearDefaultsFn     func(ctx context.Context, tenantID, tenantUserID, exceptWalletID uuid.UUID) error
+	LockByTenantUserFn  func(ctx context.Context, tenantID, tenantUserID uuid.UUID) error
 
 	Wallets []*entity.UserWallet
 }
@@ -300,8 +424,14 @@ func (m *MockUserWalletRepository) ClearDefaults(ctx context.Context, tenantID, 
 	for _, w := range m.Wallets {
 		if w.TenantID == tenantID && w.TenantUserID == tenantUserID && w.ID != exceptWalletID {
 			w.IsDefault = false
-			w.Status = entity.UserWalletStatusDisabled
 		}
+	}
+	return nil
+}
+
+func (m *MockUserWalletRepository) LockByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID) error {
+	if m.LockByTenantUserFn != nil {
+		return m.LockByTenantUserFn(ctx, tenantID, tenantUserID)
 	}
 	return nil
 }
@@ -357,9 +487,10 @@ func (m *MockWalletOtpRepository) Update(ctx context.Context, otp *entity.Wallet
 // MockWithdrawalRepository is a mock implementation of repository.WithdrawalRepository.
 type MockWithdrawalRepository struct {
 	FindByIDFn             func(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error)
+	FindByIDForUpdateFn    func(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error)
 	FindByIdempotencyKeyFn func(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error)
 	CreateFn               func(ctx context.Context, w *entity.Withdrawal) error
-	UpdateStatusFn         func(ctx context.Context, id uuid.UUID, status string, txHash *string, failureReason *string) error
+	TransitionStatusFn     func(ctx context.Context, id uuid.UUID, from []string, t repository.WithdrawalTransition) error
 }
 
 func (m *MockWithdrawalRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error) {
@@ -367,6 +498,13 @@ func (m *MockWithdrawalRepository) FindByID(ctx context.Context, id uuid.UUID) (
 		return m.FindByIDFn(ctx, id)
 	}
 	return nil, repository.ErrWithdrawalNotFound
+}
+
+func (m *MockWithdrawalRepository) FindByIDForUpdate(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error) {
+	if m.FindByIDForUpdateFn != nil {
+		return m.FindByIDForUpdateFn(ctx, id)
+	}
+	return m.FindByID(ctx, id)
 }
 
 func (m *MockWithdrawalRepository) FindByIdempotencyKey(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error) {
@@ -383,9 +521,9 @@ func (m *MockWithdrawalRepository) Create(ctx context.Context, w *entity.Withdra
 	return nil
 }
 
-func (m *MockWithdrawalRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status string, txHash *string, failureReason *string) error {
-	if m.UpdateStatusFn != nil {
-		return m.UpdateStatusFn(ctx, id, status, txHash, failureReason)
+func (m *MockWithdrawalRepository) TransitionStatus(ctx context.Context, id uuid.UUID, from []string, t repository.WithdrawalTransition) error {
+	if m.TransitionStatusFn != nil {
+		return m.TransitionStatusFn(ctx, id, from, t)
 	}
 	return nil
 }

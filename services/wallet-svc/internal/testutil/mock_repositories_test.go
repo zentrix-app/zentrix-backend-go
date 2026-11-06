@@ -342,23 +342,22 @@ func TestMockUserWalletRepository_SliceBackedMutationsAndClearDefaults(t *testin
 		t.Fatalf("ClearDefaults failed: %v", err)
 	}
 
-	// w1 must be disabled and not default
-	if w1.IsDefault || w1.Status != entity.UserWalletStatusDisabled {
-		t.Errorf("expected w1 disabled and not default, got IsDefault=%v, Status=%s", w1.IsDefault, w1.Status)
+	// w1 and w2 lose the default flag but stay ACTIVE
+	if w1.IsDefault || w1.Status != entity.UserWalletStatusActive {
+		t.Errorf("expected w1 active and not default, got IsDefault=%v, Status=%s", w1.IsDefault, w1.Status)
 	}
-	// w2 must be disabled and not default
-	if w2.IsDefault || w2.Status != entity.UserWalletStatusDisabled {
-		t.Errorf("expected w2 disabled and not default, got IsDefault=%v, Status=%s", w2.IsDefault, w2.Status)
+	if w2.IsDefault || w2.Status != entity.UserWalletStatusActive {
+		t.Errorf("expected w2 active and not default, got IsDefault=%v, Status=%s", w2.IsDefault, w2.Status)
 	}
 	// wOther must NOT be affected
 	if !wOther.IsDefault || wOther.Status != entity.UserWalletStatusActive {
 		t.Errorf("wOther for other user should remain untouched, got IsDefault=%v, Status=%s", wOther.IsDefault, wOther.Status)
 	}
 
-	// Now FindActiveDefault for tuID should return ErrWalletNotFound
-	_, err = repo.FindActiveDefault(ctx, tenantID, tuID)
-	if !errors.Is(err, repository.ErrWalletNotFound) {
-		t.Fatalf("expected ErrWalletNotFound after ClearDefaults, got %v", err)
+	// No default left: FindActiveDefault falls back to an ACTIVE wallet
+	fallback, err := repo.FindActiveDefault(ctx, tenantID, tuID)
+	if err != nil || (fallback.ID != w1.ID && fallback.ID != w2.ID) {
+		t.Fatalf("expected fallback to an active wallet, got %v (err: %v)", fallback, err)
 	}
 
 	// 4. Create and Add wNew as active default
@@ -507,12 +506,17 @@ func TestMockWithdrawalRepository(t *testing.T) {
 		t.Fatalf("expected nil, nil, got %v, %v", w, err)
 	}
 
-	// Default Create and UpdateStatus return nil
+	// Default Create and TransitionStatus return nil
 	if err := repo.Create(ctx, &entity.Withdrawal{ID: wID}); err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
-	if err := repo.UpdateStatus(ctx, wID, entity.WithdrawalStatusConfirmed, nil, nil); err != nil {
-		t.Fatalf("UpdateStatus failed: %v", err)
+	if err := repo.TransitionStatus(ctx, wID, []string{entity.WithdrawalStatusPending}, repository.WithdrawalTransition{Status: entity.WithdrawalStatusConfirmed}); err != nil {
+		t.Fatalf("TransitionStatus failed: %v", err)
+	}
+
+	// Default FindByIDForUpdate falls back to FindByID
+	if _, err := repo.FindByIDForUpdate(ctx, wID); !errors.Is(err, repository.ErrWithdrawalNotFound) {
+		t.Fatalf("expected ErrWithdrawalNotFound from FindByIDForUpdate, got %v", err)
 	}
 
 	// Function pointer override
@@ -540,29 +544,57 @@ func TestMockWalletRepository(t *testing.T) {
 		t.Fatalf("expected ErrWalletNotFound, got %v", err)
 	}
 
-	// Default GetOrCreate and GetOrCreateForUpdate return stub
+	// GetOrCreate creates once; GetOrCreateForUpdate returns the same wallet
 	w1, err := repo.GetOrCreate(ctx, tenantID, tuID, "USD")
-	if err != nil || w1.TenantID != tenantID {
+	if err != nil || w1.TenantID != tenantID || w1.Status != entity.WalletStatusActive {
 		t.Fatalf("GetOrCreate failed: %v", err)
 	}
 	w2, err := repo.GetOrCreateForUpdate(ctx, tenantID, tuID, "USD")
-	if err != nil || w2.TenantID != tenantID {
-		t.Fatalf("GetOrCreateForUpdate failed: %v", err)
+	if err != nil || w2.ID != w1.ID {
+		t.Fatalf("GetOrCreateForUpdate should return the stored wallet: %v", err)
 	}
 
-	// Default UpdateBalances returns stub with walletID
-	wUpdated, err := repo.UpdateBalances(ctx, walletID, 1, decimal.Zero, decimal.Zero, decimal.Zero)
-	if err != nil || wUpdated.ID != walletID {
-		t.Fatalf("UpdateBalances failed: %v", err)
+	// AdjustBalances on an unknown wallet returns ErrWalletNotFound
+	if _, err := repo.AdjustBalances(ctx, walletID, decimal.Zero, decimal.Zero, decimal.Zero); !errors.Is(err, repository.ErrWalletNotFound) {
+		t.Fatalf("expected ErrWalletNotFound, got %v", err)
 	}
 
-	// Default CreateLedger and ListLedgers
-	if err := repo.CreateLedger(ctx, &entity.WalletLedger{}); err != nil {
+	// AdjustBalances applies deltas and bumps row_version
+	updated, err := repo.AdjustBalances(ctx, w1.ID, decimal.NewFromInt(-10), decimal.NewFromInt(10), decimal.Zero)
+	if err != nil {
+		t.Fatalf("AdjustBalances failed: %v", err)
+	}
+	if !updated.AvailableBalance.Equal(decimal.NewFromInt(-10)) || !updated.PendingBalance.Equal(decimal.NewFromInt(10)) || updated.RowVersion != w1.RowVersion+1 {
+		t.Fatalf("unexpected wallet after AdjustBalances: %+v", updated)
+	}
+
+	// Pending may not go negative, mirroring the DB CHECK constraint
+	if _, err := repo.AdjustBalances(ctx, w1.ID, decimal.Zero, decimal.NewFromInt(-11), decimal.Zero); !errors.Is(err, repository.ErrBalanceInvariant) {
+		t.Fatalf("expected ErrBalanceInvariant, got %v", err)
+	}
+
+	// ApplyAvailableDelta credits an existing wallet and creates a missing one
+	credited, err := repo.ApplyAvailableDelta(ctx, tenantID, tuID, "USD", decimal.NewFromInt(25))
+	if err != nil || credited.ID != w1.ID || !credited.AvailableBalance.Equal(decimal.NewFromInt(15)) {
+		t.Fatalf("ApplyAvailableDelta on existing wallet failed: %+v, %v", credited, err)
+	}
+	otherUser := uuid.New()
+	created, err := repo.ApplyAvailableDelta(ctx, tenantID, otherUser, "USD", decimal.NewFromInt(-5))
+	if err != nil || !created.AvailableBalance.Equal(decimal.NewFromInt(-5)) || repo.ByTenantUser(otherUser) == nil {
+		t.Fatalf("ApplyAvailableDelta should create the wallet: %+v, %v", created, err)
+	}
+
+	// CreateLedger stores; ListLedgers filters by wallet
+	if err := repo.CreateLedger(ctx, &entity.WalletLedger{WalletAccountID: w1.ID}); err != nil {
 		t.Fatalf("CreateLedger failed: %v", err)
 	}
 	ledgers, err := repo.ListLedgers(ctx, walletID)
 	if err != nil || ledgers != nil {
-		t.Fatalf("ListLedgers failed: %v", err)
+		t.Fatalf("ListLedgers for unknown wallet should be empty: %v, %v", ledgers, err)
+	}
+	ledgers, err = repo.ListLedgers(ctx, w1.ID)
+	if err != nil || len(ledgers) != 1 {
+		t.Fatalf("ListLedgers failed: %v, %v", ledgers, err)
 	}
 }
 

@@ -38,7 +38,7 @@ const (
 		LIMIT 1
 	`
 
-	queryWalletUpdateBalancesAtomic = `
+	queryWalletAdjustBalances = `
 		UPDATE wallet_accounts
 		SET available_balance = available_balance + $1,
 		    pending_balance = pending_balance + $2,
@@ -50,19 +50,17 @@ const (
 		          total_withdrawn, row_version, status, created_at, updated_at
 	`
 
-	queryWalletFindByID = `
-		SELECT id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-		       total_withdrawn, row_version, status, created_at, updated_at
-		FROM wallet_accounts
-		WHERE id = $1
-		LIMIT 1
-	`
-
-	queryWalletUpdateBalancesOptimistic = `
-		UPDATE wallet_accounts
-		SET available_balance = $1, pending_balance = $2, total_withdrawn = $3,
-		    row_version = $4, updated_at = $5
-		WHERE id = $6 AND row_version = $7
+	queryWalletApplyAvailableDelta = `
+		INSERT INTO wallet_accounts (
+			id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
+			total_withdrawn, row_version, status, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, 0, 0, 1, '` + entity.WalletStatusActive + `', $6, $6)
+		ON CONFLICT (tenant_id, tenant_user_id, currency) DO UPDATE
+		SET available_balance = wallet_accounts.available_balance + EXCLUDED.available_balance,
+		    row_version = wallet_accounts.row_version + 1,
+		    updated_at = EXCLUDED.updated_at
+		RETURNING id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
+		          total_withdrawn, row_version, status, created_at, updated_at
 	`
 
 	queryWalletLedgerCreate = `
@@ -106,7 +104,10 @@ type WalletRepository interface {
 	FindByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
 	GetOrCreate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
 	GetOrCreateForUpdate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
-	UpdateBalances(ctx context.Context, walletID uuid.UUID, expectedVersion int64, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error)
+	// AdjustBalances atomically adds the deltas and returns the updated row (ErrBalanceInvariant if pending/withdrawn < 0).
+	AdjustBalances(ctx context.Context, walletID uuid.UUID, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error)
+	// ApplyAvailableDelta upserts the wallet and adds delta to available_balance in one statement.
+	ApplyAvailableDelta(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string, delta decimal.Decimal) (*entity.WalletAccount, error)
 	CreateLedger(ctx context.Context, ledger *entity.WalletLedger) error
 	ListLedgers(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error)
 }
@@ -162,69 +163,43 @@ func (r *walletRepository) GetOrCreateForUpdate(ctx context.Context, tenantID, t
 	return wallet, nil
 }
 
-func (r *walletRepository) UpdateBalances(
+func (r *walletRepository) AdjustBalances(
 	ctx context.Context,
 	walletID uuid.UUID,
-	expectedVersion int64,
 	availDelta, pendDelta, withDelta decimal.Decimal,
 ) (*entity.WalletAccount, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	now := time.Now().UTC()
-
-	if expectedVersion <= 0 {
-		updated, err := scanWalletAccount(executor.QueryRow(ctx, queryWalletUpdateBalancesAtomic, availDelta, pendDelta, withDelta, now, walletID))
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, ErrWalletNotFound
-			}
-			return nil, err
-		}
-		if updated.PendingBalance.IsNegative() {
-			return nil, errors.New("pending balance cannot be negative")
-		}
-		if updated.TotalWithdrawn.IsNegative() {
-			return nil, errors.New("total withdrawn cannot be negative")
-		}
-		return updated, nil
-	}
-
-	current, err := scanWalletAccount(executor.QueryRow(ctx, queryWalletFindByID, walletID))
+	updated, err := scanWalletAccount(executor.QueryRow(ctx, queryWalletAdjustBalances, availDelta, pendDelta, withDelta, time.Now().UTC(), walletID))
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrWalletNotFound
-		}
-		return nil, err
+		return nil, mapWalletWriteError(err)
 	}
+	return updated, nil
+}
 
-	if current.RowVersion != expectedVersion {
-		return nil, ErrOptimisticLockFailed
-	}
-
-	newAvail := current.AvailableBalance.Add(availDelta)
-	newPend := current.PendingBalance.Add(pendDelta)
-	newWith := current.TotalWithdrawn.Add(withDelta)
-
-	if newPend.IsNegative() {
-		return nil, errors.New("pending balance cannot be negative")
-	}
-	if newWith.IsNegative() {
-		return nil, errors.New("total withdrawn cannot be negative")
-	}
-
-	cmd, err := executor.Exec(ctx, queryWalletUpdateBalancesOptimistic, newAvail, newPend, newWith, expectedVersion+1, now, walletID, expectedVersion)
+func (r *walletRepository) ApplyAvailableDelta(
+	ctx context.Context,
+	tenantID, tenantUserID uuid.UUID,
+	currency string,
+	delta decimal.Decimal,
+) (*entity.WalletAccount, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	updated, err := scanWalletAccount(executor.QueryRow(ctx, queryWalletApplyAvailableDelta,
+		uuid.New(), tenantID, tenantUserID, currency, delta, time.Now().UTC()))
 	if err != nil {
-		return nil, err
+		return nil, mapWalletWriteError(err)
 	}
-	if cmd.RowsAffected() == 0 {
-		return nil, ErrOptimisticLockFailed
-	}
+	return updated, nil
+}
 
-	current.AvailableBalance = newAvail
-	current.PendingBalance = newPend
-	current.TotalWithdrawn = newWith
-	current.RowVersion = expectedVersion + 1
-	current.UpdatedAt = now
-	return current, nil
+// mapWalletWriteError maps pgx errors to sentinels; the CHECK constraints enforce non-negative pending/withdrawn.
+func mapWalletWriteError(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrWalletNotFound
+	}
+	if database.IsCheckViolation(err) {
+		return ErrBalanceInvariant
+	}
+	return err
 }
 
 func (r *walletRepository) CreateLedger(ctx context.Context, ledger *entity.WalletLedger) error {

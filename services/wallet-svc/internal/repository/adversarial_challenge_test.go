@@ -396,26 +396,100 @@ func TestAdversarial_WalletRepo_GetOrCreateForUpdate_SentinelErrors(t *testing.T
 	}
 }
 
-func TestAdversarial_WalletRepo_UpdateBalances_SentinelErrors(t *testing.T) {
+func TestAdversarial_WalletRepo_AdjustBalances_SentinelErrors(t *testing.T) {
 	ctx := context.Background()
 	walletID := uuid.New()
 
-	// Atomic mode (expectedVersion <= 0) returns ErrWalletNotFound on pgx.ErrNoRows
+	// pgx.ErrNoRows maps to ErrWalletNotFound
 	db := &mockDBTX{
 		queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
 			return errorRow(pgx.ErrNoRows)
 		},
 	}
 	repo := NewWalletRepository(db)
-	_, err := repo.UpdateBalances(ctx, walletID, 0, decimal.Zero, decimal.Zero, decimal.Zero)
+	_, err := repo.AdjustBalances(ctx, walletID, decimal.Zero, decimal.Zero, decimal.Zero)
 	if !errors.Is(err, ErrWalletNotFound) {
-		t.Fatalf("expected ErrWalletNotFound in atomic mode on ErrNoRows, got %v", err)
+		t.Fatalf("expected ErrWalletNotFound on ErrNoRows, got %v", err)
 	}
 
-	// Optimistic mode (expectedVersion > 0) returns ErrWalletNotFound on pgx.ErrNoRows during initial fetch
-	_, err = repo.UpdateBalances(ctx, walletID, 1, decimal.Zero, decimal.Zero, decimal.Zero)
-	if !errors.Is(err, ErrWalletNotFound) {
-		t.Fatalf("expected ErrWalletNotFound in optimistic mode on ErrNoRows, got %v", err)
+	// A CHECK violation maps to ErrBalanceInvariant without leaking the PgError text
+	checkErr := &pgconn.PgError{Code: "23514", ConstraintName: "ck_wallet_accounts_pending"}
+	db.queryRowFn = func(ctx context.Context, sql string, args ...any) pgx.Row {
+		return errorRow(checkErr)
+	}
+	_, err = repo.AdjustBalances(ctx, walletID, decimal.Zero, decimal.NewFromInt(-1), decimal.Zero)
+	if err != ErrBalanceInvariant {
+		t.Fatalf("expected bare ErrBalanceInvariant, got %v", err)
+	}
+	_, err = repo.ApplyAvailableDelta(ctx, uuid.New(), uuid.New(), contracts.CurrencyUSD, decimal.NewFromInt(1))
+	if !errors.Is(err, ErrBalanceInvariant) {
+		t.Fatalf("expected ErrBalanceInvariant from ApplyAvailableDelta, got %v", err)
+	}
+
+	// Other errors pass through unchanged
+	dbErr := errors.New("connection reset by peer")
+	db.queryRowFn = func(ctx context.Context, sql string, args ...any) pgx.Row {
+		return errorRow(dbErr)
+	}
+	_, err = repo.AdjustBalances(ctx, walletID, decimal.Zero, decimal.Zero, decimal.Zero)
+	if !errors.Is(err, dbErr) || errors.Is(err, ErrBalanceInvariant) {
+		t.Fatalf("expected raw db error, got %v", err)
+	}
+}
+
+func TestAdversarial_WithdrawalRepo_TransitionStatus(t *testing.T) {
+	ctx := context.Background()
+	id := uuid.New()
+	from := []string{entity.WithdrawalStatusPending, entity.WithdrawalStatusBroadcast}
+
+	var gotSQL string
+	var gotArgs []any
+	db := &mockDBTX{
+		execFn: func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+			gotSQL, gotArgs = sql, arguments
+			return pgconn.NewCommandTag("UPDATE 1"), nil
+		},
+	}
+	repo := NewWithdrawalRepository(db)
+	block := int64(123)
+	admin := uuid.New()
+	if err := repo.TransitionStatus(ctx, id, from, WithdrawalTransition{Status: entity.WithdrawalStatusConfirmed, ConfirmedBlock: &block, ClearFailureReason: true, ReviewedBy: &admin}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(gotSQL, "status = ANY($8)") || !strings.Contains(gotSQL, "confirmed_block") || !strings.Contains(gotSQL, "completed_at") {
+		t.Fatalf("transition must be guarded and persist block/completion, got:\n%s", gotSQL)
+	}
+	if got, ok := gotArgs[7].([]string); !ok || len(got) != 2 {
+		t.Fatalf("expected source statuses as $8, got %#v", gotArgs[7])
+	}
+	if got, ok := gotArgs[3].(*int64); !ok || *got != block {
+		t.Fatalf("expected confirmed_block as $4, got %#v", gotArgs[3])
+	}
+	if !strings.Contains(gotSQL, "CASE WHEN $9 THEN NULL") || gotArgs[8] != true {
+		t.Fatalf("expected ClearFailureReason as $9, got %#v", gotArgs[8])
+	}
+	if got, ok := gotArgs[9].(*uuid.UUID); !ok || *got != admin || !strings.Contains(gotSQL, "reviewed_by = COALESCE($10") {
+		t.Fatalf("expected reviewed_by as $10, got %#v", gotArgs[9])
+	}
+
+	// Zero rows affected means another request already settled it
+	db.execFn = func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+		return pgconn.NewCommandTag("UPDATE 0"), nil
+	}
+	if err := repo.TransitionStatus(ctx, id, from, WithdrawalTransition{Status: entity.WithdrawalStatusFailed}); !errors.Is(err, ErrWithdrawalStateConflict) {
+		t.Fatalf("expected ErrWithdrawalStateConflict, got %v", err)
+	}
+}
+
+func TestAdversarial_LockingQueries(t *testing.T) {
+	if !strings.Contains(queryWithdrawalFindByIDForUpdate, "FOR UPDATE") {
+		t.Errorf("queryWithdrawalFindByIDForUpdate must lock the row")
+	}
+	if !strings.Contains(queryUserWalletLockByTenantUser, "tenant_users") || !strings.Contains(queryUserWalletLockByTenantUser, "FOR NO KEY UPDATE") {
+		t.Errorf("queryUserWalletLockByTenantUser must lock the tenant_users row without blocking FK inserts")
+	}
+	if !strings.Contains(queryWalletApplyAvailableDelta, "ON CONFLICT (tenant_id, tenant_user_id, currency) DO UPDATE") {
+		t.Errorf("queryWalletApplyAvailableDelta must upsert on the wallet's unique key")
 	}
 }
 
@@ -569,12 +643,12 @@ func TestAdversarial_SQLConstantsAndPartialIndexMatch(t *testing.T) {
 		t.Errorf("queryUserWalletFindActiveDefault must contain is_default = true to match partial unique index, got:\n%s", queryUserWalletFindActiveDefault)
 	}
 
-	// 2. Clear defaults query must contain DISABLED and ACTIVE constants
-	if !strings.Contains(queryUserWalletClearDefaults, "status = 'DISABLED'") {
-		t.Errorf("queryUserWalletClearDefaults must contain status = 'DISABLED', got:\n%s", queryUserWalletClearDefaults)
+	// 2. Clear defaults only unsets is_default; other verified wallets stay ACTIVE (user-spec §5)
+	if !strings.Contains(queryUserWalletClearDefaults, "is_default = false") || !strings.Contains(queryUserWalletClearDefaults, "is_default = true") {
+		t.Errorf("queryUserWalletClearDefaults must only unset the default flag, got:\n%s", queryUserWalletClearDefaults)
 	}
-	if !strings.Contains(queryUserWalletClearDefaults, "status = 'ACTIVE'") {
-		t.Errorf("queryUserWalletClearDefaults must contain status = 'ACTIVE', got:\n%s", queryUserWalletClearDefaults)
+	if strings.Contains(queryUserWalletClearDefaults, "status =") {
+		t.Errorf("queryUserWalletClearDefaults must not change wallet status, got:\n%s", queryUserWalletClearDefaults)
 	}
 
 	// 3. Wallet insert query must contain ACTIVE constant

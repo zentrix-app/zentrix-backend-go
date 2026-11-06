@@ -19,7 +19,7 @@ func TestPayoutWalletService_RegisterWallet_WithOutbox(t *testing.T) {
 	otpRepo := testutil.NewMockWalletOtpRepository()
 	users := &memUsers{
 		users: map[uint64]*entity.User{
-			1001: {ID: 1001, Email: "user@example.com"},
+			1001: {ID: 1001, Email: "user@example.com", EmailVerified: true},
 		},
 	}
 	tenantUsers := testutil.NewMockTenantUserRepository(&entity.TenantUser{
@@ -99,7 +99,7 @@ func TestPayoutWalletService_RegisterWallet_WithOutbox(t *testing.T) {
 	if wallet.IsDefault {
 		t.Errorf("expected first wallet to no longer be default")
 	}
-	if wallet.Status != entity.UserWalletStatusDisabled {
-		t.Errorf("expected first wallet status to be DISABLED, got %s", wallet.Status)
+	if wallet.Status != entity.UserWalletStatusActive {
+		t.Errorf("expected first wallet to stay ACTIVE (only the default moves), got %s", wallet.Status)
 	}
 }

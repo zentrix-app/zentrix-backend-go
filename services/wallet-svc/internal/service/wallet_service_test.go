@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -46,64 +47,6 @@ func (p *memPublisher) Close() error {
 	return nil
 }
 
-type testWallets struct {
-	repository.WalletRepository
-	byID   map[uuid.UUID]*entity.WalletAccount
-	byUser map[uuid.UUID]*entity.WalletAccount
-}
-
-func newTestWallets() *testWallets {
-	return &testWallets{
-		byID:   make(map[uuid.UUID]*entity.WalletAccount),
-		byUser: make(map[uuid.UUID]*entity.WalletAccount),
-	}
-}
-
-func (m *testWallets) add(w *entity.WalletAccount) {
-	m.byID[w.ID] = w
-	m.byUser[w.TenantUserID] = w
-}
-
-func (m *testWallets) GetOrCreate(_ context.Context, tenantID, tuID uuid.UUID, curr string) (*entity.WalletAccount, error) {
-	if w, ok := m.byUser[tuID]; ok {
-		cp := *w
-		return &cp, nil
-	}
-	w := &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tuID, Currency: curr, Status: entity.WalletStatusActive, RowVersion: 1}
-	m.add(w)
-	cp := *w
-	return &cp, nil
-}
-
-func (m *testWallets) GetOrCreateForUpdate(ctx context.Context, tenantID, tuID uuid.UUID, curr string) (*entity.WalletAccount, error) {
-	return m.GetOrCreate(ctx, tenantID, tuID, curr)
-}
-
-func (m *testWallets) FindByTenantUser(_ context.Context, tenantID, tuID uuid.UUID, _ string) (*entity.WalletAccount, error) {
-	if w, ok := m.byUser[tuID]; ok {
-		cp := *w
-		return &cp, nil
-	}
-	return nil, repository.ErrWalletNotFound
-}
-
-func (m *testWallets) UpdateBalances(_ context.Context, walletID uuid.UUID, _ int64, avail, pend, with decimal.Decimal) (*entity.WalletAccount, error) {
-	w, ok := m.byID[walletID]
-	if !ok {
-		return nil, repository.ErrWalletNotFound
-	}
-	w.AvailableBalance = w.AvailableBalance.Add(avail)
-	w.PendingBalance = w.PendingBalance.Add(pend)
-	w.TotalWithdrawn = w.TotalWithdrawn.Add(with)
-	w.RowVersion++
-	cp := *w
-	return &cp, nil
-}
-
-func (m *testWallets) CreateLedger(_ context.Context, _ *entity.WalletLedger) error {
-	return nil
-}
-
 type memWithdrawals struct {
 	repository.WithdrawalRepository
 	rows []*entity.Withdrawal
@@ -132,16 +75,46 @@ func (m *memWithdrawals) FindByIdempotencyKey(_ context.Context, tenantID uuid.U
 	return nil, nil
 }
 
-func (m *memWithdrawals) UpdateStatus(_ context.Context, id uuid.UUID, status string, txHash *string, failureReason *string) error {
+func (m *memWithdrawals) FindByIDForUpdate(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error) {
+	return m.FindByID(ctx, id)
+}
+
+func (m *memWithdrawals) TransitionStatus(_ context.Context, id uuid.UUID, from []string, t repository.WithdrawalTransition) error {
 	for _, w := range m.rows {
 		if w.ID == id {
-			w.Status = status
-			w.TxHash = txHash
-			w.FailureReason = failureReason
+			if !slices.Contains(from, w.Status) {
+				return repository.ErrWithdrawalStateConflict
+			}
+			w.Status = t.Status
+			if t.TxHash != nil {
+				w.TxHash = t.TxHash
+			}
+			if t.FailureReason != nil {
+				w.FailureReason = t.FailureReason
+			}
+			if t.ClearFailureReason {
+				w.FailureReason = nil
+			}
+			if t.ConfirmedBlock != nil {
+				w.ConfirmedBlock = t.ConfirmedBlock
+			}
+			if t.CompletedAt != nil {
+				w.CompletedAt = t.CompletedAt
+			}
+			if t.ReviewedBy != nil {
+				w.ReviewedBy = t.ReviewedBy
+			}
 			return nil
 		}
 	}
 	return repository.ErrTransactionNotFound
+}
+
+// activePayout adds an OTP-verified payout wallet for the user and returns its ID.
+func activePayout(repo *testutil.MockUserWalletRepository, tenantID, tuID uuid.UUID, addr string) uuid.UUID {
+	w := &entity.UserWallet{ID: uuid.New(), TenantID: tenantID, TenantUserID: tuID, WalletAddress: addr, Status: entity.UserWalletStatusActive, IsDefault: true}
+	repo.Wallets = append(repo.Wallets, w)
+	return w.ID
 }
 
 type memUsers struct {
@@ -162,8 +135,8 @@ func TestWalletService_RequestWithdrawal_WithOutbox(t *testing.T) {
 	tenantUserID := uuid.New()
 	walletID := uuid.New()
 
-	wallets := newTestWallets()
-	wallets.add(&entity.WalletAccount{
+	wallets := testutil.NewMockWalletRepository()
+	wallets.Add(&entity.WalletAccount{
 		ID:               walletID,
 		TenantID:         tenantID,
 		TenantUserID:     tenantUserID,
@@ -188,12 +161,15 @@ func TestWalletService_RequestWithdrawal_WithOutbox(t *testing.T) {
 	outbox := &memOutbox{}
 	pub := &memPublisher{}
 
-	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, withdrawals, tenantUsers, users, pub, outbox)
+	payouts := testutil.NewMockUserWalletRepository()
+	payoutID := activePayout(payouts, tenantID, tenantUserID, "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed")
+	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, withdrawals, payouts, tenantUsers, users, pub, outbox)
 
 	w, err := svc.RequestWithdrawal(ctx, RequestWithdrawalCommand{
 		TenantID:       tenantID,
 		TenantUserID:   tenantUserID,
 		Amount:         decimal.NewFromInt(50),
+		UserWalletID:   payoutID,
 		IdempotencyKey: "req-001",
 		WalletAddress:  "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed",
 	})
@@ -211,7 +187,7 @@ func TestWalletService_RequestWithdrawal_WithOutbox(t *testing.T) {
 	}
 
 	// Verify wallet balance
-	acc := wallets.byID[walletID]
+	acc := wallets.Wallets[walletID]
 	if acc.AvailableBalance.Cmp(decimal.NewFromInt(50)) != 0 {
 		t.Errorf("expected available balance 50, got %s", acc.AvailableBalance)
 	}
@@ -257,8 +233,8 @@ func TestWalletService_RequestWithdrawal_FallbackPublisherWhenNoOutbox(t *testin
 	tenantUserID := uuid.New()
 	walletID := uuid.New()
 
-	wallets := newTestWallets()
-	wallets.add(&entity.WalletAccount{
+	wallets := testutil.NewMockWalletRepository()
+	wallets.Add(&entity.WalletAccount{
 		ID:               walletID,
 		TenantID:         tenantID,
 		TenantUserID:     tenantUserID,
@@ -282,12 +258,15 @@ func TestWalletService_RequestWithdrawal_FallbackPublisherWhenNoOutbox(t *testin
 	pub := &memPublisher{}
 
 	// outbox is nil -> fallback to direct pub
-	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, withdrawals, tenantUsers, users, pub, nil)
+	payouts := testutil.NewMockUserWalletRepository()
+	payoutID := activePayout(payouts, tenantID, tenantUserID, "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed")
+	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, withdrawals, payouts, tenantUsers, users, pub, nil)
 
 	_, err := svc.RequestWithdrawal(ctx, RequestWithdrawalCommand{
 		TenantID:       tenantID,
 		TenantUserID:   tenantUserID,
 		Amount:         decimal.NewFromInt(20),
+		UserWalletID:   payoutID,
 		IdempotencyKey: "req-002",
 		WalletAddress:  "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed",
 	})
@@ -308,8 +287,8 @@ func TestWalletService_RequestWithdrawal_ValidationErrors(t *testing.T) {
 	tenantID := uuid.New()
 	tenantUserID := uuid.New()
 
-	wallets := newTestWallets()
-	wallets.add(&entity.WalletAccount{
+	wallets := testutil.NewMockWalletRepository()
+	wallets.Add(&entity.WalletAccount{
 		ID:               uuid.New(),
 		TenantID:         tenantID,
 		TenantUserID:     tenantUserID,
@@ -317,7 +296,9 @@ func TestWalletService_RequestWithdrawal_ValidationErrors(t *testing.T) {
 		AvailableBalance: decimal.NewFromInt(50),
 		RowVersion:       1,
 	})
-	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, &memWithdrawals{}, &testutil.MockTenantUserRepository{}, &memUsers{}, nil, nil)
+	payouts := testutil.NewMockUserWalletRepository()
+	payoutID := activePayout(payouts, tenantID, tenantUserID, "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed")
+	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, &memWithdrawals{}, payouts, &testutil.MockTenantUserRepository{}, &memUsers{}, nil, nil)
 
 	// Under 10 USDT
 	_, err := svc.RequestWithdrawal(ctx, RequestWithdrawalCommand{
@@ -335,6 +316,7 @@ func TestWalletService_RequestWithdrawal_ValidationErrors(t *testing.T) {
 		TenantID:       tenantID,
 		TenantUserID:   tenantUserID,
 		Amount:         decimal.NewFromInt(60),
+		UserWalletID:   payoutID,
 		IdempotencyKey: "over-limit",
 	})
 	if err != repository.ErrInsufficientBalance {
@@ -343,7 +325,7 @@ func TestWalletService_RequestWithdrawal_ValidationErrors(t *testing.T) {
 
 	// Frozen wallet account
 	frozenUserID := uuid.New()
-	wallets.add(&entity.WalletAccount{
+	wallets.Add(&entity.WalletAccount{
 		ID:               uuid.New(),
 		TenantID:         tenantID,
 		TenantUserID:     frozenUserID,
@@ -356,6 +338,7 @@ func TestWalletService_RequestWithdrawal_ValidationErrors(t *testing.T) {
 		TenantID:       tenantID,
 		TenantUserID:   frozenUserID,
 		Amount:         decimal.NewFromInt(20),
+		UserWalletID:   activePayout(payouts, tenantID, frozenUserID, "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed"),
 		IdempotencyKey: "frozen-wallet",
 	})
 	if err != repository.ErrWalletFrozen {
@@ -370,8 +353,8 @@ func TestWalletService_ConfirmAndFailWithdrawal(t *testing.T) {
 	walletID := uuid.New()
 	withdrawalID := uuid.New()
 
-	wallets := newTestWallets()
-	wallets.add(&entity.WalletAccount{
+	wallets := testutil.NewMockWalletRepository()
+	wallets.Add(&entity.WalletAccount{
 		ID:               walletID,
 		TenantID:         tenantID,
 		TenantUserID:     tenantUserID,
@@ -396,7 +379,7 @@ func TestWalletService_ConfirmAndFailWithdrawal(t *testing.T) {
 		},
 	}
 
-	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, withdrawals, &testutil.MockTenantUserRepository{}, &memUsers{}, nil, nil)
+	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, withdrawals, testutil.NewMockUserWalletRepository(), &testutil.MockTenantUserRepository{}, &memUsers{}, nil, nil)
 
 	// Confirm withdrawal
 	confirmed, err := svc.ConfirmWithdrawal(ctx, withdrawalID, 123456, "0xtxhash")
@@ -407,7 +390,7 @@ func TestWalletService_ConfirmAndFailWithdrawal(t *testing.T) {
 		t.Errorf("expected CONFIRMED status, got %s", confirmed.Status)
 	}
 
-	acc := wallets.byID[walletID]
+	acc := wallets.Wallets[walletID]
 	if acc.PendingBalance.Cmp(decimal.Zero) != 0 {
 		t.Errorf("expected pending balance 0 after confirmation, got %s", acc.PendingBalance)
 	}

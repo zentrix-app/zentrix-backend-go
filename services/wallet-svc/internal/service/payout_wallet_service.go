@@ -26,6 +26,7 @@ var (
 	ErrOtpTooManyFailedAttempts = errors.New("OTP bị hủy do nhập sai quá 5 lần, phải xin mã mới")
 	ErrInvalidOtp               = errors.New("Mã OTP không chính xác")
 	ErrWalletNotFoundOrNotOwned = errors.New("wallet not found or not owned by user")
+	ErrEmailNotVerified         = errors.New("email is not verified, cannot send OTP")
 )
 
 var evmAddressRegex = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
@@ -89,10 +90,36 @@ func (s *payoutWalletService) RegisterWallet(
 	var recipientEmail string
 
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		if err := s.userWalletRepo.LockByTenantUser(txCtx, tenantID, tenantUserID); err != nil {
+			return err
+		}
+
+		// OTP is only sent to a broker-verified email (schema §2)
+		if s.tenantUserRepo != nil && s.userRepo != nil {
+			tu, err := s.tenantUserRepo.FindByID(txCtx, tenantUserID)
+			if err != nil {
+				return err
+			}
+			if tu.TenantID != tenantID {
+				return repository.ErrTenantUserNotFound
+			}
+			u, err := s.userRepo.FindByID(txCtx, tu.UserID)
+			if err != nil {
+				return err
+			}
+			if !u.EmailVerified || u.Email == "" {
+				return ErrEmailNotVerified
+			}
+			recipientEmail = u.Email
+		}
+
 		existing, err := s.userWalletRepo.FindByAddress(txCtx, tenantID, tenantUserID, normalizedAddr)
+		if err != nil {
+			return err
+		}
 		now := time.Now().UTC()
 
-		if err == nil && existing != nil {
+		if existing != nil {
 			userWallet = existing
 			userWallet.Status = entity.UserWalletStatusPendingOtp
 			userWallet.UpdatedAt = now
@@ -140,17 +167,6 @@ func (s *payoutWalletService) RegisterWallet(
 
 		if err := s.walletOtpRepo.Create(txCtx, otp); err != nil {
 			return err
-		}
-
-		// Lookup user email for notification
-		if s.tenantUserRepo != nil && s.userRepo != nil {
-			tu, err := s.tenantUserRepo.FindByID(txCtx, tenantUserID)
-			if err == nil && tu != nil {
-				u, err := s.userRepo.FindByID(txCtx, tu.UserID)
-				if err == nil && u != nil && u.Email != "" {
-					recipientEmail = u.Email
-				}
-			}
 		}
 
 		// Enqueue Transactional Outbox message atomically with OTP creation
@@ -213,8 +229,14 @@ func (s *payoutWalletService) VerifyWalletOtp(
 	otpCode string,
 ) (*entity.UserWallet, error) {
 	var verifiedWallet *entity.UserWallet
+	var otpErr error // wrong-code result, returned after commit so failed_attempts persists
 
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		// Serializes OTP attempts and default-wallet changes for this user.
+		if err := s.userWalletRepo.LockByTenantUser(txCtx, tenantID, tenantUserID); err != nil {
+			return err
+		}
+
 		wallet, err := s.userWalletRepo.FindByID(txCtx, userWalletID)
 		if err != nil || wallet.TenantID != tenantID || wallet.TenantUserID != tenantUserID {
 			return ErrWalletNotFoundOrNotOwned
@@ -240,11 +262,15 @@ func (s *payoutWalletService) VerifyWalletOtp(
 		// 3. Verify OTP
 		if err := bcrypt.CompareHashAndPassword([]byte(otp.OtpHash), []byte(strings.TrimSpace(otpCode))); err != nil {
 			otp.FailedAttempts++
-			_ = s.walletOtpRepo.Update(txCtx, otp)
-			if otp.FailedAttempts >= entity.OtpMaxFailedAttempts {
-				return ErrOtpTooManyFailedAttempts
+			if err := s.walletOtpRepo.Update(txCtx, otp); err != nil {
+				return err
 			}
-			return ErrInvalidOtp
+			if otp.FailedAttempts >= entity.OtpMaxFailedAttempts {
+				otpErr = ErrOtpTooManyFailedAttempts
+			} else {
+				otpErr = ErrInvalidOtp
+			}
+			return nil
 		}
 
 		// Success: mark OTP used and wallet ACTIVE
@@ -253,7 +279,7 @@ func (s *payoutWalletService) VerifyWalletOtp(
 			return err
 		}
 
-		// Deactivate any previously active default wallet for this user so only 1 default exists
+		// Only one default per user; other verified wallets stay ACTIVE
 		if err := s.userWalletRepo.ClearDefaults(txCtx, tenantID, tenantUserID, wallet.ID); err != nil {
 			return err
 		}
@@ -269,8 +295,13 @@ func (s *payoutWalletService) VerifyWalletOtp(
 		verifiedWallet = wallet
 		return nil
 	})
-
-	return verifiedWallet, err
+	if err != nil {
+		return nil, err
+	}
+	if otpErr != nil {
+		return nil, otpErr
+	}
+	return verifiedWallet, nil
 }
 
 func (s *payoutWalletService) ListWallets(ctx context.Context, tenantID, tenantUserID uuid.UUID) ([]*entity.UserWallet, error) {

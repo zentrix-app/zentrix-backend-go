@@ -75,8 +75,13 @@ const (
 
 	queryUserWalletClearDefaults = `
 		UPDATE user_wallets
-		SET is_default = false, status = '` + entity.UserWalletStatusDisabled + `', updated_at = $1
-		WHERE tenant_id = $2 AND tenant_user_id = $3 AND id != $4 AND (is_default = true OR status = '` + entity.UserWalletStatusActive + `')
+		SET is_default = false, updated_at = $1
+		WHERE tenant_id = $2 AND tenant_user_id = $3 AND id != $4 AND is_default = true
+	`
+
+	// NO KEY UPDATE serializes callers without blocking FK inserts that reference tenant_users.
+	queryUserWalletLockByTenantUser = `
+		SELECT 1 FROM tenant_users WHERE id = $2 AND tenant_id = $1 FOR NO KEY UPDATE
 	`
 
 	queryWalletOtpFindLatestActive = `
@@ -127,6 +132,8 @@ type UserWalletRepository interface {
 	Create(ctx context.Context, w *entity.UserWallet) error
 	Update(ctx context.Context, w *entity.UserWallet) error
 	ClearDefaults(ctx context.Context, tenantID, tenantUserID, exceptWalletID uuid.UUID) error
+	// LockByTenantUser serializes payout-wallet changes of one user; call inside a transaction before reading.
+	LockByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID) error
 }
 
 type WalletOtpRepository interface {
@@ -264,6 +271,12 @@ func (r *userWalletRepository) ClearDefaults(ctx context.Context, tenantID, tena
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	now := time.Now().UTC()
 	_, err := executor.Exec(ctx, queryUserWalletClearDefaults, now, tenantID, tenantUserID, exceptWalletID)
+	return err
+}
+
+func (r *userWalletRepository) LockByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID) error {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	_, err := executor.Exec(ctx, queryUserWalletLockByTenantUser, tenantID, tenantUserID)
 	return err
 }
 
