@@ -30,3 +30,25 @@ func RequireAdminToken(jwtManager *security.JWTManager) echo.MiddlewareFunc {
 		}
 	}
 }
+
+// RequireAuth accepts any valid user or admin access token. It populates
+// the Echo context locals and request context with security.CallerClaims.
+// It fails closed when jwtManager is nil.
+func RequireAuth(jwtManager *security.JWTManager) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			authHeader := c.Request().Header.Get(echo.HeaderAuthorization)
+			if authHeader == "" {
+				return response.Unauthorized(c, "Authorization header required")
+			}
+			caller, err := jwtManager.ExtractCaller(authHeader)
+			if err != nil {
+				return response.Unauthorized(c, "Invalid token")
+			}
+			c.Set(LocalsCaller, caller)
+			ctx := WithCaller(c.Request().Context(), caller)
+			c.SetRequest(c.Request().WithContext(ctx))
+			return next(c)
+		}
+	}
+}
