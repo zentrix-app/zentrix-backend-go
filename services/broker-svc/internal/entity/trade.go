@@ -70,3 +70,19 @@ type PartnerView struct {
 	Linked       bool       `json:"linked"`
 }
 
+// TenantUser represents a tenant user membership record read from tenant_users.
+type TenantUser struct {
+	ID                 uuid.UUID  `json:"id"`
+	TenantID           uuid.UUID  `json:"tenant_id"`
+	UserID             uint64     `json:"user_id"`
+	ExternalUserUUID   string     `json:"external_user_uuid"`
+	Role               string     `json:"role"`
+	ReferralCode       *string    `json:"referral_code,omitempty"`
+	ParentTenantUserID *uuid.UUID `json:"parent_tenant_user_id,omitempty"`
+	TreePath           string     `json:"tree_path"`
+	LinkedAt           *time.Time `json:"linked_at,omitempty"`
+	Status             string     `json:"status"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+}
+

@@ -18,38 +18,12 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/service"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/testutil"
 )
-
-// nopStore accepts everything; the processing rules are tested in service.
-type nopStore struct{ tenants []uuid.UUID }
-
-func (s *nopStore) UpsertClient(context.Context, uuid.UUID, entity.ClientUpsert, time.Time) error {
-	return nil
-}
-func (s *nopStore) FindAccount(context.Context, uuid.UUID, string) (*entity.TradingAccount, error) {
-	return nil, nil
-}
-func (s *nopStore) CreateAccountIfAbsent(_ context.Context, acc *entity.TradingAccount) (*entity.TradingAccount, error) {
-	s.tenants = append(s.tenants, acc.TenantID)
-	return acc, nil
-}
-func (s *nopStore) SaveAccount(context.Context, *entity.TradingAccount) error { return nil }
-func (s *nopStore) FindMembershipByClient(context.Context, uuid.UUID, string) (*uuid.UUID, error) {
-	return nil, nil
-}
-func (s *nopStore) RecordStatement(context.Context, *entity.StatementRecord) error { return nil }
-func (s *nopStore) ListPartners(context.Context, uuid.UUID) ([]entity.PartnerView, error) {
-	return []entity.PartnerView{{ClientID: "exn-minh"}}, nil
-}
-
-type nopPublisher struct{ n int }
-
-func (p *nopPublisher) Publish(context.Context, string, string, []byte) error { p.n++; return nil }
-func (p *nopPublisher) Close() error                                          { return nil }
 
 var (
 	testKeys     *jwttest.Pair
-	testStore    *nopStore
+	testStore    *testutil.MockStore
 	exnessTenant = uuid.MustParse("00000000-0000-0000-0000-00000000e001")
 	xmTenant     = uuid.MustParse("00000000-0000-0000-0000-00000000e002")
 	exnessSecret = []byte("exness-webhook-secret-0123456789abcdef")
@@ -63,9 +37,11 @@ var (
 func setupTestApp(t *testing.T) *echo.Echo {
 	e := echo.New()
 	testKeys = jwttest.NewPair(t)
-	testStore = &nopStore{}
+	testStore = testutil.NewMockStore()
+	testStore.BrokerClients.Partners = []entity.PartnerView{{ClientID: "exn-minh"}}
+	testPub := testutil.NewMockPublisher()
 	log := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "info", Stdout: false}))
-	processor := service.NewProcessor(testStore, &nopPublisher{}, log)
+	processor := service.NewProcessor(testStore, testPub, log)
 	puller := &service.StatementPuller{Processor: processor}
 	handler := NewBrokerHandler(processor, puller, map[string]uuid.UUID{"exness": exnessTenant, "xm": xmTenant}, log)
 
@@ -132,8 +108,9 @@ func TestWebhookIngest(t *testing.T) {
 	if res := decodeResult(t, resp); res.Accepted != 1 || res.Rejected != 0 {
 		t.Fatalf("result %+v", res)
 	}
-	if len(testStore.tenants) != 1 || testStore.tenants[0] != exnessTenant {
-		t.Fatal("the tenant must come from the verified broker")
+	acc, err := testStore.FindAccount(context.Background(), exnessTenant, "51234567")
+	if err != nil || acc == nil || acc.TenantID != exnessTenant {
+		t.Fatalf("the tenant must come from the verified broker, got: %+v, err: %v", acc, err)
 	}
 }
 
