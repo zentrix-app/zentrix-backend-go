@@ -19,7 +19,7 @@ func setupTestRouter(t *testing.T, metrics *telemetry.Metrics) (*echo.Echo, *jwt
 	keys := jwttest.NewPair(t)
 	mockSvc := &mockAuthService{}
 	log := newTestLogger()
-	authHandler := NewAuthHandler(log, mockSvc).WithJWTManager(keys.Signer)
+	authHandler := NewAuthHandler(log, mockSvc)
 	handlers := Handlers{AuthHandler: authHandler}
 
 	SetupRoutes(e, handlers, metrics, keys.Verifier)
@@ -63,20 +63,6 @@ func TestSwaggerRoutes(t *testing.T) {
 			t.Fatalf("expected status 200, got %d", rec.Code)
 		}
 	})
-}
-
-func TestRoutes_SetupRoutesWiresJWTManagerWhenNil(t *testing.T) {
-	e := echo.New()
-	keys := jwttest.NewPair(t)
-	log := newTestLogger()
-	authHandler := NewAuthHandler(log, &mockAuthService{})
-	if authHandler.jwtManager != nil {
-		t.Fatalf("expected nil jwtManager before SetupRoutes")
-	}
-	SetupRoutes(e, Handlers{AuthHandler: authHandler}, nil, keys.Verifier)
-	if authHandler.jwtManager != keys.Verifier {
-		t.Fatalf("expected jwtManager to be wired by SetupRoutes")
-	}
 }
 
 func TestRoutes_HealthChecks(t *testing.T) {
@@ -197,44 +183,9 @@ func TestRoutes_PublicAuthEndpointsRouting(t *testing.T) {
 			expectCode: http.StatusOK,
 		},
 		{
-			name:       "POST /api/v1/auth/token/revoke route reaches handler",
-			method:     http.MethodPost,
-			path:       "/api/v1/auth/token/revoke",
-			body:       `{"token":"revokable-token"}`,
-			expectCode: http.StatusOK,
-		},
-		{
-			name:       "POST /api/v1/auth/logout route reaches handler",
-			method:     http.MethodPost,
-			path:       "/api/v1/auth/logout",
-			body:       `{}`,
-			expectCode: http.StatusOK,
-		},
-		{
 			name:       "GET /.well-known/jwks.json route reaches handler",
 			method:     http.MethodGet,
 			path:       "/.well-known/jwks.json",
-			body:       "",
-			expectCode: http.StatusOK,
-		},
-		{
-			name:       "GET /api/v1/auth/jwks route reaches handler",
-			method:     http.MethodGet,
-			path:       "/api/v1/auth/jwks",
-			body:       "",
-			expectCode: http.StatusOK,
-		},
-		{
-			name:       "GET /.well-known/openid-configuration route reaches handler",
-			method:     http.MethodGet,
-			path:       "/.well-known/openid-configuration",
-			body:       "",
-			expectCode: http.StatusOK,
-		},
-		{
-			name:       "GET /api/v1/auth/.well-known/openid-configuration route reaches handler",
-			method:     http.MethodGet,
-			path:       "/api/v1/auth/.well-known/openid-configuration",
 			body:       "",
 			expectCode: http.StatusOK,
 		},

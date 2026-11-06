@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"math/big"
 	"net/http"
 	"strings"
 	"testing"
@@ -465,169 +467,35 @@ func TestAuthHandler_GetProfile(t *testing.T) {
 	})
 }
 
-func TestAuthHandler_RevokeToken(t *testing.T) {
-	log := newTestLogger()
-	h := NewAuthHandler(log, &mockAuthService{})
-
-	t.Run("invalid_request_body", func(t *testing.T) {
-		c, rec := newTestContext(http.MethodPost, "/api/v1/auth/token/revoke", strings.NewReader("bad"))
-		_ = h.RevokeToken(c)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400, got %d", rec.Code)
-		}
-	})
-
-	t.Run("empty_token", func(t *testing.T) {
-		c, rec := newTestContext(http.MethodPost, "/api/v1/auth/token/revoke", strings.NewReader(`{"token":"   "}`))
-		_ = h.RevokeToken(c)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400, got %d", rec.Code)
-		}
-	})
-
-	t.Run("happy_path", func(t *testing.T) {
-		c, rec := newTestContext(http.MethodPost, "/api/v1/auth/token/revoke", strings.NewReader(`{"token":"some-token","token_type_hint":"refresh_token"}`))
-		_ = h.RevokeToken(c)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d", rec.Code)
-		}
-	})
-}
-
-func TestAuthHandler_Logout(t *testing.T) {
-	log := newTestLogger()
-	h := NewAuthHandler(log, &mockAuthService{})
-
-	t.Run("empty_body", func(t *testing.T) {
-		c, rec := newTestContext(http.MethodPost, "/api/v1/auth/logout", strings.NewReader("{}"))
-		_ = h.Logout(c)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d", rec.Code)
-		}
-	})
-
-	t.Run("with_token_in_body", func(t *testing.T) {
-		c, rec := newTestContext(http.MethodPost, "/api/v1/auth/logout", strings.NewReader(`{"token":"active-token"}`))
-		_ = h.Logout(c)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d", rec.Code)
-		}
-	})
-}
-
-func TestAuthHandler_JWKS(t *testing.T) {
-	log := newTestLogger()
-
-	t.Run("unconfigured_jwt_manager", func(t *testing.T) {
-		h := NewAuthHandler(log, &mockAuthService{})
+func TestJWKS(t *testing.T) {
+	serve := func(mgr *security.JWTManager) []map[string]string {
 		c, rec := newTestContext(http.MethodGet, "/.well-known/jwks.json", nil)
-		_ = h.JWKS(c)
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("expected 500, got %d", rec.Code)
+		if err := jwksHandler(mgr)(c); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("jwks: %v %d", err, rec.Code)
 		}
-	})
-
-	t.Run("configured_jwt_manager_with_keyid", func(t *testing.T) {
-		jwtMgr := generateTestJWTManager(t, "custom-key-id")
-		h := NewAuthHandler(log, &mockAuthService{}).WithJWTManager(jwtMgr)
-		c, rec := newTestContext(http.MethodGet, "/.well-known/jwks.json", nil)
-		_ = h.JWKS(c)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d", rec.Code)
-		}
-
 		var body map[string][]map[string]string
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-			t.Fatalf("failed to parse json response: %v", err)
+			t.Fatal(err)
 		}
-		keys := body["keys"]
-		if len(keys) != 1 {
-			t.Fatalf("expected 1 key, got %d", len(keys))
-		}
-		k := keys[0]
-		if k["kty"] != "RSA" || k["use"] != "sig" || k["alg"] != "RS256" || k["kid"] != "custom-key-id" {
-			t.Fatalf("unexpected key attributes: %+v", k)
-		}
-		if k["n"] == "" || k["e"] == "" {
-			t.Fatalf("missing modulus or exponent in key: %+v", k)
-		}
-	})
+		return body["keys"]
+	}
 
-	t.Run("configured_jwt_manager_default_keyid", func(t *testing.T) {
-		jwtMgr := generateTestJWTManager(t, "")
-		h := NewAuthHandler(log, &mockAuthService{}).WithJWTManager(jwtMgr)
-		c, rec := newTestContext(http.MethodGet, "/.well-known/jwks.json", nil)
-		_ = h.JWKS(c)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d", rec.Code)
-		}
+	mgr := generateTestJWTManager(t, "custom-key-id")
+	keys := serve(mgr)
+	if len(keys) != 1 || keys[0]["kid"] != "custom-key-id" || keys[0]["alg"] != "RS256" {
+		t.Fatalf("keys = %+v", keys)
+	}
+	n, _ := base64.RawURLEncoding.DecodeString(keys[0]["n"])
+	if new(big.Int).SetBytes(n).Cmp(mgr.PublicKey().N) != 0 {
+		t.Fatal("modulus does not match the signing key")
+	}
 
-		var body map[string][]map[string]string
-		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		if body["keys"][0]["kid"] != security.DefaultKeyID {
-			t.Fatalf("expected default key ID %q, got %q", security.DefaultKeyID, body["keys"][0]["kid"])
-		}
-	})
-}
-
-func TestAuthHandler_OpenIDConfiguration(t *testing.T) {
-	log := newTestLogger()
-	h := NewAuthHandler(log, &mockAuthService{})
-
-	t.Run("http_scheme", func(t *testing.T) {
-		c, rec := newTestContext(http.MethodGet, "/.well-known/openid-configuration", nil)
-		c.Request().Host = "auth.example.com"
-		_ = h.OpenIDConfiguration(c)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d", rec.Code)
-		}
-
-		var body map[string]any
-		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		if body["issuer"] != "http://auth.example.com" {
-			t.Fatalf("expected issuer http://auth.example.com, got %v", body["issuer"])
-		}
-		if body["authorization_endpoint"] != "http://auth.example.com/api/v1/auth/sso/authorize" {
-			t.Fatalf("unexpected authorization_endpoint: %v", body["authorization_endpoint"])
-		}
-		if body["token_endpoint"] != "http://auth.example.com/api/v1/auth/sso/callback" {
-			t.Fatalf("unexpected token_endpoint: %v", body["token_endpoint"])
-		}
-		if body["jwks_uri"] != "http://auth.example.com/.well-known/jwks.json" {
-			t.Fatalf("unexpected jwks_uri: %v", body["jwks_uri"])
-		}
-	})
-
-	t.Run("https_scheme_forwarded", func(t *testing.T) {
-		c, rec := newTestContext(http.MethodGet, "/.well-known/openid-configuration", nil)
-		c.Request().Host = "auth.zentrix.io"
-		c.Request().Header.Set("X-Forwarded-Proto", "https")
-		_ = h.OpenIDConfiguration(c)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d", rec.Code)
-		}
-
-		var body map[string]any
-		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		if body["issuer"] != "https://auth.zentrix.io" {
-			t.Fatalf("expected https issuer, got %v", body["issuer"])
-		}
-	})
-
-	t.Run("empty_host_defaults_localhost", func(t *testing.T) {
-		c, rec := newTestContext(http.MethodGet, "/.well-known/openid-configuration", nil)
-		c.Request().Host = ""
-		_ = h.OpenIDConfiguration(c)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d", rec.Code)
-		}
-
-		var body map[string]any
-		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		if body["issuer"] != "http://localhost" {
-			t.Fatalf("expected http://localhost, got %v", body["issuer"])
-		}
-	})
+	if keys := serve(generateTestJWTManager(t, "")); len(keys) != 1 || keys[0]["kid"] != "" {
+		t.Fatalf("token has no kid header, so the key must not have one: %+v", keys)
+	}
+	if keys := serve(nil); len(keys) != 0 {
+		t.Fatalf("no key configured: %+v", keys)
+	}
 }
 
 func TestMapAuthError_Exhaustive(t *testing.T) {

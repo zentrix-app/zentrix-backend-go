@@ -1,21 +1,12 @@
 package repository
 
-import (
-	"errors"
-
-	"github.com/jackc/pgx/v5/pgconn"
-)
+import "errors"
 
 var (
 	ErrUserNotFound       = errors.New("user not found")
 	ErrAdminNotFound      = errors.New("admin not found")
 	ErrTenantNotFound     = errors.New("tenant not found")
 	ErrTenantUserNotFound = errors.New("tenant user not found")
-	ErrDuplicate          = errors.New("duplicate record")
+	// ErrDuplicate is returned when a concurrent first login created the same row.
+	ErrDuplicate = errors.New("duplicate record")
 )
-
-// IsUniqueViolation tests whether an error is a PostgreSQL 23505 unique constraint violation.
-func IsUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr != nil && pgErr.Code == "23505"
-}

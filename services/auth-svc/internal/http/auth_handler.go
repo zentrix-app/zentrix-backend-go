@@ -1,10 +1,7 @@
 package http
 
 import (
-	"encoding/base64"
 	"errors"
-	"fmt"
-	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,7 +10,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
 )
@@ -21,7 +17,6 @@ import (
 type AuthHandler struct {
 	logger      logger.Logger
 	authService service.AuthService
-	jwtManager  *security.JWTManager
 }
 
 func NewAuthHandler(log logger.Logger, authService service.AuthService) *AuthHandler {
@@ -29,12 +24,6 @@ func NewAuthHandler(log logger.Logger, authService service.AuthService) *AuthHan
 		logger:      log,
 		authService: authService,
 	}
-}
-
-// WithJWTManager attaches the JWTManager for JWKS / OIDC functionality.
-func (h *AuthHandler) WithJWTManager(jwtManager *security.JWTManager) *AuthHandler {
-	h.jwtManager = jwtManager
-	return h
 }
 
 // Login godoc
@@ -225,121 +214,6 @@ func (h *AuthHandler) GetProfile(ctx echo.Context) error {
 	}
 
 	return response.Success(ctx, http.StatusOK, service.SuccessMessage, profile)
-}
-
-// RevokeTokenRequest represents a token revocation request per RFC 7009.
-type RevokeTokenRequest struct {
-	Token         string `json:"token"`
-	TokenTypeHint string `json:"token_type_hint,omitempty"`
-}
-
-// RevokeToken godoc
-// @Summary Revoke Token
-// @Description Revokes an access or refresh token per RFC 7009. Revocation is idempotent.
-// @Description In this stateless RS256 architecture, acknowledgment returns HTTP 200; actual token
-// @Description blacklisting is handled upstream at the API gateway / Redis layer.
-// @Tags Auth
-// @Accept json
-// @Produce json
-// @Param request body RevokeTokenRequest true "Token Revocation Request"
-// @Success 200 {object} response.ResponseModel "Token revoked"
-// @Failure 400 {object} response.ResponseModel "Bad request"
-// @Router /auth/token/revoke [post]
-func (h *AuthHandler) RevokeToken(ctx echo.Context) error {
-	var req RevokeTokenRequest
-	if err := ctx.Bind(&req); err != nil {
-		return response.BadRequest(ctx, "invalid request body")
-	}
-	req.Token = strings.TrimSpace(req.Token)
-	if req.Token == "" {
-		return response.BadRequest(ctx, "token is required")
-	}
-
-	// Idempotent RFC 7009 revocation acknowledgment.
-	return response.Success(ctx, http.StatusOK, "token revoked", map[string]any{"status": true})
-}
-
-// LogoutRequest represents an optional logout request payload.
-type LogoutRequest struct {
-	Token string `json:"token,omitempty"`
-}
-
-// Logout godoc
-// @Summary User / Admin Logout
-// @Description Logs out the current session. Idempotent operation accepting token in body or Authorization header.
-// @Description For stateless JWT sessions, client discards tokens while API gateway revokes refresh grants.
-// @Tags Auth
-// @Accept json
-// @Produce json
-// @Param request body LogoutRequest false "Optional Logout Request"
-// @Success 200 {object} response.ResponseModel "Logged out successfully"
-// @Router /auth/logout [post]
-func (h *AuthHandler) Logout(ctx echo.Context) error {
-	var req LogoutRequest
-	_ = ctx.Bind(&req)
-	return response.Success(ctx, http.StatusOK, "logged out successfully", map[string]any{"status": true})
-}
-
-// JWKS godoc
-// @Summary JSON Web Key Set (JWKS)
-// @Description Returns the RSA public keys used by auth-svc to verify RS256 JWT tokens.
-// @Tags System
-// @Produce json
-// @Success 200 {object} map[string]any "JWKS"
-// @Failure 500 {object} response.ResponseModel "Key unconfigured"
-// @Router /.well-known/jwks.json [get]
-func (h *AuthHandler) JWKS(ctx echo.Context) error {
-	if h.jwtManager == nil || h.jwtManager.PublicKey() == nil {
-		return response.InternalError(ctx, "jwt key is not configured", errors.New("jwt key is not configured"))
-	}
-	pubKey := h.jwtManager.PublicKey()
-	kid := h.jwtManager.KeyID()
-	if kid == "" {
-		kid = security.DefaultKeyID
-	}
-	nStr := base64.RawURLEncoding.EncodeToString(pubKey.N.Bytes())
-	eStr := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pubKey.E)).Bytes())
-
-	return ctx.JSON(http.StatusOK, map[string]any{
-		"keys": []map[string]string{{
-			"kty": "RSA",
-			"use": "sig",
-			"alg": "RS256",
-			"kid": kid,
-			"n":   nStr,
-			"e":   eStr,
-		}},
-	})
-}
-
-// OpenIDConfiguration godoc
-// @Summary OpenID Connect Discovery
-// @Description Returns the OIDC discovery metadata configuration.
-// @Tags System
-// @Produce json
-// @Success 200 {object} map[string]any "OIDC Configuration"
-// @Router /.well-known/openid-configuration [get]
-func (h *AuthHandler) OpenIDConfiguration(ctx echo.Context) error {
-	scheme := "http"
-	if ctx.IsTLS() || ctx.Request().Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	host := ctx.Request().Host
-	if host == "" {
-		host = "localhost"
-	}
-	baseURL := fmt.Sprintf("%s://%s", scheme, host)
-	return ctx.JSON(http.StatusOK, map[string]any{
-		"issuer":                                baseURL,
-		"authorization_endpoint":                baseURL + "/api/v1/auth/sso/authorize",
-		"token_endpoint":                        baseURL + "/api/v1/auth/sso/callback",
-		"jwks_uri":                              baseURL + "/.well-known/jwks.json",
-		"response_types_supported":              []string{"code"},
-		"subject_types_supported":               []string{"public"},
-		"id_token_signing_alg_values_supported": []string{"RS256"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"scopes_supported":                      []string{"openid", "email", "profile"},
-	})
 }
 
 func mapAuthError(ctx echo.Context, err error) error {

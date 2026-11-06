@@ -2,12 +2,10 @@ package repository
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
 )
 
@@ -275,49 +273,5 @@ func TestScanTenantUser_Error(t *testing.T) {
 	}
 	if tu != nil {
 		t.Fatalf("expected nil tenant user on error, got %+v", tu)
-	}
-}
-
-func TestSentinelErrors(t *testing.T) {
-	if ErrUserNotFound == nil || ErrUserNotFound.Error() != "user not found" {
-		t.Errorf("unexpected ErrUserNotFound: %v", ErrUserNotFound)
-	}
-	if ErrAdminNotFound == nil || ErrAdminNotFound.Error() != "admin not found" {
-		t.Errorf("unexpected ErrAdminNotFound: %v", ErrAdminNotFound)
-	}
-	if ErrTenantNotFound == nil || ErrTenantNotFound.Error() != "tenant not found" {
-		t.Errorf("unexpected ErrTenantNotFound: %v", ErrTenantNotFound)
-	}
-	if ErrTenantUserNotFound == nil || ErrTenantUserNotFound.Error() != "tenant user not found" {
-		t.Errorf("unexpected ErrTenantUserNotFound: %v", ErrTenantUserNotFound)
-	}
-	if ErrDuplicate == nil || ErrDuplicate.Error() != "duplicate record" {
-		t.Errorf("unexpected ErrDuplicate: %v", ErrDuplicate)
-	}
-}
-
-func TestIsUniqueViolation(t *testing.T) {
-	pgErr23505 := &pgconn.PgError{Code: "23505"}
-	if !IsUniqueViolation(pgErr23505) {
-		t.Errorf("expected IsUniqueViolation to be true for code 23505")
-	}
-
-	wrapped := fmt.Errorf("outer: %w", pgErr23505)
-	if !IsUniqueViolation(wrapped) {
-		t.Errorf("expected IsUniqueViolation to be true for wrapped code 23505")
-	}
-
-	pgErrOther := &pgconn.PgError{Code: "23503"}
-	if IsUniqueViolation(pgErrOther) {
-		t.Errorf("expected IsUniqueViolation to be false for code 23503")
-	}
-
-	genericErr := errors.New("some other error")
-	if IsUniqueViolation(genericErr) {
-		t.Errorf("expected IsUniqueViolation to be false for generic error")
-	}
-
-	if IsUniqueViolation(nil) {
-		t.Errorf("expected IsUniqueViolation to be false for nil error")
 	}
 }

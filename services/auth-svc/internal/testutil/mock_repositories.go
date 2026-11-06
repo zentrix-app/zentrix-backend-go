@@ -17,23 +17,6 @@ var (
 	_ repository.TenantUserRepository = (*MockTenantUserRepository)(nil)
 )
 
-// MockTransactionManager executes the transaction closure inline unless hooked.
-type MockTransactionManager struct {
-	WithinTransactionFn func(ctx context.Context, fn func(context.Context) error) error
-}
-
-// NewMockTransactionManager creates a new MockTransactionManager.
-func NewMockTransactionManager() *MockTransactionManager {
-	return &MockTransactionManager{}
-}
-
-func (m *MockTransactionManager) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
-	if m.WithinTransactionFn != nil {
-		return m.WithinTransactionFn(ctx, fn)
-	}
-	return fn(ctx)
-}
-
 // MockUserRepository is an in-memory mock implementation of repository.UserRepository.
 type MockUserRepository struct {
 	FindByEmailFn          func(ctx context.Context, email string) (*entity.User, error)
@@ -375,7 +358,6 @@ func (m *MockTenantRepository) Update(ctx context.Context, tenant *entity.Tenant
 type MockTenantUserRepository struct {
 	FindByIDFn           func(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error)
 	FindByExternalUUIDFn func(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error)
-	FindByUserIDFn       func(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error)
 	CreateFn             func(ctx context.Context, tu *entity.TenantUser) error
 	CreateMembershipFn   func(ctx context.Context, user *entity.User, membership *entity.TenantUser) error
 	UpdateFn             func(ctx context.Context, tu *entity.TenantUser) error
@@ -418,19 +400,6 @@ func (m *MockTenantUserRepository) FindByExternalUUID(ctx context.Context, tenan
 	}
 	for _, r := range m.Rows {
 		if r.TenantID == tenantID && r.ExternalUserUUID == externalUUID {
-			cp := *r
-			return &cp, nil
-		}
-	}
-	return nil, repository.ErrTenantUserNotFound
-}
-
-func (m *MockTenantUserRepository) FindByUserID(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error) {
-	if m.FindByUserIDFn != nil {
-		return m.FindByUserIDFn(ctx, tenantID, userID)
-	}
-	for _, r := range m.Rows {
-		if r.TenantID == tenantID && r.UserID == userID {
 			cp := *r
 			return &cp, nil
 		}
