@@ -14,7 +14,6 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
-	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/testutil"
 )
 
@@ -74,7 +73,7 @@ func statement(trades []entity.TradeLine, clawbacks []entity.ClawbackLine) *enti
 
 func TestWebhookAccountThenTradeOfMember(t *testing.T) {
 	p, store, pub := newTestProcessor()
-	store.TenantUsers.Memberships["exn-hung"] = hungTU
+	store.SetMembership(exness, "exn-hung", hungTU)
 
 	res, err := p.ProcessWebhook(context.Background(), exness, &entity.WebhookEnvelope{SchemaVersion: "1.0", Events: []entity.WebhookEvent{
 		event(t, entity.EventAccountUpsert, account("exn-hung", "51234567", "USD")),
@@ -87,7 +86,7 @@ func TestWebhookAccountThenTradeOfMember(t *testing.T) {
 	if ev.Type != contracts.RebateEventTrade || ev.TenantID != exness || ev.Trade.TenantUserID == nil || *ev.Trade.TenantUserID != hungTU {
 		t.Fatalf("event %+v", ev)
 	}
-	if ev.Trade.Symbol != "XAUUSD" || !ev.Trade.CloseTime.Equal(closeAt) || ev.Trade.TradingAccountID != store.TradingAccounts.Accounts["51234567"].ID {
+	if ev.Trade.Symbol != "XAUUSD" || !ev.Trade.CloseTime.Equal(closeAt) || ev.Trade.TradingAccountID != store.Account(exness, "51234567").ID {
 		t.Fatalf("trade %+v", ev.Trade)
 	}
 	if pub.Keys[0] != exness.String()+":51234567" {
@@ -103,7 +102,7 @@ func TestTradeOfUnknownAccountIsKeptForF0(t *testing.T) {
 	if len(pub.Events) != 1 || pub.Events[0].Trade.TenantUserID != nil {
 		t.Fatal("trade of an account without a member must be published without trader (F0 keeps 100%)")
 	}
-	acc := store.TradingAccounts.Accounts["999"]
+	acc := store.Account(exness, "999")
 	if acc == nil || acc.Currency != "USC" || acc.AccountType != entity.AccountTypeCent || acc.Platform != nil || acc.ExternalClientID != nil {
 		t.Fatalf("placeholder account = %+v", acc)
 	}
@@ -118,19 +117,19 @@ func TestAccountReportedLaterIsClaimedOnNextTrade(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if store.TradingAccounts.Accounts["51234567"].TenantUserID != nil {
+	if store.Account(exness, "51234567").TenantUserID != nil {
 		t.Fatal("no membership yet")
 	}
 
 	// The client logs in (auth-svc creates the membership), then trades.
-	store.TenantUsers.Memberships["exn-hung"] = hungTU
+	store.SetMembership(exness, "exn-hung", hungTU)
 	if _, err := p.IngestTrades(ctx, exness, []entity.TradeLine{trade("T-2", "51234567", "10", "USD")}); err != nil {
 		t.Fatal(err)
 	}
 	if got := pub.Events[0].Trade.TenantUserID; got == nil || *got != hungTU {
 		t.Fatal("trade after login must be attributed to the member")
 	}
-	if owner := store.TradingAccounts.Accounts["51234567"].TenantUserID; owner == nil || *owner != hungTU {
+	if owner := store.Account(exness, "51234567").TenantUserID; owner == nil || *owner != hungTU {
 		t.Fatal("account must be claimed by the member")
 	}
 }
@@ -138,7 +137,7 @@ func TestAccountReportedLaterIsClaimedOnNextTrade(t *testing.T) {
 func TestAccountUpsertRules(t *testing.T) {
 	ctx := context.Background()
 	p, store, _ := newTestProcessor()
-	store.TenantUsers.Memberships["exn-hung"] = hungTU
+	store.SetMembership(exness, "exn-hung", hungTU)
 	if err := p.account(ctx, exness, account("exn-hung", "51234567", "USD")); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +150,7 @@ func TestAccountUpsertRules(t *testing.T) {
 	}
 	archived := account("exn-hung", "51234567", "USD")
 	archived.Status = "ARCHIVED"
-	if err := p.account(ctx, exness, archived); err != nil || store.TradingAccounts.Accounts["51234567"].Status != "ARCHIVED" {
+	if err := p.account(ctx, exness, archived); err != nil || store.Account(exness, "51234567").Status != "ARCHIVED" {
 		t.Fatalf("status update: %v", err)
 	}
 	bad := account("exn-hung", "1", "USD")
@@ -167,18 +166,10 @@ func TestAccountUpsertRules(t *testing.T) {
 	if err := p.account(ctx, exness, account("exn-hung", "777", "USD")); err != nil {
 		t.Fatal(err)
 	}
-	if a := store.TradingAccounts.Accounts["777"]; a.ExternalClientID == nil || *a.ExternalClientID != "exn-hung" || a.Platform == nil || *a.Platform != "MT5" {
+	if a := store.Account(exness, "777"); a.ExternalClientID == nil || *a.ExternalClientID != "exn-hung" || a.Platform == nil || *a.Platform != "MT5" {
 		t.Fatalf("placeholder not completed: %+v", a)
 	}
 
-	// CAS conflict from DB layer during SaveAccount maps to domain ErrAccountOwnerConflict (not infra)
-	store.TradingAccounts.SaveAccountFn = func(ctx context.Context, acc *entity.TradingAccount) error {
-		return repository.ErrAccountOwnerConflict
-	}
-	defer func() { store.TradingAccounts.SaveAccountFn = nil }()
-	if err := p.account(ctx, exness, account("exn-hung", "777", "USD")); !errors.Is(err, ErrAccountOwnerConflict) || IsInfra(err) {
-		t.Fatalf("expected ErrAccountOwnerConflict from repository SaveAccount, got: %v (isInfra: %v)", err, IsInfra(err))
-	}
 }
 
 func TestWebhookRejectsPerEventAndEnvelope(t *testing.T) {
@@ -238,7 +229,7 @@ func TestInfraFailureFailsWholeRequest(t *testing.T) {
 
 func TestStatementTradesThenClawbacksPerOrder(t *testing.T) {
 	p, store, pub := newTestProcessor()
-	store.TenantUsers.Memberships["exn-hung"] = hungTU
+	store.SetMembership(exness, "exn-hung", hungTU)
 	st := statement(
 		[]entity.TradeLine{trade("88812345", "51234567", "1000", "USD")},
 		[]entity.ClawbackLine{{OriginalTicket: "88812345", AccountNumber: "51234567", Amount: decimal.RequireFromString("200"), Currency: "USD", Reason: "SCALPING"}},
@@ -259,7 +250,7 @@ func TestStatementTradesThenClawbacksPerOrder(t *testing.T) {
 	if pub.Keys[0] != pub.Keys[1] {
 		t.Fatal("trade and clawback of one account must share the partition key")
 	}
-	if rec := store.BrokerStatements.Statements[0]; rec.Status != entity.StatementProcessed || rec.LinesAccepted != 3 || rec.Source != "PULL" {
+	if rec := store.Statements()[0]; rec.Status != entity.StatementProcessed || rec.LinesAccepted != 3 || rec.Source != "PULL" {
 		t.Fatalf("statement record %+v", rec)
 	}
 }
@@ -275,7 +266,7 @@ func TestStatementTotalsMismatchAppliesNothing(t *testing.T) {
 	if len(pub.Events) != 0 {
 		t.Fatal("nothing from a mismatching statement may be applied")
 	}
-	if rec := store.BrokerStatements.Statements[0]; rec.Status != entity.StatementFailed || rec.Error == nil {
+	if rec := store.Statements()[0]; rec.Status != entity.StatementFailed || rec.Error == nil {
 		t.Fatalf("record %+v", rec)
 	}
 }
@@ -287,7 +278,7 @@ func TestStatementPartialAndUnknownClawbackAccount(t *testing.T) {
 	if err != nil || res.Rejected != 1 {
 		t.Fatalf("res %+v err %v", res, err)
 	}
-	if !strings.Contains(res.Errors[0].Reason, "unknown") || store.BrokerStatements.Statements[0].Status != entity.StatementPartial {
+	if !strings.Contains(res.Errors[0].Reason, "unknown") || store.Statements()[0].Status != entity.StatementPartial {
 		t.Fatalf("res %+v", res)
 	}
 }
@@ -360,12 +351,12 @@ func TestPullerRetriesAfterFailure(t *testing.T) {
 		now:       func() time.Time { return time.Date(2026, 10, 23, 5, 0, 0, 0, time.UTC) },
 	}
 	puller.RunOnce(context.Background())
-	if len(store.BrokerStatements.Statements) != 1 || store.BrokerStatements.Statements[0].Status != entity.StatementFailed {
+	if len(store.Statements()) != 1 || store.Statements()[0].Status != entity.StatementFailed {
 		t.Fatal("failed pull must be recorded")
 	}
 	fail = false
 	puller.RunOnce(context.Background())
-	if len(store.BrokerStatements.Statements) != 2 || store.BrokerStatements.Statements[1].Status != entity.StatementProcessed {
+	if len(store.Statements()) != 2 || store.Statements()[1].Status != entity.StatementProcessed {
 		t.Fatal("next tick must retry and succeed")
 	}
 }

@@ -1,7 +1,6 @@
 package http
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -108,8 +107,8 @@ func (h *BrokerHandler) WebhookIngest(ctx echo.Context) error {
 	}
 
 	var env entity.WebhookEnvelope
-	if err := bindStrictJSON(ctx, &env, "envelope"); err != nil {
-		return err
+	if err := decodeBody(ctx.Request().Body, &env); err != nil {
+		return response.BadRequest(ctx, "invalid JSON envelope: "+err.Error())
 	}
 
 	res, err := h.processor.ProcessWebhook(ctx.Request().Context(), tenantID, &env)
@@ -139,8 +138,8 @@ func (h *BrokerHandler) UploadStatement(ctx echo.Context) error {
 	}
 
 	var st entity.Statement
-	if err := bindStrictJSON(ctx, &st, "statement"); err != nil {
-		return err
+	if err := decodeBody(ctx.Request().Body, &st); err != nil {
+		return response.BadRequest(ctx, "invalid JSON statement: "+err.Error())
 	}
 
 	res, err := h.processor.ProcessStatement(ctx.Request().Context(), tenantID, &st, entity.StatementSourceUpload)
@@ -195,12 +194,9 @@ func (h *BrokerHandler) ListPartners(ctx echo.Context) error {
 
 func (h *BrokerHandler) fail(ctx echo.Context, err error) error {
 	switch {
-	case errors.Is(err, service.ErrInvalidEnvelope),
-		errors.Is(err, service.ErrAccountOwnerConflict),
-		errors.Is(err, service.ErrAccountTypeChange):
+	case errors.Is(err, service.ErrInvalidEnvelope):
 		return response.BadRequest(ctx, err.Error())
-	case errors.Is(err, service.ErrUnknownSource),
-		errors.Is(err, service.ErrUnknownAccount):
+	case errors.Is(err, service.ErrUnknownSource):
 		return response.NotFound(ctx, err.Error())
 	default:
 		if h.logger != nil {
@@ -211,22 +207,16 @@ func (h *BrokerHandler) fail(ctx echo.Context, err error) error {
 	}
 }
 
-// bindStrictJSON reads the request body and strictly decodes JSON into v, rejecting unknown fields.
-func bindStrictJSON(ctx echo.Context, v any, entityName string) error {
-	bodyBytes, err := io.ReadAll(ctx.Request().Body)
-	if err != nil {
-		return response.BadRequest(ctx, "failed to read request body")
-	}
-	if err := decodeBody(bodyBytes, v); err != nil {
-		return response.BadRequest(ctx, "invalid JSON "+entityName+": "+err.Error())
-	}
-	return nil
-}
-
 // decodeBody rejects unknown fields so a misspelled field is reported instead
 // of silently arriving as an empty value.
-func decodeBody(body []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(body))
+func decodeBody(body io.Reader, v any) error {
+	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected data after JSON body")
+	}
+	return nil
 }

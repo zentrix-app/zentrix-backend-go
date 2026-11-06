@@ -9,7 +9,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 )
 
-// SQL query constants for broker clients.
 const (
 	queryBrokerClientUpsert = `
 		INSERT INTO broker_clients (
@@ -20,21 +19,6 @@ const (
 			partner_code = CASE WHEN EXCLUDED.reported_at >= broker_clients.reported_at THEN EXCLUDED.partner_code ELSE broker_clients.partner_code END,
 			reported_at = GREATEST(EXCLUDED.reported_at, broker_clients.reported_at),
 			updated_at = $7
-	`
-
-	queryBrokerClientFindByClientID = `
-		SELECT tenant_id, external_client_id, is_partner, partner_code, reported_at, created_at, updated_at
-		FROM broker_clients
-		WHERE tenant_id = $1 AND external_client_id = $2
-		LIMIT 1
-	`
-
-	queryBrokerClientFindByClientIDForUpdate = `
-		SELECT tenant_id, external_client_id, is_partner, partner_code, reported_at, created_at, updated_at
-		FROM broker_clients
-		WHERE tenant_id = $1 AND external_client_id = $2
-		FOR UPDATE
-		LIMIT 1
 	`
 
 	queryBrokerClientListPartners = `
@@ -55,8 +39,6 @@ const (
 // BrokerClientRepository manages broker-reported client metadata and partner listings.
 type BrokerClientRepository interface {
 	UpsertClient(ctx context.Context, tenantID uuid.UUID, c entity.ClientUpsert, reportedAt time.Time) error
-	FindByClientID(ctx context.Context, tenantID uuid.UUID, clientID string) (*entity.BrokerClient, error)
-	FindByClientIDForUpdate(ctx context.Context, tenantID uuid.UUID, clientID string) (*entity.BrokerClient, error)
 	ListPartners(ctx context.Context, tenantID uuid.UUID) ([]entity.PartnerView, error)
 }
 
@@ -87,16 +69,6 @@ func (r *brokerClientRepository) UpsertClient(ctx context.Context, tenantID uuid
 		now,
 	)
 	return err
-}
-
-func (r *brokerClientRepository) FindByClientID(ctx context.Context, tenantID uuid.UUID, clientID string) (*entity.BrokerClient, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	return scanBrokerClient(executor.QueryRow(ctx, queryBrokerClientFindByClientID, tenantID, clientID))
-}
-
-func (r *brokerClientRepository) FindByClientIDForUpdate(ctx context.Context, tenantID uuid.UUID, clientID string) (*entity.BrokerClient, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	return scanBrokerClient(executor.QueryRow(ctx, queryBrokerClientFindByClientIDForUpdate, tenantID, clientID))
 }
 
 func (r *brokerClientRepository) ListPartners(ctx context.Context, tenantID uuid.UUID) ([]entity.PartnerView, error) {

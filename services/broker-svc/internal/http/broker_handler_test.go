@@ -24,6 +24,7 @@ import (
 var (
 	testKeys     *jwttest.Pair
 	testStore    *testutil.MockStore
+	testPub      *testutil.MockPublisher
 	exnessTenant = uuid.MustParse("00000000-0000-0000-0000-00000000e001")
 	xmTenant     = uuid.MustParse("00000000-0000-0000-0000-00000000e002")
 	exnessSecret = []byte("exness-webhook-secret-0123456789abcdef")
@@ -38,8 +39,8 @@ func setupTestApp(t *testing.T) *echo.Echo {
 	e := echo.New()
 	testKeys = jwttest.NewPair(t)
 	testStore = testutil.NewMockStore()
-	testStore.BrokerClients.Partners = []entity.PartnerView{{ClientID: "exn-minh"}}
-	testPub := testutil.NewMockPublisher()
+	testStore.Partners = []entity.PartnerView{{ClientID: "exn-minh"}}
+	testPub = testutil.NewMockPublisher()
 	log := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "info", Stdout: false}))
 	processor := service.NewProcessor(testStore, testPub, log)
 	puller := &service.StatementPuller{Processor: processor}
@@ -140,12 +141,32 @@ func TestWebhookRejections(t *testing.T) {
 		// The tenant is never taken from the body: an extra field is refused.
 		"tenant_id in body": {signedWebhook("xm", xmSecret, []byte(`{"schema_version":"1.0","tenant_id":"`+exnessTenant.String()+`","events":[]}`), now), http.StatusBadRequest},
 		"wrong schema":      {signedWebhook("exness", exnessSecret, []byte(`{"schema_version":"0.9","events":[]}`), now), http.StatusBadRequest},
+		"data after JSON":   {signedWebhook("exness", exnessSecret, append(tradeEnvelope("88812346"), []byte(` {}`)...), now), http.StatusBadRequest},
 	}
 	for name, tc := range cases {
 		resp := testRequest(app, tc.req)
 		if resp.StatusCode != tc.want {
 			t.Errorf("%s: status %d, want %d", name, resp.StatusCode, tc.want)
 		}
+	}
+}
+
+func TestWebhookUnknownFieldStopsProcessing(t *testing.T) {
+	app := setupTestApp(t)
+	body := bytes.Replace(tradeEnvelope("88812345"), []byte(`"events"`), []byte(`"evnts_note":"x","events"`), 1)
+
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, signedWebhook("exness", exnessSecret, body, time.Now()))
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400", rec.Code)
+	}
+	if len(testPub.Events) != 0 {
+		t.Fatalf("rejected envelope still published %d events", len(testPub.Events))
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("response is not a single JSON body: %q", rec.Body.String())
 	}
 }
 

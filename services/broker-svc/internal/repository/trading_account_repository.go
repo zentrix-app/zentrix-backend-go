@@ -11,34 +11,19 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 )
 
-// SQL query constants for trading accounts.
 const (
 	queryTradingAccountFindByNumber = `
 		SELECT id, tenant_id, tenant_user_id, external_client_id, account_number,
 		       platform, account_type, currency, status, created_at, updated_at
 		FROM trading_accounts
 		WHERE tenant_id = $1 AND account_number = $2
-		LIMIT 1
 	`
 
-	queryTradingAccountFindByNumberForUpdate = `
-		SELECT id, tenant_id, tenant_user_id, external_client_id, account_number,
-		       platform, account_type, currency, status, created_at, updated_at
-		FROM trading_accounts
-		WHERE tenant_id = $1 AND account_number = $2
-		FOR UPDATE
-		LIMIT 1
-	`
+	// NO KEY: does not block FK inserts into transactions (KEY SHARE) from wallet-svc.
+	queryTradingAccountFindByNumberForUpdate = queryTradingAccountFindByNumber + ` FOR NO KEY UPDATE`
 
-	queryTradingAccountFindByID = `
-		SELECT id, tenant_id, tenant_user_id, external_client_id, account_number,
-		       platform, account_type, currency, status, created_at, updated_at
-		FROM trading_accounts
-		WHERE id = $1
-		LIMIT 1
-	`
-
-	queryTradingAccountInsertAtomic = `
+	// DO UPDATE (not DO NOTHING) so RETURNING yields the existing row and, in a transaction, locks it.
+	queryTradingAccountInsertIfAbsent = `
 		INSERT INTO trading_accounts (
 			id, tenant_id, tenant_user_id, external_client_id, account_number,
 			platform, account_type, currency, status, created_at, updated_at
@@ -49,68 +34,52 @@ const (
 		          platform, account_type, currency, status, created_at, updated_at
 	`
 
-	queryTradingAccountSaveAtomic = `
+	queryTradingAccountSave = `
 		UPDATE trading_accounts SET
-			tenant_user_id = COALESCE($2, tenant_user_id),
-			external_client_id = COALESCE($3, external_client_id),
-			platform = COALESCE($4, platform),
+			tenant_user_id = $2,
+			external_client_id = $3,
+			platform = $4,
 			status = $5,
 			updated_at = $6
 		WHERE id = $1
-		  AND (external_client_id IS NULL OR $3 IS NULL OR external_client_id = $3)
-		  AND (tenant_user_id IS NULL OR $2 IS NULL OR tenant_user_id = $2)
 	`
 )
 
-// TradingAccountRepository manages MT4/MT5 trading account persistence and locking.
+// TradingAccountRepository persists MT4/MT5 trading accounts.
 type TradingAccountRepository interface {
-	// FindAccount returns (nil, nil) when the account is unknown (conforming to service.Store contract).
+	// FindAccount returns nil, nil when the account is unknown.
 	FindAccount(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*entity.TradingAccount, error)
-	// FindAccountForUpdate acquires a row-level lock (FOR UPDATE) within the current transaction.
+	// FindAccountForUpdate is FindAccount plus a row lock held until the transaction ends.
 	FindAccountForUpdate(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*entity.TradingAccount, error)
-	// FindByID returns the account or ErrTradingAccountNotFound.
-	FindByID(ctx context.Context, id uuid.UUID) (*entity.TradingAccount, error)
-	// CreateAccountIfAbsent safely inserts acc if absent, or returns the existing row atomically.
+	// CreateAccountIfAbsent inserts acc unless the account number exists, and returns the stored row.
 	CreateAccountIfAbsent(ctx context.Context, acc *entity.TradingAccount) (*entity.TradingAccount, error)
-	// SaveAccount updates mutable fields on an existing trading account.
+	// SaveAccount writes the mutable fields; callers hold the row lock.
 	SaveAccount(ctx context.Context, acc *entity.TradingAccount) error
-	// SaveAccountAtomic updates account fields guarding against owner reassignment.
-	SaveAccountAtomic(ctx context.Context, acc *entity.TradingAccount) error
 }
 
 type tradingAccountRepository struct {
 	db database.DBTX
 }
 
-// NewTradingAccountRepository creates a new TradingAccountRepository instance.
 func NewTradingAccountRepository(db database.DBTX) TradingAccountRepository {
 	return &tradingAccountRepository{db: db}
 }
 
 func (r *tradingAccountRepository) FindAccount(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*entity.TradingAccount, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	acc, err := scanTradingAccount(executor.QueryRow(ctx, queryTradingAccountFindByNumber, tenantID, accountNumber))
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, ErrTradingAccountNotFound) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return acc, nil
+	return r.find(ctx, queryTradingAccountFindByNumber, tenantID, accountNumber)
 }
 
 func (r *tradingAccountRepository) FindAccountForUpdate(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*entity.TradingAccount, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	acc, err := scanTradingAccount(executor.QueryRow(ctx, queryTradingAccountFindByNumberForUpdate, tenantID, accountNumber))
-	if err != nil {
-		return nil, err
-	}
-	return acc, nil
+	return r.find(ctx, queryTradingAccountFindByNumberForUpdate, tenantID, accountNumber)
 }
 
-func (r *tradingAccountRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.TradingAccount, error) {
+func (r *tradingAccountRepository) find(ctx context.Context, query string, tenantID uuid.UUID, accountNumber string) (*entity.TradingAccount, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	return scanTradingAccount(executor.QueryRow(ctx, queryTradingAccountFindByID, id))
+	acc, err := scanTradingAccount(executor.QueryRow(ctx, query, tenantID, accountNumber))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return acc, err
 }
 
 func (r *tradingAccountRepository) CreateAccountIfAbsent(ctx context.Context, acc *entity.TradingAccount) (*entity.TradingAccount, error) {
@@ -121,7 +90,7 @@ func (r *tradingAccountRepository) CreateAccountIfAbsent(ctx context.Context, ac
 	now := time.Now().UTC()
 	acc.CreatedAt, acc.UpdatedAt = now, now
 
-	return scanTradingAccount(executor.QueryRow(ctx, queryTradingAccountInsertAtomic,
+	return scanTradingAccount(executor.QueryRow(ctx, queryTradingAccountInsertIfAbsent,
 		acc.ID,
 		acc.TenantID,
 		acc.TenantUserID,
@@ -137,13 +106,9 @@ func (r *tradingAccountRepository) CreateAccountIfAbsent(ctx context.Context, ac
 }
 
 func (r *tradingAccountRepository) SaveAccount(ctx context.Context, acc *entity.TradingAccount) error {
-	return r.SaveAccountAtomic(ctx, acc)
-}
-
-func (r *tradingAccountRepository) SaveAccountAtomic(ctx context.Context, acc *entity.TradingAccount) error {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	acc.UpdatedAt = time.Now().UTC()
-	cmd, err := executor.Exec(ctx, queryTradingAccountSaveAtomic,
+	cmd, err := executor.Exec(ctx, queryTradingAccountSave,
 		acc.ID,
 		acc.TenantUserID,
 		acc.ExternalClientID,
@@ -155,17 +120,7 @@ func (r *tradingAccountRepository) SaveAccountAtomic(ctx context.Context, acc *e
 		return err
 	}
 	if cmd.RowsAffected() == 0 {
-		current, err := r.FindByID(ctx, acc.ID)
-		if err != nil {
-			return err
-		}
-		if current.ExternalClientID != nil && acc.ExternalClientID != nil && *current.ExternalClientID != *acc.ExternalClientID {
-			return ErrAccountOwnerConflict
-		}
-		if current.TenantUserID != nil && acc.TenantUserID != nil && *current.TenantUserID != *acc.TenantUserID {
-			return ErrAccountOwnerConflict
-		}
-		return ErrOptimisticLockFailed
+		return ErrTradingAccountNotFound
 	}
 	return nil
 }
