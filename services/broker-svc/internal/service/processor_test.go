@@ -14,6 +14,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/testutil"
 )
 
@@ -168,6 +169,15 @@ func TestAccountUpsertRules(t *testing.T) {
 	}
 	if a := store.TradingAccounts.Accounts["777"]; a.ExternalClientID == nil || *a.ExternalClientID != "exn-hung" || a.Platform == nil || *a.Platform != "MT5" {
 		t.Fatalf("placeholder not completed: %+v", a)
+	}
+
+	// CAS conflict from DB layer during SaveAccount maps to domain ErrAccountOwnerConflict (not infra)
+	store.TradingAccounts.SaveAccountFn = func(ctx context.Context, acc *entity.TradingAccount) error {
+		return repository.ErrAccountOwnerConflict
+	}
+	defer func() { store.TradingAccounts.SaveAccountFn = nil }()
+	if err := p.account(ctx, exness, account("exn-hung", "777", "USD")); !errors.Is(err, ErrAccountOwnerConflict) || IsInfra(err) {
+		t.Fatalf("expected ErrAccountOwnerConflict from repository SaveAccount, got: %v (isInfra: %v)", err, IsInfra(err))
 	}
 }
 

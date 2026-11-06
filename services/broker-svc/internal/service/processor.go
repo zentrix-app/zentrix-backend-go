@@ -13,11 +13,12 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/repository"
 )
 
 var (
-	ErrAccountOwnerConflict = errors.New("account already belongs to another client")
-	ErrAccountTypeChange    = errors.New("account type/currency differs from what was reported before")
+	ErrAccountOwnerConflict = repository.ErrAccountOwnerConflict
+	ErrAccountTypeChange    = repository.ErrAccountTypeChange
 	ErrUnknownAccount       = errors.New("account is unknown (no trade or ACCOUNT_UPSERT for it yet)")
 	ErrInvalidEnvelope      = errors.New("invalid envelope")
 )
@@ -258,7 +259,16 @@ func (p *Processor) account(ctx context.Context, tenantID uuid.UUID, a entity.Ac
 	if acc.TenantUserID == nil {
 		acc.TenantUserID = owner
 	}
-	return infra(p.store.SaveAccount(ctx, acc))
+	if err := p.store.SaveAccount(ctx, acc); err != nil {
+		if errors.Is(err, repository.ErrAccountOwnerConflict) {
+			return ErrAccountOwnerConflict
+		}
+		if errors.Is(err, repository.ErrAccountTypeChange) {
+			return ErrAccountTypeChange
+		}
+		return infra(err)
+	}
+	return nil
 }
 
 func (p *Processor) trade(ctx context.Context, tenantID uuid.UUID, t entity.TradeLine) error {
