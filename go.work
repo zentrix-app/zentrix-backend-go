@@ -9,5 +9,6 @@ use (
 	./services/notification-svc
 	./services/payout-svc
 	./services/wallet-svc
+	./tests/e2e
 	./tools/broker-sim
 )
