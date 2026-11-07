@@ -119,18 +119,11 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 			if event.FailureReason != nil && *event.FailureReason != "" {
 				reason = *event.FailureReason
 			}
-			if w.db != nil {
-				const query = `
-					UPDATE withdrawals
-					SET status = $1, failure_reason = $2, updated_at = $3
-					WHERE id = $4
-				`
-				_, _ = w.db.Exec(msgCtx, query,
-					entity.WithdrawalStatusNeedsReview,
-					reason,
-					time.Now().UTC(),
-					event.WithdrawalID,
-				)
+			if err := w.walletSvc.MarkWithdrawalNeedsReview(msgCtx, event.WithdrawalID, reason); err != nil {
+				if w.logger != nil {
+					w.logger.Error("failed to mark withdrawal for review", logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()))
+				}
+				return err
 			}
 		}
 

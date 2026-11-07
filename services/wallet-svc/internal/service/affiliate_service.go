@@ -360,43 +360,22 @@ func (s *affiliateService) postCommissionToWallet(
 	amount decimal.Decimal,
 	commTxID uuid.UUID,
 ) error {
-	var wallet *entity.WalletAccount
-	var updatedWallet *entity.WalletAccount
-	var lastErr error
-
-	for attempt := range 5 {
-		w, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
-		if err != nil {
-			return err
-		}
-		wallet = w
-
-		// Update balance atomically: AvailableBalance += amount
-		updatedWallet, err = s.walletRepo.UpdateBalances(ctx, wallet.ID, wallet.RowVersion, amount, decimal.Zero, decimal.Zero)
-		if err == nil {
-			lastErr = nil
-			break
-		}
-		if errors.Is(err, repository.ErrOptimisticLockFailed) {
-			lastErr = err
-			time.Sleep(time.Duration(10*(attempt+1)) * time.Millisecond)
-			continue
-		}
-		return err
+	// Create-or-credit in one statement: AvailableBalance += amount
+	updatedWallet, err := s.walletRepo.ApplyAvailableDelta(ctx, tenantID, tenantUserID, contracts.CurrencyUSD, amount)
+	if err != nil {
+		return fmt.Errorf("post commission to wallet failed: %w", err)
 	}
-	if lastErr != nil {
-		return fmt.Errorf("post commission to wallet failed after retries: %w", lastErr)
-	}
+
 	// Write immutable ledger entry
 	ledger := &entity.WalletLedger{
 		ID:              uuid.New(),
 		TenantID:        tenantID,
-		WalletAccountID: wallet.ID,
+		WalletAccountID: updatedWallet.ID,
 		Type:            entity.LedgerTypeCommission,
 		Amount:          amount,
-		AvailableBefore: wallet.AvailableBalance,
+		AvailableBefore: updatedWallet.AvailableBalance.Sub(amount),
 		AvailableAfter:  updatedWallet.AvailableBalance,
-		PendingBefore:   wallet.PendingBalance,
+		PendingBefore:   updatedWallet.PendingBalance,
 		PendingAfter:    updatedWallet.PendingBalance,
 		ReferenceType:   entity.LedgerRefCommissionTx,
 		ReferenceID:     commTxID,
@@ -619,43 +598,22 @@ func (s *affiliateService) postClawbackToWallet(
 	deductAmount decimal.Decimal,
 	commTxID uuid.UUID,
 ) error {
-	var wallet *entity.WalletAccount
-	var updatedWallet *entity.WalletAccount
-	var lastErr error
-
-	for attempt := range 5 {
-		w, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
-		if err != nil {
-			return err
-		}
-		wallet = w
-
-		// Update balance: AvailableBalance -= deductAmount (can go negative!)
-		updatedWallet, err = s.walletRepo.UpdateBalances(ctx, wallet.ID, wallet.RowVersion, deductAmount.Neg(), decimal.Zero, decimal.Zero)
-		if err == nil {
-			lastErr = nil
-			break
-		}
-		if errors.Is(err, repository.ErrOptimisticLockFailed) {
-			lastErr = err
-			time.Sleep(time.Duration(10*(attempt+1)) * time.Millisecond)
-			continue
-		}
-		return err
+	// Create-or-debit in one statement: AvailableBalance -= deductAmount (can go negative!)
+	updatedWallet, err := s.walletRepo.ApplyAvailableDelta(ctx, tenantID, tenantUserID, contracts.CurrencyUSD, deductAmount.Neg())
+	if err != nil {
+		return fmt.Errorf("post clawback to wallet failed: %w", err)
 	}
-	if lastErr != nil {
-		return fmt.Errorf("post clawback to wallet failed after retries: %w", lastErr)
-	}
+
 	// Write immutable ledger entry
 	ledger := &entity.WalletLedger{
 		ID:              uuid.New(),
 		TenantID:        tenantID,
-		WalletAccountID: wallet.ID,
+		WalletAccountID: updatedWallet.ID,
 		Type:            entity.LedgerTypeClawback,
 		Amount:          deductAmount, // stored positive
-		AvailableBefore: wallet.AvailableBalance,
+		AvailableBefore: updatedWallet.AvailableBalance.Add(deductAmount),
 		AvailableAfter:  updatedWallet.AvailableBalance,
-		PendingBefore:   wallet.PendingBalance,
+		PendingBefore:   updatedWallet.PendingBalance,
 		PendingAfter:    updatedWallet.PendingBalance,
 		ReferenceType:   entity.LedgerRefCommissionTx,
 		ReferenceID:     commTxID,

@@ -1,0 +1,317 @@
+package http
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
+	"github.com/shopspring/decimal"
+	coremw "github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
+)
+
+func TestWithdrawalHandler_RequestWithdrawal(t *testing.T) {
+	log := newTestLogger()
+	validTenantID := uuid.New().String()
+	validUserID := uuid.New().String()
+	validWalletID := uuid.New().String()
+	validAddr := "0x71C84183204990235b575445637270B767E91102"
+
+	t.Run("invalid json body", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
+
+		if err := h.RequestWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("invalid tenant_id", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		body := `{"tenant_id":"bad","tenant_user_id":"` + validUserID + `","user_wallet_id":"` + validWalletID + `","amount":"50.00"}`
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+
+		if err := h.RequestWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("invalid tenant_user_id", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"bad","user_wallet_id":"` + validWalletID + `","amount":"50.00"}`
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+
+		if err := h.RequestWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("invalid user_wallet_id", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","user_wallet_id":"bad","amount":"50.00"}`
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+
+		if err := h.RequestWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("invalid amount format", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","user_wallet_id":"` + validWalletID + `","amount":"not-a-decimal"}`
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+
+		if err := h.RequestWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("service error returns 400", func(t *testing.T) {
+		walletSvc := &mockWalletService{
+			requestWithdrawalFn: func(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error) {
+				return nil, errors.New("insufficient available balance")
+			},
+		}
+		h := NewWithdrawalHandler(log, walletSvc)
+		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","user_wallet_id":"` + validWalletID + `","amount":"1000.00","wallet_address":"` + validAddr + `"}`
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+
+		if err := h.RequestWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("success returns 201", func(t *testing.T) {
+		walletSvc := &mockWalletService{
+			requestWithdrawalFn: func(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error) {
+				return &entity.Withdrawal{
+					ID:            uuid.New(),
+					TenantID:      cmd.TenantID,
+					TenantUserID:  cmd.TenantUserID,
+					Amount:        cmd.Amount,
+					Fee:           decimal.NewFromFloat(0.2),
+					ReceiveAmount: cmd.Amount.Sub(decimal.NewFromFloat(0.2)),
+					Status:        "REQUESTED",
+				}, nil
+			},
+		}
+		h := NewWithdrawalHandler(log, walletSvc)
+		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","user_wallet_id":"` + validWalletID + `","amount":"100.00","wallet_address":"` + validAddr + `"}`
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+
+		if err := h.RequestWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusCreated {
+			t.Errorf("expected status 201, got %d", rec.Code)
+		}
+	})
+}
+
+func TestWithdrawalHandler_ConfirmWithdrawal(t *testing.T) {
+	log := newTestLogger()
+	validID := uuid.New()
+	adminID := uuid.New()
+
+	t.Run("invalid withdrawal id param", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(`{"block_number":123,"tx_hash":"0xabc"}`))
+		c.SetParamNames("id")
+		c.SetParamValues("bad-uuid")
+
+		if err := h.ConfirmWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("invalid request body", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
+		c.SetParamNames("id")
+		c.SetParamValues(validID.String())
+
+		if err := h.ConfirmWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("service error returns 400", func(t *testing.T) {
+		walletSvc := &mockWalletService{
+			confirmWithdrawalFn: func(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error) {
+				return nil, errors.New("cannot confirm non-broadcasted withdrawal")
+			},
+		}
+		h := NewWithdrawalHandler(log, walletSvc)
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(`{"block_number":123,"tx_hash":"0xabc"}`))
+		c.SetParamNames("id")
+		c.SetParamValues(validID.String())
+		asAdmin(c, adminID)
+
+		if err := h.ConfirmWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("success returns 200", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(`{"block_number":123,"tx_hash":"0xabc"}`))
+		c.SetParamNames("id")
+		c.SetParamValues(validID.String())
+		asAdmin(c, adminID)
+
+		if err := h.ConfirmWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected status 200, got %d", rec.Code)
+		}
+	})
+}
+
+func TestWithdrawalHandler_FailWithdrawal(t *testing.T) {
+	log := newTestLogger()
+	validID := uuid.New()
+	adminID := uuid.New()
+
+	t.Run("invalid withdrawal id param", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(`{"reason":"network gas failed"}`))
+		c.SetParamNames("id")
+		c.SetParamValues("bad-uuid")
+
+		if err := h.FailWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("invalid request body", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
+		c.SetParamNames("id")
+		c.SetParamValues(validID.String())
+
+		if err := h.FailWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("service error returns 400", func(t *testing.T) {
+		walletSvc := &mockWalletService{
+			failWithdrawalFn: func(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error) {
+				return nil, errors.New("cannot fail completed withdrawal")
+			},
+		}
+		h := NewWithdrawalHandler(log, walletSvc)
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(`{"reason":"network error"}`))
+		c.SetParamNames("id")
+		c.SetParamValues(validID.String())
+		asAdmin(c, adminID)
+
+		if err := h.FailWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("success returns 200", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(`{"reason":"network error"}`))
+		c.SetParamNames("id")
+		c.SetParamValues(validID.String())
+		asAdmin(c, adminID)
+
+		if err := h.FailWithdrawal(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected status 200, got %d", rec.Code)
+		}
+	})
+}
+
+func asAdmin(c echo.Context, adminID uuid.UUID) {
+	c.Set(coremw.LocalsCaller, &security.CallerClaims{IsAdmin: true, AdminID: adminID.String()})
+}
+
+func TestWithdrawalHandler_SettleRecordsReviewer(t *testing.T) {
+	log := newTestLogger()
+	validID, adminID := uuid.New(), uuid.New()
+
+	for _, tc := range []struct {
+		name string
+		body string
+		call func(*WithdrawalHandler, echo.Context) error
+	}{
+		{"confirm", `{"block_number":123,"tx_hash":"0xabc"}`, (*WithdrawalHandler).ConfirmWithdrawal},
+		{"fail", `{"reason":"tx never mined"}`, (*WithdrawalHandler).FailWithdrawal},
+	} {
+		t.Run(tc.name+" without admin identity is forbidden", func(t *testing.T) {
+			h := NewWithdrawalHandler(log, &mockWalletService{})
+			c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(tc.body))
+			c.SetParamNames("id")
+			c.SetParamValues(validID.String())
+			if err := tc.call(h, c); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("expected 403, got %d", rec.Code)
+			}
+		})
+
+		t.Run(tc.name+" passes the admin as reviewer", func(t *testing.T) {
+			svc := &mockWalletService{}
+			h := NewWithdrawalHandler(log, svc)
+			c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(tc.body))
+			c.SetParamNames("id")
+			c.SetParamValues(validID.String())
+			asAdmin(c, adminID)
+			if err := tc.call(h, c); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusOK || svc.lastAdminID != adminID {
+				t.Errorf("expected 200 with reviewer %s, got %d / %s", adminID, rec.Code, svc.lastAdminID)
+			}
+		})
+	}
+}

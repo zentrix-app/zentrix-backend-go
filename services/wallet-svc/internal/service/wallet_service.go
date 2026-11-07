@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,7 +20,14 @@ import (
 
 var (
 	ErrInvalidWithdrawalAmount = errors.New("withdrawal amount must be at least 10 USDT")
-	ErrInactiveWallet          = errors.New("user payout wallet is not in ACTIVE state")
+	ErrIdempotencyKeyConflict  = errors.New("idempotency key already used by another request")
+	ErrPayoutWalletNotActive   = errors.New("payout wallet not found, not owned by user, or not verified")
+)
+
+var (
+	// NEEDS_REVIEW is settled by an admin after a manual on-chain check (user-spec §6).
+	settleableWithdrawalStatuses = []string{entity.WithdrawalStatusPending, entity.WithdrawalStatusBroadcast, entity.WithdrawalStatusNeedsReview}
+	reviewableWithdrawalStatuses = []string{entity.WithdrawalStatusPending, entity.WithdrawalStatusBroadcast}
 )
 
 type RequestWithdrawalCommand struct {
@@ -35,12 +44,17 @@ type WalletService interface {
 	RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error)
 	ConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error)
 	FailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error)
+	MarkWithdrawalNeedsReview(ctx context.Context, withdrawalID uuid.UUID, reason string) error
+	// AdminConfirmWithdrawal / AdminFailWithdrawal settle manually and record the admin in reviewed_by.
+	AdminConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string, adminID uuid.UUID) (*entity.Withdrawal, error)
+	AdminFailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string, adminID uuid.UUID) (*entity.Withdrawal, error)
 }
 
 type walletService struct {
 	txManager      repository.TransactionManager
 	walletRepo     repository.WalletRepository
 	withdrawalRepo repository.WithdrawalRepository
+	userWalletRepo repository.UserWalletRepository
 	tenantUserRepo repository.TenantUserRepository
 	userRepo       repository.UserRepository
 	publisher      messaging.Publisher
@@ -51,6 +65,7 @@ func NewWalletService(
 	txManager repository.TransactionManager,
 	walletRepo repository.WalletRepository,
 	withdrawalRepo repository.WithdrawalRepository,
+	userWalletRepo repository.UserWalletRepository,
 	tenantUserRepo repository.TenantUserRepository,
 	userRepo repository.UserRepository,
 	publisher messaging.Publisher,
@@ -60,6 +75,7 @@ func NewWalletService(
 		txManager:      txManager,
 		walletRepo:     walletRepo,
 		withdrawalRepo: withdrawalRepo,
+		userWalletRepo: userWalletRepo,
 		tenantUserRepo: tenantUserRepo,
 		userRepo:       userRepo,
 		publisher:      publisher,
@@ -81,27 +97,58 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 	}
 
 	var withdrawal *entity.Withdrawal
+	created := false
 
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
-		// 1. Idempotency check: if request with same key exists, return existing
-		existing, err := s.withdrawalRepo.FindByIdempotencyKey(txCtx, cmd.TenantID, cmd.IdempotencyKey)
-		if err == nil && existing != nil {
-			withdrawal = existing
-			return nil
+		// Lock order: tenant user -> wallet account (held until commit).
+		if err := s.userWalletRepo.LockByTenantUser(txCtx, cmd.TenantID, cmd.TenantUserID); err != nil {
+			return err
 		}
-
-		wallet, err := s.walletRepo.GetOrCreate(txCtx, cmd.TenantID, cmd.TenantUserID, contracts.CurrencyUSD)
+		wallet, err := s.walletRepo.GetOrCreateForUpdate(txCtx, cmd.TenantID, cmd.TenantUserID, contracts.CurrencyUSD)
 		if err != nil {
 			return err
 		}
 
-		// 2. Rule from Section 6 & 7:
+		// 1. Idempotency: replay only if the key belongs to the same request
+		existing, err := s.withdrawalRepo.FindByIdempotencyKey(txCtx, cmd.TenantID, cmd.IdempotencyKey)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			if existing.TenantUserID != cmd.TenantUserID || existing.UserWalletID != cmd.UserWalletID || !existing.Amount.Equal(cmd.Amount) {
+				return ErrIdempotencyKeyConflict
+			}
+			withdrawal = existing
+			return nil
+		}
+
+		// Payout address always comes from the user's OTP-verified wallet
+		payout, err := s.userWalletRepo.FindByID(txCtx, cmd.UserWalletID)
+		if errors.Is(err, repository.ErrWalletNotFound) {
+			return ErrPayoutWalletNotActive
+		}
+		if err != nil {
+			return err
+		}
+		if payout.TenantID != cmd.TenantID || payout.TenantUserID != cmd.TenantUserID || payout.Status != entity.UserWalletStatusActive {
+			return ErrPayoutWalletNotActive
+		}
+		if cmd.WalletAddress != "" && !strings.EqualFold(cmd.WalletAddress, payout.WalletAddress) {
+			return ErrPayoutWalletNotActive
+		}
+
+		// 2. Cannot withdraw if wallet account is frozen
+		if wallet.Status == entity.WalletStatusFrozen {
+			return repository.ErrWalletFrozen
+		}
+
+		// 3. Rule from Section 6 & 7:
 		// Cannot withdraw if AvailableBalance is negative (due to clawbacks)
 		if wallet.AvailableBalance.IsNegative() {
 			return repository.ErrNegativeBalanceBlock
 		}
 
-		// 3. Must have sufficient available balance
+		// 4. Must have sufficient available balance
 		if wallet.AvailableBalance.LessThan(cmd.Amount) {
 			return repository.ErrInsufficientBalance
 		}
@@ -113,11 +160,10 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return fmt.Errorf("receive amount must be positive after 0.2 USDT fee")
 		}
 
-		// Step 1 of lifecycle: Available - W, Pending + W
-		updatedWallet, err := s.walletRepo.UpdateBalances(
+		// Step 1 of lifecycle: Available - W, Pending + W (atomic delta update protected by FOR UPDATE row lock)
+		updatedWallet, err := s.walletRepo.AdjustBalances(
 			txCtx,
 			wallet.ID,
-			wallet.RowVersion,
 			cmd.Amount.Neg(), // AvailDelta: -Amount
 			cmd.Amount,       // PendDelta: +Amount
 			decimal.Zero,     // WithDelta: 0
@@ -136,14 +182,18 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			Fee:             fee,
 			ReceiveAmount:   receiveAmount,
 			Network:         entity.NetworkBEP20,
-			WalletAddress:   cmd.WalletAddress,
+			WalletAddress:   payout.WalletAddress,
 			Status:          entity.WithdrawalStatusPending,
 			IdempotencyKey:  cmd.IdempotencyKey,
 			RequestedAt:     time.Now().UTC(),
 		}
 		if err := s.withdrawalRepo.Create(txCtx, withdrawal); err != nil {
+			if database.IsUniqueViolation(err) {
+				return ErrIdempotencyKeyConflict
+			}
 			return err
 		}
+		created = true
 
 		// Write ledger entry: WITHDRAW_HOLD
 		ledger := &entity.WalletLedger{
@@ -208,7 +258,7 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 	})
 
 	// Fallback direct publishing only if outbox is not configured (e.g. mock test environment)
-	if err == nil && withdrawal != nil && s.outboxRepo == nil && s.publisher != nil {
+	if err == nil && created && s.outboxRepo == nil && s.publisher != nil {
 		var recipientEmail string
 		if s.tenantUserRepo != nil && s.userRepo != nil {
 			tu, errFind := s.tenantUserRepo.FindByID(ctx, cmd.TenantUserID)
@@ -235,129 +285,150 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 		_ = s.publisher.Publish(ctx, contracts.TopicWithdrawalsRequested, withdrawal.TenantUserID.String(), reqEvent)
 	}
 
-	return withdrawal, err
+	if err != nil {
+		return nil, err
+	}
+	return withdrawal, nil
 }
 
 func (s *walletService) ConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error) {
-	var withdrawal *entity.Withdrawal
-
-	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
-		w, err := s.withdrawalRepo.FindByID(txCtx, withdrawalID)
-		if err != nil {
-			return err
-		}
-		if w.Status == entity.WithdrawalStatusConfirmed {
-			withdrawal = w
-			return nil
-		}
-		if w.Status != entity.WithdrawalStatusPending && w.Status != entity.WithdrawalStatusBroadcast {
-			return fmt.Errorf("cannot confirm withdrawal in %s state", w.Status)
-		}
-
-		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, contracts.CurrencyUSD)
-		if err != nil {
-			return err
-		}
-
-		// Step 3 of lifecycle: Pending - W, TotalWithdrawn + W
-		updatedWallet, err := s.walletRepo.UpdateBalances(
-			txCtx,
-			wallet.ID,
-			wallet.RowVersion,
-			decimal.Zero, // AvailDelta: 0
-			w.Amount.Neg(), // PendDelta: -Amount
-			w.Amount,     // WithDelta: +Amount
-		)
-		if err != nil {
-			return err
-		}
-
-		// Update withdrawal status
-		now := time.Now().UTC()
-		w.Status = entity.WithdrawalStatusConfirmed
-		w.TxHash = &txHash
-		w.ConfirmedBlock = &blockNumber
-		w.CompletedAt = &now
-
-		if err := s.withdrawalRepo.UpdateStatus(txCtx, w.ID, entity.WithdrawalStatusConfirmed, &txHash, nil); err != nil {
-			return err
-		}
-
-		// Write ledger entry: WITHDRAW_SUCCESS
-		ledger := &entity.WalletLedger{
-			ID:              uuid.New(),
-			TenantID:        w.TenantID,
-			WalletAccountID: wallet.ID,
-			Type:            entity.LedgerTypeWithdrawSuccess,
-			Amount:          w.Amount,
-			AvailableBefore: wallet.AvailableBalance,
-			AvailableAfter:  updatedWallet.AvailableBalance,
-			PendingBefore:   wallet.PendingBalance,
-			PendingAfter:    updatedWallet.PendingBalance,
-			ReferenceType:   entity.LedgerRefWithdrawal,
-			ReferenceID:     w.ID,
-			CreatedAt:       now,
-		}
-		withdrawal = w
-		return s.walletRepo.CreateLedger(txCtx, ledger)
+	return s.settleWithdrawal(ctx, withdrawalID, withdrawalSettlement{
+		verb:        "confirm",
+		target:      entity.WithdrawalStatusConfirmed,
+		ledgerType:  entity.LedgerTypeWithdrawSuccess,
+		txHash:      &txHash,
+		blockNumber: &blockNumber,
 	})
-
-	return withdrawal, err
 }
 
 func (s *walletService) FailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error) {
+	return s.settleWithdrawal(ctx, withdrawalID, withdrawalSettlement{
+		verb:       "fail",
+		target:     entity.WithdrawalStatusFailed,
+		ledgerType: entity.LedgerTypeWithdrawRefund,
+		refund:     true,
+		reason:     &reason,
+	})
+}
+
+func (s *walletService) AdminConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string, adminID uuid.UUID) (*entity.Withdrawal, error) {
+	return s.settleWithdrawal(ctx, withdrawalID, withdrawalSettlement{
+		verb:        "confirm",
+		target:      entity.WithdrawalStatusConfirmed,
+		ledgerType:  entity.LedgerTypeWithdrawSuccess,
+		txHash:      &txHash,
+		blockNumber: &blockNumber,
+		reviewedBy:  &adminID,
+	})
+}
+
+func (s *walletService) AdminFailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string, adminID uuid.UUID) (*entity.Withdrawal, error) {
+	return s.settleWithdrawal(ctx, withdrawalID, withdrawalSettlement{
+		verb:       "fail",
+		target:     entity.WithdrawalStatusFailed,
+		ledgerType: entity.LedgerTypeWithdrawRefund,
+		refund:     true,
+		reason:     &reason,
+		reviewedBy: &adminID,
+	})
+}
+
+// MarkWithdrawalNeedsReview hands an unresolved withdrawal to an admin. A late event for an
+// already settled or reviewed withdrawal is ignored, so it can never overwrite a final state.
+func (s *walletService) MarkWithdrawalNeedsReview(ctx context.Context, withdrawalID uuid.UUID, reason string) error {
+	err := s.withdrawalRepo.TransitionStatus(ctx, withdrawalID, reviewableWithdrawalStatuses, repository.WithdrawalTransition{
+		Status:        entity.WithdrawalStatusNeedsReview,
+		FailureReason: &reason,
+	})
+	if errors.Is(err, repository.ErrWithdrawalStateConflict) {
+		return nil
+	}
+	return err
+}
+
+type withdrawalSettlement struct {
+	verb        string // used in error messages
+	target      string
+	ledgerType  string
+	refund      bool // pending -> available instead of pending -> total withdrawn
+	txHash      *string
+	reason      *string
+	blockNumber *int64
+	reviewedBy  *uuid.UUID
+}
+
+// settleWithdrawal settles a held withdrawal exactly once: the row lock serializes
+// concurrent confirm/fail calls and TransitionStatus guards the source state.
+func (s *walletService) settleWithdrawal(ctx context.Context, withdrawalID uuid.UUID, st withdrawalSettlement) (*entity.Withdrawal, error) {
 	var withdrawal *entity.Withdrawal
 
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
-		w, err := s.withdrawalRepo.FindByID(txCtx, withdrawalID)
+		w, err := s.withdrawalRepo.FindByIDForUpdate(txCtx, withdrawalID)
 		if err != nil {
 			return err
 		}
-		if w.Status == entity.WithdrawalStatusFailed {
+		if w.Status == st.target {
 			withdrawal = w
 			return nil
 		}
-		if w.Status != entity.WithdrawalStatusPending && w.Status != entity.WithdrawalStatusBroadcast {
-			return fmt.Errorf("cannot fail withdrawal in %s state", w.Status)
-		}
-
-		wallet, err := s.walletRepo.FindByTenantUser(txCtx, w.TenantID, w.TenantUserID, contracts.CurrencyUSD)
-		if err != nil {
-			return err
-		}
-
-		// Step 4 of lifecycle: Pending - W, Available + W (refund)
-		updatedWallet, err := s.walletRepo.UpdateBalances(
-			txCtx,
-			wallet.ID,
-			wallet.RowVersion,
-			w.Amount,       // AvailDelta: +Amount (refunded)
-			w.Amount.Neg(), // PendDelta: -Amount
-			decimal.Zero,   // WithDelta: 0
-		)
-		if err != nil {
-			return err
+		if !slices.Contains(settleableWithdrawalStatuses, w.Status) {
+			return fmt.Errorf("cannot %s withdrawal in %s state", st.verb, w.Status)
 		}
 
 		now := time.Now().UTC()
-		w.Status = entity.WithdrawalStatusFailed
-		w.FailureReason = &reason
-		w.CompletedAt = &now
-
-		if err := s.withdrawalRepo.UpdateStatus(txCtx, w.ID, entity.WithdrawalStatusFailed, nil, &reason); err != nil {
+		confirmed := !st.refund
+		if err := s.withdrawalRepo.TransitionStatus(txCtx, w.ID, settleableWithdrawalStatuses, repository.WithdrawalTransition{
+			Status:             st.target,
+			TxHash:             st.txHash,
+			FailureReason:      st.reason,
+			ClearFailureReason: confirmed,
+			ConfirmedBlock:     st.blockNumber,
+			CompletedAt:        &now,
+			ReviewedBy:         st.reviewedBy,
+		}); err != nil {
 			return err
 		}
 
-		// Write ledger entry: WITHDRAW_REFUND
+		// Step 3 (confirm): Pending - W, TotalWithdrawn + W
+		// Step 4 (fail):    Pending - W, Available + W (refund)
+		availDelta, withDelta := decimal.Zero, w.Amount
+		if st.refund {
+			availDelta, withDelta = w.Amount, decimal.Zero
+		}
+		pendDelta := w.Amount.Neg()
+		updatedWallet, err := s.walletRepo.AdjustBalances(txCtx, w.WalletAccountID, availDelta, pendDelta, withDelta)
+		if err != nil {
+			return err
+		}
+
+		w.Status = st.target
+		if st.txHash != nil {
+			w.TxHash = st.txHash
+		}
+		if st.reason != nil {
+			w.FailureReason = st.reason
+		}
+		if confirmed {
+			w.FailureReason = nil
+		}
+		if st.reviewedBy != nil {
+			w.ReviewedBy = st.reviewedBy
+		}
+		if st.blockNumber != nil {
+			w.ConfirmedBlock = st.blockNumber
+		}
+		w.CompletedAt = &now
+
+		// Before-balances derive from the UPDATE result so interleaved credits can't skew them.
 		ledger := &entity.WalletLedger{
 			ID:              uuid.New(),
 			TenantID:        w.TenantID,
-			WalletAccountID: wallet.ID,
-			Type:            entity.LedgerTypeWithdrawRefund,
+			WalletAccountID: w.WalletAccountID,
+			Type:            st.ledgerType,
 			Amount:          w.Amount,
-			AvailableBefore: wallet.AvailableBalance,
+			AvailableBefore: updatedWallet.AvailableBalance.Sub(availDelta),
 			AvailableAfter:  updatedWallet.AvailableBalance,
-			PendingBefore:   wallet.PendingBalance,
+			PendingBefore:   updatedWallet.PendingBalance.Sub(pendDelta),
 			PendingAfter:    updatedWallet.PendingBalance,
 			ReferenceType:   entity.LedgerRefWithdrawal,
 			ReferenceID:     w.ID,
@@ -366,6 +437,8 @@ func (s *walletService) FailWithdrawal(ctx context.Context, withdrawalID uuid.UU
 		withdrawal = w
 		return s.walletRepo.CreateLedger(txCtx, ledger)
 	})
-
-	return withdrawal, err
+	if err != nil {
+		return nil, err
+	}
+	return withdrawal, nil
 }

@@ -3,6 +3,7 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,12 +14,25 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/worker"
 )
 
+// mockWalletService records calls made from the subscriber goroutine.
 type mockWalletService struct {
+	mu              sync.Mutex
 	confirmedID     uuid.UUID
 	confirmedBlock  int64
 	confirmedTxHash string
 	failedID        uuid.UUID
 	failedReason    string
+	reviewID        uuid.UUID
+	reviewReason    string
+}
+
+func (m *mockWalletService) snapshot() mockWalletService {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return mockWalletService{
+		confirmedID: m.confirmedID, confirmedBlock: m.confirmedBlock, confirmedTxHash: m.confirmedTxHash,
+		failedID: m.failedID, failedReason: m.failedReason, reviewID: m.reviewID, reviewReason: m.reviewReason,
+	}
 }
 
 func (m *mockWalletService) GetWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error) {
@@ -30,6 +44,8 @@ func (m *mockWalletService) RequestWithdrawal(ctx context.Context, cmd service.R
 }
 
 func (m *mockWalletService) ConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.confirmedID = withdrawalID
 	m.confirmedBlock = blockNumber
 	m.confirmedTxHash = txHash
@@ -37,9 +53,27 @@ func (m *mockWalletService) ConfirmWithdrawal(ctx context.Context, withdrawalID 
 }
 
 func (m *mockWalletService) FailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.failedID = withdrawalID
 	m.failedReason = reason
 	return &entity.Withdrawal{ID: withdrawalID, Status: entity.WithdrawalStatusFailed}, nil
+}
+
+func (m *mockWalletService) AdminConfirmWithdrawal(context.Context, uuid.UUID, int64, string, uuid.UUID) (*entity.Withdrawal, error) {
+	return nil, nil
+}
+
+func (m *mockWalletService) AdminFailWithdrawal(context.Context, uuid.UUID, string, uuid.UUID) (*entity.Withdrawal, error) {
+	return nil, nil
+}
+
+func (m *mockWalletService) MarkWithdrawalNeedsReview(ctx context.Context, withdrawalID uuid.UUID, reason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reviewID = withdrawalID
+	m.reviewReason = reason
+	return nil
 }
 
 func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
@@ -74,14 +108,15 @@ func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
 	// Wait briefly for in-memory bus dispatch
 	time.Sleep(50 * time.Millisecond)
 
-	if mockSvc.confirmedID != wID {
-		t.Errorf("expected confirmed ID %s, got %s", wID, mockSvc.confirmedID)
+	got := mockSvc.snapshot()
+	if got.confirmedID != wID {
+		t.Errorf("expected confirmed ID %s, got %s", wID, got.confirmedID)
 	}
-	if mockSvc.confirmedBlock != blockNum {
-		t.Errorf("expected block %d, got %d", blockNum, mockSvc.confirmedBlock)
+	if got.confirmedBlock != blockNum {
+		t.Errorf("expected block %d, got %d", blockNum, got.confirmedBlock)
 	}
-	if mockSvc.confirmedTxHash != txHash {
-		t.Errorf("expected txHash %s, got %s", txHash, mockSvc.confirmedTxHash)
+	if got.confirmedTxHash != txHash {
+		t.Errorf("expected txHash %s, got %s", txHash, got.confirmedTxHash)
 	}
 
 	// 2. Emit FAILED status update
@@ -100,10 +135,31 @@ func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
 
 	time.Sleep(50 * time.Millisecond)
 
-	if mockSvc.failedID != failedWID {
-		t.Errorf("expected failed ID %s, got %s", failedWID, mockSvc.failedID)
+	got = mockSvc.snapshot()
+	if got.failedID != failedWID {
+		t.Errorf("expected failed ID %s, got %s", failedWID, got.failedID)
 	}
-	if mockSvc.failedReason != reason {
-		t.Errorf("expected failed reason %s, got %s", reason, mockSvc.failedReason)
+	if got.failedReason != reason {
+		t.Errorf("expected failed reason %s, got %s", reason, got.failedReason)
+	}
+
+	// 3. NEEDS_REVIEW goes through the service (guarded transition), not raw SQL
+	reviewWID := uuid.New()
+	reviewReason := "no receipt after 2h"
+	reviewPayload, _ := json.Marshal(worker.WithdrawalStatusUpdateEvent{
+		WithdrawalID:  reviewWID,
+		Status:        entity.WithdrawalStatusNeedsReview,
+		FailureReason: &reviewReason,
+		UpdatedAt:     time.Now().UTC(),
+	})
+	if err := memBus.Publish(ctx, worker.WithdrawalStatusTopic, reviewWID.String(), reviewPayload); err != nil {
+		t.Fatalf("failed to publish review status: %v", err)
+	}
+
+	time.Sleep(50 * time.Millisecond)
+
+	got = mockSvc.snapshot()
+	if got.reviewID != reviewWID || got.reviewReason != reviewReason {
+		t.Errorf("expected review %s (%s), got %s (%s)", reviewWID, reviewReason, got.reviewID, got.reviewReason)
 	}
 }

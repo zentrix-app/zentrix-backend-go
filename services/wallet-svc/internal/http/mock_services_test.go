@@ -1,0 +1,201 @@
+package http
+
+import (
+	"context"
+	"io"
+	"net/http/httptest"
+
+	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
+	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
+)
+
+type mockWalletService struct {
+	getWalletFn         func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error)
+	requestWithdrawalFn func(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error)
+	confirmWithdrawalFn func(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error)
+	failWithdrawalFn    func(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error)
+	lastAdminID         uuid.UUID
+}
+
+func (m *mockWalletService) GetWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error) {
+	if m.getWalletFn != nil {
+		return m.getWalletFn(ctx, tenantID, tenantUserID)
+	}
+	return &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tenantUserID}, nil
+}
+
+func (m *mockWalletService) RequestWithdrawal(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error) {
+	if m.requestWithdrawalFn != nil {
+		return m.requestWithdrawalFn(ctx, cmd)
+	}
+	return &entity.Withdrawal{ID: uuid.New(), TenantID: cmd.TenantID, TenantUserID: cmd.TenantUserID}, nil
+}
+
+func (m *mockWalletService) ConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error) {
+	if m.confirmWithdrawalFn != nil {
+		return m.confirmWithdrawalFn(ctx, withdrawalID, blockNumber, txHash)
+	}
+	return &entity.Withdrawal{ID: withdrawalID, Status: "CONFIRMED"}, nil
+}
+
+func (m *mockWalletService) FailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error) {
+	if m.failWithdrawalFn != nil {
+		return m.failWithdrawalFn(ctx, withdrawalID, reason)
+	}
+	return &entity.Withdrawal{ID: withdrawalID, Status: "FAILED", FailureReason: &reason}, nil
+}
+
+func (m *mockWalletService) MarkWithdrawalNeedsReview(context.Context, uuid.UUID, string) error {
+	return nil
+}
+
+func (m *mockWalletService) AdminConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string, adminID uuid.UUID) (*entity.Withdrawal, error) {
+	m.lastAdminID = adminID
+	return m.ConfirmWithdrawal(ctx, withdrawalID, blockNumber, txHash)
+}
+
+func (m *mockWalletService) AdminFailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string, adminID uuid.UUID) (*entity.Withdrawal, error) {
+	m.lastAdminID = adminID
+	return m.FailWithdrawal(ctx, withdrawalID, reason)
+}
+
+type mockPayoutWalletService struct {
+	registerWalletFn  func(ctx context.Context, tenantID, tenantUserID uuid.UUID, walletAddress string) (*entity.UserWallet, string, error)
+	verifyWalletOtpFn func(ctx context.Context, tenantID, tenantUserID, userWalletID uuid.UUID, otpCode string) (*entity.UserWallet, error)
+	listWalletsFn     func(ctx context.Context, tenantID, tenantUserID uuid.UUID) ([]*entity.UserWallet, error)
+}
+
+func (m *mockPayoutWalletService) RegisterWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID, walletAddress string) (*entity.UserWallet, string, error) {
+	if m.registerWalletFn != nil {
+		return m.registerWalletFn(ctx, tenantID, tenantUserID, walletAddress)
+	}
+	return &entity.UserWallet{ID: uuid.New(), TenantID: tenantID, TenantUserID: tenantUserID, WalletAddress: walletAddress}, "123456", nil
+}
+
+func (m *mockPayoutWalletService) VerifyWalletOtp(ctx context.Context, tenantID, tenantUserID, userWalletID uuid.UUID, otpCode string) (*entity.UserWallet, error) {
+	if m.verifyWalletOtpFn != nil {
+		return m.verifyWalletOtpFn(ctx, tenantID, tenantUserID, userWalletID, otpCode)
+	}
+	return &entity.UserWallet{ID: userWalletID, TenantID: tenantID, TenantUserID: tenantUserID, Status: "ACTIVE"}, nil
+}
+
+func (m *mockPayoutWalletService) ListWallets(ctx context.Context, tenantID, tenantUserID uuid.UUID) ([]*entity.UserWallet, error) {
+	if m.listWalletsFn != nil {
+		return m.listWalletsFn(ctx, tenantID, tenantUserID)
+	}
+	return []*entity.UserWallet{}, nil
+}
+
+type mockAffiliateService struct {
+	processTradeFn    func(ctx context.Context, cmd service.IngestTradeCommand) (*entity.Transaction, []*entity.CommissionTransaction, error)
+	processClawbackFn func(ctx context.Context, cmd service.IngestClawbackCommand) (*entity.Transaction, []*entity.CommissionTransaction, error)
+}
+
+func (m *mockAffiliateService) ProcessTrade(ctx context.Context, cmd service.IngestTradeCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
+	if m.processTradeFn != nil {
+		return m.processTradeFn(ctx, cmd)
+	}
+	return &entity.Transaction{ID: uuid.New(), ExternalTransactionID: cmd.ExternalTransactionID}, nil, nil
+}
+
+func (m *mockAffiliateService) ProcessClawback(ctx context.Context, cmd service.IngestClawbackCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
+	if m.processClawbackFn != nil {
+		return m.processClawbackFn(ctx, cmd)
+	}
+	return &entity.Transaction{ID: uuid.New(), ExternalTransactionID: cmd.ExternalTransactionID}, nil, nil
+}
+
+type mockAgreementService struct {
+	setR1Fn                func(ctx context.Context, tenantID uuid.UUID, f0TenantUserID, f1TenantUserID uuid.UUID, rate decimal.Decimal) (*entity.CommissionAgreement, error)
+	setR2Fn                func(ctx context.Context, tenantID uuid.UUID, f1TenantUserID uuid.UUID, rate decimal.Decimal) (*entity.CommissionAgreement, error)
+	getCurrentR1Fn         func(ctx context.Context, tenantID, f0TenantUserID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error)
+	getCurrentR2Fn         func(ctx context.Context, tenantID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error)
+	listAgreementHistoryFn func(ctx context.Context, tenantID, parentTenantUserID uuid.UUID) ([]*entity.CommissionAgreement, error)
+}
+
+func (m *mockAgreementService) SetR1(ctx context.Context, tenantID uuid.UUID, f0TenantUserID, f1TenantUserID uuid.UUID, rate decimal.Decimal) (*entity.CommissionAgreement, error) {
+	if m.setR1Fn != nil {
+		return m.setR1Fn(ctx, tenantID, f0TenantUserID, f1TenantUserID, rate)
+	}
+	return &entity.CommissionAgreement{ID: uuid.New(), Rate: rate}, nil
+}
+
+func (m *mockAgreementService) SetR2(ctx context.Context, tenantID uuid.UUID, f1TenantUserID uuid.UUID, rate decimal.Decimal) (*entity.CommissionAgreement, error) {
+	if m.setR2Fn != nil {
+		return m.setR2Fn(ctx, tenantID, f1TenantUserID, rate)
+	}
+	return &entity.CommissionAgreement{ID: uuid.New(), Rate: rate}, nil
+}
+
+func (m *mockAgreementService) GetCurrentR1(ctx context.Context, tenantID, f0TenantUserID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error) {
+	if m.getCurrentR1Fn != nil {
+		return m.getCurrentR1Fn(ctx, tenantID, f0TenantUserID, f1TenantUserID)
+	}
+	return &entity.CommissionAgreement{ID: uuid.New(), Rate: decimal.NewFromFloat(0.5)}, nil
+}
+
+func (m *mockAgreementService) GetCurrentR2(ctx context.Context, tenantID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error) {
+	if m.getCurrentR2Fn != nil {
+		return m.getCurrentR2Fn(ctx, tenantID, f1TenantUserID)
+	}
+	return &entity.CommissionAgreement{ID: uuid.New(), Rate: decimal.NewFromFloat(0.2)}, nil
+}
+
+func (m *mockAgreementService) ListAgreementHistory(ctx context.Context, tenantID, parentTenantUserID uuid.UUID) ([]*entity.CommissionAgreement, error) {
+	if m.listAgreementHistoryFn != nil {
+		return m.listAgreementHistoryFn(ctx, tenantID, parentTenantUserID)
+	}
+	return []*entity.CommissionAgreement{}, nil
+}
+
+type mockTreeService struct {
+	createF0Fn       func(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string) (*entity.TenantUser, error)
+	linkReferralFn   func(ctx context.Context, tenantID uuid.UUID, tenantUserID uuid.UUID, referralCode string) (*entity.TenantUser, error)
+	getDownlineFn    func(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error)
+	registerTraderFn func(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error)
+}
+
+func (m *mockTreeService) CreateF0(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string) (*entity.TenantUser, error) {
+	if m.createF0Fn != nil {
+		return m.createF0Fn(ctx, tenantID, userID, externalUUID, referralCode)
+	}
+	return &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, UserID: userID, ReferralCode: &referralCode, Role: entity.RoleF0}, nil
+}
+
+func (m *mockTreeService) LinkReferral(ctx context.Context, tenantID uuid.UUID, tenantUserID uuid.UUID, referralCode string) (*entity.TenantUser, error) {
+	if m.linkReferralFn != nil {
+		return m.linkReferralFn(ctx, tenantID, tenantUserID, referralCode)
+	}
+	return &entity.TenantUser{ID: tenantUserID, TenantID: tenantID}, nil
+}
+
+func (m *mockTreeService) GetDownline(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error) {
+	if m.getDownlineFn != nil {
+		return m.getDownlineFn(ctx, tenantID, viewerTenantUserID)
+	}
+	return &entity.TenantUser{ID: viewerTenantUserID, TenantID: tenantID}, []*entity.TenantUser{}, nil
+}
+
+func (m *mockTreeService) RegisterTrader(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error) {
+	if m.registerTraderFn != nil {
+		return m.registerTraderFn(ctx, tenantID, userID, externalUUID)
+	}
+	return &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, UserID: userID, Role: entity.RoleF2}, nil
+}
+
+func newTestLogger() logger.Logger {
+	return logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "error", Stdout: false}))
+}
+
+func newTestContext(method, path string, body io.Reader) (echo.Context, *httptest.ResponseRecorder) {
+	e := echo.New()
+	req := httptest.NewRequest(method, path, body)
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	return c, rec
+}

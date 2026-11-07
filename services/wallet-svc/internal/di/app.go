@@ -86,7 +86,7 @@ func InitApp(
 
 		// Services
 		affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo)
-		walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, tenantUserRepo, userRepo, pub, outboxRepo)
+		walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, userWalletRepo, tenantUserRepo, userRepo, pub, outboxRepo)
 		treeSvc := service.NewTreeService(txManager, tenantUserRepo)
 		agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
 		payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo)
