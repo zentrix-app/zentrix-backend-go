@@ -1,4 +1,4 @@
-package service
+package sender
 
 import (
 	"context"
@@ -13,17 +13,12 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 )
 
+// EmailSender defines the contract for sending emails with both HTML and plain text alternatives.
 type EmailSender interface {
 	SendEmail(ctx context.Context, to, subject, htmlBody, textBody string) error
 }
 
-// MockEmailSender logs sending and stores sent emails in-memory for testing.
-type MockEmailSender struct {
-	logger    logger.Logger
-	mu        sync.RWMutex
-	SentMails []SentRecord
-}
-
+// SentRecord records the details of a sent email in mock/testing environments.
 type SentRecord struct {
 	To       string
 	Subject  string
@@ -31,6 +26,15 @@ type SentRecord struct {
 	TextBody string
 }
 
+// MockEmailSender provides an in-memory thread-safe implementation of EmailSender for tests and local dev.
+type MockEmailSender struct {
+	logger        logger.Logger
+	mu            sync.RWMutex
+	SentMails     []SentRecord
+	SimulateError error
+}
+
+// NewMockEmailSender initializes a new MockEmailSender.
 func NewMockEmailSender(log logger.Logger) *MockEmailSender {
 	return &MockEmailSender{
 		logger:    log,
@@ -38,15 +42,23 @@ func NewMockEmailSender(log logger.Logger) *MockEmailSender {
 	}
 }
 
+// SendEmail records the email in SentMails and logs the dispatch.
+// If SimulateError is configured, it returns the simulated error.
 func (s *MockEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, textBody string) error {
 	s.mu.Lock()
-	s.SentMails = append(s.SentMails, SentRecord{
+	defer s.mu.Unlock()
+
+	if s.SimulateError != nil {
+		return s.SimulateError
+	}
+
+	record := SentRecord{
 		To:       to,
 		Subject:  subject,
 		HTMLBody: htmlBody,
 		TextBody: textBody,
-	})
-	s.mu.Unlock()
+	}
+	s.SentMails = append(s.SentMails, record)
 
 	if s.logger != nil {
 		s.logger.Info("MockEmailSender sent email",
@@ -58,7 +70,31 @@ func (s *MockEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, 
 	return nil
 }
 
-// SMTPEmailSender sends real emails via SMTP (e.g. Mailjet, SES, Sendgrid).
+// GetSentMails returns a thread-safe snapshot copy of all sent email records.
+func (s *MockEmailSender) GetSentMails() []SentRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	copied := make([]SentRecord, len(s.SentMails))
+	copy(copied, s.SentMails)
+	return copied
+}
+
+// Reset clears all recorded sent emails.
+func (s *MockEmailSender) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.SentMails = make([]SentRecord, 0)
+}
+
+// SetSimulateError configures a simulated error to be returned on subsequent SendEmail calls.
+func (s *MockEmailSender) SetSimulateError(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.SimulateError = err
+}
+
+// SMTPEmailSender sends real emails via SMTP (e.g. Mailjet, SES, SendGrid) using STARTTLS and MIME multipart.
 type SMTPEmailSender struct {
 	host      string
 	port      string
@@ -69,6 +105,7 @@ type SMTPEmailSender struct {
 	logger    logger.Logger
 }
 
+// NewSMTPEmailSender creates a new SMTPEmailSender instance.
 func NewSMTPEmailSender(host, port, user, pass, fromEmail, fromName string, log logger.Logger) *SMTPEmailSender {
 	return &SMTPEmailSender{
 		host:      host,
@@ -81,39 +118,38 @@ func NewSMTPEmailSender(host, port, user, pass, fromEmail, fromName string, log 
 	}
 }
 
+// SendEmail constructs a multipart MIME email (text/plain and text/html) and dispatches it over SMTP.
 func (s *SMTPEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, textBody string) error {
 	cleanTo := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(to, "\r", ""), "\n", ""))
 	if cleanTo == "" {
 		return fmt.Errorf("recipient email address cannot be empty")
 	}
 	cleanSubject := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(subject, "\r", ""), "\n", ""))
+	cleanFrom := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s.fromEmail, "\r", ""), "\n", ""))
 
 	addr := net.JoinHostPort(s.host, s.port)
 	boundary := "boundary-zentrix-email-part"
 
-	header := make(map[string]string)
-	header["From"] = fmt.Sprintf("%s <%s>", s.fromName, s.fromEmail)
-	header["To"] = cleanTo
-	header["Subject"] = cleanSubject
-	header["MIME-Version"] = "1.0"
-	header["Content-Type"] = fmt.Sprintf("multipart/alternative; boundary=\"%s\"", boundary)
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("From: %s <%s>\r\n", s.fromName, cleanFrom))
+	b.WriteString(fmt.Sprintf("To: %s\r\n", cleanTo))
+	b.WriteString(fmt.Sprintf("Subject: %s\r\n", cleanSubject))
+	b.WriteString("MIME-Version: 1.0\r\n")
+	b.WriteString(fmt.Sprintf("Content-Type: multipart/alternative; boundary=\"%s\"\r\n\r\n", boundary))
 
-	var message string
-	for k, v := range header {
-		message += fmt.Sprintf("%s: %s\r\n", k, v)
-	}
-	message += "\r\n"
 	// Plain text part
-	message += fmt.Sprintf("--%s\r\n", boundary)
-	message += "Content-Type: text/plain; charset=\"utf-8\"\r\n\r\n"
-	message += textBody + "\r\n\r\n"
-	// HTML part
-	message += fmt.Sprintf("--%s\r\n", boundary)
-	message += "Content-Type: text/html; charset=\"utf-8\"\r\n\r\n"
-	message += htmlBody + "\r\n\r\n"
-	message += fmt.Sprintf("--%s--", boundary)
+	b.WriteString(fmt.Sprintf("--%s\r\n", boundary))
+	b.WriteString("Content-Type: text/plain; charset=\"utf-8\"\r\n\r\n")
+	b.WriteString(textBody)
+	b.WriteString("\r\n\r\n")
 
-	auth := smtp.PlainAuth("", s.user, s.pass, s.host)
+	// HTML part
+	b.WriteString(fmt.Sprintf("--%s\r\n", boundary))
+	b.WriteString("Content-Type: text/html; charset=\"utf-8\"\r\n\r\n")
+	b.WriteString(htmlBody)
+	b.WriteString("\r\n\r\n")
+
+	b.WriteString(fmt.Sprintf("--%s--\r\n", boundary))
 
 	// Connect to SMTP server with timeout and context cancellation support
 	dialer := &net.Dialer{
@@ -130,13 +166,14 @@ func (s *SMTPEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, 
 	} else {
 		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	}
+
 	client, err := smtp.NewClient(conn, s.host)
 	if err != nil {
 		return fmt.Errorf("failed to create SMTP client: %w", err)
 	}
 	defer client.Quit()
 
-	// Use STARTTLS if available
+	// Use STARTTLS if advertised by server
 	if ok, _ := client.Extension("STARTTLS"); ok {
 		tlsConfig := &tls.Config{ServerName: s.host}
 		if err = client.StartTLS(tlsConfig); err != nil {
@@ -144,15 +181,19 @@ func (s *SMTPEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, 
 		}
 	}
 
-	if err = client.Auth(auth); err != nil {
-		return fmt.Errorf("SMTP auth failed: %w", err)
+	// Authenticate if credentials are provided
+	if s.user != "" {
+		auth := smtp.PlainAuth("", s.user, s.pass, s.host)
+		if err = client.Auth(auth); err != nil {
+			return fmt.Errorf("SMTP auth failed: %w", err)
+		}
 	}
 
-	if err = client.Mail(s.fromEmail); err != nil {
+	if err = client.Mail(cleanFrom); err != nil {
 		return fmt.Errorf("SMTP Mail command failed: %w", err)
 	}
 
-	if err = client.Rcpt(to); err != nil {
+	if err = client.Rcpt(cleanTo); err != nil {
 		return fmt.Errorf("SMTP Rcpt command failed: %w", err)
 	}
 
@@ -160,7 +201,7 @@ func (s *SMTPEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, 
 	if err != nil {
 		return fmt.Errorf("SMTP Data command failed: %w", err)
 	}
-	if _, err = w.Write([]byte(message)); err != nil {
+	if _, err = w.Write([]byte(b.String())); err != nil {
 		return fmt.Errorf("failed to write email body: %w", err)
 	}
 	if err = w.Close(); err != nil {
@@ -169,8 +210,8 @@ func (s *SMTPEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, 
 
 	if s.logger != nil {
 		s.logger.Info("email dispatched successfully via SMTP",
-			logger.String("to", to),
-			logger.String("subject", subject),
+			logger.String("to", cleanTo),
+			logger.String("subject", cleanSubject),
 		)
 	}
 	return nil

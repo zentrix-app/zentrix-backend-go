@@ -1,7 +1,9 @@
 package http
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,7 +30,7 @@ func NewNotificationHandler(svc service.NotificationService, provider string, lo
 	}
 }
 
-// HealthCheck handles GET /health and /api/v1/notifications/health
+// HealthCheck handles GET /health, /api/v1/health, and /api/v1/notifications/health
 // @Summary Notification Service Health
 // @Description Health check and service readiness probe for the notification service
 // @Tags System
@@ -46,67 +48,132 @@ func (h *NotificationHandler) HealthCheck(c echo.Context) error {
 
 // TestSendRequest defines the payload for testing notification dispatch.
 type TestSendRequest struct {
-	Recipient string         `json:"recipient" example:"trader@example.com"`
+	Channel   string         `json:"channel,omitempty" example:"EMAIL" enums:"EMAIL,TELEGRAM"`
+	Recipient string         `json:"recipient,omitempty" example:"trader@example.com"`
 	Subject   string         `json:"subject,omitempty" example:"Test Notification"`
 	Template  string         `json:"template,omitempty" example:"WALLET_OTP" enums:"WALLET_OTP,PAYOUT_RECEIPT,ADMIN_ALERT"`
 	Data      map[string]any `json:"data,omitempty"`
 }
 
-// SendTestEmail handles POST /api/v1/notifications/test-send
-// @Summary Send Test Notification Email
-// @Description Dispatch a test email directly via the configured email provider (SMTP or Mock).
+// SendTestNotification handles POST /api/v1/notifications/test-send
+// @Summary Send Test Notification
+// @Description Dispatch a test notification via Email (SMTP or Mock) or Telegram (Bot API or Mock).
 // @Tags Notifications
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param payload body TestSendRequest true "Notification test send payload"
-// @Success 200 {object} response.ResponseModel{data=entity.TestSendResponse} "test email sent successfully"
+// @Success 200 {object} response.ResponseModel{data=entity.TestSendResponse} "test notification sent successfully"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Forbidden - admin access required"
 // @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /notifications/test-send [post]
-func (h *NotificationHandler) SendTestEmail(c echo.Context) error {
+func (h *NotificationHandler) SendTestNotification(c echo.Context) error {
 	var req TestSendRequest
 	if err := c.Bind(&req); err != nil {
 		return response.BadRequest(c, "invalid JSON payload")
-	}
-
-	if req.Recipient == "" {
-		return response.BadRequest(c, "recipient email is required")
 	}
 
 	if req.Data == nil {
 		req.Data = make(map[string]any)
 	}
 
-	templateID := contracts.TemplateID(req.Template)
-	if templateID == "" {
-		templateID = contracts.TemplateWalletOtp
-		if _, ok := req.Data["otp_code"]; !ok {
-			req.Data["otp_code"] = "888999"
-			req.Data["expired_minutes"] = 15
+	// Determine notification channel (default to EMAIL if unspecified)
+	channelStr := strings.ToUpper(strings.TrimSpace(req.Channel))
+	if channelStr == "" {
+		channelStr = string(contracts.ChannelEmail)
+	}
+
+	var channel contracts.Channel
+	var templateID contracts.TemplateID
+	var recipient string
+	var provider string
+
+	switch contracts.Channel(channelStr) {
+	case contracts.ChannelEmail:
+		channel = contracts.ChannelEmail
+		recipient = strings.TrimSpace(req.Recipient)
+		if recipient == "" {
+			return response.BadRequest(c, "recipient email is required")
 		}
+
+		templateID = contracts.TemplateID(req.Template)
+		if templateID == "" {
+			templateID = contracts.TemplateWalletOtp
+		}
+
+		if templateID == contracts.TemplateWalletOtp {
+			if _, ok := req.Data["otp_code"]; !ok {
+				if _, ok2 := req.Data["otp"]; !ok2 {
+					req.Data["otp_code"] = "888999"
+				}
+			}
+			if _, ok := req.Data["expired_minutes"]; !ok {
+				req.Data["expired_minutes"] = 15
+			}
+		}
+		provider = h.emailProvider
+
+	case contracts.ChannelTelegram:
+		channel = contracts.ChannelTelegram
+		recipient = strings.TrimSpace(req.Recipient)
+		if recipient == "" {
+			// Fallback to admin-alert-group which resolves to configured adminChatID in service
+			recipient = "admin-alert-group"
+		}
+
+		templateID = contracts.TemplateID(req.Template)
+		if templateID == "" {
+			templateID = contracts.TemplateAdminAlert
+		}
+
+		if templateID == contracts.TemplateAdminAlert {
+			if _, ok := req.Data["reason"]; !ok {
+				req.Data["reason"] = "Test admin alert from test-send endpoint"
+			}
+			if _, ok := req.Data["severity"]; !ok {
+				req.Data["severity"] = "HIGH"
+			}
+		}
+		provider = "telegram"
+
+	default:
+		return response.BadRequest(c, fmt.Sprintf("unsupported notification channel: %s", req.Channel))
 	}
 
 	event := &contracts.NotificationEvent{
 		ID:        uuid.New().String(),
-		Channel:   contracts.ChannelEmail,
+		Channel:   channel,
 		Template:  templateID,
-		Recipient: req.Recipient,
+		Recipient: recipient,
 		Subject:   req.Subject,
 		Data:      req.Data,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 
 	if err := h.notifSvc.ProcessNotification(c.Request().Context(), event); err != nil {
-		return response.InternalError(c, "failed to send test email", err)
+		if h.log != nil {
+			h.log.Error("failed to process test notification",
+				logger.String("channel", string(channel)),
+				logger.String("recipient", recipient),
+				logger.Error(err),
+			)
+		}
+		return response.InternalError(c, "failed to send test notification", err)
 	}
 
-	return response.Success(c, http.StatusOK, "test email sent successfully", echo.Map{
-		"recipient": req.Recipient,
-		"template":  templateID,
-		"provider":  h.emailProvider,
+	return response.Success(c, http.StatusOK, "test notification sent successfully", entity.TestSendResponse{
+		Channel:   channel,
+		Recipient: recipient,
+		Template:  templateID,
+		Provider:  provider,
 	})
+}
+
+// SendTestEmail is an alias for SendTestNotification for backwards compatibility.
+func (h *NotificationHandler) SendTestEmail(c echo.Context) error {
+	return h.SendTestNotification(c)
 }
 
 // PreviewRequest defines the payload for template rendering preview.
@@ -116,16 +183,18 @@ type PreviewRequest struct {
 }
 
 // PreviewTemplate handles POST /api/v1/notifications/preview
-// @Summary Preview Rendered Email Template
-// @Description Render and preview HTML and plain text email content for a given template and dataset.
+// @Summary Preview Rendered Notification Template
+// @Description Render and preview HTML and plain text email content or Telegram HTML for a given template and dataset.
 // @Tags Notifications
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param payload body PreviewRequest true "Template preview payload"
-// @Success 200 {object} response.ResponseModel{data=template.RenderedEmail} "template preview rendered"
+// @Success 200 {object} response.ResponseModel{data=entity.PreviewResponse} "template preview rendered"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Forbidden - admin access required"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /notifications/preview [post]
 func (h *NotificationHandler) PreviewTemplate(c echo.Context) error {
 	var req PreviewRequest
@@ -137,12 +206,60 @@ func (h *NotificationHandler) PreviewTemplate(c echo.Context) error {
 		req.Data = make(map[string]any)
 	}
 
-	var rendered *template.RenderedEmail
-	var err error
-	rendered, err = h.notifSvc.RenderPreview(contracts.TemplateID(req.Template), req.Data)
-	if err != nil {
-		return response.BadRequest(c, "failed to render template: "+err.Error())
+	templateID := contracts.TemplateID(req.Template)
+	if templateID == "" {
+		return response.BadRequest(c, "template is required")
 	}
 
-	return response.Success(c, http.StatusOK, "template preview rendered", rendered)
+	var preview entity.PreviewResponse
+
+	switch templateID {
+	case contracts.TemplateWalletOtp:
+		rendered, err := template.RenderWalletOtp(req.Data)
+		if err != nil {
+			return response.BadRequest(c, "failed to render template: "+err.Error())
+		}
+		preview = entity.PreviewResponse{
+			Subject:  rendered.Subject,
+			HTMLBody: rendered.HTMLBody,
+			TextBody: rendered.TextBody,
+		}
+
+	case contracts.TemplatePayoutReceipt:
+		rendered, err := template.RenderPayoutReceipt(req.Data)
+		if err != nil {
+			return response.BadRequest(c, "failed to render template: "+err.Error())
+		}
+		preview = entity.PreviewResponse{
+			Subject:  rendered.Subject,
+			HTMLBody: rendered.HTMLBody,
+			TextBody: rendered.TextBody,
+		}
+
+	case contracts.TemplateAdminAlert:
+		alert, err := template.RenderAdminAlert(req.Data)
+		if err != nil {
+			return response.BadRequest(c, "failed to render template: "+err.Error())
+		}
+		preview = entity.PreviewResponse{
+			Subject:      alert.Subject,
+			HTMLBody:     alert.HTMLBody,
+			TelegramHTML: alert.TelegramHTML,
+			TextBody:     alert.TextBody,
+		}
+
+	default:
+		// Fallback for custom or unknown template IDs
+		rendered, err := h.notifSvc.RenderPreview(templateID, req.Data)
+		if err != nil {
+			return response.BadRequest(c, "failed to render template: "+err.Error())
+		}
+		preview = entity.PreviewResponse{
+			Subject:  rendered.Subject,
+			HTMLBody: rendered.HTMLBody,
+			TextBody: rendered.TextBody,
+		}
+	}
+
+	return response.Success(c, http.StatusOK, "template preview rendered", preview)
 }

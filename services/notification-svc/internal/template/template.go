@@ -6,10 +6,31 @@ import (
 	"html/template"
 )
 
+// RenderedEmail represents rendered email content with subject, HTML body, and plain text body.
 type RenderedEmail struct {
 	Subject  string `json:"subject" example:"Mã xác thực OTP đăng ký ví rút tiền - Zentrix"`
 	HTMLBody string `json:"html_body" example:"<!DOCTYPE html><html>...</html>"`
 	TextBody string `json:"text_body" example:"Mã OTP xác thực đăng ký ví Zentrix của bạn là: 888999 (Hết hạn trong 15 phút)."`
+}
+
+// RenderedAlert represents rendered admin alert content supporting email, Telegram HTML, and plain text.
+type RenderedAlert struct {
+	Subject      string `json:"subject" example:"[CẢNH BÁO - HIGH] unconfirmed transaction exceeded 2-hour timeout"`
+	HTMLBody     string `json:"html_body" example:"<!DOCTYPE html><html>...</html>"`
+	TelegramHTML string `json:"telegram_html" example:"🚨 <b>[ZENTRIX ADMIN ALERT]</b>\n<b>Mức độ:</b> <code>HIGH</code>\n..."`
+	TextBody     string `json:"text_body" example:"[CẢNH BÁO QUẢN TRỊ ZENTRIX] Mức độ: HIGH | Lý do: ..."`
+}
+
+// ToRenderedEmail converts a RenderedAlert into a RenderedEmail for preview and email delivery.
+func (a *RenderedAlert) ToRenderedEmail() *RenderedEmail {
+	if a == nil {
+		return nil
+	}
+	return &RenderedEmail{
+		Subject:  a.Subject,
+		HTMLBody: a.HTMLBody,
+		TextBody: a.TextBody,
+	}
 }
 
 const walletOtpHtmlTmpl = `<!DOCTYPE html>
@@ -82,8 +103,64 @@ const payoutReceiptHtmlTmpl = `<!DOCTYPE html>
 </body>
 </html>`
 
+const adminAlertHtmlTmpl = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
+  .card { max-width: 520px; margin: 0 auto; background-color: #1e293b; border-radius: 12px; padding: 32px; border: 1px solid #334155; }
+  .logo { font-size: 24px; font-weight: 800; color: #ef4444; margin-bottom: 24px; }
+  .title { font-size: 18px; font-weight: 600; margin-bottom: 16px; color: #f1f5f9; }
+  .reason-box { background: #0f172a; border-left: 4px solid #ef4444; border-radius: 4px; padding: 14px 16px; margin: 20px 0; font-size: 14px; line-height: 1.5; color: #fca5a5; }
+  .detail-row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #334155; font-size: 14px; }
+  .label { color: #94a3b8; }
+  .value { color: #f8fafc; font-weight: 500; font-family: monospace; word-break: break-all; }
+  .tx-link { color: #38bdf8; text-decoration: none; }
+  .severity-badge { display: inline-block; background-color: #7f1d1d; color: #fca5a5; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; }
+  .footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid #334155; color: #64748b; font-size: 12px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo">🚨 ZENTRIX ADMIN ALERT</div>
+  <div class="title">Cảnh báo hệ thống quản trị</div>
+  <div class="detail-row"><span class="label">Mức độ:</span><span class="value"><span class="severity-badge">{{.severity}}</span></span></div>
+  <div class="reason-box"><strong>Lý do:</strong> {{.reason}}</div>
+  {{if .withdrawal_id}}<div class="detail-row"><span class="label">Withdrawal ID:</span><span class="value">{{.withdrawal_id}}</span></div>{{end}}
+  {{if .tx_hash}}<div class="detail-row"><span class="label">Mã giao dịch (TxHash):</span><span class="value"><a class="tx-link" href="https://bscscan.com/tx/{{.tx_hash}}" target="_blank">{{.tx_hash}}</a></span></div>{{end}}
+  <div class="footer">
+    Thông báo khẩn từ hệ thống cảnh báo tự động Zentrix. Vui lòng kiểm tra và xử lý ngay.
+  </div>
+</div>
+</body>
+</html>`
+
+const adminAlertTelegramTmpl = `🚨 <b>[ZENTRIX ADMIN ALERT]</b>
+<b>Mức độ:</b> <code>{{.severity}}</code>
+<b>Lý do:</b> {{.reason}}
+{{if .withdrawal_id}}<b>Withdrawal ID:</b> <code>{{.withdrawal_id}}</code>
+{{end}}{{if .tx_hash}}<b>TxHash:</b> <code>{{.tx_hash}}</code>
+{{end}}`
+
+// RenderWalletOtp renders email content for WALLET_OTP.
+// It supports dual keys: "otp_code" (emitted by wallet-svc) and "otp" (used in test fixtures).
 func RenderWalletOtp(data map[string]interface{}) (*RenderedEmail, error) {
-	otpCode, _ := data["otp_code"].(string)
+	if data == nil {
+		return nil, fmt.Errorf("template data cannot be nil")
+	}
+
+	var otpCode string
+	if val, ok := data["otp_code"]; ok && val != nil {
+		otpCode = fmt.Sprintf("%v", val)
+	} else if val, ok := data["otp"]; ok && val != nil {
+		otpCode = fmt.Sprintf("%v", val)
+	}
+
+	if otpCode == "" {
+		return nil, fmt.Errorf("missing otp code in template data")
+	}
+
 	expiredMinutes := data["expired_minutes"]
 	if expiredMinutes == nil {
 		expiredMinutes = 15
@@ -111,7 +188,12 @@ func RenderWalletOtp(data map[string]interface{}) (*RenderedEmail, error) {
 	}, nil
 }
 
+// RenderPayoutReceipt renders email content for PAYOUT_RECEIPT.
 func RenderPayoutReceipt(data map[string]interface{}) (*RenderedEmail, error) {
+	if data == nil {
+		return nil, fmt.Errorf("template data cannot be nil")
+	}
+
 	tmpl, err := template.New("payoutReceipt").Parse(payoutReceiptHtmlTmpl)
 	if err != nil {
 		return nil, err
@@ -128,5 +210,82 @@ func RenderPayoutReceipt(data map[string]interface{}) (*RenderedEmail, error) {
 		Subject:  "Biên lai xác nhận rút tiền thành công - Zentrix",
 		HTMLBody: buf.String(),
 		TextBody: text,
+	}, nil
+}
+
+// RenderAdminAlert renders multi-channel alert content for ADMIN_ALERT.
+// It generates both Telegram HTML and dark email HTML with severity, reason, withdrawal_id, and tx_hash.
+func RenderAdminAlert(data map[string]interface{}) (*RenderedAlert, error) {
+	if data == nil {
+		data = make(map[string]interface{})
+	}
+
+	severity, _ := data["severity"].(string)
+	if severity == "" {
+		severity = "HIGH"
+	}
+
+	reason, _ := data["reason"].(string)
+	if reason == "" {
+		if msg, ok := data["message"].(string); ok && msg != "" {
+			reason = msg
+		} else {
+			reason = "Hệ thống phát hiện sự cố cần kiểm tra"
+		}
+	}
+
+	var withdrawalID string
+	if val, ok := data["withdrawal_id"]; ok && val != nil {
+		withdrawalID = fmt.Sprintf("%v", val)
+	}
+
+	var txHash string
+	if val, ok := data["tx_hash"]; ok && val != nil {
+		txHash = fmt.Sprintf("%v", val)
+	}
+
+	tmplData := map[string]interface{}{
+		"severity":      severity,
+		"reason":        reason,
+		"withdrawal_id": withdrawalID,
+		"tx_hash":       txHash,
+	}
+
+	// Render Email HTML
+	emailTmpl, err := template.New("adminAlertEmail").Parse(adminAlertHtmlTmpl)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse admin alert email template: %w", err)
+	}
+	var emailBuf bytes.Buffer
+	if err := emailTmpl.Execute(&emailBuf, tmplData); err != nil {
+		return nil, fmt.Errorf("failed to execute admin alert email template: %w", err)
+	}
+
+	// Render Telegram HTML
+	tgTmpl, err := template.New("adminAlertTg").Parse(adminAlertTelegramTmpl)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse admin alert telegram template: %w", err)
+	}
+	var tgBuf bytes.Buffer
+	if err := tgTmpl.Execute(&tgBuf, tmplData); err != nil {
+		return nil, fmt.Errorf("failed to execute admin alert telegram template: %w", err)
+	}
+
+	// Render plain text summary
+	text := fmt.Sprintf("[CẢNH BÁO QUẢN TRỊ ZENTRIX] Mức độ: %s | Lý do: %s", severity, reason)
+	if withdrawalID != "" {
+		text += fmt.Sprintf(" | Withdrawal ID: %s", withdrawalID)
+	}
+	if txHash != "" {
+		text += fmt.Sprintf(" | TxHash: %s", txHash)
+	}
+
+	subject := fmt.Sprintf("[CẢNH BÁO - %s] %s", severity, reason)
+
+	return &RenderedAlert{
+		Subject:      subject,
+		HTMLBody:     emailBuf.String(),
+		TelegramHTML: tgBuf.String(),
+		TextBody:     text,
 	}, nil
 }
