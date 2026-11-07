@@ -14,9 +14,10 @@ type Handlers struct {
 	PayoutHandler *PayoutHandler
 }
 
-// SetupRoutes registers payout routes. Everything except health is admin-only:
-// the hot wallet balance and retrying a payout must never be reachable by users
-// or by anything else on the internal network without an admin token.
+// SetupRoutes registers payout routes:
+// - Public: /health, /api/v1/health, /api/v1/payouts/health (unauthenticated)
+// - Authenticated: GET /api/v1/payouts/:withdrawal_id (User or Admin token, IDOR-protected)
+// - Admin-only: GET /api/v1/payouts/hot-wallet/balance, POST /api/v1/payouts/:withdrawal_id/retry
 func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string, appLogger logger.Logger, jwtManager *security.JWTManager) {
 	e.Use(
 		middleware.RequestID(),
@@ -38,8 +39,11 @@ func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string
 	// Operational and status APIs under /api/v1/payouts
 	api := e.Group("/api/v1/payouts")
 	api.GET("/health", handler.HealthCheck)
+
+	auth := middleware.RequireAuth(jwtManager)
 	admin := middleware.RequireAdminToken(jwtManager)
+
 	api.GET("/hot-wallet/balance", handler.GetHotWalletBalance, admin)
-	api.GET("/:withdrawal_id", handler.GetPayoutStatus, admin)
+	api.GET("/:withdrawal_id", handler.GetPayoutStatus, auth)
 	api.POST("/:withdrawal_id/retry", handler.RetryPayout, admin)
 }
