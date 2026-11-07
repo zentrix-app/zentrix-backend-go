@@ -25,11 +25,15 @@ var (
 // Store persists what the broker reports. It works on the shared database
 // (trading_accounts, broker_clients, broker_statements; reads tenant_users).
 type Store interface {
+	// WithinTransaction runs fn in one transaction; row locks last until it returns.
+	WithinTransaction(ctx context.Context, fn func(context.Context) error) error
 	UpsertClient(ctx context.Context, tenantID uuid.UUID, c entity.ClientUpsert, reportedAt time.Time) error
 	// FindAccount returns nil, nil when the account is unknown.
 	FindAccount(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*entity.TradingAccount, error)
+	// FindAccountForUpdate is FindAccount plus a row lock (inside WithinTransaction).
+	FindAccountForUpdate(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*entity.TradingAccount, error)
 	// CreateAccountIfAbsent inserts acc unless the account number exists, and
-	// returns the stored row either way (safe under concurrent first trades).
+	// returns the stored row either way (locked when inside a transaction).
 	CreateAccountIfAbsent(ctx context.Context, acc *entity.TradingAccount) (*entity.TradingAccount, error)
 	SaveAccount(ctx context.Context, acc *entity.TradingAccount) error
 	// FindMembershipByClient returns the membership whose SSO subject is the
@@ -221,44 +225,44 @@ func (p *Processor) account(ctx context.Context, tenantID uuid.UUID, a entity.Ac
 		return infra(err)
 	}
 
-	acc, err := p.store.FindAccount(ctx, tenantID, a.AccountNumber)
-	if err != nil {
-		return infra(err)
-	}
-	if acc == nil {
-		created := &entity.TradingAccount{
-			ID: uuid.New(), TenantID: tenantID, TenantUserID: owner, ExternalClientID: &a.ClientID,
-			AccountNumber: a.AccountNumber, Platform: &a.Platform, AccountType: a.AccountType,
-			Currency: a.Currency, Status: a.Status,
-		}
-		stored, err := p.store.CreateAccountIfAbsent(ctx, created)
+	return p.inTx(ctx, func(ctx context.Context) error {
+		acc, err := p.store.FindAccountForUpdate(ctx, tenantID, a.AccountNumber)
 		if err != nil {
 			return infra(err)
 		}
-		if stored.ID == created.ID {
-			return nil
+		if acc == nil {
+			fresh := &entity.TradingAccount{
+				ID: uuid.New(), TenantID: tenantID, TenantUserID: owner, ExternalClientID: &a.ClientID,
+				AccountNumber: a.AccountNumber, Platform: &a.Platform, AccountType: a.AccountType,
+				Currency: a.Currency, Status: a.Status,
+			}
+			if acc, err = p.store.CreateAccountIfAbsent(ctx, fresh); err != nil {
+				return infra(err)
+			}
+			if acc.ID == fresh.ID {
+				return nil
+			}
 		}
-		acc = stored // created concurrently; reconcile below
-	}
 
-	// An account never moves to another client.
-	if acc.ExternalClientID != nil && *acc.ExternalClientID != a.ClientID {
-		return ErrAccountOwnerConflict
-	}
-	if acc.TenantUserID != nil && (owner == nil || *acc.TenantUserID != *owner) {
-		return ErrAccountOwnerConflict
-	}
-	if acc.AccountType != a.AccountType || acc.Currency != a.Currency {
-		return ErrAccountTypeChange
-	}
+		// An account never moves to another client.
+		if acc.ExternalClientID != nil && *acc.ExternalClientID != a.ClientID {
+			return ErrAccountOwnerConflict
+		}
+		if acc.TenantUserID != nil && (owner == nil || *acc.TenantUserID != *owner) {
+			return ErrAccountOwnerConflict
+		}
+		if acc.AccountType != a.AccountType || acc.Currency != a.Currency {
+			return ErrAccountTypeChange
+		}
 
-	acc.ExternalClientID = &a.ClientID
-	acc.Platform = &a.Platform
-	acc.Status = a.Status
-	if acc.TenantUserID == nil {
-		acc.TenantUserID = owner
-	}
-	return infra(p.store.SaveAccount(ctx, acc))
+		acc.ExternalClientID = &a.ClientID
+		acc.Platform = &a.Platform
+		acc.Status = a.Status
+		if acc.TenantUserID == nil {
+			acc.TenantUserID = owner
+		}
+		return infra(p.store.SaveAccount(ctx, acc))
+	})
 }
 
 func (p *Processor) trade(ctx context.Context, tenantID uuid.UUID, t entity.TradeLine) error {
@@ -317,13 +321,34 @@ func (p *Processor) resolveAccount(ctx context.Context, tenantID uuid.UUID, t en
 			return nil, infra(err)
 		}
 		if owner != nil {
-			acc.TenantUserID = owner
-			if err := p.store.SaveAccount(ctx, acc); err != nil {
-				return nil, infra(err)
-			}
+			return p.claimOwner(ctx, acc, owner)
 		}
 	}
 	return acc, nil
+}
+
+// claimOwner sets the member on the locked row, so a concurrent ACCOUNT_UPSERT
+// (status, platform) is not overwritten by this stale copy.
+func (p *Processor) claimOwner(ctx context.Context, acc *entity.TradingAccount, owner *uuid.UUID) (*entity.TradingAccount, error) {
+	var locked *entity.TradingAccount
+	err := p.inTx(ctx, func(ctx context.Context) error {
+		var err error
+		if locked, err = p.store.FindAccountForUpdate(ctx, acc.TenantID, acc.AccountNumber); err != nil {
+			return infra(err)
+		}
+		if locked == nil {
+			return infra(fmt.Errorf("trading account %s vanished", acc.AccountNumber))
+		}
+		if locked.TenantUserID != nil {
+			return nil
+		}
+		locked.TenantUserID = owner
+		return infra(p.store.SaveAccount(ctx, locked))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return locked, nil
 }
 
 func (p *Processor) clawback(ctx context.Context, tenantID uuid.UUID, c entity.ClawbackLine, statementDate string) error {
@@ -394,6 +419,19 @@ func infra(err error) error {
 		return nil
 	}
 	return &infraError{err}
+}
+
+// inTx runs fn in a store transaction; a begin/commit failure is infra.
+func (p *Processor) inTx(ctx context.Context, fn func(context.Context) error) error {
+	var fnErr error
+	err := p.store.WithinTransaction(ctx, func(ctx context.Context) error {
+		fnErr = fn(ctx)
+		return fnErr
+	})
+	if fnErr != nil {
+		return fnErr
+	}
+	return infra(err)
 }
 
 // IsInfra reports whether err is an infrastructure failure (retry later).

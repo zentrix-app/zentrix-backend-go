@@ -1,7 +1,6 @@
 package http
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -107,13 +106,8 @@ func (h *BrokerHandler) WebhookIngest(ctx echo.Context) error {
 		return response.Unauthorized(ctx, "webhook not authenticated")
 	}
 
-	bodyBytes, err := io.ReadAll(ctx.Request().Body)
-	if err != nil {
-		return response.BadRequest(ctx, "failed to read request body")
-	}
-
 	var env entity.WebhookEnvelope
-	if err := decodeBody(bodyBytes, &env); err != nil {
+	if err := decodeBody(ctx.Request().Body, &env); err != nil {
 		return response.BadRequest(ctx, "invalid JSON envelope: "+err.Error())
 	}
 
@@ -143,13 +137,8 @@ func (h *BrokerHandler) UploadStatement(ctx echo.Context) error {
 		return response.NotFound(ctx, "unknown broker")
 	}
 
-	bodyBytes, err := io.ReadAll(ctx.Request().Body)
-	if err != nil {
-		return response.BadRequest(ctx, "failed to read request body")
-	}
-
 	var st entity.Statement
-	if err := decodeBody(bodyBytes, &st); err != nil {
+	if err := decodeBody(ctx.Request().Body, &st); err != nil {
 		return response.BadRequest(ctx, "invalid JSON statement: "+err.Error())
 	}
 
@@ -220,8 +209,14 @@ func (h *BrokerHandler) fail(ctx echo.Context, err error) error {
 
 // decodeBody rejects unknown fields so a misspelled field is reported instead
 // of silently arriving as an empty value.
-func decodeBody(body []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(body))
+func decodeBody(body io.Reader, v any) error {
+	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected data after JSON body")
+	}
+	return nil
 }

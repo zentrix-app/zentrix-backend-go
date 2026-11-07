@@ -18,38 +18,13 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/service"
+	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/testutil"
 )
-
-// nopStore accepts everything; the processing rules are tested in service.
-type nopStore struct{ tenants []uuid.UUID }
-
-func (s *nopStore) UpsertClient(context.Context, uuid.UUID, entity.ClientUpsert, time.Time) error {
-	return nil
-}
-func (s *nopStore) FindAccount(context.Context, uuid.UUID, string) (*entity.TradingAccount, error) {
-	return nil, nil
-}
-func (s *nopStore) CreateAccountIfAbsent(_ context.Context, acc *entity.TradingAccount) (*entity.TradingAccount, error) {
-	s.tenants = append(s.tenants, acc.TenantID)
-	return acc, nil
-}
-func (s *nopStore) SaveAccount(context.Context, *entity.TradingAccount) error { return nil }
-func (s *nopStore) FindMembershipByClient(context.Context, uuid.UUID, string) (*uuid.UUID, error) {
-	return nil, nil
-}
-func (s *nopStore) RecordStatement(context.Context, *entity.StatementRecord) error { return nil }
-func (s *nopStore) ListPartners(context.Context, uuid.UUID) ([]entity.PartnerView, error) {
-	return []entity.PartnerView{{ClientID: "exn-minh"}}, nil
-}
-
-type nopPublisher struct{ n int }
-
-func (p *nopPublisher) Publish(context.Context, string, string, []byte) error { p.n++; return nil }
-func (p *nopPublisher) Close() error                                          { return nil }
 
 var (
 	testKeys     *jwttest.Pair
-	testStore    *nopStore
+	testStore    *testutil.MockStore
+	testPub      *testutil.MockPublisher
 	exnessTenant = uuid.MustParse("00000000-0000-0000-0000-00000000e001")
 	xmTenant     = uuid.MustParse("00000000-0000-0000-0000-00000000e002")
 	exnessSecret = []byte("exness-webhook-secret-0123456789abcdef")
@@ -63,9 +38,11 @@ var (
 func setupTestApp(t *testing.T) *echo.Echo {
 	e := echo.New()
 	testKeys = jwttest.NewPair(t)
-	testStore = &nopStore{}
+	testStore = testutil.NewMockStore()
+	testStore.Partners = []entity.PartnerView{{ClientID: "exn-minh"}}
+	testPub = testutil.NewMockPublisher()
 	log := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "info", Stdout: false}))
-	processor := service.NewProcessor(testStore, &nopPublisher{}, log)
+	processor := service.NewProcessor(testStore, testPub, log)
 	puller := &service.StatementPuller{Processor: processor}
 	handler := NewBrokerHandler(processor, puller, map[string]uuid.UUID{"exness": exnessTenant, "xm": xmTenant}, log)
 
@@ -132,8 +109,9 @@ func TestWebhookIngest(t *testing.T) {
 	if res := decodeResult(t, resp); res.Accepted != 1 || res.Rejected != 0 {
 		t.Fatalf("result %+v", res)
 	}
-	if len(testStore.tenants) != 1 || testStore.tenants[0] != exnessTenant {
-		t.Fatal("the tenant must come from the verified broker")
+	acc, err := testStore.FindAccount(context.Background(), exnessTenant, "51234567")
+	if err != nil || acc == nil || acc.TenantID != exnessTenant {
+		t.Fatalf("the tenant must come from the verified broker, got: %+v, err: %v", acc, err)
 	}
 }
 
@@ -163,12 +141,32 @@ func TestWebhookRejections(t *testing.T) {
 		// The tenant is never taken from the body: an extra field is refused.
 		"tenant_id in body": {signedWebhook("xm", xmSecret, []byte(`{"schema_version":"1.0","tenant_id":"`+exnessTenant.String()+`","events":[]}`), now), http.StatusBadRequest},
 		"wrong schema":      {signedWebhook("exness", exnessSecret, []byte(`{"schema_version":"0.9","events":[]}`), now), http.StatusBadRequest},
+		"data after JSON":   {signedWebhook("exness", exnessSecret, append(tradeEnvelope("88812346"), []byte(` {}`)...), now), http.StatusBadRequest},
 	}
 	for name, tc := range cases {
 		resp := testRequest(app, tc.req)
 		if resp.StatusCode != tc.want {
 			t.Errorf("%s: status %d, want %d", name, resp.StatusCode, tc.want)
 		}
+	}
+}
+
+func TestWebhookUnknownFieldStopsProcessing(t *testing.T) {
+	app := setupTestApp(t)
+	body := bytes.Replace(tradeEnvelope("88812345"), []byte(`"events"`), []byte(`"evnts_note":"x","events"`), 1)
+
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, signedWebhook("exness", exnessSecret, body, time.Now()))
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400", rec.Code)
+	}
+	if len(testPub.Events) != 0 {
+		t.Fatalf("rejected envelope still published %d events", len(testPub.Events))
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("response is not a single JSON body: %q", rec.Body.String())
 	}
 }
 
