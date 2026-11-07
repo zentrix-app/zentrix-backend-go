@@ -76,11 +76,12 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 	}
 
 	// Step 2: Channel-based routing
+	var dispatchErr error
 	switch event.Channel {
 	case contracts.ChannelEmail:
-		return s.handleEmailNotification(ctx, event)
+		dispatchErr = s.handleEmailNotification(ctx, event)
 	case contracts.ChannelTelegram:
-		return s.handleTelegramNotification(ctx, event)
+		dispatchErr = s.handleTelegramNotification(ctx, event)
 	default:
 		if s.logger != nil {
 			s.logger.Warn("unsupported notification channel",
@@ -88,8 +89,23 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 				logger.String("event_id", event.ID),
 			)
 		}
-		return fmt.Errorf("unsupported notification channel: %s", event.Channel)
+		dispatchErr = fmt.Errorf("unsupported notification channel: %s", event.Channel)
 	}
+
+	if dispatchErr != nil {
+		// On dispatch failure, release the idempotency claim so retried events are not permanently dropped
+		if event.ID != "" && s.deduplicator != nil {
+			if relErr := s.deduplicator.Release(ctx, event.ID); relErr != nil && s.logger != nil {
+				s.logger.Warn("failed to release idempotency key after dispatch failure",
+					logger.String("event_id", event.ID),
+					logger.Error(relErr),
+				)
+			}
+		}
+		return dispatchErr
+	}
+
+	return nil
 }
 
 // SendCustomEmail sends an ad-hoc email directly via the configured email sender.

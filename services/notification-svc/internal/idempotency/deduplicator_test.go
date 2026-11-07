@@ -19,6 +19,7 @@ import (
 type mockRedisClient struct {
 	redis.Cmdable
 	setNXFn func(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.BoolCmd
+	delFn   func(ctx context.Context, keys ...string) *redis.IntCmd
 	closeFn func() error
 }
 
@@ -27,6 +28,13 @@ func (m *mockRedisClient) SetNX(ctx context.Context, key string, value interface
 		return m.setNXFn(ctx, key, value, expiration)
 	}
 	return redis.NewBoolResult(true, nil)
+}
+
+func (m *mockRedisClient) Del(ctx context.Context, keys ...string) *redis.IntCmd {
+	if m.delFn != nil {
+		return m.delFn(ctx, keys...)
+	}
+	return redis.NewIntResult(1, nil)
 }
 
 func (m *mockRedisClient) Close() error {
@@ -269,4 +277,59 @@ func TestNewDeduplicator_Factory(t *testing.T) {
 	ok, err = dedupRedis.ShouldProcess(context.Background(), "evt-factory-2")
 	require.NoError(t, err)
 	assert.True(t, ok)
+}
+
+func TestDeduplicator_Release_Mechanisms(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. InMemoryDeduplicator Release
+	memDedup := idempotency.NewInMemoryDeduplicator(time.Hour, time.Minute)
+	defer memDedup.Close()
+
+	ok, err := memDedup.ShouldProcess(ctx, "rel-event-1")
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	// Second attempt without release is duplicate
+	ok, err = memDedup.ShouldProcess(ctx, "rel-event-1")
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	// Release allows re-processing
+	err = memDedup.Release(ctx, "rel-event-1")
+	require.NoError(t, err)
+
+	ok, err = memDedup.ShouldProcess(ctx, "rel-event-1")
+	require.NoError(t, err)
+	assert.True(t, ok, "event should be processable after Release()")
+
+	// Empty ID release error
+	assert.ErrorIs(t, memDedup.Release(ctx, ""), idempotency.ErrEmptyEventID)
+
+	// Cancelled context release error
+	cancCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	assert.ErrorIs(t, memDedup.Release(cancCtx, "any"), context.Canceled)
+
+	// 2. RedisDeduplicator Release
+	var deletedKey string
+	mockRedis := &mockRedisClient{
+		delFn: func(ctx context.Context, keys ...string) *redis.IntCmd {
+			if len(keys) > 0 {
+				deletedKey = keys[0]
+			}
+			return redis.NewIntResult(1, nil)
+		},
+	}
+	redisDedup := idempotency.NewRedisDeduplicator(mockRedis, time.Hour, "notif:event:")
+	err = redisDedup.Release(ctx, "redis-rel-1")
+	require.NoError(t, err)
+	assert.Equal(t, "notif:event:redis-rel-1", deletedKey)
+	assert.ErrorIs(t, redisDedup.Release(ctx, ""), idempotency.ErrEmptyEventID)
+
+	// 3. FallbackDeduplicator Release (clears both)
+	fallback := idempotency.NewFallbackDeduplicator(redisDedup, memDedup, nil)
+	err = fallback.Release(ctx, "rel-event-1")
+	require.NoError(t, err)
+	assert.Equal(t, "notif:event:rel-event-1", deletedKey)
 }

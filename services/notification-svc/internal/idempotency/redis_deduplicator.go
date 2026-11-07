@@ -50,6 +50,19 @@ func (r *RedisDeduplicator) ShouldProcess(ctx context.Context, eventID string) (
 	return ok, nil
 }
 
+// Release deletes the eventID key from Redis, allowing re-processing.
+func (r *RedisDeduplicator) Release(ctx context.Context, eventID string) error {
+	if eventID == "" {
+		return ErrEmptyEventID
+	}
+	if r.client == nil {
+		return fmt.Errorf("redis client is nil")
+	}
+
+	key := r.prefix + eventID
+	return r.client.Del(ctx, key).Err()
+}
+
 // Close closes the underlying Redis client if it implements io.Closer.
 func (r *RedisDeduplicator) Close() error {
 	if closer, ok := r.client.(io.Closer); ok {

@@ -68,6 +68,20 @@ func (m *InMemoryDeduplicator) ShouldProcess(ctx context.Context, eventID string
 	return true, nil
 }
 
+// Release removes eventID from the in-memory cache, allowing re-processing.
+func (m *InMemoryDeduplicator) Release(ctx context.Context, eventID string) error {
+	if eventID == "" {
+		return ErrEmptyEventID
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.items, eventID)
+	return nil
+}
+
 // cleanupLoop periodically sweeps and removes expired entries until closed.
 func (m *InMemoryDeduplicator) cleanupLoop(interval time.Duration) {
 	defer close(m.tickerDone)

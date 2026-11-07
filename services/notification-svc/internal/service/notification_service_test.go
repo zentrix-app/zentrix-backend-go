@@ -263,6 +263,10 @@ func (f *failingDeduplicator) ShouldProcess(ctx context.Context, eventID string)
 	return false, errors.New("simulated deduplicator redis error")
 }
 
+func (f *failingDeduplicator) Release(ctx context.Context, eventID string) error {
+	return nil
+}
+
 func (f *failingDeduplicator) Close() error {
 	return nil
 }

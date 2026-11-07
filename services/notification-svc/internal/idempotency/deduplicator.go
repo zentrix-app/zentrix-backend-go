@@ -33,6 +33,9 @@ type Deduplicator interface {
 	// If an error occurs, it returns false and the error.
 	ShouldProcess(ctx context.Context, eventID string) (bool, error)
 
+	// Release releases or deletes the eventID claim, allowing it to be re-processed (e.g. if downstream dispatch failed).
+	Release(ctx context.Context, eventID string) error
+
 	// Close releases any resources held by the deduplicator.
 	Close() error
 }
@@ -74,6 +77,22 @@ func (f *FallbackDeduplicator) ShouldProcess(ctx context.Context, eventID string
 	}
 
 	return false, errors.New("no deduplicator configured")
+}
+
+// Release removes the eventID claim from both primary and fallback deduplicators.
+func (f *FallbackDeduplicator) Release(ctx context.Context, eventID string) error {
+	var firstErr error
+	if f.primary != nil {
+		if err := f.primary.Release(ctx, eventID); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if f.fallback != nil {
+		if err := f.fallback.Release(ctx, eventID); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // Close closes both primary and fallback deduplicators.

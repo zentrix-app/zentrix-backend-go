@@ -546,6 +546,10 @@ func (f *failingDeduplicatorMock) ShouldProcess(ctx context.Context, eventID str
 	return false, f.err
 }
 
+func (f *failingDeduplicatorMock) Release(ctx context.Context, eventID string) error {
+	return f.err
+}
+
 func (f *failingDeduplicatorMock) Close() error {
 	return nil
 }
@@ -701,9 +705,9 @@ func TestChallenge_Adversarial_HTML_Escaping(t *testing.T) {
 	}
 }
 
-// TestChallenge_AtMostOnce_FailedDispatch_Behavior documents the behavior when downstream
-// dispatch fails after deduplication succeeds (at-most-once delivery caveat).
-func TestChallenge_AtMostOnce_FailedDispatch_Behavior(t *testing.T) {
+// TestChallenge_FailedDispatch_ReleaseAndRetry verifies that when downstream dispatch fails,
+// the idempotency claim is automatically released so subsequent retries can successfully deliver the notification.
+func TestChallenge_FailedDispatch_ReleaseAndRetry(t *testing.T) {
 	mockTg := sender.NewMockTelegramSender(nil)
 	mockTg.SetError(errors.New("telegram bot api down (HTTP 502)"))
 
@@ -713,7 +717,7 @@ func TestChallenge_AtMostOnce_FailedDispatch_Behavior(t *testing.T) {
 	svc := service.NewNotificationService(nil, mockTg, memDedup, "-100111", nil)
 
 	event := &contracts.NotificationEvent{
-		ID:        "evt-at-most-once-01",
+		ID:        "evt-release-retry-01",
 		Channel:   contracts.ChannelTelegram,
 		Template:  contracts.TemplateAdminAlert,
 		Recipient: "-100111",
@@ -732,14 +736,22 @@ func TestChallenge_AtMostOnce_FailedDispatch_Behavior(t *testing.T) {
 	// Sender recovers
 	mockTg.ClearError()
 
-	// Second attempt with same event ID is skipped because ShouldProcess already marked it
+	// Second attempt with same event ID succeeds because key was released on dispatch failure
 	err = svc.ProcessNotification(context.Background(), event)
 	if err != nil {
-		t.Fatalf("expected nil error (skipped duplicate), got %v", err)
+		t.Fatalf("expected nil error on retry attempt, got %v", err)
 	}
 
-	// Because deduplicator marked the key before dispatch, retry was skipped and message was not sent
-	if mockTg.Count() != 0 {
-		t.Errorf("expected 0 messages sent due to at-most-once marking, got %d", mockTg.Count())
+	if mockTg.Count() != 1 {
+		t.Errorf("expected 1 message sent after successful retry, got %d", mockTg.Count())
+	}
+
+	// Third attempt (duplicate) is suppressed because the second attempt succeeded
+	err = svc.ProcessNotification(context.Background(), event)
+	if err != nil {
+		t.Fatalf("expected nil error on duplicate, got %v", err)
+	}
+	if mockTg.Count() != 1 {
+		t.Errorf("expected still 1 message (duplicate suppressed), got %d", mockTg.Count())
 	}
 }
