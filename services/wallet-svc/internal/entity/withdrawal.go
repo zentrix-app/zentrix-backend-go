@@ -24,6 +24,13 @@ const (
 	NetworkBEP20            = contracts.NetworkBEP20
 )
 
+var (
+	// DefaultMinWithdrawal is the minimum allowed withdrawal amount (10.0 USDT).
+	DefaultMinWithdrawal = decimal.NewFromFloat(MinWithdrawalAmountUSDT)
+	// DefaultWithdrawalFee is the fixed network processing fee (0.20 USDT).
+	DefaultWithdrawalFee = decimal.NewFromFloat(WithdrawalFeeUSDT)
+)
+
 // Withdrawal represents a payout request to BEP-20 USDT.
 type Withdrawal struct {
 	ID              uuid.UUID       `json:"id"`

@@ -153,11 +153,11 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return repository.ErrInsufficientBalance
 		}
 
-		// Calculate fixed fee 0.2 USDT per Section 6
-		fee := decimal.NewFromFloat(entity.WithdrawalFeeUSDT)
+		// Calculate fixed fee (default 0.20 USDT)
+		fee := entity.DefaultWithdrawalFee
 		receiveAmount := cmd.Amount.Sub(fee)
 		if !receiveAmount.IsPositive() {
-			return fmt.Errorf("receive amount must be positive after 0.2 USDT fee")
+			return fmt.Errorf("receive amount must be positive after %s USDT fee", fee)
 		}
 
 		// Step 1 of lifecycle: Available - W, Pending + W (atomic delta update protected by FOR UPDATE row lock)

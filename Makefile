@@ -1,4 +1,4 @@
-.PHONY: all test test-e2e build lint hawk hawk-install lint-all tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger hooks kong-sync
+.PHONY: all test test-e2e build docker-build lint hawk hawk-install lint-all tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger hooks kong-sync
 
 # Configurable race detector flag (defaults to -race, pass RACE_FLAG="" if CGO is not available)
 RACE_FLAG ?= -race
@@ -71,6 +71,22 @@ build:
 	@echo "==> Building tools/broker-sim..."
 	@go build -o bin/broker-sim ./tools/broker-sim
 	@echo "==> All 7 binaries successfully built in bin/!"
+
+# Build Docker images for all microservices and migrate
+docker-build:
+	@echo "==> Building Docker image for auth-svc..."
+	@docker build -f services/auth-svc/Dockerfile -t zentrix/auth-svc:latest .
+	@echo "==> Building Docker image for wallet-svc..."
+	@docker build -f services/wallet-svc/Dockerfile -t zentrix/wallet-svc:latest .
+	@echo "==> Building Docker image for broker-svc..."
+	@docker build -f services/broker-svc/Dockerfile -t zentrix/broker-svc:latest .
+	@echo "==> Building Docker image for payout-svc..."
+	@docker build -f services/payout-svc/Dockerfile -t zentrix/payout-svc:latest .
+	@echo "==> Building Docker image for notification-svc..."
+	@docker build -f services/notification-svc/Dockerfile -t zentrix/notification-svc:latest .
+	@echo "==> Building Docker image for migrate..."
+	@docker build -f cmd/migrate/Dockerfile -t zentrix/migrate:latest .
+	@echo "==> All 6 Docker images successfully built!"
 
 # Run go vet across all modules
 lint:
