@@ -49,12 +49,7 @@ const docTemplate = `{
         },
         "/notifications/preview": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Render and preview HTML and plain text email content for a given template and dataset.",
+                "description": "Render and preview HTML and plain text email content or Telegram HTML for a given template and dataset.",
                 "consumes": [
                     "application/json"
                 ],
@@ -64,7 +59,7 @@ const docTemplate = `{
                 "tags": [
                     "Notifications"
                 ],
-                "summary": "Preview Rendered Email Template",
+                "summary": "Preview Rendered Notification Template",
                 "parameters": [
                     {
                         "description": "Template preview payload",
@@ -88,7 +83,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/template.RenderedEmail"
+                                            "$ref": "#/definitions/entity.PreviewResponse"
                                         }
                                     }
                                 }
@@ -106,18 +101,30 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "403": {
+                        "description": "Forbidden - admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            }
-        },
-        "/notifications/test-send": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Dispatch a test email directly via the configured email provider (SMTP or Mock).",
+                ]
+            }
+        },
+        "/notifications/test-send": {
+            "post": {
+                "description": "Dispatch a test notification via Email (SMTP or Mock) or Telegram (Bot API or Mock).",
                 "consumes": [
                     "application/json"
                 ],
@@ -127,7 +134,7 @@ const docTemplate = `{
                 "tags": [
                     "Notifications"
                 ],
-                "summary": "Send Test Notification Email",
+                "summary": "Send Test Notification",
                 "parameters": [
                     {
                         "description": "Notification test send payload",
@@ -141,7 +148,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "test email sent successfully",
+                        "description": "test notification sent successfully",
                         "schema": {
                             "allOf": [
                                 {
@@ -170,17 +177,39 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "403": {
+                        "description": "Forbidden - admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "500": {
                         "description": "Internal server error",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         }
     },
     "definitions": {
+        "contracts.Channel": {
+            "type": "string",
+            "enum": [
+                "EMAIL",
+                "TELEGRAM"
+            ],
+            "x-enum-varnames": [
+                "ChannelEmail",
+                "ChannelTelegram"
+            ]
+        },
         "contracts.TemplateID": {
             "type": "string",
             "enum": [
@@ -215,9 +244,38 @@ const docTemplate = `{
                 }
             }
         },
+        "entity.PreviewResponse": {
+            "type": "object",
+            "properties": {
+                "html_body": {
+                    "type": "string",
+                    "example": "\u003c!DOCTYPE html\u003e\u003chtml\u003e...\u003c/html\u003e"
+                },
+                "subject": {
+                    "type": "string",
+                    "example": "Mã xác thực OTP đăng ký ví rút tiền - Zentrix"
+                },
+                "telegram_html": {
+                    "type": "string",
+                    "example": "🚨 \u003cb\u003e[ZENTRIX ADMIN ALERT]\u003c/b\u003e\n..."
+                },
+                "text_body": {
+                    "type": "string",
+                    "example": "Mã OTP xác thực đăng ký ví Zentrix của bạn là: 888999 (Hết hạn trong 15 phút)."
+                }
+            }
+        },
         "entity.TestSendResponse": {
             "type": "object",
             "properties": {
+                "channel": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/contracts.Channel"
+                        }
+                    ],
+                    "example": "EMAIL"
+                },
                 "provider": {
                     "type": "string",
                     "example": "smtp"
@@ -257,6 +315,14 @@ const docTemplate = `{
         "http.TestSendRequest": {
             "type": "object",
             "properties": {
+                "channel": {
+                    "type": "string",
+                    "enum": [
+                        "EMAIL",
+                        "TELEGRAM"
+                    ],
+                    "example": "EMAIL"
+                },
                 "data": {
                     "type": "object",
                     "additionalProperties": {}
@@ -292,23 +358,6 @@ const docTemplate = `{
                 },
                 "status_code": {
                     "type": "integer"
-                }
-            }
-        },
-        "template.RenderedEmail": {
-            "type": "object",
-            "properties": {
-                "html_body": {
-                    "type": "string",
-                    "example": "\u003c!DOCTYPE html\u003e\u003chtml\u003e...\u003c/html\u003e"
-                },
-                "subject": {
-                    "type": "string",
-                    "example": "Mã xác thực OTP đăng ký ví rút tiền - Zentrix"
-                },
-                "text_body": {
-                    "type": "string",
-                    "example": "Mã OTP xác thực đăng ký ví Zentrix của bạn là: 888999 (Hết hạn trong 15 phút)."
                 }
             }
         }

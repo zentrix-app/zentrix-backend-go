@@ -41,7 +41,7 @@ func (s *authService) refreshUser(ctx context.Context, token string) (*dto.Refre
 		return nil, ErrUnauthorized
 	}
 
-	user, err := s.ssoRepo.FindUserByIDAnyStatus(ctx, uint64(claims.UserID))
+	user, err := s.userRepo.FindByIDAnyStatus(ctx, uint64(claims.UserID))
 	if errors.Is(err, repository.ErrUserNotFound) {
 		return nil, ErrUnauthorized
 	}
@@ -50,7 +50,7 @@ func (s *authService) refreshUser(ctx context.Context, token string) (*dto.Refre
 		return nil, ErrDBError
 	}
 
-	membership, err := s.ssoRepo.FindTenantUserByID(ctx, claims.TenantUserID)
+	membership, err := s.tenantUserRepo.FindByID(ctx, claims.TenantUserID)
 	if errors.Is(err, repository.ErrTenantUserNotFound) {
 		return nil, ErrUnauthorized
 	}
@@ -62,7 +62,7 @@ func (s *authService) refreshUser(ctx context.Context, token string) (*dto.Refre
 		return nil, ErrUnauthorized
 	}
 
-	tenant, err := s.ssoRepo.FindTenantByID(ctx, claims.TenantID)
+	tenant, err := s.tenantRepo.FindByID(ctx, claims.TenantID)
 	if errors.Is(err, repository.ErrTenantNotFound) {
 		return nil, ErrUnauthorized
 	}

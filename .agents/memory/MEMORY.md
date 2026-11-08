@@ -13,7 +13,7 @@
 - [project] Financial math uses NUMERIC(20,6) with 6-decimal floor rounding and remainder to parent → project-conventions.md
 - [project] Microservices architecture: auth (:8080), wallet (:8081), broker (:8082), payout (:8083), notification (:8084) → tech-decisions.md
 - [project] Transactional Outbox pattern (outbox_messages, FOR UPDATE SKIP LOCKED) with Kafka KRaft → project-conventions.md
-- [project] Consolidated single baseline database migration in migrations/000001_init.up.sql via cmd/migrate → tech-decisions.md
+- [project] Baseline migration 000001 is frozen once applied; schema changes go in new 000002+ files (checksummed runner) → project-conventions.md
 - [project] Docker Compose infrastructure: Postgres 16 (:5433), Redis 7 (:6379), Kafka KRaft (:9094), Prometheus, Alertmanager → project-conventions.md
 - [project] Kong API Gateway (:8000) with RS256 JWT validation, admin login rate limits, and HMAC webhook routing → tech-decisions.md
 - [project] Dedicated branch required for major changes: feature/[slug] or fix/[slug] → project-conventions.md

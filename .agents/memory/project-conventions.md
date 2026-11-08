@@ -47,7 +47,7 @@ updated: 2026-11-01
   - `withdrawals-requested`: Sự kiện yêu cầu rút tiền mới sang payout-svc.
   - `withdrawals-status-updated`: Cập nhật trạng thái xử lý/on-chain của lệnh rút về wallet-svc.
 ## Database Migrations
-- **Single Baseline Migration**: Toàn bộ lược đồ 17 bảng được hợp nhất thành một file baseline duy nhất `migrations/000001_init.up.sql`.
+- **Baseline + Incremental**: `migrations/000001_init.up.sql` là baseline 17 bảng và **không được sửa** sau khi đã chạy trên bất kỳ DB nào (runner so checksum → `checksum mismatch`). Mọi thay đổi schema sau đó thêm file mới `NNNNNN_<name>.up.sql` (ví dụ `000002_user_wallets_single_default.up.sql`), có bước dọn dữ liệu nếu cần.
 - **Migration CLI**: Quản lý bằng module `cmd/migrate` độc lập, thực thi thông qua lệnh `make migrate` hoặc `make migrate-build`.
 
 ## Infrastructure & API Gateway

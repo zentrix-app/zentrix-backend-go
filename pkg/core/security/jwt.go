@@ -208,6 +208,22 @@ func (m *JWTManager) GenerateAdminRefreshToken(adminID string, role string) (str
 	}, m.cfg.RefreshExpiry)
 }
 
+// PublicKey returns the RSA public key used for verification, or nil if none configured.
+func (m *JWTManager) PublicKey() *rsa.PublicKey {
+	if m == nil {
+		return nil
+	}
+	return m.publicKey
+}
+
+// KeyID returns the configured key identifier.
+func (m *JWTManager) KeyID() string {
+	if m == nil {
+		return ""
+	}
+	return m.cfg.KeyID
+}
+
 // ParseClaims verifies signature, algorithm (RS256 only, so an HS256 token
 // "signed" with the public key is rejected), expiry (required) and issuer.
 // It does not check token_type; callers that need a specific type should use

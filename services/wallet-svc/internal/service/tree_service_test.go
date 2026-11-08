@@ -8,86 +8,20 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
-	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/testutil"
 )
-
-type inlineTx struct{}
-
-func (inlineTx) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
-	return fn(ctx)
-}
-
-type memTenantUsers struct {
-	repository.TenantUserRepository
-	rows    []*entity.TenantUser
-	creates int
-}
-
-func (m *memTenantUsers) FindByID(_ context.Context, id uuid.UUID) (*entity.TenantUser, error) {
-	for _, tu := range m.rows {
-		if tu.ID == id {
-			return tu, nil
-		}
-	}
-	return nil, repository.ErrTenantUserNotFound
-}
-
-func (m *memTenantUsers) FindByUserID(_ context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error) {
-	for _, tu := range m.rows {
-		if tu.TenantID == tenantID && tu.UserID == userID {
-			return tu, nil
-		}
-	}
-	return nil, repository.ErrTenantUserNotFound
-}
-
-func (m *memTenantUsers) FindByExternalUUID(_ context.Context, tenantID uuid.UUID, ext string) (*entity.TenantUser, error) {
-	for _, tu := range m.rows {
-		if tu.TenantID == tenantID && tu.ExternalUserUUID == ext {
-			return tu, nil
-		}
-	}
-	return nil, repository.ErrTenantUserNotFound
-}
-
-func (m *memTenantUsers) FindChildren(_ context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error) {
-	var out []*entity.TenantUser
-	for _, tu := range m.rows {
-		if tu.ParentTenantUserID != nil && *tu.ParentTenantUserID == parentID {
-			out = append(out, tu)
-		}
-	}
-	return out, nil
-}
-
-func (m *memTenantUsers) FindF0ByTenant(_ context.Context, tenantID uuid.UUID) (*entity.TenantUser, error) {
-	for _, tu := range m.rows {
-		if tu.TenantID == tenantID && tu.Role == entity.RoleF0 {
-			return tu, nil
-		}
-	}
-	return nil, repository.ErrTenantUserNotFound
-}
-
-func (m *memTenantUsers) Create(_ context.Context, tu *entity.TenantUser) error {
-	m.creates++
-	m.rows = append(m.rows, tu)
-	return nil
-}
-
-func (m *memTenantUsers) Update(context.Context, *entity.TenantUser) error { return nil }
 
 var exnessID = uuid.MustParse("00000000-0000-0000-0000-00000000e001")
 
 // unlinked is what auth-svc creates on a user's first SSO login.
 func unlinked(userID uint64, ext string) *entity.TenantUser {
 	id := uuid.New()
-	return &entity.TenantUser{ID: id, TenantID: exnessID, UserID: userID, ExternalUserUUID: ext, Role: entity.RoleF2, TreePath: id.String(), Status: "ACTIVE"}
+	return &entity.TenantUser{ID: id, TenantID: exnessID, UserID: userID, ExternalUserUUID: ext, Role: entity.RoleF2, TreePath: id.String(), Status: entity.WalletStatusActive}
 }
 
-func newTree(rows ...*entity.TenantUser) (*treeService, *memTenantUsers) {
-	repo := &memTenantUsers{rows: rows}
-	return &treeService{txManager: inlineTx{}, tenantUserRepo: repo}, repo
+func newTree(rows ...*entity.TenantUser) (*treeService, *testutil.MockTenantUserRepository) {
+	repo := testutil.NewMockTenantUserRepository(rows...)
+	return &treeService{txManager: &testutil.MockTransactionManager{}, tenantUserRepo: repo}, repo
 }
 
 func TestCreateF0PromotesMembershipFromFirstSSOLogin(t *testing.T) {
@@ -98,7 +32,7 @@ func TestCreateF0PromotesMembershipFromFirstSSOLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f0.ID != minh.ID || repo.creates != 0 {
+	if f0.ID != minh.ID || repo.CreateCount != 0 {
 		t.Fatal("must promote the existing membership, not insert a second one")
 	}
 	if f0.Role != entity.RoleF0 || f0.ReferralCode == nil || *f0.ReferralCode != "MINH888" {
@@ -120,7 +54,7 @@ func TestCreateF0WithoutMembershipCreatesOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repo.creates != 1 || f0.Role != entity.RoleF0 || f0.ExternalUserUUID != "exn-minh" {
+	if repo.CreateCount != 1 || f0.Role != entity.RoleF0 || f0.ExternalUserUUID != "exn-minh" {
 		t.Fatalf("not created: %+v", f0)
 	}
 
@@ -167,7 +101,7 @@ func TestCreateF0Rejections(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("want %v, got %v", tc.want, err)
 			}
-			if repo.creates != 0 {
+			if repo.CreateCount != 0 {
 				t.Fatal("nothing may be created on rejection")
 			}
 		})

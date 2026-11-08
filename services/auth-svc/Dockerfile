@@ -1,16 +1,23 @@
 # syntax=docker/dockerfile:1.7
 
-FROM golang:1.26.1-alpine AS builder
+FROM golang:alpine AS builder
 
 WORKDIR /src
 
-RUN apk add --no-cache ca-certificates git
+# Pre-fetch dependencies with layer caching
+COPY pkg/core/go.mod pkg/core/go.sum ./pkg/core/
+COPY services/auth-svc/go.mod services/auth-svc/go.sum ./services/auth-svc/
 
-COPY go.mod go.sum ./
-RUN go mod download
+WORKDIR /src/services/auth-svc
+RUN GOWORK=off go mod download
 
-COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build \
+# Copy source code and build statically linked binary
+WORKDIR /src
+COPY pkg/core/ ./pkg/core/
+COPY services/auth-svc/ ./services/auth-svc/
+
+WORKDIR /src/services/auth-svc
+RUN GOWORK=off CGO_ENABLED=0 GOOS=linux go build \
     -trimpath \
     -ldflags="-s -w -buildid=" \
     -o /out/auth-svc \
@@ -32,9 +39,7 @@ USER 10001:10001
 
 EXPOSE 8080
 
-ENV AUTH_HEALTHCHECK_URL=http://127.0.0.1:8080/health
-
 HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
-    CMD wget -q -T 2 -O /dev/null "$AUTH_HEALTHCHECK_URL" || exit 1
+    CMD wget -q -T 2 -O /dev/null http://127.0.0.1:8080/health || exit 1
 
 ENTRYPOINT ["/app/auth-svc"]

@@ -25,33 +25,36 @@ type AuthService interface {
 }
 
 type authService struct {
-	userRepo     repository.UserRepository
-	adminRepo    repository.AdminRepository
-	ssoRepo      repository.SSORepository
-	ssoClient    *sso.Client
-	secretCipher *security.Cipher
-	jwtManager   *security.JWTManager
-	logger       logger.Logger
+	userRepo       repository.UserRepository
+	adminRepo      repository.AdminRepository
+	tenantRepo     repository.TenantRepository
+	tenantUserRepo repository.TenantUserRepository
+	ssoClient      *sso.Client
+	secretCipher   *security.Cipher
+	jwtManager     *security.JWTManager
+	logger         logger.Logger
 }
 
 // NewAuthService constructs a production AuthService.
 func NewAuthService(
 	userRepo repository.UserRepository,
 	adminRepo repository.AdminRepository,
-	ssoRepo repository.SSORepository,
+	tenantRepo repository.TenantRepository,
+	tenantUserRepo repository.TenantUserRepository,
 	ssoClient *sso.Client,
 	secretCipher *security.Cipher,
 	jwtManager *security.JWTManager,
 	log logger.Logger,
 ) AuthService {
 	return &authService{
-		userRepo:     userRepo,
-		adminRepo:    adminRepo,
-		ssoRepo:      ssoRepo,
-		ssoClient:    ssoClient,
-		secretCipher: secretCipher,
-		jwtManager:   jwtManager,
-		logger:       log,
+		userRepo:       userRepo,
+		adminRepo:      adminRepo,
+		tenantRepo:     tenantRepo,
+		tenantUserRepo: tenantUserRepo,
+		ssoClient:      ssoClient,
+		secretCipher:   secretCipher,
+		jwtManager:     jwtManager,
+		logger:         log,
 	}
 }
 

@@ -21,8 +21,8 @@ import (
 
 // App holds all application dependencies and the HTTP server.
 type App struct {
-	Config   *config.Config
-	Echo     *echo.Echo
+	Config *config.Config
+	Echo   *echo.Echo
 }
 
 // InitApp creates and wires all dependencies manually without code generation.
@@ -90,8 +90,9 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 	// 6. Repositories & Services
 	userRepo := repository.NewUserRepository(db)
 	adminRepo := repository.NewAdminRepository(db)
-	ssoRepo := repository.NewSSORepository(db)
-	authService := service.NewAuthService(userRepo, adminRepo, ssoRepo, ssoClient, secretCipher, jwtManager, appLogger)
+	tenantRepo := repository.NewTenantRepository(db)
+	tenantUserRepo := repository.NewTenantUserRepository(db)
+	authService := service.NewAuthService(userRepo, adminRepo, tenantRepo, tenantUserRepo, ssoClient, secretCipher, jwtManager, appLogger)
 
 	// 7. Handlers & HTTP App
 	authHandler := http.NewAuthHandler(appLogger, authService)
@@ -125,7 +126,7 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 	}
 
 	return &App{
-		Config:   cfg,
+		Config: cfg,
 		Echo:   e,
 	}, cleanup, nil
 }

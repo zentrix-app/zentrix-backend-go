@@ -225,6 +225,7 @@ CREATE TABLE IF NOT EXISTS user_wallets (
     CONSTRAINT ck_user_wallets_status CHECK (status IN ('PENDING_OTP', 'ACTIVE', 'DISABLED'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_user_wallets_address ON user_wallets (tenant_id, tenant_user_id, network, LOWER(wallet_address));
+CREATE UNIQUE INDEX IF NOT EXISTS ux_user_wallets_single_default ON user_wallets (tenant_id, tenant_user_id) WHERE is_default = TRUE AND status = 'ACTIVE';
 CREATE INDEX IF NOT EXISTS ix_user_wallets_user ON user_wallets (tenant_user_id);
 
 -- 12. WalletOtp – Mã OTP xác thực ví (hạn 15 phút, tối đa 5 lần sai)

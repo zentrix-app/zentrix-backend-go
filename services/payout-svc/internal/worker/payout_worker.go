@@ -3,7 +3,12 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
@@ -16,6 +21,7 @@ type PayoutWorker struct {
 	topic      string
 	groupID    string
 	logger     logger.Logger
+	timeout    time.Duration
 }
 
 func NewPayoutWorker(
@@ -31,7 +37,27 @@ func NewPayoutWorker(
 		topic:      topic,
 		groupID:    groupID,
 		logger:     log,
+		timeout:    30 * time.Second,
 	}
+}
+
+func validateWithdrawalRequest(req *entity.WithdrawalRequestEvent) error {
+	if req == nil {
+		return errors.New("withdrawal request payload is nil")
+	}
+	if req.WithdrawalID == uuid.Nil {
+		return errors.New("missing or nil withdrawal_id")
+	}
+	if req.TenantID == uuid.Nil {
+		return errors.New("missing or nil tenant_id")
+	}
+	if req.ToAddress == "" {
+		return errors.New("missing to_address")
+	}
+	if req.ReceiveAmount.LessThanOrEqual(decimal.Zero) {
+		return fmt.Errorf("receive_amount must be greater than zero, got: %s", req.ReceiveAmount.String())
+	}
+	return nil
 }
 
 func (w *PayoutWorker) Start(ctx context.Context) error {
@@ -46,20 +72,38 @@ func (w *PayoutWorker) Start(ctx context.Context) error {
 		var req entity.WithdrawalRequestEvent
 		if err := json.Unmarshal(payload, &req); err != nil {
 			if w.logger != nil {
-				w.logger.Error("failed to unmarshal withdrawal request event", logger.Error(err))
+				w.logger.Error("poison pill: failed to unmarshal withdrawal request event, dropping message",
+					logger.Error(err),
+					logger.String("key", key),
+				)
 			}
 			return nil
 		}
 
-		if err := w.payoutSvc.ProcessWithdrawalRequest(msgCtx, &req); err != nil {
+		if err := validateWithdrawalRequest(&req); err != nil {
 			if w.logger != nil {
-				w.logger.Error("failed to process withdrawal payout request",
+				w.logger.Error("poison pill: invalid withdrawal request fields, dropping message",
+					logger.Error(err),
+					logger.String("withdrawal_id", req.WithdrawalID.String()),
+					logger.String("key", key),
+				)
+			}
+			return nil
+		}
+
+		processCtx, cancel := context.WithTimeout(msgCtx, w.timeout)
+		defer cancel()
+
+		if err := w.payoutSvc.ProcessWithdrawalRequest(processCtx, &req); err != nil {
+			if w.logger != nil {
+				w.logger.Error("failed to process withdrawal payout request, triggering retry",
 					logger.Error(err),
 					logger.String("withdrawal_id", req.WithdrawalID.String()),
 				)
 			}
 			return err
 		}
+
 		return nil
 	})
 }

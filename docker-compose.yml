@@ -118,7 +118,7 @@ services:
 
   kong:
     logging: *default-logging
-    image: kong:3.6-alpine
+    image: kong:3.6
     container_name: zentrix-kong
     restart: unless-stopped
     environment:

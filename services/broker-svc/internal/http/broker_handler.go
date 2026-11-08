@@ -1,7 +1,6 @@
 package http
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,13 +28,13 @@ func NewBrokerHandler(processor *service.Processor, puller *service.StatementPul
 	return &BrokerHandler{processor: processor, puller: puller, tenants: tenants, logger: log}
 }
 
-// HealthCheck handles GET /health, /api/v1/health and /api/v1/brokers/health
+// HealthCheck handles GET /health
 // @Summary Broker Service Health
 // @Description Health check and service readiness probe for the broker service
 // @Tags System
 // @Produce json
 // @Success 200 {object} response.ResponseModel{data=entity.BrokerHealthResponse} "broker adapter service is healthy"
-// @Router /brokers/health [get]
+// @Router /health [get]
 func (h *BrokerHandler) HealthCheck(c echo.Context) error {
 	return response.Success(c, http.StatusOK, "broker adapter service is healthy", entity.BrokerHealthResponse{
 		Service:   "broker-svc",
@@ -107,13 +106,8 @@ func (h *BrokerHandler) WebhookIngest(ctx echo.Context) error {
 		return response.Unauthorized(ctx, "webhook not authenticated")
 	}
 
-	bodyBytes, err := io.ReadAll(ctx.Request().Body)
-	if err != nil {
-		return response.BadRequest(ctx, "failed to read request body")
-	}
-
 	var env entity.WebhookEnvelope
-	if err := decodeBody(bodyBytes, &env); err != nil {
+	if err := decodeBody(ctx.Request().Body, &env); err != nil {
 		return response.BadRequest(ctx, "invalid JSON envelope: "+err.Error())
 	}
 
@@ -143,13 +137,8 @@ func (h *BrokerHandler) UploadStatement(ctx echo.Context) error {
 		return response.NotFound(ctx, "unknown broker")
 	}
 
-	bodyBytes, err := io.ReadAll(ctx.Request().Body)
-	if err != nil {
-		return response.BadRequest(ctx, "failed to read request body")
-	}
-
 	var st entity.Statement
-	if err := decodeBody(bodyBytes, &st); err != nil {
+	if err := decodeBody(ctx.Request().Body, &st); err != nil {
 		return response.BadRequest(ctx, "invalid JSON statement: "+err.Error())
 	}
 
@@ -220,8 +209,14 @@ func (h *BrokerHandler) fail(ctx echo.Context, err error) error {
 
 // decodeBody rejects unknown fields so a misspelled field is reported instead
 // of silently arriving as an empty value.
-func decodeBody(body []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(body))
+func decodeBody(body io.Reader, v any) error {
+	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected data after JSON body")
+	}
+	return nil
 }

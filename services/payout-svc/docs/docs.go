@@ -49,11 +49,6 @@ const docTemplate = `{
         },
         "/payouts/hot-wallet/balance": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Query current native gas (BNB) and USDT liquidity in the BSC hot wallet.",
                 "produces": [
                     "application/json"
@@ -93,16 +88,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/payouts/{withdrawal_id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/payouts/{withdrawal_id}": {
+            "get": {
                 "description": "Query on-chain broadcast and confirmation status for a withdrawal transaction.",
                 "produces": [
                     "application/json"
@@ -147,7 +142,13 @@ const docTemplate = `{
                         }
                     },
                     "401": {
-                        "description": "Admin token required",
+                        "description": "Authentication required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - IDOR ownership mismatch",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -157,17 +158,23 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            }
-        },
-        "/payouts/{withdrawal_id}/retry": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/payouts/{withdrawal_id}/retry": {
+            "post": {
                 "description": "Manually re-broadcast a failed or stuck payout transaction to the blockchain.",
                 "produces": [
                     "application/json"
@@ -223,7 +230,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         }
     },

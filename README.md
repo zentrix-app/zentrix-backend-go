@@ -151,7 +151,7 @@ sequenceDiagram
 | **ADR 02** | **Echo v4 Framework** | GoFiber v2 | GoFiber dựa trên `valyala/fasthttp` không tuân thủ chuẩn `net/http` của Go, gây xung đột thư viện đo lường và khó viết integration test. Echo v4 chuẩn `net/http`, memory profile ổn định và tích hợp mượt mà với `echo-swagger`. |
 | **ADR 03** | **Apache Kafka KRaft 3.9** | Kafka + ZooKeeper | KRaft tích hợp sẵn quorum controller trực tiếp trong Kafka broker, loại bỏ sự phụ thuộc vào cụm ZooKeeper riêng biệt, giảm 50% tài nguyên hạ tầng và tránh lệch metadata. |
 | **ADR 04** | **Explicit Manual DI** | Google Wire | Google Wire cần chạy lệnh sinh code `wire_gen.go` mỗi khi đổi dependency, dễ gãy CI/CD. Manual DI (`internal/di/app.go` và `cmd/main.go`) hoàn toàn minh bạch, dễ debug và tường minh luồng khởi tạo. |
-| **ADR 05** | **Single Baseline Migration (`000001_init.up.sql`)** | Incremental Migration files | Toàn bộ 17 bảng được hợp nhất thành 1 migration chuẩn duy nhất. Đảm bảo toàn vẹn Foreign Key constraints khi dựng môi trường mới và triển khai nhất quán qua `cmd/migrate`. |
+| **ADR 05** | **Baseline Migration (`000001_init.up.sql`) + incremental files** | Sửa trực tiếp baseline | `000001` gom toàn bộ 17 bảng cho môi trường mới. Sau khi đã chạy trên một DB, baseline bị đóng băng (runner kiểm tra checksum); thay đổi schema tiếp theo dùng file `000002+` qua `cmd/migrate`. |
 
 ---
 
