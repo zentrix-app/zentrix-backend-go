@@ -35,37 +35,37 @@ func SetupRoutes(
 		e.GET("/metrics", metrics.Handler)
 	}
 
-	api := e.Group("/api/v1/wallet")
-
-	api.Use(mw.AuthMiddleware(jwtManager))
+	v1 := e.Group("/api/v1")
+	wallet := v1.Group("/wallet")
+	wallet.Use(mw.AuthMiddleware(jwtManager))
 
 	// 1. Trade Ingestion & Clawback (Admin / Broker only)
-	api.POST("/trades/ingest", h.TradeHandler.IngestTrade, mw.RequireAdmin())
-	api.POST("/trades/clawback", h.TradeHandler.IngestClawback, mw.RequireAdmin())
+	wallet.POST("/trades/ingest", h.TradeHandler.IngestTrade, mw.RequireAdmin())
+	wallet.POST("/trades/clawback", h.TradeHandler.IngestClawback, mw.RequireAdmin())
 
 	// 2. Tree & Referrals (Section 2)
-	api.POST("/tree/f0", h.TreeHandler.CreateF0, mw.RequireAdmin())
-	api.POST("/tree/register-trader", h.TreeHandler.RegisterTrader, mw.ValidateRegisterTrader(tenantUserRepo))
-	api.POST("/tree/link", h.TreeHandler.LinkReferral, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
-	api.GET("/tree/:tenantId/:tenantUserId", h.TreeHandler.GetDownline, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
+	wallet.POST("/tree/f0", h.TreeHandler.CreateF0, mw.RequireAdmin())
+	wallet.POST("/tree/register-trader", h.TreeHandler.RegisterTrader, mw.ValidateRegisterTrader(tenantUserRepo))
+	wallet.POST("/tree/link", h.TreeHandler.LinkReferral, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
+	wallet.GET("/tree/:tenantId/:tenantUserId", h.TreeHandler.GetDownline, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 
 	// 3. Commission Agreements (Section 3)
-	api.POST("/agreements/r1", h.AgreementHandler.SetR1, mw.ValidateTenantUserBody(tenantUserRepo, "f0_tenant_user_id"))
-	api.POST("/agreements/r2", h.AgreementHandler.SetR2, mw.ValidateTenantUserBody(tenantUserRepo, "f1_tenant_user_id"))
-	api.GET("/agreements/r1/:tenantId/:f0Id/:f1Id", h.AgreementHandler.GetCurrentR1, mw.ValidateAgreementViewer(tenantUserRepo))
-	api.GET("/agreements/r2/:tenantId/:f1Id", h.AgreementHandler.GetCurrentR2, mw.ValidateAgreementViewer(tenantUserRepo))
-	api.GET("/agreements/history/:tenantId/:parentTenantUserId", h.AgreementHandler.ListHistory, mw.ValidateTenantUserParam(tenantUserRepo, "parentTenantUserId"))
+	wallet.POST("/agreements/r1", h.AgreementHandler.SetR1, mw.ValidateTenantUserBody(tenantUserRepo, "f0_tenant_user_id"))
+	wallet.POST("/agreements/r2", h.AgreementHandler.SetR2, mw.ValidateTenantUserBody(tenantUserRepo, "f1_tenant_user_id"))
+	wallet.GET("/agreements/r1/:tenantId/:f0Id/:f1Id", h.AgreementHandler.GetCurrentR1, mw.ValidateAgreementViewer(tenantUserRepo))
+	wallet.GET("/agreements/r2/:tenantId/:f1Id", h.AgreementHandler.GetCurrentR2, mw.ValidateAgreementViewer(tenantUserRepo))
+	wallet.GET("/agreements/history/:tenantId/:parentTenantUserId", h.AgreementHandler.ListHistory, mw.ValidateTenantUserParam(tenantUserRepo, "parentTenantUserId"))
 
 	// 4. Balances & Payout Wallets (Section 5)
-	api.GET("/balances/:tenantId/:tenantUserId", h.WalletHandler.GetBalance, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
-	api.POST("/payout-wallets", h.WalletHandler.RegisterPayoutWallet, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
-	api.POST("/payout-wallets/verify-otp", h.WalletHandler.VerifyPayoutWalletOtp, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
-	api.GET("/payout-wallets/:tenantId/:tenantUserId", h.WalletHandler.ListPayoutWallets, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
+	wallet.GET("/balances/:tenantId/:tenantUserId", h.WalletHandler.GetBalance, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
+	wallet.POST("/payout-wallets", h.WalletHandler.RegisterPayoutWallet, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
+	wallet.POST("/payout-wallets/verify-otp", h.WalletHandler.VerifyPayoutWalletOtp, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
+	wallet.GET("/payout-wallets/:tenantId/:tenantUserId", h.WalletHandler.ListPayoutWallets, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 
 	// 5. Withdrawals (Section 6)
-	api.POST("/withdrawals/request", h.WithdrawalHandler.RequestWithdrawal, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
-	api.POST("/withdrawals/:id/confirm", h.WithdrawalHandler.ConfirmWithdrawal, mw.RequireAdmin())
-	api.POST("/withdrawals/:id/fail", h.WithdrawalHandler.FailWithdrawal, mw.RequireAdmin())
+	wallet.POST("/withdrawals/request", h.WithdrawalHandler.RequestWithdrawal, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
+	wallet.POST("/withdrawals/:id/confirm", h.WithdrawalHandler.ConfirmWithdrawal, mw.RequireAdmin())
+	wallet.POST("/withdrawals/:id/fail", h.WithdrawalHandler.FailWithdrawal, mw.RequireAdmin())
 }
 
 // healthCheck godoc

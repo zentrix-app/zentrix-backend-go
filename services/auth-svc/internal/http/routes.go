@@ -30,17 +30,15 @@ func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jw
 	}
 	e.GET("/.well-known/jwks.json", jwksHandler(jwtManager))
 
-	api := e.Group("/api/v1")
+	v1 := e.Group("/api/v1")
+	auth := v1.Group("/auth")
+	auth.POST("/login", handlers.AuthHandler.Login)
+	auth.POST("/admin/login", handlers.AuthHandler.AdminLogin)
+	auth.POST("/sso/authorize", handlers.AuthHandler.SSOAuthorize)
+	auth.POST("/sso/callback", handlers.AuthHandler.SSOLogin)
+	auth.POST("/token/refresh", handlers.AuthHandler.RefreshToken)
 
-	// Auth routes
-	authGroup := api.Group("/auth")
-	authGroup.POST("/login", handlers.AuthHandler.Login)
-	authGroup.POST("/admin/login", handlers.AuthHandler.AdminLogin)
-	authGroup.POST("/sso/authorize", handlers.AuthHandler.SSOAuthorize)
-	authGroup.POST("/sso/callback", handlers.AuthHandler.SSOLogin)
-	authGroup.POST("/token/refresh", handlers.AuthHandler.RefreshToken)
-
-	protected := authGroup.Group("", middleware.AuthMiddleware(jwtManager))
+	protected := auth.Group("", middleware.AuthMiddleware(jwtManager))
 	protected.GET("/me", handlers.AuthHandler.GetProfile)
 }
 

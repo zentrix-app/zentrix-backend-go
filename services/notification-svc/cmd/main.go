@@ -180,6 +180,7 @@ func main() {
 	if cfg.Server.ReadBufferSize > 0 {
 		e.Server.MaxHeaderBytes = cfg.Server.ReadBufferSize
 	}
+	http.SetupMiddlewares(e, appLogger)
 
 	jwtManager, err := security.NewVerifierFromEnv()
 	if err != nil {

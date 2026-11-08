@@ -14,11 +14,8 @@ type Handlers struct {
 	PayoutHandler *PayoutHandler
 }
 
-// SetupRoutes registers payout routes:
-// - Public: /health (unauthenticated)
-// - Authenticated: GET /api/v1/payouts/:withdrawal_id (User or Admin token, IDOR-protected)
-// - Admin-only: GET /api/v1/payouts/hot-wallet/balance, POST /api/v1/payouts/:withdrawal_id/retry
-func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string, appLogger logger.Logger, jwtManager *security.JWTManager) {
+// SetupMiddlewares attaches the server global middleware pipeline.
+func SetupMiddlewares(e *echo.Echo, appLogger logger.Logger) {
 	e.Use(
 		middleware.RequestID(),
 		middleware.Logger(appLogger),
@@ -26,7 +23,13 @@ func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string
 		middleware.Recover(appLogger),
 		middleware.Context(),
 	)
+}
 
+// SetupRoutes registers payout routes:
+// - Public: /health (unauthenticated)
+// - Authenticated: GET /api/v1/payouts/:withdrawal_id (User or Admin token, IDOR-protected)
+// - Admin-only: GET /api/v1/payouts/hot-wallet/balance, POST /api/v1/payouts/:withdrawal_id/retry
+func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string, appLogger logger.Logger, jwtManager *security.JWTManager) {
 	// Swagger UI documentation
 	e.GET("/swagger/*", echoSwagger.WrapHandler)
 
@@ -36,12 +39,13 @@ func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string
 	e.GET("/health", handler.HealthCheck)
 
 	// Operational and status APIs under /api/v1/payouts
-	api := e.Group("/api/v1/payouts")
+	v1 := e.Group("/api/v1")
+	payouts := v1.Group("/payouts")
 
 	auth := middleware.RequireAuth(jwtManager)
 	admin := middleware.RequireAdminToken(jwtManager)
 
-	api.GET("/hot-wallet/balance", handler.GetHotWalletBalance, admin)
-	api.GET("/:withdrawal_id", handler.GetPayoutStatus, auth)
-	api.POST("/:withdrawal_id/retry", handler.RetryPayout, admin)
+	payouts.GET("/hot-wallet/balance", handler.GetHotWalletBalance, admin)
+	payouts.GET("/:withdrawal_id", handler.GetPayoutStatus, auth)
+	payouts.POST("/:withdrawal_id/retry", handler.RetryPayout, admin)
 }

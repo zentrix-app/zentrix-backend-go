@@ -14,10 +14,8 @@ type Handlers struct {
 	NotificationHandler *NotificationHandler
 }
 
-// SetupRoutes registers notification routes. test-send and preview are admin-only:
-// test-send dispatches emails/alerts to arbitrary addresses/chats (anti-spam protection),
-// and preview allows administrative inspection of rendered templates.
-func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvider string, log logger.Logger, jwtManager *security.JWTManager) {
+// SetupMiddlewares attaches the server global middleware pipeline.
+func SetupMiddlewares(e *echo.Echo, log logger.Logger) {
 	e.Use(
 		middleware.RequestID(),
 		middleware.Logger(log),
@@ -25,7 +23,12 @@ func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvid
 		middleware.Recover(log),
 		middleware.Context(),
 	)
+}
 
+// SetupRoutes registers notification routes. test-send and preview are admin-only:
+// test-send dispatches emails/alerts to arbitrary addresses/chats (anti-spam protection),
+// and preview allows administrative inspection of rendered templates.
+func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvider string, log logger.Logger, jwtManager *security.JWTManager) {
 	// Swagger UI documentation
 	e.GET("/swagger/*", echoSwagger.WrapHandler)
 
@@ -35,9 +38,10 @@ func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvid
 	e.GET("/health", handler.HealthCheck)
 
 	// Operational and testing APIs under /api/v1/notifications
-	api := e.Group("/api/v1/notifications")
+	v1 := e.Group("/api/v1")
+	notifications := v1.Group("/notifications")
 
 	admin := middleware.RequireAdminToken(jwtManager)
-	api.POST("/test-send", handler.SendTestNotification, admin)
-	api.POST("/preview", handler.PreviewTemplate, admin)
+	notifications.POST("/test-send", handler.SendTestNotification, admin)
+	notifications.POST("/preview", handler.PreviewTemplate, admin)
 }
