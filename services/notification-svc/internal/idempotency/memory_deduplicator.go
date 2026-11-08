@@ -73,9 +73,6 @@ func (m *InMemoryDeduplicator) Release(ctx context.Context, eventID string) erro
 	if eventID == "" {
 		return ErrEmptyEventID
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.items, eventID)

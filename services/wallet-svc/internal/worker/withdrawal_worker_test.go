@@ -3,6 +3,8 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/worker"
 )
@@ -24,6 +27,7 @@ type mockWalletService struct {
 	failedReason    string
 	reviewID        uuid.UUID
 	reviewReason    string
+	settleErr       error
 }
 
 func (m *mockWalletService) snapshot() mockWalletService {
@@ -49,6 +53,9 @@ func (m *mockWalletService) ConfirmWithdrawal(ctx context.Context, withdrawalID 
 	m.confirmedID = withdrawalID
 	m.confirmedBlock = blockNumber
 	m.confirmedTxHash = txHash
+	if m.settleErr != nil {
+		return nil, m.settleErr
+	}
 	return &entity.Withdrawal{ID: withdrawalID, Status: entity.WithdrawalStatusConfirmed}, nil
 }
 
@@ -161,5 +168,35 @@ func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
 	got = mockSvc.snapshot()
 	if got.reviewID != reviewWID || got.reviewReason != reviewReason {
 		t.Errorf("expected review %s (%s), got %s (%s)", reviewWID, reviewReason, got.reviewID, got.reviewReason)
+	}
+}
+
+type captureSub struct{ handler messaging.Handler }
+
+func (c *captureSub) Subscribe(_ context.Context, _, _ string, h messaging.Handler) error {
+	c.handler = h
+	return nil
+}
+func (c *captureSub) Close() error { return nil }
+
+func TestWithdrawalStatusWorker_FinalStateConflictIsCommitted(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err       error
+		wantRetry bool
+	}{
+		"already final": {fmt.Errorf("%w: cannot confirm withdrawal in FAILED state", service.ErrWithdrawalNotSettleable), false},
+		"unknown":       {repository.ErrWithdrawalNotFound, false},
+		"db down":       {errors.New("connection refused"), true},
+	} {
+		sub := &captureSub{}
+		svc := &mockWalletService{settleErr: tc.err}
+		if err := worker.NewWithdrawalStatusWorker(sub, svc, nil, nil).Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := json.Marshal(worker.WithdrawalStatusUpdateEvent{WithdrawalID: uuid.New(), Status: entity.WithdrawalStatusConfirmed})
+		err := sub.handler(context.Background(), "k", payload)
+		if (err != nil) != tc.wantRetry {
+			t.Fatalf("%s: handler err = %v, want retry=%v", name, err, tc.wantRetry)
+		}
 	}
 }

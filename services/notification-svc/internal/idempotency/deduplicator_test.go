@@ -258,25 +258,28 @@ func TestFallbackDeduplicator_PrimaryNil(t *testing.T) {
 
 func TestNewDeduplicator_Factory(t *testing.T) {
 	// 1. Factory with nil redis client -> returns InMemoryDeduplicator
-	dedupNil := idempotency.NewDeduplicator(nil, 24*time.Hour, nil)
+	dedupNil := idempotency.NewDeduplicator(nil, 24*time.Hour, "", nil)
 	defer dedupNil.Close()
 
 	ok, err := dedupNil.ShouldProcess(context.Background(), "evt-factory-1")
 	require.NoError(t, err)
 	assert.True(t, ok)
 
-	// 2. Factory with mock redis client -> returns FallbackDeduplicator
+	// 2. Factory with mock redis client -> returns FallbackDeduplicator using the configured prefix
+	var gotKey string
 	mockRedis := &mockRedisClient{
 		setNXFn: func(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.BoolCmd {
+			gotKey = key
 			return redis.NewBoolResult(true, nil)
 		},
 	}
-	dedupRedis := idempotency.NewDeduplicator(mockRedis, 24*time.Hour, nil)
+	dedupRedis := idempotency.NewDeduplicator(mockRedis, 24*time.Hour, "custom:prefix:", nil)
 	defer dedupRedis.Close()
 
 	ok, err = dedupRedis.ShouldProcess(context.Background(), "evt-factory-2")
 	require.NoError(t, err)
 	assert.True(t, ok)
+	assert.Equal(t, "custom:prefix:evt-factory-2", gotKey)
 }
 
 func TestDeduplicator_Release_Mechanisms(t *testing.T) {
@@ -306,11 +309,6 @@ func TestDeduplicator_Release_Mechanisms(t *testing.T) {
 	// Empty ID release error
 	assert.ErrorIs(t, memDedup.Release(ctx, ""), idempotency.ErrEmptyEventID)
 
-	// Cancelled context release error
-	cancCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	assert.ErrorIs(t, memDedup.Release(cancCtx, "any"), context.Canceled)
-
 	// 2. RedisDeduplicator Release
 	var deletedKey string
 	mockRedis := &mockRedisClient{
@@ -332,4 +330,17 @@ func TestDeduplicator_Release_Mechanisms(t *testing.T) {
 	err = fallback.Release(ctx, "rel-event-1")
 	require.NoError(t, err)
 	assert.Equal(t, "notif:event:rel-event-1", deletedKey)
+}
+
+// cmd/main.go passes a nil *redis.Client when Redis is disabled (the default).
+func TestNewDeduplicator_TypedNilRedisClientUsesMemory(t *testing.T) {
+	var client *redis.Client
+	dedup := idempotency.NewDeduplicator(client, time.Hour, "", nil)
+	ok, err := dedup.ShouldProcess(context.Background(), "evt-1")
+	if err != nil || !ok {
+		t.Fatalf("ShouldProcess = %v, %v", ok, err)
+	}
+	if ok, _ := dedup.ShouldProcess(context.Background(), "evt-1"); ok {
+		t.Fatal("duplicate event was processed twice")
+	}
 }

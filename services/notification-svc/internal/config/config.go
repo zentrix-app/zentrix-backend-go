@@ -17,7 +17,6 @@ type Config struct {
 	Server      ServerConfig      `yaml:"server"`
 	Logger      LoggerConfig      `yaml:"logger"`
 	Kafka       KafkaConfig       `yaml:"kafka"`
-	Worker      WorkerConfig      `yaml:"worker"`
 	Redis       RedisConfig       `yaml:"redis"`
 	Idempotency IdempotencyConfig `yaml:"idempotency"`
 	Email       EmailConfig       `yaml:"email"`
@@ -38,11 +37,6 @@ type KafkaConfig struct {
 	Brokers []string `yaml:"brokers"`
 	Topic   string   `yaml:"topic"`
 	GroupID string   `yaml:"group_id"`
-}
-
-type WorkerConfig struct {
-	WorkerCount int `yaml:"worker_count"`
-	QueueSize   int `yaml:"queue_size"`
 }
 
 type RedisConfig struct {
@@ -128,25 +122,6 @@ func LoadConfig() *Config {
 
 	config.Kafka.Topic = getEnv("KAFKA_NOTIFICATION_TOPIC", defaultString(config.Kafka.Topic, "notification-events"))
 	config.Kafka.GroupID = getEnv("KAFKA_NOTIFICATION_GROUP", defaultString(config.Kafka.GroupID, "notification-service-group"))
-
-	// Worker overrides
-	if wc := os.Getenv("WORKER_COUNT"); wc != "" {
-		if val, err := strconv.Atoi(wc); err == nil && val > 0 {
-			config.Worker.WorkerCount = val
-		}
-	}
-	if config.Worker.WorkerCount <= 0 {
-		config.Worker.WorkerCount = 5
-	}
-
-	if qs := os.Getenv("WORKER_QUEUE_SIZE"); qs != "" {
-		if val, err := strconv.Atoi(qs); err == nil && val > 0 {
-			config.Worker.QueueSize = val
-		}
-	}
-	if config.Worker.QueueSize <= 0 {
-		config.Worker.QueueSize = 100
-	}
 
 	// Redis overrides
 	if re := os.Getenv("REDIS_ENABLED"); re != "" {

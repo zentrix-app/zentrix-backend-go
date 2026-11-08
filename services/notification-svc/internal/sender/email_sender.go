@@ -64,7 +64,6 @@ func (s *MockEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, 
 		s.logger.Info("MockEmailSender sent email",
 			logger.String("to", to),
 			logger.String("subject", subject),
-			logger.String("preview", textBody),
 		)
 	}
 	return nil
@@ -210,7 +209,6 @@ func (s *SMTPEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, 
 
 	if s.logger != nil {
 		s.logger.Info("email dispatched successfully via SMTP",
-			logger.String("to", cleanTo),
 			logger.String("subject", cleanSubject),
 		)
 	}

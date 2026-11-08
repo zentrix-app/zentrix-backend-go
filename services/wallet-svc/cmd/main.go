@@ -11,13 +11,6 @@ package main
 import (
 	"context"
 	"errors"
-	"log"
-	nethttp "net/http"
-	"os"
-	"os/signal"
-	"strings"
-	"syscall"
-	"time"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
@@ -25,6 +18,13 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/di"
+	"log"
+	nethttp "net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
 )
 
 func main() {
@@ -74,7 +74,12 @@ func main() {
 		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{
 			Brokers: cfg.Kafka.Brokers,
 		})
-		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers)
+		// Rebate and withdrawal handlers are idempotent and classify permanent errors themselves,
+		// so retry forever instead of dead-lettering money events.
+		subCfg := messaging.DefaultSubscriberConfig()
+		subCfg.MaxAttempts = 0
+		subCfg.Logger = appLogger
+		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers, subCfg)
 		appLogger.Info("connected to Kafka broker", logger.String("brokers", strings.Join(cfg.Kafka.Brokers, ",")))
 	} else {
 		bus := messaging.NewMemoryBus()

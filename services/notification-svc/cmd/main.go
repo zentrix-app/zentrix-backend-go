@@ -12,10 +12,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	nethttp "net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -48,13 +48,20 @@ func main() {
 		logger.String("port", cfg.Server.Port),
 		logger.String("email_provider", cfg.Email.Provider),
 		logger.String("env", cfg.Environment),
-		logger.Int("workers", cfg.Worker.WorkerCount),
-		logger.Int("queue_size", cfg.Worker.QueueSize),
 	)
 
 	// 3. Initialize Email Sender (SMTP or Mock)
+	smtpReady := cfg.Email.Provider == "smtp" && cfg.Email.SMTP.Host != "" && cfg.Email.SMTP.User != ""
+	if strings.EqualFold(cfg.Environment, "production") {
+		if !smtpReady {
+			appLogger.Fatal("production requires EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER set")
+		}
+		if cfg.Telegram.BotToken == "" || cfg.Telegram.AdminChatID == "" {
+			appLogger.Fatal("production requires TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID for payout alerts")
+		}
+	}
 	var emailSender sender.EmailSender
-	if cfg.Email.Provider == "smtp" && cfg.Email.SMTP.Host != "" && cfg.Email.SMTP.User != "" {
+	if smtpReady {
 		emailSender = sender.NewSMTPEmailSender(
 			cfg.Email.SMTP.Host,
 			cfg.Email.SMTP.Port,
@@ -88,12 +95,8 @@ func main() {
 
 	// 5. Initialize Redis Client & Idempotency Deduplicator
 	var redisClient *redis.Client
-	if cfg.Redis.Enabled && cfg.Redis.Host != "" {
-		redisPort := cfg.Redis.Port
-		if redisPort == "" {
-			redisPort = "6379"
-		}
-		redisAddr := net.JoinHostPort(cfg.Redis.Host, redisPort)
+	if cfg.Redis.Enabled {
+		redisAddr := cfg.Redis.Addr()
 		redisClient = redis.NewClient(&redis.Options{
 			Addr:     redisAddr,
 			Password: cfg.Redis.Password,
@@ -115,14 +118,11 @@ func main() {
 		}
 		pingCancel()
 	} else {
-		appLogger.Info("Redis not enabled or unconfigured; using in-memory deduplicator")
+		appLogger.Info("Redis not enabled; using in-memory deduplicator")
 	}
 
-	dedupTTL := cfg.Idempotency.TTL
-	if dedupTTL <= 0 {
-		dedupTTL = idempotency.DefaultTTL
-	}
-	dedup := idempotency.NewDeduplicator(redisClient, dedupTTL, appLogger)
+	// Fails open: if Redis errors, dedup falls back to per-process memory, so replicas may double-send.
+	dedup := idempotency.NewDeduplicator(redisClient, cfg.Idempotency.TTL, cfg.Idempotency.Prefix, appLogger)
 
 	// 6. Initialize Core Notification Service
 	notifSvc := service.NewNotificationService(
@@ -133,21 +133,12 @@ func main() {
 		appLogger,
 	)
 
-	// 7. Initialize Kafka Subscriber & Bounded Worker Pool
+	// 7. Initialize Kafka Subscriber & Notification Worker
 	var sub messaging.Subscriber
 	if len(cfg.Kafka.Brokers) > 0 {
-		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers, messaging.SubscriberConfig{
-			Logger: appLogger,
-		})
-	}
-
-	workerCount := cfg.Worker.WorkerCount
-	if workerCount <= 0 {
-		workerCount = worker.DefaultWorkerCount
-	}
-	queueSize := cfg.Worker.QueueSize
-	if queueSize <= 0 {
-		queueSize = worker.DefaultQueueSize
+		subCfg := messaging.DefaultSubscriberConfig()
+		subCfg.Logger = appLogger
+		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers, subCfg)
 	}
 
 	notifWorker := worker.NewNotificationWorker(
@@ -155,8 +146,6 @@ func main() {
 		notifSvc,
 		cfg.Kafka.Topic,
 		cfg.Kafka.GroupID,
-		workerCount,
-		queueSize,
 		appLogger,
 	)
 
@@ -169,8 +158,6 @@ func main() {
 		appLogger.Info("notification worker subscribed to Kafka",
 			logger.String("topic", cfg.Kafka.Topic),
 			logger.String("group", cfg.Kafka.GroupID),
-			logger.Int("workers", workerCount),
-			logger.Int("queue_size", queueSize),
 		)
 	}
 
@@ -213,20 +200,15 @@ func main() {
 		appLogger.Error("Echo HTTP server shutdown error", logger.Error(err))
 	}
 
-	// Phase 2: Cancel worker context
+	// Phase 2: Stop consuming; an in-flight message is not committed and is redelivered on restart
 	cancelWorker()
-
-	// Phase 3: Worker pool graceful drain
-	notifWorker.Stop()
-
-	// Phase 4: Close Kafka subscriber
 	if sub != nil {
 		if err := sub.Close(); err != nil {
 			appLogger.Error("failed to close Kafka subscriber", logger.Error(err))
 		}
 	}
 
-	// Phase 5: Close deduplicator
+	// Phase 3: Close deduplicator
 	if dedup != nil {
 		if err := dedup.Close(); err != nil {
 			appLogger.Error("failed to close deduplicator", logger.Error(err))

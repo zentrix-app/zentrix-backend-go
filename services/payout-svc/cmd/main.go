@@ -14,14 +14,17 @@ import (
 	nethttp "net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/http"
@@ -71,15 +74,12 @@ func main() {
 	payoutRepo := repository.NewPayoutRepository(pool)
 
 	// 2. Initialize Chain Client
-	var chainClient blockchain.ChainClient
-	if cfg.Blockchain.Mode == "bsc" && cfg.Blockchain.BSCRPCURL != "" && cfg.Blockchain.HotWalletPrivateKey != "" {
-		// In production BSC mode with RPC
-		chainClient = blockchain.NewMockChainClient(appLogger)
-		appLogger.Info("initialized BSC blockchain client", logger.String("rpc", cfg.Blockchain.BSCRPCURL))
-	} else {
-		chainClient = blockchain.NewMockChainClient(appLogger)
-		appLogger.Info("using Mock EVM Chain Client (dev/simulation mode)")
+	// No real BSC client exists yet: refuse "bsc" mode instead of paying through the mock.
+	if cfg.Blockchain.Mode != "mock" || strings.EqualFold(cfg.Environment, "production") {
+		appLogger.Fatal("no real chain client: only mock mode outside production is supported", logger.String("mode", cfg.Blockchain.Mode))
 	}
+	var chainClient blockchain.ChainClient = blockchain.NewMockChainClient(appLogger)
+	appLogger.Info("using Mock EVM Chain Client (dev/simulation mode)")
 
 	// 3. Initialize Kafka Producer & Consumer
 	var pub messaging.Publisher
@@ -88,16 +88,20 @@ func main() {
 		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{
 			Brokers: cfg.Kafka.Brokers,
 		})
-		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers)
+		// Payout handling is idempotent, so retry forever instead of dead-lettering a withdrawal.
+		subCfg := messaging.DefaultSubscriberConfig()
+		subCfg.MaxAttempts = 0
+		subCfg.Logger = appLogger
+		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers, subCfg)
 	}
 
 	// 4. Initialize Payout Service
+	outboxRepo := database.NewOutboxRepository(pool)
 	payoutSvc := service.NewPayoutService(
 		payoutRepo,
+		outboxRepo,
 		chainClient,
-		pub,
-		cfg.Kafka.Topics.Status,
-		cfg.Kafka.Topics.Notification,
+		service.Topics{Status: cfg.Kafka.Topics.Status, Notification: cfg.Kafka.Topics.Notification},
 		cfg.Blockchain.RequiredConfirmations,
 		cfg.Blockchain.TimeoutDuration(),
 		appLogger,
@@ -117,9 +121,12 @@ func main() {
 		)
 	}
 
+	metrics := telemetry.NewMetrics("payout_svc")
+	outboxWorker := database.NewOutboxWorker(contracts.ServicePayout, outboxRepo, pub, metrics, appLogger, time.Second)
+	outboxWorker.Start(workerCtx)
+
 	confWorker := worker.NewConfirmationWorker(payoutSvc, 3*time.Second, appLogger)
 	confWorker.Start(workerCtx)
-	defer confWorker.Stop()
 
 	// 6. Setup Echo Server with routes from internal/http
 	e := echo.New()
@@ -134,6 +141,7 @@ func main() {
 		appLogger.Fatal("init jwt verifier failed", logger.Error(err))
 	}
 	http.SetupRoutes(e, payoutSvc, cfg.Blockchain.Mode, appLogger, jwtManager)
+	e.GET("/metrics", metrics.Handler)
 
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
@@ -146,7 +154,10 @@ func main() {
 
 	<-shutdown
 	appLogger.Info("shutting down payout service...")
+	// Stop producers of outbox rows and the outbox publisher before closing Kafka.
 	cancelWorker()
+	confWorker.Stop()
+	outboxWorker.Stop()
 	if sub != nil {
 		_ = sub.Close()
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -168,7 +169,7 @@ func TestWithdrawalHandler_ConfirmWithdrawal(t *testing.T) {
 	t.Run("service error returns 400", func(t *testing.T) {
 		walletSvc := &mockWalletService{
 			confirmWithdrawalFn: func(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error) {
-				return nil, errors.New("cannot confirm non-broadcasted withdrawal")
+				return nil, fmt.Errorf("%w: cannot settle CONFIRMED withdrawal", service.ErrWithdrawalNotSettleable)
 			},
 		}
 		h := NewWithdrawalHandler(log, walletSvc)
@@ -180,8 +181,8 @@ func TestWithdrawalHandler_ConfirmWithdrawal(t *testing.T) {
 		if err := h.ConfirmWithdrawal(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("expected status 400, got %d", rec.Code)
+		if rec.Code != http.StatusConflict {
+			t.Errorf("expected status 409, got %d", rec.Code)
 		}
 	})
 
@@ -237,7 +238,7 @@ func TestWithdrawalHandler_FailWithdrawal(t *testing.T) {
 	t.Run("service error returns 400", func(t *testing.T) {
 		walletSvc := &mockWalletService{
 			failWithdrawalFn: func(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error) {
-				return nil, errors.New("cannot fail completed withdrawal")
+				return nil, fmt.Errorf("%w: cannot settle CONFIRMED withdrawal", service.ErrWithdrawalNotSettleable)
 			},
 		}
 		h := NewWithdrawalHandler(log, walletSvc)
@@ -249,8 +250,8 @@ func TestWithdrawalHandler_FailWithdrawal(t *testing.T) {
 		if err := h.FailWithdrawal(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("expected status 400, got %d", rec.Code)
+		if rec.Code != http.StatusConflict {
+			t.Errorf("expected status 409, got %d", rec.Code)
 		}
 	})
 

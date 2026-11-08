@@ -551,3 +551,29 @@ func TestRegisterWallet_RequiresVerifiedEmail(t *testing.T) {
 		t.Fatalf("nothing should be created for an unverified email")
 	}
 }
+
+// Before NEEDS_REVIEW payout-svc may still send the transfer, so an admin refund would pay twice.
+func TestAdminCannotSettleBeforeNeedsReview(t *testing.T) {
+	for _, status := range []string{entity.WithdrawalStatusPending, entity.WithdrawalStatusBroadcast} {
+		for _, refund := range []bool{false, true} {
+			f := newSettleFixture()
+			ctx := context.Background()
+			f.withdrawals.rows[0].Status = status
+			before := *f.wallets.Wallets[f.wallet.ID]
+
+			var err error
+			if refund {
+				_, err = f.svc.AdminFailWithdrawal(ctx, f.pending.ID, "admin", uuid.New())
+			} else {
+				_, err = f.svc.AdminConfirmWithdrawal(ctx, f.pending.ID, 1, "0xhash", uuid.New())
+			}
+			if !errors.Is(err, ErrWithdrawalNotSettleable) {
+				t.Fatalf("%s refund=%v: err = %v, want ErrWithdrawalNotSettleable", status, refund, err)
+			}
+			w := f.wallets.Wallets[f.wallet.ID]
+			if f.withdrawals.rows[0].Status != status || !w.AvailableBalance.Equal(before.AvailableBalance) || !w.PendingBalance.Equal(before.PendingBalance) {
+				t.Fatalf("%s refund=%v: state changed: %s avail=%s pending=%s", status, refund, f.withdrawals.rows[0].Status, w.AvailableBalance, w.PendingBalance)
+			}
+		}
+	}
+}

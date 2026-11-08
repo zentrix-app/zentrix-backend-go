@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"html"
 	"strings"
+	"time"
 
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -12,11 +15,15 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/template"
 )
 
+// ErrPermanent marks failures that redelivering the same event cannot fix.
+var ErrPermanent = errors.New("permanent notification failure")
+
+const releaseTimeout = 2 * time.Second
+
 // NotificationService defines the business logic contract for multi-channel notification delivery.
 type NotificationService interface {
 	ProcessNotification(ctx context.Context, event *contracts.NotificationEvent) error
 	RenderPreview(templateID contracts.TemplateID, data map[string]interface{}) (*template.RenderedEmail, error)
-	SendCustomEmail(ctx context.Context, recipient, subject, htmlBody, textBody string) error
 }
 
 type notificationService struct {
@@ -47,7 +54,7 @@ func NewNotificationService(
 // ProcessNotification processes an incoming notification event with idempotency checking and multi-channel routing.
 func (s *notificationService) ProcessNotification(ctx context.Context, event *contracts.NotificationEvent) error {
 	if event == nil {
-		return fmt.Errorf("notification event is nil")
+		return fmt.Errorf("%w: notification event is nil", ErrPermanent)
 	}
 
 	// Step 1: Idempotency deduplication check
@@ -89,13 +96,16 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 				logger.String("event_id", event.ID),
 			)
 		}
-		dispatchErr = fmt.Errorf("unsupported notification channel: %s", event.Channel)
+		dispatchErr = fmt.Errorf("%w: unsupported notification channel: %s", ErrPermanent, event.Channel)
 	}
 
 	if dispatchErr != nil {
-		// On dispatch failure, release the idempotency claim so retried events are not permanently dropped
 		if event.ID != "" && s.deduplicator != nil {
-			if relErr := s.deduplicator.Release(ctx, event.ID); relErr != nil && s.logger != nil {
+			// ctx may already be expired here; the release must still run so redelivery is not skipped.
+			relCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+			relErr := s.deduplicator.Release(relCtx, event.ID)
+			cancel()
+			if relErr != nil && s.logger != nil {
 				s.logger.Warn("failed to release idempotency key after dispatch failure",
 					logger.String("event_id", event.ID),
 					logger.Error(relErr),
@@ -106,14 +116,6 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 	}
 
 	return nil
-}
-
-// SendCustomEmail sends an ad-hoc email directly via the configured email sender.
-func (s *notificationService) SendCustomEmail(ctx context.Context, recipient, subject, htmlBody, textBody string) error {
-	if s.emailSender == nil {
-		return fmt.Errorf("email sender is not configured")
-	}
-	return s.emailSender.SendEmail(ctx, recipient, subject, htmlBody, textBody)
 }
 
 // RenderPreview renders an email preview for admin inspection.
@@ -138,7 +140,7 @@ func (s *notificationService) RenderPreview(templateID contracts.TemplateID, dat
 		}
 		return &template.RenderedEmail{
 			Subject:  "Thông báo mẫu Zentrix",
-			HTMLBody: fmt.Sprintf("<p>%s</p>", message),
+			HTMLBody: "<p>" + html.EscapeString(message) + "</p>",
 			TextBody: message,
 		}, nil
 	}
@@ -152,7 +154,7 @@ func (s *notificationService) handleEmailNotification(ctx context.Context, event
 
 	cleanRecipient := strings.TrimSpace(event.Recipient)
 	if cleanRecipient == "" {
-		return fmt.Errorf("recipient email address cannot be empty")
+		return fmt.Errorf("%w: recipient email address cannot be empty", ErrPermanent)
 	}
 
 	var rendered *template.RenderedEmail
@@ -185,13 +187,13 @@ func (s *notificationService) handleEmailNotification(ctx context.Context, event
 		}
 		rendered = &template.RenderedEmail{
 			Subject:  subject,
-			HTMLBody: fmt.Sprintf("<p>%s</p>", message),
+			HTMLBody: "<p>" + html.EscapeString(message) + "</p>",
 			TextBody: message,
 		}
 	}
 
 	if err != nil {
-		return fmt.Errorf("failed to render email template for %s: %w", event.Template, err)
+		return fmt.Errorf("%w: render email template %s: %w", ErrPermanent, event.Template, err)
 	}
 
 	return s.emailSender.SendEmail(ctx, cleanRecipient, rendered.Subject, rendered.HTMLBody, rendered.TextBody)
@@ -208,7 +210,7 @@ func (s *notificationService) handleTelegramNotification(ctx context.Context, ev
 		recipient = s.adminChatID
 	}
 	if recipient == "" {
-		return fmt.Errorf("telegram chat ID is required: recipient is empty and adminChatID is not configured")
+		return fmt.Errorf("%w: telegram chat ID is required: recipient is empty and adminChatID is not configured", ErrPermanent)
 	}
 
 	var text string
@@ -216,7 +218,7 @@ func (s *notificationService) handleTelegramNotification(ctx context.Context, ev
 	case contracts.TemplateAdminAlert:
 		alert, err := template.RenderAdminAlert(event.Data)
 		if err != nil {
-			return fmt.Errorf("failed to render admin alert for telegram: %w", err)
+			return fmt.Errorf("%w: render admin alert for telegram: %w", ErrPermanent, err)
 		}
 		text = alert.TelegramHTML
 		if text == "" {
@@ -225,13 +227,13 @@ func (s *notificationService) handleTelegramNotification(ctx context.Context, ev
 	default:
 		if event.Data != nil {
 			if msg, ok := event.Data["message"].(string); ok && msg != "" {
-				text = msg
+				text = html.EscapeString(msg)
 			}
 		}
 		if text == "" {
 			alert, err := template.RenderAdminAlert(event.Data)
 			if err != nil {
-				return fmt.Errorf("failed to render telegram template %s: %w", event.Template, err)
+				return fmt.Errorf("%w: render telegram template %s: %w", ErrPermanent, event.Template, err)
 			}
 			text = alert.TelegramHTML
 		}

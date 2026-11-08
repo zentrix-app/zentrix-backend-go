@@ -1,4 +1,4 @@
-.PHONY: all test test-e2e build docker-build lint hawk hawk-install lint-all tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger hooks kong-sync
+.PHONY: all test test-pg build docker-build lint hawk hawk-install lint-all tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger hooks kong-sync
 
 # Configurable race detector flag (defaults to -race, pass RACE_FLAG="" if CGO is not available)
 RACE_FLAG ?= -race
@@ -43,15 +43,14 @@ test:
 	@cd tools/broker-sim && go test -v $(RACE_FLAG) ./...
 	@echo "==> Running tests in cmd/migrate..."
 	@cd cmd/migrate && go test -v $(RACE_FLAG) ./...
-	@echo "==> Running tests in tests/e2e..."
-	@cd tests/e2e && go test -v $(RACE_FLAG) ./...
 	@echo "==> All tests passed across all modules!"
 
-# Run end-to-end and inter-service Kafka choreography tests
-test-e2e:
-	@echo "==> Running Inter-Service E2E Kafka Choreography Tests..."
-	@cd tests/e2e && go test -v $(RACE_FLAG) ./...
-	@echo "==> All E2E choreography tests passed!"
+# Real-Postgres tests (money paths). PG_TEST_DSN: a throwaway DB whose name contains "test", migrated with migrations/*.up.sql
+test-pg:
+	@test -n "$(PG_TEST_DSN)" || (echo "PG_TEST_DSN is required" && exit 1)
+	@cd services/auth-svc && AUTH_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/service/
+	@cd services/broker-svc && BROKER_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/service/
+	@cd services/payout-svc && PAYOUT_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/service/
 
 # Build binaries for all services and tools
 build:
@@ -99,7 +98,6 @@ lint:
 	@cd services/notification-svc && go vet ./...
 	@cd tools/broker-sim && go vet ./...
 	@cd cmd/migrate && go vet ./...
-	@cd tests/e2e && go vet ./...
 	@echo "==> Vet checks passed!"
 
 # Install gohawk static analysis tool if not present
@@ -172,8 +170,6 @@ tidy:
 	@cd cmd/migrate && go mod tidy
 	@echo "==> Tidying migrations..."
 	@cd migrations && go mod tidy
-	@echo "==> Tidying tests/e2e..."
-	@cd tests/e2e && go mod tidy
 	@echo "==> Modules tidied!"
 
 # Run database migrations

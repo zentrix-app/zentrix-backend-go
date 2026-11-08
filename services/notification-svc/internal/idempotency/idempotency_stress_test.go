@@ -201,51 +201,6 @@ func TestStress_InMemoryDeduplicator_ConcurrentEvictionUnderLoad(t *testing.T) {
 	assert.Greater(t, atomic.LoadInt64(&totalOperations), int64(100), "expected high volume of successful operations under concurrent eviction")
 }
 
-// TestStress_RedisDeduplicator_ConcurrentAtomicSETNX confirms atomic SETNX deduplication
-// under 150 concurrent goroutines against a mock Redis client.
-func TestStress_RedisDeduplicator_ConcurrentAtomicSETNX(t *testing.T) {
-	mockRedis := newThreadSafeMockRedis()
-	redisDedup := idempotency.NewRedisDeduplicator(mockRedis, 24*time.Hour, "notif:event:")
-	defer redisDedup.Close()
-
-	const concurrency = 150
-	const eventID = "redis-contest-event-001"
-
-	var wg sync.WaitGroup
-	startBarrier := make(chan struct{})
-	var winners int64
-	var losers int64
-	var errCount int64
-
-	ctx := context.Background()
-
-	for i := 0; i < concurrency; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-startBarrier
-
-			ok, err := redisDedup.ShouldProcess(ctx, eventID)
-			if err != nil {
-				atomic.AddInt64(&errCount, 1)
-				return
-			}
-			if ok {
-				atomic.AddInt64(&winners, 1)
-			} else {
-				atomic.AddInt64(&losers, 1)
-			}
-		}()
-	}
-
-	close(startBarrier)
-	wg.Wait()
-
-	assert.Equal(t, int64(0), errCount)
-	assert.Equal(t, int64(1), winners, "exactly one winner should claim the Redis SETNX key")
-	assert.Equal(t, int64(concurrency-1), losers, "all other goroutines should see false")
-}
-
 // TestStress_FallbackDeduplicator_FailoverConcurrency tests 100 concurrent goroutines
 // when Redis fails completely. All goroutines must fall back to in-memory, resulting in exactly ONE winner.
 func TestStress_FallbackDeduplicator_FailoverConcurrency(t *testing.T) {

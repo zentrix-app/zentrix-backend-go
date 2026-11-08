@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
@@ -10,6 +11,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -74,14 +76,16 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 					SET status = $1, tx_hash = $2, broadcast_at = $3, updated_at = $4
 					WHERE id = $5 AND status = $6
 				`
-				_, _ = w.db.Exec(msgCtx, query,
+				if _, err := w.db.Exec(msgCtx, query,
 					entity.WithdrawalStatusBroadcast,
 					event.TxHash,
 					now,
 					now,
 					event.WithdrawalID,
 					entity.WithdrawalStatusPending,
-				)
+				); err != nil {
+					return err
+				}
 			}
 
 		case entity.WithdrawalStatusConfirmed:
@@ -95,10 +99,7 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 			}
 			_, err := w.walletSvc.ConfirmWithdrawal(msgCtx, event.WithdrawalID, blockNum, txHash)
 			if err != nil {
-				if w.logger != nil {
-					w.logger.Error("failed to confirm withdrawal", logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()))
-				}
-				return err
+				return w.settleError(event, err)
 			}
 
 		case entity.WithdrawalStatusFailed:
@@ -108,10 +109,7 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 			}
 			_, err := w.walletSvc.FailWithdrawal(msgCtx, event.WithdrawalID, reason)
 			if err != nil {
-				if w.logger != nil {
-					w.logger.Error("failed to fail withdrawal", logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()))
-				}
-				return err
+				return w.settleError(event, err)
 			}
 
 		case entity.WithdrawalStatusNeedsReview:
@@ -129,6 +127,23 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 
 		return nil
 	})
+}
+
+// settleError commits events that can never apply (the withdrawal is already final or unknown),
+// so they do not block the partition; everything else is retried.
+func (w *WithdrawalStatusWorker) settleError(event WithdrawalStatusUpdateEvent, err error) error {
+	permanent := errors.Is(err, service.ErrWithdrawalNotSettleable) || errors.Is(err, repository.ErrWithdrawalNotFound)
+	if w.logger != nil {
+		msg := "failed to settle withdrawal, will retry"
+		if permanent {
+			msg = "withdrawal status event conflicts with a final state, manual review required"
+		}
+		w.logger.Error(msg, logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()), logger.String("status", event.Status))
+	}
+	if permanent {
+		return nil
+	}
+	return err
 }
 
 // Stop terminates the worker.

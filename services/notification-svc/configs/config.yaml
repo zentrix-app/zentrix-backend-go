@@ -14,10 +14,6 @@ kafka:
   topic: "notification-events"
   group_id: "notification-service-group"
 
-worker:
-  worker_count: 5
-  queue_size: 100
-
 redis:
   enabled: false
   host: "localhost"

@@ -28,7 +28,7 @@ func SetupMiddlewares(e *echo.Echo, appLogger logger.Logger) {
 // SetupRoutes registers payout routes:
 // - Public: /health (unauthenticated)
 // - Authenticated: GET /api/v1/payouts/:withdrawal_id (User or Admin token, IDOR-protected)
-// - Admin-only: GET /api/v1/payouts/hot-wallet/balance, POST /api/v1/payouts/:withdrawal_id/retry
+// - Admin-only: GET /api/v1/payouts/hot-wallet/balance (NEEDS_REVIEW is settled in wallet-svc)
 func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string, appLogger logger.Logger, jwtManager *security.JWTManager) {
 	// Swagger UI documentation
 	e.GET("/swagger/*", echoSwagger.WrapHandler)
@@ -47,5 +47,4 @@ func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string
 
 	payouts.GET("/hot-wallet/balance", handler.GetHotWalletBalance, admin)
 	payouts.GET("/:withdrawal_id", handler.GetPayoutStatus, auth)
-	payouts.POST("/:withdrawal_id/retry", handler.RetryPayout, admin)
 }
