@@ -1,0 +1,207 @@
+basePath: /api/v1
+definitions:
+  contracts.TemplateID:
+    enum:
+    - WALLET_OTP
+    - PAYOUT_RECEIPT
+    - ADMIN_ALERT
+    type: string
+    x-enum-varnames:
+    - TemplateWalletOtp
+    - TemplatePayoutReceipt
+    - TemplateAdminAlert
+  entity.NotificationHealthResponse:
+    properties:
+      provider:
+        example: smtp
+        type: string
+      service:
+        example: notification-svc
+        type: string
+      status:
+        example: UP
+        type: string
+      timestamp:
+        example: "2026-10-26T00:00:00Z"
+        type: string
+    type: object
+  entity.TestSendResponse:
+    properties:
+      provider:
+        example: smtp
+        type: string
+      recipient:
+        example: trader@example.com
+        type: string
+      template:
+        allOf:
+        - $ref: '#/definitions/contracts.TemplateID'
+        example: WALLET_OTP
+    type: object
+  http.PreviewRequest:
+    properties:
+      data:
+        additionalProperties: {}
+        type: object
+      template:
+        enum:
+        - WALLET_OTP
+        - PAYOUT_RECEIPT
+        - ADMIN_ALERT
+        example: WALLET_OTP
+        type: string
+    type: object
+  http.TestSendRequest:
+    properties:
+      data:
+        additionalProperties: {}
+        type: object
+      recipient:
+        example: trader@example.com
+        type: string
+      subject:
+        example: Test Notification
+        type: string
+      template:
+        enum:
+        - WALLET_OTP
+        - PAYOUT_RECEIPT
+        - ADMIN_ALERT
+        example: WALLET_OTP
+        type: string
+    type: object
+  response.ResponseModel:
+    properties:
+      data: {}
+      error:
+        type: string
+      message:
+        type: string
+      status_code:
+        type: integer
+    type: object
+  template.RenderedEmail:
+    properties:
+      html_body:
+        example: <!DOCTYPE html><html>...</html>
+        type: string
+      subject:
+        example: Mã xác thực OTP đăng ký ví rút tiền - Zentrix
+        type: string
+      text_body:
+        example: 'Mã OTP xác thực đăng ký ví Zentrix của bạn là: 888999 (Hết hạn trong
+          15 phút).'
+        type: string
+    type: object
+info:
+  contact: {}
+  description: Microservice Gửi OTP Email, Biên lai rút tiền on-chain & Alert cảnh
+    báo cho hệ thống Zentrix Affiliate.
+  title: Zentrix Notification & Alert Service API
+  version: "1.0"
+paths:
+  /health:
+    get:
+      description: Health check and service readiness probe for the notification service
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: notification service is healthy
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.NotificationHealthResponse'
+              type: object
+      summary: Notification Service Health
+      tags:
+      - System
+  /notifications/preview:
+    post:
+      consumes:
+      - application/json
+      description: Render and preview HTML and plain text email content for a given
+        template and dataset.
+      parameters:
+      - description: Template preview payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/http.PreviewRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: template preview rendered
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/template.RenderedEmail'
+              type: object
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Admin token required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Preview Rendered Email Template
+      tags:
+      - Notifications
+  /notifications/test-send:
+    post:
+      consumes:
+      - application/json
+      description: Dispatch a test email directly via the configured email provider
+        (SMTP or Mock).
+      parameters:
+      - description: Notification test send payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/http.TestSendRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: test email sent successfully
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.TestSendResponse'
+              type: object
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Admin token required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Send Test Notification Email
+      tags:
+      - Notifications
+securityDefinitions:
+  BearerAuth:
+    description: Type "Bearer" followed by a space and JWT token.
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

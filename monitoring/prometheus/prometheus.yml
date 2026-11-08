@@ -1,0 +1,58 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+  scrape_timeout: 10s
+
+rule_files:
+  - /etc/prometheus/production-alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: auth-svc
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8080"]
+        labels:
+          service: auth-svc
+          env: local
+
+  - job_name: wallet-svc
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8081"]
+        labels:
+          service: wallet-svc
+          env: local
+
+  - job_name: broker-svc
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8082"]
+        labels:
+          service: broker-svc
+          env: local
+
+  - job_name: payout-svc
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8083"]
+        labels:
+          service: payout-svc
+          env: local
+
+  - job_name: notification-svc
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8084"]
+        labels:
+          service: notification-svc
+          env: local

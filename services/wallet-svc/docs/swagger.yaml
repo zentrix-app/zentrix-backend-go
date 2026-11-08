@@ -1,0 +1,764 @@
+basePath: /api/v1/wallet
+definitions:
+  dto.ClawbackTradeRequest:
+    properties:
+      close_time:
+        example: "2026-10-24T16:00:00Z"
+        type: string
+      currency:
+        example: USD
+        type: string
+      external_transaction_id:
+        example: CLAW-9988
+        type: string
+      original_external_transaction_id:
+        example: TX-123456
+        type: string
+      recall_amount:
+        example: "15.000000"
+        type: string
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+    type: object
+  dto.ConfirmWithdrawalRequest:
+    properties:
+      block_number:
+        example: 38192011
+        type: integer
+      tx_hash:
+        example: 0xabc123...def
+        type: string
+    type: object
+  dto.CreateF0Request:
+    properties:
+      external_uuid:
+        example: f0-minh
+        type: string
+      referral_code:
+        example: MINH888
+        type: string
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+      user_id:
+        example: 1001
+        type: integer
+    type: object
+  dto.FailWithdrawalRequest:
+    properties:
+      reason:
+        example: Gas price spike / onchain revert
+        type: string
+    type: object
+  dto.IngestTradeRequest:
+    properties:
+      close_time:
+        example: "2026-10-24T15:00:00Z"
+        type: string
+      external_transaction_id:
+        example: TX-123456
+        type: string
+      lots:
+        example: 1.5
+        type: number
+      rebate_amount:
+        example: "15.000000"
+        type: string
+      rebate_currency:
+        example: USD
+        type: string
+      symbol:
+        example: XAUUSD
+        type: string
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+      tenant_user_id:
+        example: c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2
+        type: string
+      trading_account_id:
+        example: a1b2c3d4-e5f6-a7b8-c9d0-e1f2a3b4c5d6
+        type: string
+    type: object
+  dto.LinkReferralRequest:
+    properties:
+      referral_code:
+        example: MINH888
+        type: string
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+      tenant_user_id:
+        example: c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2
+        type: string
+    type: object
+  dto.RegisterPayoutWalletRequest:
+    properties:
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+      tenant_user_id:
+        example: c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2
+        type: string
+      wallet_address:
+        example: 0x71C826A8FB72A3163cd028615A807a909D3E90bE
+        type: string
+    type: object
+  dto.RegisterTraderRequest:
+    properties:
+      external_uuid:
+        example: ext-uuid-1002
+        type: string
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+      user_id:
+        example: 1002
+        type: integer
+    type: object
+  dto.RequestWithdrawalRequest:
+    properties:
+      amount:
+        example: "100.000000"
+        type: string
+      idempotency_key:
+        example: req-wd-001
+        type: string
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+      tenant_user_id:
+        example: c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2
+        type: string
+      user_wallet_id:
+        example: user-wallet-uuid
+        type: string
+      wallet_address:
+        example: 0x71C826A8FB72A3163cd028615A807a909D3E90bE
+        type: string
+    type: object
+  dto.SetR1Request:
+    properties:
+      f0_tenant_user_id:
+        example: f0-uuid
+        type: string
+      f1_tenant_user_id:
+        example: f1-uuid
+        type: string
+      rate:
+        example: "70.00"
+        type: string
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+    type: object
+  dto.SetR2Request:
+    properties:
+      f1_tenant_user_id:
+        example: f1-uuid
+        type: string
+      rate:
+        example: "40.00"
+        type: string
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+    type: object
+  dto.VerifyPayoutWalletOtpRequest:
+    properties:
+      otp_code:
+        example: "123456"
+        type: string
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+      tenant_user_id:
+        example: c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2
+        type: string
+      user_wallet_id:
+        example: wallet-uuid
+        type: string
+    type: object
+  dto.WalletHealthResponse:
+    properties:
+      service:
+        example: wallet-svc
+        type: string
+      status:
+        example: ready
+        type: string
+    type: object
+  response.ResponseModel:
+    properties:
+      data: {}
+      error:
+        type: string
+      message:
+        type: string
+      status_code:
+        type: integer
+    type: object
+info:
+  contact: {}
+  description: Microservice Quản lý Sổ cái, Cây Affiliate F0/F1/F2, Giao kèo hoa hồng
+    R1/R2 và Rút tiền BEP-20.
+  title: Zentrix Wallet & Affiliate Service API
+  version: "1.0"
+paths:
+  /agreements/history/{tenantId}/{parentTenantUserId}:
+    get:
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Parent Tenant User UUID
+        in: path
+        name: parentTenantUserId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Agreement history retrieved
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List Agreement Rate History
+      tags:
+      - Agreements
+  /agreements/r1:
+    post:
+      consumes:
+      - application/json
+      description: F0 sets custom commission percentage for an assigned F1 partner.
+      parameters:
+      - description: R1 Agreement Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.SetR1Request'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: R1 agreement set successfully
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Set R1 Commission Agreement (F0 -> F1)
+      tags:
+      - Agreements
+  /agreements/r1/{tenantId}/{f0Id}/{f1Id}:
+    get:
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: F0 Tenant User UUID
+        in: path
+        name: f0Id
+        required: true
+        type: string
+      - description: F1 Tenant User UUID
+        in: path
+        name: f1Id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Current R1 agreement
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get Current R1 Agreement
+      tags:
+      - Agreements
+  /agreements/r2:
+    post:
+      consumes:
+      - application/json
+      description: F1 sets common commission percentage for all downline F2s.
+      parameters:
+      - description: R2 Agreement Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.SetR2Request'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: R2 set successfully
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Set R2 Commission Agreement (F1 -> F2)
+      tags:
+      - Agreements
+  /agreements/r2/{tenantId}/{f1Id}:
+    get:
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: F1 Tenant User UUID
+        in: path
+        name: f1Id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Current R2 agreement
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get Current R2 Agreement
+      tags:
+      - Agreements
+  /balances/{tenantId}/{tenantUserId}:
+    get:
+      description: Retrieves Available, Pending, and Withdrawn balances.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Tenant User UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Wallet balance retrieved
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get User Wallet Balances
+      tags:
+      - Wallet
+  /health:
+    get:
+      description: Health check and service readiness probe for the wallet service
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: ok
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.WalletHealthResponse'
+              type: object
+      summary: Wallet Service Health
+      tags:
+      - System
+  /payout-wallets:
+    post:
+      consumes:
+      - application/json
+      description: Registers a new EVM wallet address and sends 15-minute OTP.
+      parameters:
+      - description: Payout Wallet Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.RegisterPayoutWalletRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Wallet registered, OTP sent
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Register EVM Payout Wallet (BEP-20)
+      tags:
+      - Wallet
+  /payout-wallets/{tenantId}/{tenantUserId}:
+    get:
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Tenant User UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Payout wallets retrieved
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List User Payout Wallets
+      tags:
+      - Wallet
+  /payout-wallets/verify-otp:
+    post:
+      consumes:
+      - application/json
+      description: Activates a registered payout wallet after OTP verification.
+      parameters:
+      - description: OTP Verification Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.VerifyPayoutWalletOtpRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Wallet verified and activated
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Verify Payout Wallet OTP
+      tags:
+      - Wallet
+  /trades/clawback:
+    post:
+      consumes:
+      - application/json
+      description: Recalls commission previously distributed for an aborted/cancelled
+        trade.
+      parameters:
+      - description: Clawback Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.ClawbackTradeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Clawback processed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Clawback Trade Commission (Admin / Broker)
+      tags:
+      - Trades
+  /trades/ingest:
+    post:
+      consumes:
+      - application/json
+      description: Ingests a closed trade to calculate and distribute multi-tier affiliate
+        rebates.
+      parameters:
+      - description: Trade Ingestion Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.IngestTradeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Trade processed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Ingest Trade Settlement (Admin / Broker)
+      tags:
+      - Trades
+  /tree/{tenantId}/{tenantUserId}:
+    get:
+      description: Retrieves downline tree hierarchy (transparent downwards, hiding
+        upline).
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Tenant User UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Downline retrieved
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get Downline Tree
+      tags:
+      - Tree & Referrals
+  /tree/f0:
+    post:
+      consumes:
+      - application/json
+      description: Admin endpoint to make a user the top-level IB of a tenant. A user
+        who already logged in via SSO (unlinked, no downline) is promoted; external_uuid
+        is then optional.
+      parameters:
+      - description: F0 Creation Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.CreateF0Request'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: F0 created
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Create Master IB (F0)
+      tags:
+      - Tree & Referrals
+  /tree/link:
+    post:
+      consumes:
+      - application/json
+      description: Binds a trader or IB to an upline using a referral code.
+      parameters:
+      - description: Link Referral Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.LinkReferralRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Referral linked
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Link User to Referral Code
+      tags:
+      - Tree & Referrals
+  /tree/register-trader:
+    post:
+      consumes:
+      - application/json
+      description: Registers a trader under a broker tenant.
+      parameters:
+      - description: Register Trader Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.RegisterTraderRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Trader registered
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Register Trader in Tenant
+      tags:
+      - Tree & Referrals
+  /withdrawals/{id}/confirm:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Withdrawal UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: On-chain Confirmation Details
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.ConfirmWithdrawalRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Withdrawal confirmed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Confirm On-Chain Withdrawal (Admin)
+      tags:
+      - Withdrawals
+  /withdrawals/{id}/fail:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Withdrawal UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Failure Reason
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.FailWithdrawalRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Withdrawal failed and refunded
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Fail and Refund Withdrawal (Admin)
+      tags:
+      - Withdrawals
+  /withdrawals/request:
+    post:
+      consumes:
+      - application/json
+      description: Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee
+        0.2 USDT).
+      parameters:
+      - description: Withdrawal Request Payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.RequestWithdrawalRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Withdrawal requested
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Request USDT Withdrawal (BEP-20)
+      tags:
+      - Withdrawals
+securityDefinitions:
+  BearerAuth:
+    description: Type "Bearer" followed by a space and JWT token.
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

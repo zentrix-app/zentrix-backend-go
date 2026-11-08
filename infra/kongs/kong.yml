@@ -1,351 +1,240 @@
+# Kong declarative config for Zentrix.
+#
+# Apply with decK so the ${{ env "DECK_..." }} values are filled from the
+# environment (decK only reads variables prefixed with DECK_):
+#
+#   export DECK_ZENTRIX_JWT_PUBLIC_KEY="$(cat .keys/jwt_public.pem)"  # public half of auth-svc's RS256 key
+#   export DECK_CORS_ORIGIN=https://app.example.com
+#   export DECK_REDIS_HOST=redis DECK_REDIS_PASSWORD=...
+#   deck gateway validate kong.yml && deck gateway sync kong.yml
+#
+# Kong paths are the same as the service paths (strip_path: false), so a route
+# here must match a route registered in the service. Kong matches the longest
+# path first, so the specific public/sensitive routes win over the prefix
+# routes of each service.
+#
+# kong.conf (not this file) should also set:
+#   trusted_ips / real_ip_header  -> so rate limits see the client IP behind a load balancer
+#   headers = off                 -> hide the Server / Via headers
+
 _format_version: "3.0"
 _transform: true
 
 services:
   # ==============================================================
-  # Auth Service - Authentication & User Management
+  # auth-svc: login (SSO), tokens, profile, referral tree
   # ==============================================================
   - name: auth-service
     url: http://auth-svc:8080
     routes:
-      # Public routes (no JWT required)
-      - name: auth-register
+      # Admin login with 2FA TOTP: tight per-IP rate limit to prevent credential brute-forcing.
+      - name: auth-admin-login
         paths:
-          - /api/v1/public/auth/register
+          - /api/v1/auth/admin/login
         methods:
           - POST
         strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 5
+              hour: 30
+              limit_by: ip
+              policy: redis
+              redis_host: ${{ env "DECK_REDIS_HOST" }}
+              redis_port: 6379
+              redis_password: ${{ env "DECK_REDIS_PASSWORD" }}
+              fault_tolerant: true
+              hide_client_headers: false
 
-      - name: auth-login
+      # No JWT: legacy user login, SSO redirect/callback and token refresh.
+      - name: auth-public
         paths:
-          - /api/v1/public/auth/login
-        methods:
-          - POST
+          - /api/v1/auth/login
+          - /api/v1/auth/sso/authorize
+          - /api/v1/auth/sso/callback
+          - /api/v1/auth/token/refresh
         strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 20
+              hour: 200
+              limit_by: ip
+              policy: redis
+              redis_host: ${{ env "DECK_REDIS_HOST" }}
+              redis_port: 6379
+              redis_password: ${{ env "DECK_REDIS_PASSWORD" }}
+              fault_tolerant: true
+              hide_client_headers: false
 
-      - name: auth-verify-email
+      # Everything else under /api/v1/auth needs a valid access token.
+      - name: auth-protected
         paths:
-          - /api/v1/public/auth/verify-email
-        methods:
-          - GET
-        strip_path: false
-
-      - name: auth-forgot-password
-        paths:
-          - /api/v1/public/auth/forgot-password
-        methods:
-          - POST
-        strip_path: false
-
-      - name: auth-reset-password
-        paths:
-          - /api/v1/public/auth/reset-password
-        methods:
-          - POST
-        strip_path: false
-
-      - name: auth-email-verify
-        paths:
-          - /api/v1/public/auth/email/verify
-        methods:
-          - POST
-        strip_path: false
-
-      - name: auth-invitation-verify
-        paths:
-          - /api/v1/public/auth/invitations
-        methods:
-          - GET
-        strip_path: false
-
-      # Protected routes (JWT required)
-      - name: auth-profile
-        paths:
-          - /api/v1/public/auth/profile
-        methods:
-          - GET
-          - PUT
+          - /api/v1/auth
         strip_path: false
         plugins:
           - name: jwt
             config:
-              secret_is_base64: false
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              maximum_expiration: 3600
 
-      - name: auth-change-password
+  # ==============================================================
+  # wallet-svc: balances, ledger, payout wallets, withdrawals
+  # ==============================================================
+  - name: wallet-service
+    url: http://wallet-svc:8081
+    routes:
+      - name: wallet-sensitive
         paths:
-          - /api/v1/public/auth/password
-        methods:
-          - PUT
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-      - name: auth-logout
-        paths:
-          - /api/v1/public/auth/logout
+          - /api/v1/wallet/withdrawals
+          - /api/v1/wallet/payout-wallets
         methods:
           - POST
         strip_path: false
         plugins:
           - name: jwt
             config:
-              secret_is_base64: false
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              maximum_expiration: 3600
+          - name: rate-limiting
+            config:
+              minute: 10
+              hour: 60
+              limit_by: consumer
+              policy: redis
+              redis_host: ${{ env "DECK_REDIS_HOST" }}
+              redis_port: 6379
+              redis_password: ${{ env "DECK_REDIS_PASSWORD" }}
+              fault_tolerant: true
+              hide_client_headers: false
 
-      # Workspaces
-      - name: workspace-create
+      - name: wallet-protected
         paths:
-          - /api/v1/public/auth/workspace
+          - /api/v1/wallet
+        strip_path: false
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              maximum_expiration: 3600
+
+  # ==============================================================
+  # broker-svc: webhook ingestion, statement upload/pull, reports
+  # ==============================================================
+  - name: broker-service
+    url: http://broker-svc:8082
+    routes:
+      # Push webhooks from external brokers (Exness, XM): authenticated via
+      # HMAC SHA256 header (X-Zentrix-Signature) within broker-svc, no JWT.
+      - name: broker-webhooks
+        paths:
+          - /api/v1/brokers/webhooks
         methods:
           - POST
         strip_path: false
         plugins:
-          - name: jwt
+          - name: rate-limiting
             config:
-              secret_is_base64: false
-              algorithm: HS256  
+              minute: 600
+              hour: 10000
+              limit_by: ip
+              policy: redis
+              redis_host: ${{ env "DECK_REDIS_HOST" }}
+              redis_port: 6379
+              redis_password: ${{ env "DECK_REDIS_PASSWORD" }}
+              fault_tolerant: true
+              hide_client_headers: false
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 10
+              size_unit: megabytes
 
-      - name: workspace-update
+      # Admin broker operations (CSV reports, statements, partners) require valid JWT.
+      - name: broker-protected
         paths:
-          - /api/v1/public/auth/workspace
-        methods:
-          - PUT
+          - /api/v1/brokers
         strip_path: false
         plugins:
           - name: jwt
             config:
-              secret_is_base64: false
-              algorithm: HS256 
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              maximum_expiration: 3600
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 20
+              size_unit: megabytes
 
-      - name: workspace-get-all
+  # ==============================================================
+  # payout-svc: hot wallet monitoring, payout query and retry
+  # ==============================================================
+  - name: payout-service
+    url: http://payout-svc:8083
+    routes:
+      - name: payout-protected
         paths:
-          - ~/api/v1/public/auth/workspace$
-        methods:
-          - GET
+          - /api/v1/payouts
         strip_path: false
         plugins:
           - name: jwt
             config:
-              secret_is_base64: false
-              algorithm: HS256 
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              maximum_expiration: 3600
 
-      - name: workspace-get-by-id
+  # ==============================================================
+  # notification-svc: test email dispatch, template preview
+  # ==============================================================
+  - name: notification-service
+    url: http://notification-svc:8084
+    routes:
+      - name: notification-protected
         paths:
-          - ~/api/v1/public/auth/workspace/(?<id>[^/]+)
-        methods:
-          - GET
+          - /api/v1/notifications
         strip_path: false
         plugins:
           - name: jwt
             config:
-              secret_is_base64: false
-              algorithm: HS256 
+              key_claim_name: iss
+              claims_to_verify:
+                - exp
+              maximum_expiration: 3600
 
-      - name: workspace-delete
-        paths:
-          - /api/v1/public/auth/workspace
-        methods:
-          - DELETE
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-              algorithm: HS256 
+# Not routed through Kong on purpose:
+#   /health, /metrics, /api/v1/health, /api/v1/metrics -> scraped/probed inside the cluster by Prometheus / K8s
 
-      # members
-      - name: workspace-member-get-all
-        paths:
-          - ~/api/v1/public/auth/workspace/(?<id>[^/]+)/members$
-        methods:
-          - GET
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-              algorithm: HS256
-
-      - name: workspace-member-get-by-id
-        paths:
-          - ~/api/v1/public/auth/workspace/(?<id>[^/]+)/members/(?<memberId>[^/]+)$
-        methods:
-          - GET
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-              algorithm: HS256
-
-      - name: workspace-member-update
-        paths:
-          - ~/api/v1/public/auth/workspace/(?<id>[^/]+)/members/(?<memberId>[^/]+)$
-        methods:
-          - PUT
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-              algorithm: HS256
-
-      - name: workspace-member-kick
-        paths:
-          - ~/api/v1/public/auth/workspace/(?<id>[^/]+)/members/(?<memberId>[^/]+)$
-        methods:
-          - DELETE
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-              algorithm: HS256
-
-      - name: workspace-member-leave
-        paths:
-          - ~/api/v1/public/auth/workspace/(?<id>[^/]+)/members$
-        methods:
-          - DELETE
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-              algorithm: HS256
-
-      # RBAC 
-      - name: rbac-get-all-roles
-        paths:
-          - /api/v1/public/auth/roles
-        methods:
-          - GET
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-              algorithm: HS256
-
-      - name: rbac-get-all-permissions
-        paths:
-          - /api/v1/public/auth/permissions
-        methods:
-          - GET
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-              algorithm: HS256
-
-      - name: rbac-update-role
-        paths:
-          - ~/api/v1/public/auth/roles/(?<id>[^/]+)$
-        methods:
-          - PUT
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-              algorithm: HS256
-
-      # invitation
-      - name: invitation-create
-        paths:
-          - ~/api/v1/public/auth/workspaces/(?<id>[^/]+)/invitations$
-        methods:
-          - POST
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-              algorithm: HS256
-
-      - name: invitation-accept
-        paths:
-          - ~/api/v1/public/auth/invitations/(?<invitationToken>[^/]+)/accept$
-        methods:
-          - POST
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-              algorithm: HS256
-
-      # No JWT: client sends refresh_token in body; auth-svc validates
-      - name: auth-refresh-token
-        paths:
-          - /api/v1/public/auth/token/refresh
-        methods:
-          - POST
-        strip_path: false
-
-      # Audit Routes (Protected)
-      - name: audit-activities
-        paths:
-          - /api/v1/public/audit/activities
-        methods:
-          - GET
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-
-      - name: audit-login-attempts
-        paths:
-          - /api/v1/public/audit/login-attempts
-        methods:
-          - GET
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-
-      - name: audit-export
-        paths:
-          - /api/v1/public/audit/export
-        methods:
-          - POST
-        strip_path: false
-        plugins:
-          - name: jwt
-            config:
-              secret_is_base64: false
-
-      # NOTE: Swagger & Health are now under /api/v1/internal/
-      # They should NOT be exposed via Kong.
-      # Access them directly: http://auth-svc:8080/api/v1/internal/swagger/
-      #                        http://auth-svc:8080/api/v1/internal/ping
-      #                        http://auth-svc:8080/api/v1/internal/health
-
-# ==============================================================
-# Note: es-svc is a Kafka consumer service (no HTTP API exposed)
-# It does not need Kong routing
-# ==============================================================
-
+# The key must equal auth-svc auth.jwtKeyId (sent as the `iss` claim). Tokens
+# are RS256: Kong only holds the public key, so it can verify but never mint.
+# To rotate, add a second jwt_secret with a new key/kid, switch auth-svc to it,
+# then remove the old one after the refresh token lifetime has passed.
 consumers:
-  - username: bitzap-app
+  - username: zentrix-app
     jwt_secrets:
-      - key: bitzap-key
-        algorithm: HS256
-        secret: bitzap-secret-2025
-  - username: mobile-app
-    jwt_secrets:
-      - key: mobile-key
-        algorithm: HS256
-        secret: mobile-secret-2025
+      - key: zentrix-key
+        algorithm: RS256
+        rsa_public_key: ${{ env "DECK_ZENTRIX_JWT_PUBLIC_KEY" }}
 
 plugins:
+  # Generates X-Request-ID when the client did not send one; services log it.
+  - name: correlation-id
+    config:
+      header_name: X-Request-ID
+      generator: uuid
+      echo_downstream: true
+
   - name: cors
     config:
       origins:
-        - "*"
+        - ${{ env "DECK_CORS_ORIGIN" }}
       methods:
         - GET
         - POST
@@ -355,33 +244,33 @@ plugins:
         - OPTIONS
       headers:
         - Accept
-        - Accept-Version
-        - Content-Length
-        - Content-MD5
-        - Content-Type
-        - Date
-        - X-Auth-Token
         - Authorization
+        - Content-Type
+        - Idempotency-Key
+        - X-Request-ID
+        - X-Zentrix-Signature
+        - X-Zentrix-Timestamp
+        - X-Timezone
       exposed_headers:
-        - X-Auth-Token
+        - X-Request-ID
       credentials: false
       max_age: 3600
 
+  # Baseline for every route; the routes above set tighter limits.
   - name: rate-limiting
     config:
-      minute: 100
-      hour: 1000
-      day: 10000
-      policy: local
+      minute: 120
+      hour: 2000
+      limit_by: consumer
+      policy: redis
+      redis_host: ${{ env "DECK_REDIS_HOST" }}
+      redis_port: 6379
+      redis_password: ${{ env "DECK_REDIS_PASSWORD" }}
+      fault_tolerant: true
       hide_client_headers: false
 
+  # JSON APIs default limit (1MB); specific routes override if uploading CSV or statements.
   - name: request-size-limiting
     config:
-      allowed_payload_size: 10
-
-  - name: response-transformer
-    config:
-      add:
-        headers:
-          - "X-Powered-By: BitZap API Gateway"
-          - "X-API-Version: v1.0"
+      allowed_payload_size: 1
+      size_unit: megabytes

@@ -1,0 +1,441 @@
+basePath: /api/v1
+definitions:
+  brokerv1.AccountUpsert:
+    properties:
+      account_number:
+        type: string
+      account_type:
+        type: string
+      client_id:
+        type: string
+      currency:
+        type: string
+      opened_at:
+        type: string
+      platform:
+        type: string
+      status:
+        type: string
+    type: object
+  brokerv1.ClawbackLine:
+    properties:
+      account_number:
+        type: string
+      amount:
+        type: number
+      clawback_id:
+        description: |-
+          ClawbackID is optional; without it the line is identified by statement
+          date + original ticket (one recall per order per statement).
+        type: string
+      currency:
+        type: string
+      original_ticket:
+        type: string
+      reason:
+        type: string
+    type: object
+  brokerv1.ClientUpsert:
+    properties:
+      client_id:
+        type: string
+      is_partner:
+        type: boolean
+      partner_code:
+        type: string
+    type: object
+  brokerv1.StatementTotals:
+    properties:
+      clawback_count:
+        type: integer
+      clawback_total_usd:
+        type: number
+      rebate_total_usd:
+        type: number
+      trade_count:
+        type: integer
+    type: object
+  brokerv1.TradeLine:
+    properties:
+      account_number:
+        type: string
+      close_time:
+        type: string
+      lots:
+        type: number
+      open_time:
+        type: string
+      rebate_amount:
+        type: number
+      rebate_currency:
+        type: string
+      symbol:
+        type: string
+      ticket:
+        type: string
+    type: object
+  brokerv1.WebhookEvent:
+    properties:
+      data:
+        type: object
+      event_id:
+        type: string
+      event_type:
+        type: string
+      occurred_at:
+        type: string
+    type: object
+  entity.BrokerHealthResponse:
+    properties:
+      service:
+        example: broker-svc
+        type: string
+      status:
+        example: UP
+        type: string
+      timestamp:
+        example: "2026-11-01T15:00:00Z"
+        type: string
+    type: object
+  entity.PartnerView:
+    properties:
+      client_id:
+        type: string
+      linked:
+        type: boolean
+      partner_code:
+        type: string
+      reported_at:
+        type: string
+      role:
+        type: string
+      tenant_user_id:
+        type: string
+      user_id:
+        type: integer
+    type: object
+  entity.Statement:
+    properties:
+      accounts:
+        items:
+          $ref: '#/definitions/brokerv1.AccountUpsert'
+        type: array
+      clawbacks:
+        items:
+          $ref: '#/definitions/brokerv1.ClawbackLine'
+        type: array
+      clients:
+        items:
+          $ref: '#/definitions/brokerv1.ClientUpsert'
+        type: array
+      schema_version:
+        type: string
+      statement_date:
+        description: YYYY-MM-DD
+        type: string
+      totals:
+        $ref: '#/definitions/brokerv1.StatementTotals'
+      trades:
+        items:
+          $ref: '#/definitions/brokerv1.TradeLine'
+        type: array
+    type: object
+  entity.WebhookEnvelope:
+    properties:
+      events:
+        items:
+          $ref: '#/definitions/brokerv1.WebhookEvent'
+        type: array
+      schema_version:
+        type: string
+    type: object
+  response.ResponseModel:
+    properties:
+      data: {}
+      error:
+        type: string
+      message:
+        type: string
+      status_code:
+        type: integer
+    type: object
+  service.LineResult:
+    properties:
+      kind:
+        type: string
+      reason:
+        type: string
+      ref:
+        type: string
+    type: object
+  service.Result:
+    properties:
+      accepted:
+        type: integer
+      errors:
+        items:
+          $ref: '#/definitions/service.LineResult'
+        type: array
+      rejected:
+        type: integer
+    type: object
+info:
+  contact: {}
+  description: Microservice Ingestion & Adapter tiếp nhận báo cáo sàn (MT4/MT5 CSV
+    & Webhooks) cho hệ thống Zentrix Affiliate.
+  title: Zentrix Broker Ingestion Service API
+  version: "1.0"
+paths:
+  /brokers/{broker}/partners:
+    get:
+      description: Clients the broker reports as partner / IB, with their Zentrix
+        membership if they have logged in. A hint for creating the tenant's F0; it
+        never changes the tree.
+      parameters:
+      - default: exness
+        description: Broker Identifier
+        in: path
+        name: broker
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: partners
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/entity.PartnerView'
+                  type: array
+              type: object
+        "404":
+          description: Unknown broker
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List Broker Partners (F0 candidates)
+      tags:
+      - Brokers
+  /brokers/{broker}/statements:
+    post:
+      consumes:
+      - application/json
+      description: Admin uploads a broker's daily statement. Lines are idempotent,
+        so re-uploading a day is safe. Totals must match the lines or nothing is applied.
+      parameters:
+      - default: exness
+        description: Broker Identifier
+        in: path
+        name: broker
+        required: true
+        type: string
+      - description: Daily statement
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/entity.Statement'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: statement processed
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.Result'
+              type: object
+        "400":
+          description: Invalid statement or totals mismatch
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Unknown broker
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Upload Daily Statement (push)
+      tags:
+      - Brokers
+  /brokers/{broker}/statements/pull:
+    post:
+      description: Admin triggers a pull of one day's statement from the broker's
+        statement endpoint (normally done daily by the scheduler).
+      parameters:
+      - default: exness
+        description: Broker Identifier
+        in: path
+        name: broker
+        required: true
+        type: string
+      - description: Statement date YYYY-MM-DD
+        in: query
+        name: date
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: statement pulled and processed
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.Result'
+              type: object
+        "400":
+          description: Invalid date or statement
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: No statement source for this broker
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: Broker endpoint, database or Kafka unavailable
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Pull Daily Statement Now (pull)
+      tags:
+      - Brokers
+  /brokers/health:
+    get:
+      description: Health check and service readiness probe for the broker service
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: broker adapter service is healthy
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.BrokerHealthResponse'
+              type: object
+      summary: Broker Service Health
+      tags:
+      - System
+  /brokers/reports/csv:
+    post:
+      consumes:
+      - multipart/form-data
+      description: 'Admin upload of a trade report. Required columns: account, ticket,
+        symbol, lots, close_time (UTC), rebate; optional currency (default USD).'
+      parameters:
+      - default: 00000000-0000-0000-0000-000000000001
+        description: Tenant UUID
+        in: formData
+        name: tenant_id
+        required: true
+        type: string
+      - description: Broker Trade CSV File (.csv)
+        in: formData
+        name: file
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: broker CSV report processed
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.Result'
+              type: object
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Admin token required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: Database or Kafka unavailable, retry
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Upload Broker CSV Report
+      tags:
+      - Brokers
+  /brokers/webhooks/{broker}:
+    post:
+      consumes:
+      - application/json
+      description: Broker pushes CLIENT_UPSERT, ACCOUNT_UPSERT and TRADE_CLOSED events.
+        The tenant comes from the verified signature. Clawbacks are only accepted
+        on the daily statement.
+      parameters:
+      - default: exness
+        description: Broker Identifier (e.g. exness, xm)
+        in: path
+        name: broker
+        required: true
+        type: string
+      - description: Unix seconds; rejected when more than 5 minutes off
+        in: header
+        name: X-Zentrix-Timestamp
+        required: true
+        type: string
+      - description: sha256=hex(HMAC-SHA256(broker secret, timestamp + \
+        in: header
+        name: X-Zentrix-Signature
+        required: true
+        type: string
+      - description: Webhook events
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/entity.WebhookEnvelope'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: accepted / rejected per event
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/service.Result'
+              type: object
+        "400":
+          description: Invalid envelope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Invalid signature
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: Database or Kafka unavailable, retry
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Broker Webhook (push)
+      tags:
+      - Brokers
+securityDefinitions:
+  BearerAuth:
+    description: Type "Bearer" followed by a space and JWT token.
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

@@ -1,0 +1,142 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/sso"
+	"golang.org/x/crypto/bcrypt"
+)
+
+// AuthService defines the business operations for authentication and user accounts.
+type AuthService interface {
+	AdminLogin(ctx context.Context, req *dto.AdminLoginRequest) (*dto.AdminLoginResponse, error)
+	SSOAuthorize(ctx context.Context, req *dto.SSOAuthorizeRequest) (*dto.SSOAuthorizeResponse, error)
+	SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*dto.SSOLoginResponse, error)
+	RefreshToken(ctx context.Context, req *dto.RefreshTokenRequest) (*dto.RefreshTokenResponse, error)
+	Login(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error)
+	GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error)
+}
+
+type authService struct {
+	userRepo     repository.UserRepository
+	adminRepo    repository.AdminRepository
+	ssoRepo      repository.SSORepository
+	ssoClient    *sso.Client
+	secretCipher *security.Cipher
+	jwtManager   *security.JWTManager
+	logger       logger.Logger
+}
+
+// NewAuthService constructs a production AuthService.
+func NewAuthService(
+	userRepo repository.UserRepository,
+	adminRepo repository.AdminRepository,
+	ssoRepo repository.SSORepository,
+	ssoClient *sso.Client,
+	secretCipher *security.Cipher,
+	jwtManager *security.JWTManager,
+	log logger.Logger,
+) AuthService {
+	return &authService{
+		userRepo:     userRepo,
+		adminRepo:    adminRepo,
+		ssoRepo:      ssoRepo,
+		ssoClient:    ssoClient,
+		secretCipher: secretCipher,
+		jwtManager:   jwtManager,
+		logger:       log,
+	}
+}
+
+func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest) (*dto.AdminLoginResponse, error) {
+	admin, err := s.adminRepo.FindByEmail(ctx, req.Email)
+	if err != nil {
+		if errors.Is(err, repository.ErrAdminNotFound) {
+			return nil, ErrUserNotFound
+		}
+		s.logger.Error("find admin by email failed", logger.Error(err))
+		return nil, ErrDBError
+	}
+
+	if admin.Status != entity.AdminStatusActive {
+		return nil, ErrAccountLocked
+	}
+
+	if err := bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)); err != nil {
+		return nil, ErrWrongPassword
+	}
+
+	// Update LastLoginAt
+	now := time.Now().UTC()
+	admin.LastLoginAt = &now
+	_ = s.adminRepo.Update(ctx, admin)
+
+	accessToken, err := s.jwtManager.GenerateAdminAccessToken(admin.ID.String(), admin.Role)
+	if err != nil {
+		s.logger.Error("generate admin access token failed", logger.Error(err))
+		return nil, ErrInternal
+	}
+	refreshToken, err := s.jwtManager.GenerateAdminRefreshToken(admin.ID.String(), admin.Role)
+	if err != nil {
+		s.logger.Error("generate admin refresh token failed", logger.Error(err))
+		return nil, ErrInternal
+	}
+
+	return &dto.AdminLoginResponse{
+		Status:       true,
+		AdminID:      admin.ID,
+		Role:         admin.Role,
+		AccessToken:  accessToken,
+		RefreshToken: refreshToken,
+	}, nil
+}
+
+// Login handles legacy logins: routes admins to AdminLogin, and explicitly rejects passwordless bypass for users.
+func (s *authService) Login(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error) {
+	adminRes, err := s.AdminLogin(ctx, &dto.AdminLoginRequest{
+		Email:     req.Email,
+		Password:  req.Password,
+		IPAddress: req.IPAddress,
+		UserAgent: req.UserAgent,
+	})
+	if err == nil && adminRes != nil {
+		return &dto.LoginResponse{
+			Status:       true,
+			AccessToken:  adminRes.AccessToken,
+			RefreshToken: adminRes.RefreshToken,
+		}, nil
+	}
+
+	// Check if this is a User trying to log in with password
+	user, uErr := s.userRepo.FindByEmail(ctx, req.Email)
+	if uErr == nil && user != nil {
+		return nil, errors.New("users must authenticate via broker SSO per user-spec.md Section 2 (users do not have passwords)")
+	}
+
+	return nil, ErrUserNotFound
+}
+func (s *authService) GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error) {
+	user, err := s.userRepo.FindByID(ctx, uint64(userID))
+	if err != nil {
+		if errors.Is(err, repository.ErrUserNotFound) {
+			return nil, ErrUserNotFound
+		}
+		s.logger.Error("find user by id failed", logger.Error(err))
+		return nil, ErrDBError
+	}
+
+	return &dto.GetProfileResponse{
+		ID:            user.ID,
+		Email:         user.Email,
+		Name:          user.Name,
+		EmailVerified: user.EmailVerified,
+		Status:        user.Status,
+	}, nil
+}

@@ -1,0 +1,54 @@
+# .agents
+
+# Binaries & build outputs
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+
+# Project binaries if accidentally compiled in root or service dirs
+/migrate
+/broker-sim
+/auth-svc
+/wallet-svc
+/broker-svc
+/payout-svc
+/notification-svc
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+profile.out
+coverage.txt
+
+# Local JWT keys (make jwt-keys)
+.keys/
+*.pem
+
+# Broker simulator (make sim-setup): secrets and local state
+.sim.env
+.sim-seed.sql
+.sim-state.json
+.sim-state.json.tmp
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# OS & Editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Log files
+*.log
+log/
+*/log/
+

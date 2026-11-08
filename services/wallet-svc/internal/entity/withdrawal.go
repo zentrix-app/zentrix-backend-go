@@ -1,0 +1,50 @@
+package entity
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+)
+
+// Withdrawal statuses
+const (
+	WithdrawalStatusPending     = contracts.WithdrawalStatusPending
+	WithdrawalStatusBroadcast   = contracts.WithdrawalStatusBroadcast
+	WithdrawalStatusConfirmed   = contracts.WithdrawalStatusConfirmed
+	WithdrawalStatusFailed      = contracts.WithdrawalStatusFailed
+	WithdrawalStatusNeedsReview = contracts.WithdrawalStatusNeedsReview
+)
+
+// Financial thresholds and network defaults for withdrawals
+const (
+	MinWithdrawalAmountUSDT = 10.0
+	WithdrawalFeeUSDT       = 0.2
+	NetworkBEP20            = contracts.NetworkBEP20
+)
+
+// Withdrawal represents a payout request to BEP-20 USDT.
+type Withdrawal struct {
+	ID              uuid.UUID       `json:"id"`
+	TenantID        uuid.UUID       `json:"tenant_id"`
+	TenantUserID    uuid.UUID       `json:"tenant_user_id"`
+	WalletAccountID uuid.UUID       `json:"wallet_account_id"`
+	UserWalletID    uuid.UUID       `json:"user_wallet_id"`
+	Amount          decimal.Decimal `json:"amount"` // min 10
+	Fee             decimal.Decimal `json:"fee"` // 0.2 USDT
+	ReceiveAmount   decimal.Decimal `json:"receive_amount"` // amount - fee
+	Network         string          `json:"network"`
+	WalletAddress   string          `json:"wallet_address"` // snapshot at requested time
+	Status          string          `json:"status"`
+	TxHash          *string         `json:"tx_hash,omitempty"`
+	IdempotencyKey  string          `json:"idempotency_key"`
+	RequestedAt     time.Time       `json:"requested_at"`
+	BroadcastAt     *time.Time      `json:"broadcast_at,omitempty"`
+	ConfirmedBlock  *int64          `json:"confirmed_block,omitempty"` // requires 15 blocks
+	CompletedAt     *time.Time      `json:"completed_at,omitempty"`
+	FailureReason   *string         `json:"failure_reason,omitempty"`
+	ReviewedBy      *uuid.UUID      `json:"reviewed_by,omitempty"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+}

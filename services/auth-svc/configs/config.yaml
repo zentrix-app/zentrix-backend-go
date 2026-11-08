@@ -1,10 +1,9 @@
+environment: development
+
 server:
   address: ":8080"
-  openapiPath: "/api.json"
   swaggerPath: "/swagger"
-  errorStack: false
-  errorLogEnabled: false
-  errorLogPattern: "error-{Ymd}.log"
+  readBufferSize: 16384
 
 logger:
   path: "./log/"
@@ -28,10 +27,10 @@ logger:
 
 database:
   host: "127.0.0.1"
-  port: "5432"
+  port: "5433"
   user: "admin"
   password: "admin123"
-  dbname: "auth-service"
+  dbname: "zentrix"
   sslmode: "disable"
   max_open_conns: 150
   max_idle_conns: 10
@@ -44,7 +43,7 @@ database:
 
 kafka:
   brokers:
-    - "kafka-bitzap:9092"
+    - "localhost:9094"
   required_acks: 1
   max_retry: 3
   topics:
@@ -64,14 +63,15 @@ redis:
     maxActive: 10000
 
 auth:
-  secretKey: +hd>PywO8jrAnIewJvK7U[bU1;*28m
-  jwtKeyId: z-key # Kong credential key (iss); override secret via AUTH_JWT_SECRET for Kong
+  # JWT keys are never set here: auth-svc uses AUTH_JWT_PRIVATE_KEY_FILE, wallet-svc AUTH_JWT_PUBLIC_KEY_FILE (make jwt-keys).
+  jwtKeyId: zentrix-key # Kong consumer key (iss claim), see infra/kongs/kong.yml
   accessTokenExpireMinute: 60
   refreshTokenExpireMinute: 1440
+  sso:
+    # Exact frontend callback URLs; override with AUTH_SSO_REDIRECT_URIS (comma separated).
+    allowedRedirectURIs:
+      - "http://localhost:3000/auth/sso/callback"
+    ticketTTLMinute: 10
+    httpTimeoutSecond: 10
 
-email:
-  mailjet_api_key: ${MAILJET_API_KEY}
-  mailjet_secret_key: ${MAILJET_SECRET_KEY}
-  from_email: bitzapofficial@gmail.com
-  from_name: Bitzap Official
-  app_url: https://api.z.online
+

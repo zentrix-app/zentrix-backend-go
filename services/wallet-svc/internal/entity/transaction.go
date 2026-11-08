@@ -1,0 +1,41 @@
+package entity
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+)
+
+const (
+	TransactionTypeTrade    = "TRADE"
+	TransactionTypeClawback = "CLAWBACK"
+
+	TransactionStatusPending   = "PENDING"
+	TransactionStatusProcessed = "PROCESSED"
+	TransactionStatusFailed    = "FAILED"
+)
+
+// Transaction represents a closed trade reported by the broker, or a clawback deduction.
+type Transaction struct {
+	ID                    uuid.UUID       `json:"id"`
+	TenantID              uuid.UUID       `json:"tenant_id"`
+	// TenantUserID is the trader; nil when the trading account has no Zentrix
+	// member yet (the tenant's F0 then keeps 100%).
+	TenantUserID          *uuid.UUID      `json:"tenant_user_id,omitempty"`
+	TradingAccountID      uuid.UUID       `json:"trading_account_id"`
+	ExternalTransactionID string          `json:"external_transaction_id"`
+	Type                  string          `json:"type"`
+	OriginalTransactionID *uuid.UUID      `json:"original_transaction_id,omitempty"`
+	Symbol                string          `json:"symbol"`
+	Lots                  decimal.Decimal `json:"lots"`
+	OpenTime              *time.Time      `json:"open_time,omitempty"`
+	CloseTime             time.Time       `json:"close_time"`
+	RebateAmount          decimal.Decimal `json:"rebate_amount"`
+	RebateCurrency        string          `json:"rebate_currency"`
+	RebateUsd             decimal.Decimal `json:"rebate_usd"` // P
+	Status                string          `json:"status"`
+	ReceivedAt            time.Time       `json:"received_at"`
+	CreatedAt             time.Time       `json:"created_at"`
+	UpdatedAt             time.Time       `json:"updated_at"`
+}
