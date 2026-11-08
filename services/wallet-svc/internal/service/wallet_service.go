@@ -28,6 +28,8 @@ var (
 	// NEEDS_REVIEW is settled by an admin after a manual on-chain check (user-spec §6).
 	settleableWithdrawalStatuses = []string{entity.WithdrawalStatusPending, entity.WithdrawalStatusBroadcast, entity.WithdrawalStatusNeedsReview}
 	reviewableWithdrawalStatuses = []string{entity.WithdrawalStatusPending, entity.WithdrawalStatusBroadcast}
+	// Admins settle only after payout-svc gave up (user-spec §6); earlier, the transfer may still happen.
+	adminSettleableWithdrawalStatuses = []string{entity.WithdrawalStatusNeedsReview}
 )
 
 type RequestWithdrawalCommand struct {
@@ -44,6 +46,7 @@ type WalletService interface {
 	RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error)
 	ConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error)
 	FailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error)
+	BroadcastWithdrawal(ctx context.Context, withdrawalID uuid.UUID, txHash *string) error
 	MarkWithdrawalNeedsReview(ctx context.Context, withdrawalID uuid.UUID, reason string) error
 	// AdminConfirmWithdrawal / AdminFailWithdrawal settle manually and record the admin in reviewed_by.
 	AdminConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string, adminID uuid.UUID) (*entity.Withdrawal, error)
@@ -88,8 +91,7 @@ func (s *walletService) GetWallet(ctx context.Context, tenantID, tenantUserID uu
 }
 
 func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error) {
-	minAmount := decimal.NewFromFloat(entity.MinWithdrawalAmountUSDT)
-	if cmd.Amount.LessThan(minAmount) {
+	if cmd.Amount.LessThan(entity.DefaultMinWithdrawal) {
 		return nil, ErrInvalidWithdrawalAmount
 	}
 	if cmd.IdempotencyKey == "" {
@@ -314,6 +316,7 @@ func (s *walletService) FailWithdrawal(ctx context.Context, withdrawalID uuid.UU
 func (s *walletService) AdminConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string, adminID uuid.UUID) (*entity.Withdrawal, error) {
 	return s.settleWithdrawal(ctx, withdrawalID, withdrawalSettlement{
 		verb:        "confirm",
+		from:        adminSettleableWithdrawalStatuses,
 		target:      entity.WithdrawalStatusConfirmed,
 		ledgerType:  entity.LedgerTypeWithdrawSuccess,
 		txHash:      &txHash,
@@ -325,6 +328,7 @@ func (s *walletService) AdminConfirmWithdrawal(ctx context.Context, withdrawalID
 func (s *walletService) AdminFailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string, adminID uuid.UUID) (*entity.Withdrawal, error) {
 	return s.settleWithdrawal(ctx, withdrawalID, withdrawalSettlement{
 		verb:       "fail",
+		from:       adminSettleableWithdrawalStatuses,
 		target:     entity.WithdrawalStatusFailed,
 		ledgerType: entity.LedgerTypeWithdrawRefund,
 		refund:     true,
@@ -346,8 +350,17 @@ func (s *walletService) MarkWithdrawalNeedsReview(ctx context.Context, withdrawa
 	return err
 }
 
+// BroadcastWithdrawal records the broadcast of an on-chain transfer (payout-svc).
+func (s *walletService) BroadcastWithdrawal(ctx context.Context, withdrawalID uuid.UUID, txHash *string) error {
+	return s.withdrawalRepo.RecordBroadcast(ctx, withdrawalID, txHash, time.Now().UTC())
+}
+
+// ErrWithdrawalNotSettleable means the withdrawal is not in a state this caller may settle.
+var ErrWithdrawalNotSettleable = errors.New("withdrawal cannot be settled in its current state")
+
 type withdrawalSettlement struct {
 	verb        string // used in error messages
+	from        []string
 	target      string
 	ledgerType  string
 	refund      bool // pending -> available instead of pending -> total withdrawn
@@ -371,13 +384,17 @@ func (s *walletService) settleWithdrawal(ctx context.Context, withdrawalID uuid.
 			withdrawal = w
 			return nil
 		}
-		if !slices.Contains(settleableWithdrawalStatuses, w.Status) {
-			return fmt.Errorf("cannot %s withdrawal in %s state", st.verb, w.Status)
+		from := st.from
+		if from == nil {
+			from = settleableWithdrawalStatuses
+		}
+		if !slices.Contains(from, w.Status) {
+			return fmt.Errorf("%w: cannot %s withdrawal in %s state", ErrWithdrawalNotSettleable, st.verb, w.Status)
 		}
 
 		now := time.Now().UTC()
 		confirmed := !st.refund
-		if err := s.withdrawalRepo.TransitionStatus(txCtx, w.ID, settleableWithdrawalStatuses, repository.WithdrawalTransition{
+		if err := s.withdrawalRepo.TransitionStatus(txCtx, w.ID, from, repository.WithdrawalTransition{
 			Status:             st.target,
 			TxHash:             st.txHash,
 			FailureReason:      st.reason,

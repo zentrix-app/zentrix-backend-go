@@ -3,13 +3,14 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"time"
+	"errors"
+	"sync"
 
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -24,21 +25,20 @@ type WithdrawalStatusUpdateEvent = contracts.WithdrawalStatusUpdateEvent
 type WithdrawalStatusWorker struct {
 	subscriber messaging.Subscriber
 	walletSvc  service.WalletService
-	db         database.DBTX
 	logger     logger.Logger
+	cancel     context.CancelFunc
+	mu         sync.Mutex
 }
 
 // NewWithdrawalStatusWorker constructs a WithdrawalStatusWorker.
 func NewWithdrawalStatusWorker(
 	sub messaging.Subscriber,
 	walletSvc service.WalletService,
-	db database.DBTX,
 	log logger.Logger,
 ) *WithdrawalStatusWorker {
 	return &WithdrawalStatusWorker{
 		subscriber: sub,
 		walletSvc:  walletSvc,
-		db:         db,
 		logger:     log,
 	}
 }
@@ -48,6 +48,9 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 	if w.subscriber == nil {
 		return nil
 	}
+	w.mu.Lock()
+	ctx, w.cancel = context.WithCancel(ctx)
+	w.mu.Unlock()
 
 	return w.subscriber.Subscribe(ctx, WithdrawalStatusTopic, WithdrawalStatusGroup, func(msgCtx context.Context, key string, payload []byte) error {
 		var event WithdrawalStatusUpdateEvent
@@ -67,21 +70,10 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 
 		switch event.Status {
 		case entity.WithdrawalStatusBroadcast:
-			now := time.Now().UTC()
-			if w.db != nil {
-				const query = `
-					UPDATE withdrawals
-					SET status = $1, tx_hash = $2, broadcast_at = $3, updated_at = $4
-					WHERE id = $5 AND status = $6
-				`
-				_, _ = w.db.Exec(msgCtx, query,
-					entity.WithdrawalStatusBroadcast,
-					event.TxHash,
-					now,
-					now,
-					event.WithdrawalID,
-					entity.WithdrawalStatusPending,
-				)
+			if err := w.walletSvc.BroadcastWithdrawal(msgCtx, event.WithdrawalID, event.TxHash); err != nil {
+				if !errors.Is(err, repository.ErrWithdrawalStateConflict) {
+					return err
+				}
 			}
 
 		case entity.WithdrawalStatusConfirmed:
@@ -95,10 +87,7 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 			}
 			_, err := w.walletSvc.ConfirmWithdrawal(msgCtx, event.WithdrawalID, blockNum, txHash)
 			if err != nil {
-				if w.logger != nil {
-					w.logger.Error("failed to confirm withdrawal", logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()))
-				}
-				return err
+				return w.settleError(event, err)
 			}
 
 		case entity.WithdrawalStatusFailed:
@@ -108,10 +97,7 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 			}
 			_, err := w.walletSvc.FailWithdrawal(msgCtx, event.WithdrawalID, reason)
 			if err != nil {
-				if w.logger != nil {
-					w.logger.Error("failed to fail withdrawal", logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()))
-				}
-				return err
+				return w.settleError(event, err)
 			}
 
 		case entity.WithdrawalStatusNeedsReview:
@@ -131,5 +117,28 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 	})
 }
 
+// settleError commits events that can never apply (the withdrawal is already final or unknown),
+// so they do not block the partition; everything else is retried.
+func (w *WithdrawalStatusWorker) settleError(event WithdrawalStatusUpdateEvent, err error) error {
+	permanent := errors.Is(err, service.ErrWithdrawalNotSettleable) || errors.Is(err, repository.ErrWithdrawalNotFound)
+	if w.logger != nil {
+		msg := "failed to settle withdrawal, will retry"
+		if permanent {
+			msg = "withdrawal status event conflicts with a final state, manual review required"
+		}
+		w.logger.Error(msg, logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()), logger.String("status", event.Status))
+	}
+	if permanent {
+		return nil
+	}
+	return err
+}
+
 // Stop terminates the worker.
-func (w *WithdrawalStatusWorker) Stop() {}
+func (w *WithdrawalStatusWorker) Stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.cancel != nil {
+		w.cancel()
+	}
+}

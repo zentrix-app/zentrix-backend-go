@@ -65,6 +65,7 @@ const (
 		FROM commission_agreements
 		WHERE tenant_id = $1 AND parent_tenant_user_id = $2
 		ORDER BY effective_from DESC
+		LIMIT $3 OFFSET $4
 	`
 )
 
@@ -75,7 +76,7 @@ type AgreementRepository interface {
 	CloseAgreement(ctx context.Context, id uuid.UUID, effectiveTo time.Time) error
 	FindCurrentR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
 	FindCurrentR2(ctx context.Context, tenantID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
-	ListHistory(ctx context.Context, tenantID, parentID uuid.UUID) ([]*entity.CommissionAgreement, error)
+	ListHistory(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error)
 }
 
 type agreementRepository struct {
@@ -207,9 +208,17 @@ func (r *agreementRepository) FindCurrentR2(ctx context.Context, tenantID, f1ID 
 	return &agreement, nil
 }
 
-func (r *agreementRepository) ListHistory(ctx context.Context, tenantID, parentID uuid.UUID) ([]*entity.CommissionAgreement, error) {
+func (r *agreementRepository) ListHistory(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error) {
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 100 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	rows, err := executor.Query(ctx, queryAgreementListHistory, tenantID, parentID)
+	rows, err := executor.Query(ctx, queryAgreementListHistory, tenantID, parentID, limit, offset)
 	if err != nil {
 		return nil, err
 	}

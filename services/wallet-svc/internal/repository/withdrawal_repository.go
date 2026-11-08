@@ -63,6 +63,12 @@ const (
 		    updated_at = $6
 		WHERE id = $7 AND status = ANY($8)
 	`
+
+	queryWithdrawalRecordBroadcast = `
+		UPDATE withdrawals
+		SET status = $1, tx_hash = COALESCE($2, tx_hash), broadcast_at = $3, updated_at = $3
+		WHERE id = $4 AND status = $5
+	`
 )
 
 func scanWithdrawal(s rowScanner) (*entity.Withdrawal, error) {
@@ -114,6 +120,7 @@ type WithdrawalRepository interface {
 	Create(ctx context.Context, w *entity.Withdrawal) error
 	// TransitionStatus applies t only if the current status is in from, else ErrWithdrawalStateConflict.
 	TransitionStatus(ctx context.Context, id uuid.UUID, from []string, t WithdrawalTransition) error
+	RecordBroadcast(ctx context.Context, id uuid.UUID, txHash *string, broadcastAt time.Time) error
 }
 
 type withdrawalRepository struct {
@@ -204,6 +211,19 @@ func (r *withdrawalRepository) TransitionStatus(ctx context.Context, id uuid.UUI
 	tag, err := executor.Exec(ctx, queryWithdrawalTransitionStatus,
 		t.Status, t.TxHash, t.FailureReason, t.ConfirmedBlock, t.CompletedAt, time.Now().UTC(), id, from,
 		t.ClearFailureReason, t.ReviewedBy)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrWithdrawalStateConflict
+	}
+	return nil
+}
+
+func (r *withdrawalRepository) RecordBroadcast(ctx context.Context, id uuid.UUID, txHash *string, broadcastAt time.Time) error {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	tag, err := executor.Exec(ctx, queryWithdrawalRecordBroadcast,
+		entity.WithdrawalStatusBroadcast, txHash, broadcastAt, id, entity.WithdrawalStatusPending)
 	if err != nil {
 		return err
 	}

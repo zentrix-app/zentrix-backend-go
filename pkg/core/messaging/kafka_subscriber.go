@@ -61,6 +61,8 @@ type KafkaSubscriber struct {
 	mu      sync.Mutex
 	wg      sync.WaitGroup
 	closed  bool
+	done    chan struct{}
+	cancels []context.CancelFunc
 }
 
 // NewKafkaSubscriber creates a subscriber. An optional SubscriberConfig
@@ -82,6 +84,7 @@ func NewKafkaSubscriber(brokers []string, cfg ...SubscriberConfig) *KafkaSubscri
 	return &KafkaSubscriber{
 		brokers: brokers,
 		cfg:     c,
+		done:    make(chan struct{}),
 		dlq: &kafka.Writer{
 			Addr:                   kafka.TCP(brokers...),
 			Balancer:               &kafka.Hash{},
@@ -93,40 +96,103 @@ func NewKafkaSubscriber(brokers []string, cfg ...SubscriberConfig) *KafkaSubscri
 }
 
 // Subscribe starts consuming messages from topic in a background goroutine.
+// The group is joined only once the topic exists: kafka-go never assigns partitions
+// of a topic that was missing when the group generation started.
 func (s *KafkaSubscriber) Subscribe(ctx context.Context, topic string, groupID string, handler Handler) error {
-	r := kafka.NewReader(kafka.ReaderConfig{
-		Brokers:        s.brokers,
-		GroupID:        groupID,
-		Topic:          topic,
-		MinBytes:       DefaultMinBytes,
-		MaxBytes:       DefaultMaxBytes,
-		CommitInterval: 0,
-	})
-
+	// Close cancels this ctx, so a consumer stuck retrying a message stops even if the caller's ctx never ends.
+	ctx, cancel := context.WithCancel(ctx)
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		_ = r.Close()
+		cancel()
 		return ErrSubscriberClosed
 	}
-	s.readers = append(s.readers, r)
+	s.cancels = append(s.cancels, cancel)
 	s.wg.Add(1)
 	s.mu.Unlock()
 
-	c := &consumer{
-		reader:  r,
-		dlq:     s.dlq,
-		topic:   topic,
-		cfg:     s.cfg,
-		handler: handler,
-		logger:  s.cfg.Logger,
-		sleep:   sleepCtx,
-	}
 	go func() {
 		defer s.wg.Done()
+		if !s.waitForTopic(ctx, topic) {
+			return
+		}
+		r := kafka.NewReader(kafka.ReaderConfig{
+			Brokers:        s.brokers,
+			GroupID:        groupID,
+			Topic:          topic,
+			MinBytes:       DefaultMinBytes,
+			MaxBytes:       DefaultMaxBytes,
+			CommitInterval: 0,
+			// Pick up partitions added to the topic later.
+			WatchPartitionChanges: true,
+		})
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			_ = r.Close()
+			return
+		}
+		s.readers = append(s.readers, r)
+		s.mu.Unlock()
+
+		c := &consumer{
+			reader:  r,
+			dlq:     s.dlq,
+			topic:   topic,
+			cfg:     s.cfg,
+			handler: handler,
+			logger:  s.cfg.Logger,
+			sleep:   sleepCtx,
+		}
 		c.run(ctx)
 	}()
 
+	return nil
+}
+
+// waitForTopic retries until topic exists (creating it with broker defaults if needed);
+// false means the subscriber was closed or ctx cancelled first.
+func (s *KafkaSubscriber) waitForTopic(ctx context.Context, topic string) bool {
+	backoff := s.cfg.InitialBackoff
+	for {
+		err := s.ensureTopic(ctx, topic)
+		if err == nil {
+			return true
+		}
+		if s.cfg.Logger != nil {
+			s.cfg.Logger.Warn("kafka topic not ready, retrying", logger.String("topic", topic), logger.Error(err))
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-s.done:
+			return false
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, s.cfg.MaxBackoff)
+	}
+}
+
+func (s *KafkaSubscriber) ensureTopic(ctx context.Context, topic string) error {
+	client := &kafka.Client{Addr: kafka.TCP(s.brokers...), Timeout: 10 * time.Second}
+	meta, err := client.Metadata(ctx, &kafka.MetadataRequest{Topics: []string{topic}})
+	if err != nil {
+		return err
+	}
+	for _, t := range meta.Topics {
+		if t.Name == topic && t.Error == nil && len(t.Partitions) > 0 {
+			return nil
+		}
+	}
+	resp, err := client.CreateTopics(ctx, &kafka.CreateTopicsRequest{
+		Topics: []kafka.TopicConfig{{Topic: topic, NumPartitions: -1, ReplicationFactor: -1}},
+	})
+	if err != nil {
+		return err
+	}
+	if err := resp.Errors[topic]; err != nil && !errors.Is(err, kafka.TopicAlreadyExists) {
+		return err
+	}
 	return nil
 }
 
@@ -138,6 +204,10 @@ func (s *KafkaSubscriber) Close() error {
 		return nil
 	}
 	s.closed = true
+	close(s.done)
+	for _, cancel := range s.cancels {
+		cancel()
+	}
 	readers := s.readers
 	s.readers = nil
 	s.mu.Unlock()

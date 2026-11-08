@@ -74,7 +74,7 @@ func (h *TradeHandler) IngestTrade(ctx echo.Context) error {
 		TradingAccountID:      taID,
 		ExternalTransactionID: body.ExternalTransactionID,
 		Symbol:                body.Symbol,
-		Lots:                  decimal.NewFromFloat(body.Lots),
+		Lots:                  body.Lots,
 		CloseTime:             closeTime,
 		RebateAmount:          rebate,
 		RebateCurrency:        body.RebateCurrency,

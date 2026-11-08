@@ -392,23 +392,6 @@ func TestNotificationService_RenderPreview(t *testing.T) {
 	}
 }
 
-func TestNotificationService_SendCustomEmail(t *testing.T) {
-	mockEmail, _, _, notifSvc := setupTestService(t)
-
-	err := notifSvc.SendCustomEmail(context.Background(), "vip@zentrix.com", "Custom Subject", "<p>Hello VIP</p>", "Hello VIP")
-	if err != nil {
-		t.Fatalf("SendCustomEmail failed: %v", err)
-	}
-
-	sentMails := mockEmail.GetSentMails()
-	if len(sentMails) != 1 {
-		t.Fatalf("expected 1 sent mail, got: %d", len(sentMails))
-	}
-	if sentMails[0].To != "vip@zentrix.com" {
-		t.Errorf("expected recipient vip@zentrix.com, got: %s", sentMails[0].To)
-	}
-}
-
 func TestNotificationService_MinimalConfiguration(t *testing.T) {
 	mockEmail := sender.NewMockEmailSender(nil)
 	svc := service.NewNotificationService(mockEmail, nil, nil, "", nil)
@@ -434,5 +417,41 @@ func TestNotificationService_MinimalConfiguration(t *testing.T) {
 	}
 	if sentMails[0].To != "minimal@zentrix.com" {
 		t.Errorf("expected recipient minimal@zentrix.com, got: %s", sentMails[0].To)
+	}
+}
+
+func TestNotificationService_DefaultTemplateEscapesMessage(t *testing.T) {
+	mockEmail, mockTg, _, notifSvc := setupTestService(t)
+	const msg = `<img src=x onerror=alert(1)> & co`
+	const escaped = `&lt;img src=x onerror=alert(1)&gt; &amp; co`
+
+	err := notifSvc.ProcessNotification(context.Background(), &contracts.NotificationEvent{
+		ID: "evt-custom-email", Channel: contracts.ChannelEmail, Template: "CUSTOM",
+		Recipient: "trader@gmail.com", Data: map[string]interface{}{"message": msg},
+	})
+	if err != nil {
+		t.Fatalf("email dispatch failed: %v", err)
+	}
+	if got := mockEmail.GetSentMails()[0].HTMLBody; got != "<p>"+escaped+"</p>" {
+		t.Errorf("email HTML not escaped: %s", got)
+	}
+
+	preview, err := notifSvc.RenderPreview("CUSTOM", map[string]interface{}{"message": msg})
+	if err != nil {
+		t.Fatalf("preview failed: %v", err)
+	}
+	if preview.HTMLBody != "<p>"+escaped+"</p>" {
+		t.Errorf("preview HTML not escaped: %s", preview.HTMLBody)
+	}
+
+	err = notifSvc.ProcessNotification(context.Background(), &contracts.NotificationEvent{
+		ID: "evt-custom-tg", Channel: contracts.ChannelTelegram, Template: "CUSTOM",
+		Recipient: "-100111", Data: map[string]interface{}{"message": msg},
+	})
+	if err != nil {
+		t.Fatalf("telegram dispatch failed: %v", err)
+	}
+	if last, _ := mockTg.LastMessage(); last.Text != escaped {
+		t.Errorf("telegram text must be escaped for parse_mode=HTML, got: %s", last.Text)
 	}
 }

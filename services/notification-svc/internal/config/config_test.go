@@ -20,14 +20,6 @@ func TestLoadConfig_DefaultsAndFile(t *testing.T) {
 		t.Errorf("expected topic 'notification-events', got %s", cfg.Kafka.Topic)
 	}
 
-	if cfg.Worker.WorkerCount != 5 {
-		t.Errorf("expected worker count 5, got %d", cfg.Worker.WorkerCount)
-	}
-
-	if cfg.Worker.QueueSize != 100 {
-		t.Errorf("expected worker queue size 100, got %d", cfg.Worker.QueueSize)
-	}
-
 	if cfg.Redis.Host != "localhost" {
 		t.Errorf("expected redis host 'localhost', got %s", cfg.Redis.Host)
 	}
@@ -57,8 +49,6 @@ func TestLoadConfig_EnvOverride(t *testing.T) {
 	os.Setenv("PORT", "8888")
 	os.Setenv("EMAIL_PROVIDER", "smtp")
 	os.Setenv("KAFKA_NOTIFICATION_TOPIC", "custom-notif-topic")
-	os.Setenv("WORKER_COUNT", "10")
-	os.Setenv("WORKER_QUEUE_SIZE", "250")
 	os.Setenv("REDIS_ENABLED", "true")
 	os.Setenv("REDIS_HOST", "redis.zentrix.internal")
 	os.Setenv("REDIS_PORT", "6380")
@@ -73,8 +63,6 @@ func TestLoadConfig_EnvOverride(t *testing.T) {
 		os.Unsetenv("PORT")
 		os.Unsetenv("EMAIL_PROVIDER")
 		os.Unsetenv("KAFKA_NOTIFICATION_TOPIC")
-		os.Unsetenv("WORKER_COUNT")
-		os.Unsetenv("WORKER_QUEUE_SIZE")
 		os.Unsetenv("REDIS_ENABLED")
 		os.Unsetenv("REDIS_HOST")
 		os.Unsetenv("REDIS_PORT")
@@ -95,12 +83,6 @@ func TestLoadConfig_EnvOverride(t *testing.T) {
 	}
 	if cfg.Kafka.Topic != "custom-notif-topic" {
 		t.Errorf("expected overridden topic 'custom-notif-topic', got %s", cfg.Kafka.Topic)
-	}
-	if cfg.Worker.WorkerCount != 10 {
-		t.Errorf("expected overridden worker count 10, got %d", cfg.Worker.WorkerCount)
-	}
-	if cfg.Worker.QueueSize != 250 {
-		t.Errorf("expected overridden worker queue size 250, got %d", cfg.Worker.QueueSize)
 	}
 	if !cfg.Redis.Enabled {
 		t.Errorf("expected redis enabled true, got false")
@@ -145,24 +127,14 @@ func TestLoadConfig_IdempotencyTTL_SecondsInteger(t *testing.T) {
 }
 
 func TestLoadConfig_InvalidNumericFallbacks(t *testing.T) {
-	os.Setenv("WORKER_COUNT", "not-a-number")
-	os.Setenv("WORKER_QUEUE_SIZE", "-50")
 	os.Setenv("READ_BUFFER_SIZE", "bad")
 	os.Setenv("REDIS_DB", "-1")
 	defer func() {
-		os.Unsetenv("WORKER_COUNT")
-		os.Unsetenv("WORKER_QUEUE_SIZE")
 		os.Unsetenv("READ_BUFFER_SIZE")
 		os.Unsetenv("REDIS_DB")
 	}()
 
 	cfg := LoadConfig()
-	if cfg.Worker.WorkerCount != 5 {
-		t.Errorf("expected fallback worker count 5, got %d", cfg.Worker.WorkerCount)
-	}
-	if cfg.Worker.QueueSize != 100 {
-		t.Errorf("expected fallback queue size 100, got %d", cfg.Worker.QueueSize)
-	}
 	if cfg.Server.ReadBufferSize != 16384 {
 		t.Errorf("expected fallback read buffer size 16384, got %d", cfg.Server.ReadBufferSize)
 	}

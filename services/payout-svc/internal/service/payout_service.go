@@ -5,417 +5,326 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/repository"
 )
 
 const (
-	defaultFallbackEmail  = "trader@gmail.com"
-	defaultWithdrawalFee  = "0.200000"
 	adminAlertRecipient   = "admin-alert-group"
 	adminAlertSeverity    = "HIGH"
-	reasonTimeoutExceeded = "unconfirmed transaction exceeded 2-hour timeout"
+	reasonTimeoutExceeded = "unconfirmed transaction exceeded the confirmation timeout"
 	reasonTxReverted      = "transaction failed or reverted on BNB Smart Chain"
-	reasonAdminRetry      = "admin retry initiated from NEEDS_REVIEW"
+	reasonSignFailed      = "failed to sign payout transaction"
+	reasonRejected        = "payout transaction rejected by the network"
+	// staleSigning must exceed the worker's per-message timeout so an in-flight broadcast is never taken over.
+	staleSigning = 5 * time.Minute
+	// defaultReceiptTimeout bounds one RPC so a hanging hash cannot stall the whole poll cycle.
+	defaultReceiptTimeout = 5 * time.Second
+	// settleTimeout bounds the write after a broadcast, which must run even if the message ctx expired.
+	settleTimeout = 10 * time.Second
 )
 
 type PayoutService interface {
 	ProcessWithdrawalRequest(ctx context.Context, req *entity.WithdrawalRequestEvent) error
 	CheckPendingConfirmations(ctx context.Context)
-	GetTrackedCount() int
+	CountActive(ctx context.Context) (int, error)
 	GetPayoutStatus(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error)
 	GetHotWalletBalance(ctx context.Context) (map[string]interface{}, error)
-	RetryPayout(ctx context.Context, withdrawalID uuid.UUID) error
+}
+
+// Topics are the Kafka topics payout-svc writes to through the outbox.
+type Topics struct {
+	Status       string
+	Notification string
 }
 
 type payoutService struct {
 	repo                  repository.PayoutRepository
-	chainClient           blockchain.ChainClient
-	publisher             messaging.Publisher
-	statusTopic           string
-	notifTopic            string
+	outbox                database.OutboxRepository
+	chain                 blockchain.ChainClient
+	topics                Topics
 	requiredConfirmations int64
-	timeoutDuration       time.Duration
+	timeout               time.Duration
+	receiptTimeout        time.Duration
 	logger                logger.Logger
-
-	signingMu sync.Mutex
+	now                   func() time.Time
 }
 
 func NewPayoutService(
 	repo repository.PayoutRepository,
-	client blockchain.ChainClient,
-	pub messaging.Publisher,
-	statusTopic string,
-	notifTopic string,
-	requiredConfs int64,
+	outbox database.OutboxRepository,
+	chain blockchain.ChainClient,
+	topics Topics,
+	requiredConfirmations int64,
 	timeout time.Duration,
 	log logger.Logger,
 ) PayoutService {
 	return &payoutService{
 		repo:                  repo,
-		chainClient:           client,
-		publisher:             pub,
-		statusTopic:           statusTopic,
-		notifTopic:            notifTopic,
-		requiredConfirmations: requiredConfs,
-		timeoutDuration:       timeout,
+		outbox:                outbox,
+		chain:                 chain,
+		topics:                topics,
+		requiredConfirmations: requiredConfirmations,
+		timeout:               timeout,
+		receiptTimeout:        defaultReceiptTimeout,
 		logger:                log,
+		now:                   func() time.Time { return time.Now().UTC() },
 	}
 }
 
+// ProcessWithdrawalRequest signs and broadcasts one withdrawal at most once.
+// The tx hash is committed before the broadcast, so a redelivery after a crash
+// tracks that hash instead of signing a second transfer.
 func (s *payoutService) ProcessWithdrawalRequest(ctx context.Context, req *entity.WithdrawalRequestEvent) error {
-	if req == nil {
-		return fmt.Errorf("nil withdrawal request")
-	}
-
-	txHash, isBroadcastErr, err := s.executeBroadcast(ctx, req)
-	if err != nil {
-		if txHash != "" {
-			s.publishStatusUpdate(ctx, req.WithdrawalID, contracts.WithdrawalStatusBroadcast, &txHash, nil, nil)
-		} else if isBroadcastErr {
-			reason := fmt.Sprintf("failed to broadcast transaction: %v", err)
-			s.publishStatusUpdate(ctx, req.WithdrawalID, contracts.WithdrawalStatusFailed, nil, nil, &reason)
+	var signed *blockchain.SignedTx
+	err := s.repo.WithinTransaction(ctx, func(ctx context.Context) error {
+		now := s.now()
+		p, err := s.repo.Claim(ctx, &entity.TrackedPayout{
+			WithdrawalID:   req.WithdrawalID,
+			TenantID:       req.TenantID,
+			TenantUserID:   req.TenantUserID,
+			RecipientEmail: req.RecipientEmail,
+			ToAddress:      req.ToAddress,
+			Amount:         req.Amount,
+			Fee:            req.Fee,
+			ReceiveAmount:  req.ReceiveAmount,
+			UpdatedAt:      now,
+		})
+		if err != nil {
+			return err
 		}
+		switch {
+		case p.Status != entity.StatusSigning:
+			return nil // duplicate delivery
+		case p.TxHash != "":
+			// A previous attempt stopped after signing; the transfer may be on chain.
+			return s.markBroadcast(ctx, p, now)
+		}
+
+		tx, err := s.chain.SignTransfer(ctx, req.ToAddress, req.ReceiveAmount)
+		if err != nil {
+			s.logger.Error("sign payout failed", logger.String("withdrawal_id", req.WithdrawalID.String()), logger.Error(err))
+			return s.fail(ctx, p, []string{entity.StatusSigning}, nil, reasonSignFailed, now)
+		}
+		if err := s.repo.SetTxHash(ctx, p.WithdrawalID, tx.Hash, now); err != nil {
+			return err
+		}
+		signed = tx
+		return nil
+	})
+	if err != nil || signed == nil {
 		return err
 	}
 
-	if txHash == "" {
+	berr := s.chain.Broadcast(ctx, signed)
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancel()
+	return s.repo.WithinTransaction(settleCtx, func(ctx context.Context) error {
+		p, err := s.repo.Lock(ctx, req.WithdrawalID)
+		if err != nil {
+			return err
+		}
+		if p.Status != entity.StatusSigning {
+			return nil
+		}
+		if errors.Is(berr, blockchain.ErrRejected) {
+			return s.fail(ctx, p, []string{entity.StatusSigning}, nil, reasonRejected, s.now())
+		}
+		if berr != nil {
+			// Unknown outcome: never refund here, track the hash until it is mined or times out.
+			s.logger.Warn("broadcast outcome unknown, tracking tx hash",
+				logger.String("withdrawal_id", p.WithdrawalID.String()), logger.String("tx_hash", p.TxHash), logger.Error(berr))
+		}
+		return s.markBroadcast(ctx, p, s.now())
+	})
+}
+
+func (s *payoutService) markBroadcast(ctx context.Context, p *entity.TrackedPayout, now time.Time) error {
+	if err := s.repo.Transition(ctx, p.WithdrawalID, repository.Transition{
+		From: []string{entity.StatusSigning}, Status: contracts.WithdrawalStatusBroadcast, BroadcastAt: &now, At: now,
+	}); err != nil {
+		return err
+	}
+	return s.emitStatus(ctx, p.WithdrawalID, contracts.WithdrawalStatusBroadcast, &p.TxHash, nil, nil)
+}
+
+func (s *payoutService) fail(ctx context.Context, p *entity.TrackedPayout, from []string, block *int64, reason string, now time.Time) error {
+	if err := s.repo.Transition(ctx, p.WithdrawalID, repository.Transition{
+		From: from, Status: contracts.WithdrawalStatusFailed, ConfirmedBlock: block, FailureReason: &reason, At: now,
+	}); err != nil {
+		return err
+	}
+	var txHash *string
+	if p.TxHash != "" {
+		txHash = &p.TxHash
+	}
+	return s.emitStatus(ctx, p.WithdrawalID, contracts.WithdrawalStatusFailed, txHash, block, &reason)
+}
+
+// CheckPendingConfirmations settles every BROADCAST payout once per call.
+// Each row is locked with SKIP LOCKED, so concurrent replicas never settle the same payout twice.
+func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
+	cycleStart := s.now()
+	for ctx.Err() == nil {
+		more, err := s.checkNext(ctx, cycleStart)
+		if err != nil {
+			s.logger.Error("check pending payout failed", logger.Error(err))
+			return
+		}
+		if !more {
+			return
+		}
+	}
+}
+
+func (s *payoutService) checkNext(ctx context.Context, cycleStart time.Time) (bool, error) {
+	found := false
+	err := s.repo.WithinTransaction(ctx, func(ctx context.Context) error {
+		p, err := s.repo.NextBroadcast(ctx, cycleStart, cycleStart.Add(-staleSigning))
+		if err != nil || p == nil {
+			return err
+		}
+		found = true
+		// Never write updated_at <= cycleStart, or a wall-clock step back would re-pick the row forever.
+		now := s.now()
+		if !now.After(cycleStart) {
+			now = cycleStart.Add(time.Millisecond)
+		}
+		if p.Status == entity.StatusSigning {
+			return s.markBroadcast(ctx, p, now)
+		}
+
+		// The receipt wins over the timeout: a mined transfer is final however late we look.
+		rctx, cancel := context.WithTimeout(ctx, s.receiptTimeout)
+		r, rerr := s.chain.GetReceipt(rctx, p.TxHash)
+		cancel()
+		if rerr == nil && r.Found && r.CurrentBlock-r.BlockNumber >= s.requiredConfirmations {
+			block := r.BlockNumber
+			if !r.Success {
+				return s.fail(ctx, p, []string{contracts.WithdrawalStatusBroadcast}, &block, reasonTxReverted, now)
+			}
+			return s.confirm(ctx, p, block, now)
+		}
+		if rerr != nil {
+			s.logger.Warn("get payout receipt failed", logger.String("tx_hash", p.TxHash), logger.Error(rerr))
+		}
+		if now.Sub(p.BroadcastAt) > s.timeout {
+			return s.needsReview(ctx, p, now)
+		}
+		return s.repo.Touch(ctx, p.WithdrawalID, now)
+	})
+	return found, err
+}
+
+func (s *payoutService) confirm(ctx context.Context, p *entity.TrackedPayout, block int64, now time.Time) error {
+	if err := s.repo.Transition(ctx, p.WithdrawalID, repository.Transition{
+		From: []string{contracts.WithdrawalStatusBroadcast}, Status: contracts.WithdrawalStatusConfirmed, ConfirmedBlock: &block, At: now,
+	}); err != nil {
+		return err
+	}
+	if err := s.emitStatus(ctx, p.WithdrawalID, contracts.WithdrawalStatusConfirmed, &p.TxHash, &block, nil); err != nil {
+		return err
+	}
+	if p.RecipientEmail == "" {
+		s.logger.Warn("payout confirmed without recipient email, receipt not sent", logger.String("withdrawal_id", p.WithdrawalID.String()))
 		return nil
 	}
-
-	s.publishStatusUpdate(ctx, req.WithdrawalID, contracts.WithdrawalStatusBroadcast, &txHash, nil, nil)
-	return nil
+	return s.emitNotification(ctx, p.WithdrawalID, contracts.NotificationEvent{
+		Channel:   contracts.ChannelEmail,
+		Template:  contracts.TemplatePayoutReceipt,
+		Recipient: p.RecipientEmail,
+		Data: map[string]interface{}{
+			"amount":         p.Amount.StringFixed(6),
+			"fee":            p.Fee.StringFixed(6),
+			"receive_amount": p.ReceiveAmount.StringFixed(6),
+			"wallet_address": p.ToAddress,
+			"tx_hash":        p.TxHash,
+		},
+	})
 }
 
-func (s *payoutService) checkExistingPayout(ctx context.Context, withdrawalID uuid.UUID) (bool, error) {
-	if s.repo == nil {
-		return false, nil
-	}
-
-	existing, err := s.repo.FindByID(ctx, withdrawalID)
-	if err == nil && existing != nil {
-		if existing.Status == contracts.WithdrawalStatusBroadcast || existing.Status == contracts.WithdrawalStatusConfirmed {
-			if s.logger != nil {
-				s.logger.Info("withdrawal request already processed, skipping duplicate broadcast",
-					logger.String("withdrawal_id", withdrawalID.String()),
-					logger.String("status", existing.Status),
-					logger.String("tx_hash", existing.TxHash),
-				)
-			}
-			return true, nil
-		}
-
-		if existing.Status == contracts.WithdrawalStatusNeedsReview {
-			if s.logger != nil {
-				s.logger.Warn("withdrawal request is in NEEDS_REVIEW status, skipping automatic broadcast",
-					logger.String("withdrawal_id", withdrawalID.String()),
-				)
-			}
-			return true, nil
-		}
-	} else if err != nil && !errors.Is(err, repository.ErrPayoutNotFound) {
-		if s.logger != nil {
-			s.logger.Error("failed to check existing payout transaction in repository",
-				logger.String("withdrawal_id", withdrawalID.String()),
-				logger.Error(err),
-			)
-		}
-		return false, fmt.Errorf("failed to check existing payout transaction: %w", err)
-	}
-
-	return false, nil
-}
-
-func (s *payoutService) executeBroadcast(ctx context.Context, req *entity.WithdrawalRequestEvent) (string, bool, error) {
-	s.signingMu.Lock()
-	defer s.signingMu.Unlock()
-
-	shouldSkip, err := s.checkExistingPayout(ctx, req.WithdrawalID)
-	if err != nil {
-		return "", false, err
-	}
-	if shouldSkip {
-		return "", false, nil
-	}
-
-	if s.logger != nil {
-		s.logger.Info("processing withdrawal payout request",
-			logger.String("withdrawal_id", req.WithdrawalID.String()),
-			logger.String("to_address", req.ToAddress),
-			logger.String("amount", req.ReceiveAmount.String()),
-		)
-	}
-
-	txHash, err := s.chainClient.SendToken(ctx, req.ToAddress, req.ReceiveAmount)
-	if err != nil {
-		return "", true, err
-	}
-
-	now := time.Now().UTC()
-	tracked := &entity.TrackedPayout{
-		WithdrawalID:   req.WithdrawalID,
-		TenantID:       req.TenantID,
-		TenantUserID:   req.TenantUserID,
-		RecipientEmail: req.RecipientEmail,
-		ToAddress:      req.ToAddress,
-		ReceiveAmount:  req.ReceiveAmount,
-		TxHash:         txHash,
-		Status:         contracts.WithdrawalStatusBroadcast,
-		BroadcastAt:    now,
-		UpdatedAt:      now,
-	}
-
-	if s.repo != nil {
-		if err := s.repo.Create(ctx, tracked); err != nil {
-			if s.logger != nil {
-				s.logger.Error("failed to persist broadcast payout",
-					logger.String("withdrawal_id", req.WithdrawalID.String()),
-					logger.String("tx_hash", txHash),
-					logger.Error(err),
-				)
-			}
-			return txHash, false, fmt.Errorf("failed to persist broadcast payout: %w", err)
-		}
-	}
-
-	return txHash, false, nil
-}
-
-func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
-	if s.repo == nil || s.chainClient == nil {
-		return
-	}
-
-	items, err := s.repo.GetPendingBroadcast(ctx)
-	if err != nil {
-		if s.logger != nil {
-			s.logger.Error("failed to query pending broadcast payouts from repository", logger.Error(err))
-		}
-		return
-	}
-
-	now := time.Now().UTC()
-	for _, item := range items {
-		s.checkPendingItem(ctx, item, now)
-	}
-}
-
-func (s *payoutService) checkPendingItem(ctx context.Context, item *entity.TrackedPayout, now time.Time) {
-	if now.Sub(item.BroadcastAt) > s.timeoutDuration {
-		s.handleTimeout(ctx, item, now)
-		return
-	}
-
-	confirmed, success, blockNum, _, err := s.chainClient.GetTransactionReceipt(ctx, item.TxHash)
-	if err != nil || !confirmed {
-		return
-	}
-
-	if success {
-		s.handleConfirmed(ctx, item, blockNum, now)
-	} else {
-		s.handleReverted(ctx, item, blockNum, now)
-	}
-}
-
-func (s *payoutService) handleTimeout(ctx context.Context, item *entity.TrackedPayout, now time.Time) {
+func (s *payoutService) needsReview(ctx context.Context, p *entity.TrackedPayout, now time.Time) error {
 	reason := reasonTimeoutExceeded
-	s.publishStatusUpdate(ctx, item.WithdrawalID, contracts.WithdrawalStatusNeedsReview, &item.TxHash, nil, &reason)
-	s.publishAdminAlert(ctx, item.WithdrawalID, item.TxHash, reason)
-
-	if err := s.repo.UpdateStatus(ctx, item.WithdrawalID, contracts.WithdrawalStatusNeedsReview, nil, &reason, now); err != nil {
-		if s.logger != nil {
-			s.logger.Error("failed to update payout status to NEEDS_REVIEW",
-				logger.Error(err),
-				logger.String("withdrawal_id", item.WithdrawalID.String()),
-			)
-		}
+	if err := s.repo.Transition(ctx, p.WithdrawalID, repository.Transition{
+		From: []string{contracts.WithdrawalStatusBroadcast}, Status: contracts.WithdrawalStatusNeedsReview, FailureReason: &reason, At: now,
+	}); err != nil {
+		return err
 	}
+	if err := s.emitStatus(ctx, p.WithdrawalID, contracts.WithdrawalStatusNeedsReview, &p.TxHash, nil, &reason); err != nil {
+		return err
+	}
+	return s.emitNotification(ctx, p.WithdrawalID, contracts.NotificationEvent{
+		Channel:   contracts.ChannelTelegram,
+		Template:  contracts.TemplateAdminAlert,
+		Recipient: adminAlertRecipient,
+		Data: map[string]interface{}{
+			"withdrawal_id": p.WithdrawalID.String(),
+			"tx_hash":       p.TxHash,
+			"reason":        reason,
+			"severity":      adminAlertSeverity,
+		},
+	})
 }
 
-func (s *payoutService) handleConfirmed(ctx context.Context, item *entity.TrackedPayout, blockNum int64, now time.Time) {
-	s.publishStatusUpdate(ctx, item.WithdrawalID, contracts.WithdrawalStatusConfirmed, &item.TxHash, &blockNum, nil)
-	s.publishPayoutReceipt(ctx, item)
-
-	if err := s.repo.UpdateStatus(ctx, item.WithdrawalID, contracts.WithdrawalStatusConfirmed, &blockNum, nil, now); err != nil {
-		if s.logger != nil {
-			s.logger.Error("failed to update payout status to CONFIRMED",
-				logger.Error(err),
-				logger.String("withdrawal_id", item.WithdrawalID.String()),
-			)
-		}
-	}
+func (s *payoutService) emitStatus(ctx context.Context, id uuid.UUID, status string, txHash *string, block *int64, reason *string) error {
+	return s.save(ctx, s.topics.Status, id, entity.WithdrawalStatusUpdateEvent{
+		WithdrawalID:  id,
+		Status:        status,
+		TxHash:        txHash,
+		BlockNumber:   block,
+		FailureReason: reason,
+		UpdatedAt:     s.now(),
+	})
 }
 
-func (s *payoutService) handleReverted(ctx context.Context, item *entity.TrackedPayout, blockNum int64, now time.Time) {
-	reason := reasonTxReverted
-	s.publishStatusUpdate(ctx, item.WithdrawalID, contracts.WithdrawalStatusFailed, &item.TxHash, &blockNum, &reason)
-
-	if err := s.repo.UpdateStatus(ctx, item.WithdrawalID, contracts.WithdrawalStatusFailed, &blockNum, &reason, now); err != nil {
-		if s.logger != nil {
-			s.logger.Error("failed to update payout status to FAILED",
-				logger.Error(err),
-				logger.String("withdrawal_id", item.WithdrawalID.String()),
-			)
-		}
-	}
+func (s *payoutService) emitNotification(ctx context.Context, id uuid.UUID, ev contracts.NotificationEvent) error {
+	ev.ID = uuid.NewString()
+	ev.CreatedAt = s.now().Format(time.RFC3339)
+	return s.save(ctx, s.topics.Notification, id, ev)
 }
 
-func (s *payoutService) GetTrackedCount() int {
-	if s.repo == nil {
-		return 0
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	pending, err := s.repo.GetPendingBroadcast(ctx)
+// save writes the event to the outbox inside the caller's transaction.
+func (s *payoutService) save(ctx context.Context, topic string, id uuid.UUID, event any) error {
+	payload, err := json.Marshal(event)
 	if err != nil {
-		return 0
+		return err
 	}
-	return len(pending)
+	return s.outbox.Save(ctx, nil, &database.OutboxMessage{
+		Service: contracts.ServicePayout,
+		Topic:   topic,
+		Key:     id.String(),
+		Payload: payload,
+	})
+}
+
+func (s *payoutService) CountActive(ctx context.Context) (int, error) {
+	return s.repo.CountActive(ctx)
 }
 
 func (s *payoutService) GetPayoutStatus(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error) {
-	if s.repo == nil {
-		return nil, repository.ErrPayoutNotFound
-	}
-	item, err := s.repo.FindByID(ctx, withdrawalID)
-	if err != nil {
-		return nil, err
-	}
-	return item, nil
+	return s.repo.FindByID(ctx, withdrawalID)
 }
 
 func (s *payoutService) GetHotWalletBalance(ctx context.Context) (map[string]interface{}, error) {
-	nativeGas, usdt, err := s.chainClient.GetHotWalletBalance(ctx)
+	nativeGas, usdt, err := s.chain.GetHotWalletBalance(ctx)
 	if err != nil {
 		return nil, err
+	}
+	active, err := s.repo.CountActive(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("count active payouts: %w", err)
 	}
 	return map[string]interface{}{
 		"network":        "BNB Smart Chain (BEP-20)",
 		"native_gas_bnb": nativeGas.String(),
 		"token_usdt":     usdt.String(),
-		"tracked_count":  s.GetTrackedCount(),
+		"tracked_count":  active,
 	}, nil
-}
-
-func (s *payoutService) RetryPayout(ctx context.Context, withdrawalID uuid.UUID) error {
-	payout, err := s.GetPayoutStatus(ctx, withdrawalID)
-	if err != nil {
-		return err
-	}
-
-	switch payout.Status {
-	case contracts.WithdrawalStatusConfirmed:
-		return fmt.Errorf("payout is already confirmed")
-	case contracts.WithdrawalStatusBroadcast:
-		return fmt.Errorf("payout is currently broadcasting; wait for confirmation or timeout")
-	case contracts.WithdrawalStatusFailed, contracts.WithdrawalStatusNeedsReview:
-		// Eligible for retry
-	default:
-		return fmt.Errorf("payout status %s cannot be retried", payout.Status)
-	}
-
-	if payout.Status == contracts.WithdrawalStatusNeedsReview && s.repo != nil {
-		reason := reasonAdminRetry
-		_ = s.repo.UpdateStatus(ctx, withdrawalID, contracts.WithdrawalStatusFailed, nil, &reason, time.Now().UTC())
-	}
-
-	req := &entity.WithdrawalRequestEvent{
-		WithdrawalID:   payout.WithdrawalID,
-		TenantID:       payout.TenantID,
-		TenantUserID:   payout.TenantUserID,
-		RecipientEmail: payout.RecipientEmail,
-		ToAddress:      payout.ToAddress,
-		ReceiveAmount:  payout.ReceiveAmount,
-		Network:        contracts.NetworkBEP20,
-	}
-	return s.ProcessWithdrawalRequest(ctx, req)
-}
-
-func (s *payoutService) publishStatusUpdate(
-	ctx context.Context,
-	withdrawalID uuid.UUID,
-	status string,
-	txHash *string,
-	blockNum *int64,
-	failureReason *string,
-) {
-	if s.publisher == nil {
-		return
-	}
-
-	event := entity.WithdrawalStatusUpdateEvent{
-		WithdrawalID:  withdrawalID,
-		Status:        status,
-		TxHash:        txHash,
-		BlockNumber:   blockNum,
-		FailureReason: failureReason,
-		UpdatedAt:     time.Now().UTC(),
-	}
-
-	payload, err := json.Marshal(event)
-	if err == nil {
-		_ = s.publisher.Publish(ctx, s.statusTopic, withdrawalID.String(), payload)
-	}
-}
-
-func (s *payoutService) publishPayoutReceipt(ctx context.Context, item *entity.TrackedPayout) {
-	if s.publisher == nil {
-		return
-	}
-
-	recipient := item.RecipientEmail
-	if recipient == "" {
-		recipient = defaultFallbackEmail
-	}
-
-	notifPayload, err := json.Marshal(contracts.NotificationEvent{
-		ID:        uuid.New().String(),
-		Channel:   contracts.ChannelEmail,
-		Template:  contracts.TemplatePayoutReceipt,
-		Recipient: recipient,
-		Data: map[string]interface{}{
-			"amount":         item.ReceiveAmount.String(),
-			"fee":            defaultWithdrawalFee,
-			"receive_amount": item.ReceiveAmount.String(),
-			"wallet_address": item.ToAddress,
-			"tx_hash":        item.TxHash,
-		},
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
-	})
-	if err == nil {
-		_ = s.publisher.Publish(ctx, s.notifTopic, item.WithdrawalID.String(), notifPayload)
-	}
-}
-
-func (s *payoutService) publishAdminAlert(ctx context.Context, withdrawalID uuid.UUID, txHash, reason string) {
-	if s.publisher == nil {
-		return
-	}
-
-	alertPayload, err := json.Marshal(contracts.NotificationEvent{
-		ID:        uuid.New().String(),
-		Channel:   contracts.ChannelTelegram,
-		Template:  contracts.TemplateAdminAlert,
-		Recipient: adminAlertRecipient,
-		Data: map[string]interface{}{
-			"withdrawal_id": withdrawalID.String(),
-			"tx_hash":       txHash,
-			"reason":        reason,
-			"severity":      adminAlertSeverity,
-		},
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
-	})
-	if err == nil {
-		_ = s.publisher.Publish(ctx, s.notifTopic, withdrawalID.String(), alertPayload)
-	}
 }

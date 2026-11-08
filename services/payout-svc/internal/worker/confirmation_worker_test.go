@@ -33,17 +33,13 @@ func (m *mockConfirmationPayoutService) GetPayoutStatus(ctx context.Context, wit
 	return nil, nil
 }
 
-func (m *mockConfirmationPayoutService) RetryPayout(ctx context.Context, withdrawalID uuid.UUID) error {
-	return nil
-}
-
 func (m *mockConfirmationPayoutService) GetHotWalletBalance(ctx context.Context) (map[string]interface{}, error) {
 	return nil, nil
 }
 
-func (m *mockConfirmationPayoutService) GetTrackedCount() int {
+func (m *mockConfirmationPayoutService) CountActive(ctx context.Context) (int, error) {
 	m.trackedCountCalls.Add(1)
-	return 0
+	return 0, nil
 }
 
 func newTestLogger() logger.Logger {

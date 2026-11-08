@@ -98,8 +98,3 @@ func GetCaller(ctx context.Context) (*security.CallerClaims, bool) {
 	v, ok := ctx.Value(CallerKey).(*security.CallerClaims)
 	return v, ok && v != nil
 }
-
-// CallerFromContext extracts CallerClaims from the request context.
-func CallerFromContext(ctx context.Context) (*security.CallerClaims, bool) {
-	return GetCaller(ctx)
-}

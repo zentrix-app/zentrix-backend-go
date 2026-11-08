@@ -14,13 +14,18 @@ type WithdrawalRequestEvent = contracts.WithdrawalRequestEvent
 // WithdrawalStatusUpdateEvent is published to Kafka topic "withdrawals-status-updated".
 type WithdrawalStatusUpdateEvent = contracts.WithdrawalStatusUpdateEvent
 
-// TrackedPayout represents the database and in-memory state of broadcast transactions awaiting 15-block confirmation.
+// StatusSigning marks a payout claimed by a worker; once TxHash is set the transfer may already be on chain.
+const StatusSigning = "SIGNING"
+
+// TrackedPayout is the payout-svc record of one withdrawal transfer.
 type TrackedPayout struct {
 	WithdrawalID   uuid.UUID       `json:"withdrawal_id"`
 	TenantID       uuid.UUID       `json:"tenant_id"`
 	TenantUserID   uuid.UUID       `json:"tenant_user_id"`
 	RecipientEmail string          `json:"recipient_email"`
 	ToAddress      string          `json:"to_address"`
+	Amount         decimal.Decimal `json:"amount"`
+	Fee            decimal.Decimal `json:"fee"`
 	ReceiveAmount  decimal.Decimal `json:"receive_amount"`
 	TxHash         string          `json:"tx_hash"`
 	Status         string          `json:"status"`
@@ -38,12 +43,6 @@ type HotWalletBalanceResponse struct {
 	TrackedCount int    `json:"tracked_count" example:"5"`
 }
 
-// RetryPayoutResponse represents the acknowledgment for re-broadcasting a payout.
-type RetryPayoutResponse struct {
-	WithdrawalID uuid.UUID `json:"withdrawal_id" example:"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"`
-	Status       string    `json:"status" example:"BROADCAST"`
-}
-
 // PayoutHealthResponse represents health check status of the payout service.
 type PayoutHealthResponse struct {
 	Service       string `json:"service" example:"payout-svc"`
@@ -52,4 +51,3 @@ type PayoutHealthResponse struct {
 	ChainMode     string `json:"chain_mode" example:"mock"`
 	TrackedPayout int    `json:"tracked_payout" example:"0"`
 }
-

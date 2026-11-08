@@ -17,13 +17,12 @@ func withCleanEnv(t *testing.T, envs map[string]string, testFn func(t *testing.T
 	managedKeys := []string{
 		"PORT", "APP_ENV", "LOG_LEVEL", "READ_BUFFER_SIZE",
 		"KAFKA_BROKERS", "KAFKA_NOTIFICATION_TOPIC", "KAFKA_NOTIFICATION_GROUP",
-		"WORKER_COUNT", "WORKER_QUEUE_SIZE",
 		"REDIS_ENABLED", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "REDIS_DB",
 		"IDEMPOTENCY_TTL", "IDEMPOTENCY_PREFIX",
 		"EMAIL_PROVIDER", "FROM_EMAIL", "FROM_NAME",
 		"SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "MAILJET_API_KEY", "MAILJET_SECRET_KEY",
 		"TELEGRAM_BOT_TOKEN", "TELEGRAM_ADMIN_CHAT_ID",
-		"worker_count", "worker_queue_size", "redis_enabled", "idempotency_ttl",
+		"redis_enabled", "idempotency_ttl",
 	}
 
 	for _, k := range managedKeys {
@@ -47,75 +46,6 @@ func withCleanEnv(t *testing.T, envs map[string]string, testFn func(t *testing.T
 	}()
 
 	testFn(t)
-}
-
-// ============================================================================
-// 1. WORKER_COUNT Extreme & Invalid Variations
-// ============================================================================
-
-func TestChallenge_WorkerCount_ExtremeAndInvalid(t *testing.T) {
-	cases := []struct {
-		name          string
-		envValue      string
-		expectedCount int
-	}{
-		{"empty string", "", 5},
-		{"valid positive int", "8", 8},
-		{"valid single worker", "1", 1},
-		{"zero", "0", 5},
-		{"negative one", "-1", 5},
-		{"negative large", "-100", 5},
-		{"float string", "5.5", 5},
-		{"string words", "ten", 5},
-		{"boolean string", "true", 5},
-		{"null literal", "null", 5},
-		{"whitespace only", "   ", 5},
-		{"hexadecimal string", "0x0A", 5},
-		{"integer overflow string", "99999999999999999999999", 5},
-		{"large safe positive", "50", 50},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			withCleanEnv(t, map[string]string{"WORKER_COUNT": tc.envValue}, func(t *testing.T) {
-				cfg := config.LoadConfig()
-				require.NotNil(t, cfg)
-				assert.Equal(t, tc.expectedCount, cfg.Worker.WorkerCount,
-					"WORKER_COUNT=%q should result in WorkerCount=%d", tc.envValue, tc.expectedCount)
-			})
-		})
-	}
-}
-
-// ============================================================================
-// 2. WORKER_QUEUE_SIZE Extreme & Invalid Variations
-// ============================================================================
-
-func TestChallenge_WorkerQueueSize_ExtremeAndInvalid(t *testing.T) {
-	cases := []struct {
-		name         string
-		envValue     string
-		expectedSize int
-	}{
-		{"empty string", "", 100},
-		{"valid positive int", "500", 500},
-		{"zero", "0", 100},
-		{"negative number", "-50", 100},
-		{"non-numeric string", "unlimited", 100},
-		{"float string", "100.5", 100},
-		{"integer overflow", "99999999999999999999999", 100},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			withCleanEnv(t, map[string]string{"WORKER_QUEUE_SIZE": tc.envValue}, func(t *testing.T) {
-				cfg := config.LoadConfig()
-				require.NotNil(t, cfg)
-				assert.Equal(t, tc.expectedSize, cfg.Worker.QueueSize,
-					"WORKER_QUEUE_SIZE=%q should result in QueueSize=%d", tc.envValue, tc.expectedSize)
-			})
-		})
-	}
 }
 
 // ============================================================================
@@ -269,15 +199,12 @@ func TestChallenge_KafkaBrokers_Parsing(t *testing.T) {
 // ============================================================================
 
 func TestChallenge_ConfigKeys_CaseSensitivity(t *testing.T) {
-	// Verify that lowercase env keys (worker_count, redis_enabled) do NOT override uppercase standard keys
+	// Verify that lowercase env keys (redis_enabled, idempotency_ttl) do NOT override uppercase standard keys
 	withCleanEnv(t, map[string]string{
-		"worker_count":    "42",
 		"redis_enabled":   "true",
 		"idempotency_ttl": "5h",
 	}, func(t *testing.T) {
 		cfg := config.LoadConfig()
-		// worker_count was lowercase, so WORKER_COUNT override didn't trigger -> default 5
-		assert.Equal(t, 5, cfg.Worker.WorkerCount, "lowercase worker_count must NOT override WORKER_COUNT")
 		// redis_enabled was lowercase -> default false
 		assert.False(t, cfg.Redis.Enabled, "lowercase redis_enabled must NOT override REDIS_ENABLED")
 		// idempotency_ttl was lowercase -> default 24h
@@ -286,12 +213,10 @@ func TestChallenge_ConfigKeys_CaseSensitivity(t *testing.T) {
 
 	// Verify that proper uppercase keys DO take effect
 	withCleanEnv(t, map[string]string{
-		"WORKER_COUNT":    "42",
 		"REDIS_ENABLED":   "true",
 		"IDEMPOTENCY_TTL": "5h",
 	}, func(t *testing.T) {
 		cfg := config.LoadConfig()
-		assert.Equal(t, 42, cfg.Worker.WorkerCount)
 		assert.True(t, cfg.Redis.Enabled)
 		assert.Equal(t, 5*time.Hour, cfg.Idempotency.TTL)
 	})

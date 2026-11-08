@@ -24,7 +24,7 @@ type AgreementService interface {
 	SetR2(ctx context.Context, tenantID uuid.UUID, f1TenantUserID uuid.UUID, rate decimal.Decimal) (*entity.CommissionAgreement, error)
 	GetCurrentR1(ctx context.Context, tenantID, f0TenantUserID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error)
 	GetCurrentR2(ctx context.Context, tenantID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error)
-	ListAgreementHistory(ctx context.Context, tenantID, parentTenantUserID uuid.UUID) ([]*entity.CommissionAgreement, error)
+	ListAgreementHistory(ctx context.Context, tenantID, parentTenantUserID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error)
 }
 
 type agreementService struct {
@@ -175,6 +175,6 @@ func (s *agreementService) GetCurrentR2(ctx context.Context, tenantID, f1TenantU
 	return s.agreementRepo.FindCurrentR2(ctx, tenantID, f1TenantUserID)
 }
 
-func (s *agreementService) ListAgreementHistory(ctx context.Context, tenantID, parentTenantUserID uuid.UUID) ([]*entity.CommissionAgreement, error) {
-	return s.agreementRepo.ListHistory(ctx, tenantID, parentTenantUserID)
+func (s *agreementService) ListAgreementHistory(ctx context.Context, tenantID, parentTenantUserID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error) {
+	return s.agreementRepo.ListHistory(ctx, tenantID, parentTenantUserID, limit, offset)
 }

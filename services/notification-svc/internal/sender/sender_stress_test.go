@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,128 +20,6 @@ import (
 
 func newTestLogger() logger.Logger {
 	return logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "error", Stdout: false}))
-}
-
-// TestStress_MockEmailSender_ParallelDispatches_150Goroutines verifies thread-safe recording
-// under 150 concurrent dispatch goroutines and concurrent read operations.
-func TestStress_MockEmailSender_ParallelDispatches_150Goroutines(t *testing.T) {
-	log := newTestLogger()
-	mockEmail := sender.NewMockEmailSender(log)
-
-	const concurrency = 150
-	var wg sync.WaitGroup
-	startBarrier := make(chan struct{})
-	var errCount int64
-
-	ctx := context.Background()
-
-	// 150 sender goroutines
-	for i := 0; i < concurrency; i++ {
-		idx := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-startBarrier
-
-			to := fmt.Sprintf("user-%03d@example.com", idx)
-			subject := fmt.Sprintf("OTP Code #%03d", idx)
-			err := mockEmail.SendEmail(ctx, to, subject, "<p>HTML</p>", "TEXT")
-			if err != nil {
-				atomic.AddInt64(&errCount, 1)
-			}
-		}()
-	}
-
-	// 30 concurrent readers querying GetSentMails()
-	const readerConcurrency = 30
-	var readerWg sync.WaitGroup
-	for r := 0; r < readerConcurrency; r++ {
-		readerWg.Add(1)
-		go func() {
-			defer readerWg.Done()
-			<-startBarrier
-
-			for j := 0; j < 10; j++ {
-				_ = mockEmail.GetSentMails()
-				time.Sleep(100 * time.Microsecond)
-			}
-		}()
-	}
-
-	close(startBarrier)
-	wg.Wait()
-	readerWg.Wait()
-
-	assert.Equal(t, int64(0), errCount, "all 150 dispatches should succeed")
-	sentMails := mockEmail.GetSentMails()
-	assert.Equal(t, concurrency, len(sentMails), "should record exactly 150 sent emails")
-
-	// Verify slice immutability: modifying returned slice should not corrupt internal state
-	sentMails[0] = sender.SentRecord{To: "tampered@example.com"}
-	freshMails := mockEmail.GetSentMails()
-	assert.NotEqual(t, "tampered@example.com", freshMails[0].To, "GetSentMails must return an isolated copy")
-}
-
-// TestStress_MockTelegramSender_ParallelDispatches_250Goroutines verifies thread safety
-// under 250 parallel message dispatches while concurrent observers inspect Count and LastMessage.
-func TestStress_MockTelegramSender_ParallelDispatches_250Goroutines(t *testing.T) {
-	log := newTestLogger()
-	mockTG := sender.NewMockTelegramSender(log)
-
-	const concurrency = 250
-	var wg sync.WaitGroup
-	startBarrier := make(chan struct{})
-	var errCount int64
-
-	ctx := context.Background()
-
-	for i := 0; i < concurrency; i++ {
-		idx := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-startBarrier
-
-			chatID := fmt.Sprintf("chat-%03d", idx)
-			text := fmt.Sprintf("Admin alert #%03d", idx)
-			err := mockTG.SendMessage(ctx, chatID, text)
-			if err != nil {
-				atomic.AddInt64(&errCount, 1)
-			}
-		}()
-	}
-
-	// 50 observers concurrently querying LastMessage and Count
-	const observerCount = 50
-	var obsWg sync.WaitGroup
-	for o := 0; o < observerCount; o++ {
-		obsWg.Add(1)
-		go func() {
-			defer obsWg.Done()
-			<-startBarrier
-
-			for j := 0; j < 10; j++ {
-				_ = mockTG.Count()
-				_, _ = mockTG.LastMessage()
-				time.Sleep(50 * time.Microsecond)
-			}
-		}()
-	}
-
-	close(startBarrier)
-	wg.Wait()
-	obsWg.Wait()
-
-	assert.Equal(t, int64(0), errCount)
-	assert.Equal(t, concurrency, mockTG.Count(), "mock count should equal exactly 250")
-
-	messages := mockTG.GetSentMessages()
-	assert.Equal(t, concurrency, len(messages))
-
-	last, exists := mockTG.LastMessage()
-	assert.True(t, exists)
-	assert.NotEmpty(t, last.ChatID)
-	assert.NotEmpty(t, last.Text)
 }
 
 // TestStress_HTTPTelegramSender_ParallelRequests_MockServer tests 100 concurrent dispatches

@@ -53,6 +53,10 @@ func (m *mockWalletService) MarkWithdrawalNeedsReview(context.Context, uuid.UUID
 	return nil
 }
 
+func (m *mockWalletService) BroadcastWithdrawal(ctx context.Context, withdrawalID uuid.UUID, txHash *string) error {
+	return nil
+}
+
 func (m *mockWalletService) AdminConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string, adminID uuid.UUID) (*entity.Withdrawal, error) {
 	m.lastAdminID = adminID
 	return m.ConfirmWithdrawal(ctx, withdrawalID, blockNumber, txHash)
@@ -114,7 +118,7 @@ type mockAgreementService struct {
 	setR2Fn                func(ctx context.Context, tenantID uuid.UUID, f1TenantUserID uuid.UUID, rate decimal.Decimal) (*entity.CommissionAgreement, error)
 	getCurrentR1Fn         func(ctx context.Context, tenantID, f0TenantUserID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error)
 	getCurrentR2Fn         func(ctx context.Context, tenantID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error)
-	listAgreementHistoryFn func(ctx context.Context, tenantID, parentTenantUserID uuid.UUID) ([]*entity.CommissionAgreement, error)
+	listAgreementHistoryFn func(ctx context.Context, tenantID, parentTenantUserID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error)
 }
 
 func (m *mockAgreementService) SetR1(ctx context.Context, tenantID uuid.UUID, f0TenantUserID, f1TenantUserID uuid.UUID, rate decimal.Decimal) (*entity.CommissionAgreement, error) {
@@ -145,9 +149,9 @@ func (m *mockAgreementService) GetCurrentR2(ctx context.Context, tenantID, f1Ten
 	return &entity.CommissionAgreement{ID: uuid.New(), Rate: decimal.NewFromFloat(0.2)}, nil
 }
 
-func (m *mockAgreementService) ListAgreementHistory(ctx context.Context, tenantID, parentTenantUserID uuid.UUID) ([]*entity.CommissionAgreement, error) {
+func (m *mockAgreementService) ListAgreementHistory(ctx context.Context, tenantID, parentTenantUserID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error) {
 	if m.listAgreementHistoryFn != nil {
-		return m.listAgreementHistoryFn(ctx, tenantID, parentTenantUserID)
+		return m.listAgreementHistoryFn(ctx, tenantID, parentTenantUserID, limit, offset)
 	}
 	return []*entity.CommissionAgreement{}, nil
 }

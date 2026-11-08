@@ -43,12 +43,23 @@ const docTemplate = `{
                                 }
                             ]
                         }
+                    },
+                    "503": {
+                        "description": "Database unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
                 }
             }
         },
         "/payouts/hot-wallet/balance": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Query current native gas (BNB) and USDT liquidity in the BSC hot wallet.",
                 "produces": [
                     "application/json"
@@ -88,16 +99,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/payouts/{withdrawal_id}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Query on-chain broadcast and confirmation status for a withdrawal transaction.",
                 "produces": [
                     "application/json"
@@ -147,12 +158,6 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
-                    "403": {
-                        "description": "Forbidden - IDOR ownership mismatch",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
                     "404": {
                         "description": "Payout transaction not found",
                         "schema": {
@@ -165,77 +170,7 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
-            }
-        },
-        "/payouts/{withdrawal_id}/retry": {
-            "post": {
-                "description": "Manually re-broadcast a failed or stuck payout transaction to the blockchain.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payouts"
-                ],
-                "summary": "Retry Payout Broadcast",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "default": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
-                        "description": "Withdrawal UUID",
-                        "name": "withdrawal_id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "payout re-broadcast initiated",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/response.ResponseModel"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/entity.RetryPayoutResponse"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "Bad request",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "401": {
-                        "description": "Admin token required",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "404": {
-                        "description": "Payout transaction not found",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         }
     },
@@ -286,22 +221,12 @@ const docTemplate = `{
                 }
             }
         },
-        "entity.RetryPayoutResponse": {
-            "type": "object",
-            "properties": {
-                "status": {
-                    "type": "string",
-                    "example": "BROADCAST"
-                },
-                "withdrawal_id": {
-                    "type": "string",
-                    "example": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
-                }
-            }
-        },
         "entity.TrackedPayout": {
             "type": "object",
             "properties": {
+                "amount": {
+                    "type": "number"
+                },
                 "broadcast_at": {
                     "type": "string"
                 },
@@ -310,6 +235,9 @@ const docTemplate = `{
                 },
                 "failure_reason": {
                     "type": "string"
+                },
+                "fee": {
+                    "type": "number"
                 },
                 "receive_amount": {
                     "type": "number"

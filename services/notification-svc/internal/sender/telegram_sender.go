@@ -244,7 +244,6 @@ func (m *MockTelegramSender) SendMessage(ctx context.Context, chatID string, tex
 	if m.logger != nil {
 		m.logger.Info("MockTelegramSender sent message",
 			logger.String("chat_id", chatID),
-			logger.String("text", text),
 		)
 	}
 	return nil

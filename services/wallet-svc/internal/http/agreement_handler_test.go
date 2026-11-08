@@ -386,7 +386,7 @@ func TestAgreementHandler_ListHistory(t *testing.T) {
 
 	t.Run("service error returns 500", func(t *testing.T) {
 		agreementSvc := &mockAgreementService{
-			listAgreementHistoryFn: func(ctx context.Context, tenantID, parentTenantUserID uuid.UUID) ([]*entity.CommissionAgreement, error) {
+			listAgreementHistoryFn: func(ctx context.Context, tenantID, parentTenantUserID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error) {
 				return nil, errors.New("db error")
 			},
 		}
@@ -405,7 +405,7 @@ func TestAgreementHandler_ListHistory(t *testing.T) {
 
 	t.Run("success returns 200", func(t *testing.T) {
 		agreementSvc := &mockAgreementService{
-			listAgreementHistoryFn: func(ctx context.Context, tenantID, parentTenantUserID uuid.UUID) ([]*entity.CommissionAgreement, error) {
+			listAgreementHistoryFn: func(ctx context.Context, tenantID, parentTenantUserID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error) {
 				return []*entity.CommissionAgreement{
 					{ID: uuid.New(), Rate: decimal.NewFromFloat(0.5)},
 				}, nil

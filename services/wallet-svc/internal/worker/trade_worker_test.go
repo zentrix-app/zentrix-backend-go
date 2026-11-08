@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
@@ -104,4 +105,17 @@ func TestHandleRetryPolicy(t *testing.T) {
 			t.Errorf("%s: wrong error %v", tc.name, err)
 		}
 	}
+}
+
+func TestTradeIngestionWorker_StartAndStop(t *testing.T) {
+	bus := messaging.NewMemoryBus()
+	rec := &recordingAffiliate{}
+	w := NewTradeIngestionWorker(bus, rec, nil)
+
+	w.Stop()
+
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	w.Stop()
 }

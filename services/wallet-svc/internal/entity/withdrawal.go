@@ -26,9 +26,9 @@ const (
 
 var (
 	// DefaultMinWithdrawal is the minimum allowed withdrawal amount (10.0 USDT).
-	DefaultMinWithdrawal = decimal.NewFromFloat(MinWithdrawalAmountUSDT)
+	DefaultMinWithdrawal = decimal.RequireFromString("10.0")
 	// DefaultWithdrawalFee is the fixed network processing fee (0.20 USDT).
-	DefaultWithdrawalFee = decimal.NewFromFloat(WithdrawalFeeUSDT)
+	DefaultWithdrawalFee = decimal.RequireFromString("0.2")
 )
 
 // Withdrawal represents a payout request to BEP-20 USDT.

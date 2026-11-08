@@ -174,7 +174,7 @@ services:
               size_unit: megabytes
 
   # ==============================================================
-  # payout-svc: hot wallet monitoring, payout query and retry
+  # payout-svc: hot wallet monitoring and payout status query
   # ==============================================================
   - name: payout-service
     url: http://payout-svc:8083
@@ -210,7 +210,7 @@ services:
               maximum_expiration: 3600
 
 # Not routed through Kong on purpose:
-#   /health, /metrics, /api/v1/health, /api/v1/metrics -> scraped/probed inside the cluster by Prometheus / K8s
+#   /health, /metrics -> scraped/probed inside the cluster by Prometheus / K8s
 
 # The key must equal auth-svc auth.jwtKeyId (sent as the `iss` claim). Tokens
 # are RS256: Kong only holds the public key, so it can verify but never mint.

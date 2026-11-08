@@ -16,14 +16,22 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/idempotency"
 )
 
-// getClosedTCPPort returns a loopback address on a port that is guaranteed closed.
-func getClosedTCPPort(t *testing.T) string {
+// newOfflineRedisClient returns a client pointed at a closed loopback port that fails fast without retries.
+func newOfflineRedisClient(t *testing.T) *redis.Client {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	addr := listener.Addr().String()
-	// Close immediately so connection attempts will be refused
 	require.NoError(t, listener.Close())
-	return addr
+
+	client := redis.NewClient(&redis.Options{
+		Addr:          addr,
+		DialTimeout:   50 * time.Millisecond,
+		ReadTimeout:   50 * time.Millisecond,
+		MaxRetries:    -1,
+		DialerRetries: 1,
+	})
+	t.Cleanup(func() { _ = client.Close() })
+	return client
 }
 
 // ============================================================================
@@ -31,16 +39,7 @@ func getClosedTCPPort(t *testing.T) string {
 // ============================================================================
 
 func TestAdversarial_FallbackDeduplicator_RealOfflineRedis(t *testing.T) {
-	deadAddr := getClosedTCPPort(t)
-
-	// Configure real redis client against closed port with minimal timeout
-	deadRedisClient := redis.NewClient(&redis.Options{
-		Addr:        deadAddr,
-		DialTimeout: 50 * time.Millisecond,
-		ReadTimeout: 50 * time.Millisecond,
-		MaxRetries:  0,
-	})
-	defer deadRedisClient.Close()
+	deadRedisClient := newOfflineRedisClient(t)
 
 	primary := idempotency.NewRedisDeduplicator(deadRedisClient, 24*time.Hour, "notif:test:")
 	fallbackMem := idempotency.NewInMemoryDeduplicator(24*time.Hour, time.Minute)
@@ -70,14 +69,7 @@ func TestAdversarial_FallbackDeduplicator_RealOfflineRedis(t *testing.T) {
 }
 
 func TestAdversarial_FallbackDeduplicator_NilLoggerOfflineRedis(t *testing.T) {
-	deadAddr := getClosedTCPPort(t)
-
-	deadRedisClient := redis.NewClient(&redis.Options{
-		Addr:        deadAddr,
-		DialTimeout: 50 * time.Millisecond,
-		MaxRetries:  0,
-	})
-	defer deadRedisClient.Close()
+	deadRedisClient := newOfflineRedisClient(t)
 
 	primary := idempotency.NewRedisDeduplicator(deadRedisClient, time.Hour, "notif:test:")
 	fallbackMem := idempotency.NewInMemoryDeduplicator(time.Hour, time.Minute)
@@ -97,14 +89,7 @@ func TestAdversarial_FallbackDeduplicator_NilLoggerOfflineRedis(t *testing.T) {
 }
 
 func TestAdversarial_FallbackDeduplicator_HighConcurrencyOfflineRedis(t *testing.T) {
-	deadAddr := getClosedTCPPort(t)
-
-	deadRedisClient := redis.NewClient(&redis.Options{
-		Addr:        deadAddr,
-		DialTimeout: 100 * time.Millisecond,
-		MaxRetries:  0,
-	})
-	defer deadRedisClient.Close()
+	deadRedisClient := newOfflineRedisClient(t)
 
 	primary := idempotency.NewRedisDeduplicator(deadRedisClient, time.Hour, "notif:test:")
 	fallbackMem := idempotency.NewInMemoryDeduplicator(time.Hour, time.Minute)
@@ -149,13 +134,7 @@ func TestAdversarial_FallbackDeduplicator_HighConcurrencyOfflineRedis(t *testing
 }
 
 func TestAdversarial_FallbackDeduplicator_EmptyEventID(t *testing.T) {
-	deadAddr := getClosedTCPPort(t)
-	deadRedisClient := redis.NewClient(&redis.Options{
-		Addr:        deadAddr,
-		DialTimeout: 50 * time.Millisecond,
-		MaxRetries:  0,
-	})
-	defer deadRedisClient.Close()
+	deadRedisClient := newOfflineRedisClient(t)
 
 	primary := idempotency.NewRedisDeduplicator(deadRedisClient, time.Hour, "notif:test:")
 	fallbackMem := idempotency.NewInMemoryDeduplicator(time.Hour, time.Minute)
@@ -171,12 +150,7 @@ func TestAdversarial_FallbackDeduplicator_EmptyEventID(t *testing.T) {
 }
 
 func TestAdversarial_FallbackDeduplicator_ContextCanceled(t *testing.T) {
-	deadAddr := getClosedTCPPort(t)
-	deadRedisClient := redis.NewClient(&redis.Options{
-		Addr:        deadAddr,
-		DialTimeout: 500 * time.Millisecond,
-	})
-	defer deadRedisClient.Close()
+	deadRedisClient := newOfflineRedisClient(t)
 
 	primary := idempotency.NewRedisDeduplicator(deadRedisClient, time.Hour, "notif:test:")
 	fallbackMem := idempotency.NewInMemoryDeduplicator(time.Hour, time.Minute)
@@ -206,16 +180,10 @@ func TestAdversarial_FallbackDeduplicator_UnconfiguredBothNil(t *testing.T) {
 }
 
 func TestAdversarial_NewDeduplicatorFactory_OfflineDegradation(t *testing.T) {
-	deadAddr := getClosedTCPPort(t)
-	deadRedisClient := redis.NewClient(&redis.Options{
-		Addr:        deadAddr,
-		DialTimeout: 50 * time.Millisecond,
-		MaxRetries:  0,
-	})
-	defer deadRedisClient.Close()
+	deadRedisClient := newOfflineRedisClient(t)
 
 	// Factory with dead redis client must return a working FallbackDeduplicator
-	dedup := idempotency.NewDeduplicator(deadRedisClient, 0, nil) // 0 ttl triggers default 24h
+	dedup := idempotency.NewDeduplicator(deadRedisClient, 0, "", nil) // 0 ttl triggers default 24h
 	defer dedup.Close()
 
 	for i := 0; i < 5; i++ {

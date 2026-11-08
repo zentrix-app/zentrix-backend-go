@@ -107,3 +107,38 @@ func TestCreateF0Rejections(t *testing.T) {
 		})
 	}
 }
+
+func TestGetDownlineBatchF2(t *testing.T) {
+	f0 := unlinked(1000, "f0")
+	f0.Role = entity.RoleF0
+
+	f1a := unlinked(1001, "f1a")
+	f1a.Role = entity.RoleF1
+	f1a.ParentTenantUserID = &f0.ID
+
+	f1b := unlinked(1002, "f1b")
+	f1b.Role = entity.RoleF1
+	f1b.ParentTenantUserID = &f0.ID
+
+	f2a1 := unlinked(1003, "f2a1")
+	f2a1.Role = entity.RoleF2
+	f2a1.ParentTenantUserID = &f1a.ID
+
+	f2b1 := unlinked(1004, "f2b1")
+	f2b1.Role = entity.RoleF2
+	f2b1.ParentTenantUserID = &f1b.ID
+
+	svc, _ := newTree(f0, f1a, f1b, f2a1, f2b1)
+
+	viewer, downlines, err := svc.GetDownline(context.Background(), exnessID, f0.ID)
+	if err != nil {
+		t.Fatalf("GetDownline failed: %v", err)
+	}
+	if viewer.ID != f0.ID {
+		t.Errorf("expected viewer %s, got %s", f0.ID, viewer.ID)
+	}
+	// Downline must contain 2 F1s and 2 F2s = 4 users
+	if len(downlines) != 4 {
+		t.Fatalf("expected 4 downlines, got %d", len(downlines))
+	}
+}

@@ -3,6 +3,8 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/worker"
 )
@@ -24,6 +27,9 @@ type mockWalletService struct {
 	failedReason    string
 	reviewID        uuid.UUID
 	reviewReason    string
+	broadcastID     uuid.UUID
+	broadcastTxHash string
+	settleErr       error
 }
 
 func (m *mockWalletService) snapshot() mockWalletService {
@@ -32,6 +38,7 @@ func (m *mockWalletService) snapshot() mockWalletService {
 	return mockWalletService{
 		confirmedID: m.confirmedID, confirmedBlock: m.confirmedBlock, confirmedTxHash: m.confirmedTxHash,
 		failedID: m.failedID, failedReason: m.failedReason, reviewID: m.reviewID, reviewReason: m.reviewReason,
+		broadcastID: m.broadcastID, broadcastTxHash: m.broadcastTxHash,
 	}
 }
 
@@ -49,6 +56,9 @@ func (m *mockWalletService) ConfirmWithdrawal(ctx context.Context, withdrawalID 
 	m.confirmedID = withdrawalID
 	m.confirmedBlock = blockNumber
 	m.confirmedTxHash = txHash
+	if m.settleErr != nil {
+		return nil, m.settleErr
+	}
 	return &entity.Withdrawal{ID: withdrawalID, Status: entity.WithdrawalStatusConfirmed}, nil
 }
 
@@ -76,10 +86,20 @@ func (m *mockWalletService) MarkWithdrawalNeedsReview(ctx context.Context, withd
 	return nil
 }
 
+func (m *mockWalletService) BroadcastWithdrawal(ctx context.Context, withdrawalID uuid.UUID, txHash *string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.broadcastID = withdrawalID
+	if txHash != nil {
+		m.broadcastTxHash = *txHash
+	}
+	return nil
+}
+
 func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
 	memBus := messaging.NewMemoryBus()
 	mockSvc := &mockWalletService{}
-	statusWorker := worker.NewWithdrawalStatusWorker(memBus, mockSvc, nil, nil)
+	statusWorker := worker.NewWithdrawalStatusWorker(memBus, mockSvc, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -162,4 +182,67 @@ func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
 	if got.reviewID != reviewWID || got.reviewReason != reviewReason {
 		t.Errorf("expected review %s (%s), got %s (%s)", reviewWID, reviewReason, got.reviewID, got.reviewReason)
 	}
+
+	// 4. Emit BROADCAST status update
+	broadcastTxHash := "0xbroadcast123"
+	bcastPayload, _ := json.Marshal(worker.WithdrawalStatusUpdateEvent{
+		WithdrawalID: wID,
+		Status:       entity.WithdrawalStatusBroadcast,
+		TxHash:       &broadcastTxHash,
+		UpdatedAt:    time.Now().UTC(),
+	})
+	if err := memBus.Publish(ctx, worker.WithdrawalStatusTopic, wID.String(), bcastPayload); err != nil {
+		t.Fatalf("failed to publish broadcast status: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	got = mockSvc.snapshot()
+	if got.broadcastID != wID {
+		t.Errorf("expected broadcast ID %s, got %s", wID, got.broadcastID)
+	}
+	if got.broadcastTxHash != broadcastTxHash {
+		t.Errorf("expected broadcast tx hash %s, got %s", broadcastTxHash, got.broadcastTxHash)
+	}
+}
+
+type captureSub struct{ handler messaging.Handler }
+
+func (c *captureSub) Subscribe(_ context.Context, _, _ string, h messaging.Handler) error {
+	c.handler = h
+	return nil
+}
+func (c *captureSub) Close() error { return nil }
+
+func TestWithdrawalStatusWorker_FinalStateConflictIsCommitted(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err       error
+		wantRetry bool
+	}{
+		"already final": {fmt.Errorf("%w: cannot confirm withdrawal in FAILED state", service.ErrWithdrawalNotSettleable), false},
+		"unknown":       {repository.ErrWithdrawalNotFound, false},
+		"db down":       {errors.New("connection refused"), true},
+	} {
+		sub := &captureSub{}
+		svc := &mockWalletService{settleErr: tc.err}
+		if err := worker.NewWithdrawalStatusWorker(sub, svc, nil).Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := json.Marshal(worker.WithdrawalStatusUpdateEvent{WithdrawalID: uuid.New(), Status: entity.WithdrawalStatusConfirmed})
+		err := sub.handler(context.Background(), "k", payload)
+		if (err != nil) != tc.wantRetry {
+			t.Fatalf("%s: handler err = %v, want retry=%v", name, err, tc.wantRetry)
+		}
+	}
+}
+
+func TestWithdrawalStatusWorker_StartAndStop(t *testing.T) {
+	bus := messaging.NewMemoryBus()
+	svc := &mockWalletService{}
+	w := worker.NewWithdrawalStatusWorker(bus, svc, nil)
+
+	w.Stop()
+
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	w.Stop()
 }

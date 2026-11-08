@@ -1,6 +1,7 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -11,6 +12,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -105,7 +107,7 @@ func (h *WithdrawalHandler) ConfirmWithdrawal(ctx echo.Context) error {
 
 	w, err := h.walletSvc.AdminConfirmWithdrawal(ctx.Request().Context(), wID, body.BlockNumber, body.TxHash, adminID)
 	if err != nil {
-		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
+		return settlementError(ctx, err)
 	}
 
 	return response.Success(ctx, http.StatusOK, "withdrawal confirmed", w)
@@ -141,10 +143,21 @@ func (h *WithdrawalHandler) FailWithdrawal(ctx echo.Context) error {
 
 	w, err := h.walletSvc.AdminFailWithdrawal(ctx.Request().Context(), wID, body.Reason, adminID)
 	if err != nil {
-		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
+		return settlementError(ctx, err)
 	}
 
 	return response.Success(ctx, http.StatusOK, "withdrawal failed and refunded", w)
+}
+
+// settlementError maps admin settlement errors without leaking database details.
+func settlementError(ctx echo.Context, err error) error {
+	switch {
+	case errors.Is(err, service.ErrWithdrawalNotSettleable):
+		return response.Conflict(ctx, err.Error())
+	case errors.Is(err, repository.ErrWithdrawalNotFound):
+		return response.NotFound(ctx, "withdrawal not found")
+	}
+	return response.InternalError(ctx, "failed to settle withdrawal", err)
 }
 
 // reviewerID returns the admin from the access token, recorded as withdrawals.reviewed_by.

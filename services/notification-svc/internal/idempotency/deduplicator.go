@@ -114,14 +114,15 @@ func (f *FallbackDeduplicator) Close() error {
 // NewDeduplicator is the top-level factory for dependency injection in cmd/main.go.
 // When redisClient is nil, it directly returns an InMemoryDeduplicator.
 // When redisClient is provided, it returns a FallbackDeduplicator with Redis as primary and Memory as fallback.
-func NewDeduplicator(redisClient redis.Cmdable, ttl time.Duration, log logger.Logger) Deduplicator {
+func NewDeduplicator(redisClient redis.Cmdable, ttl time.Duration, keyPrefix string, log logger.Logger) Deduplicator {
 	if ttl <= 0 {
 		ttl = DefaultTTL
 	}
 	memDedup := NewInMemoryDeduplicator(ttl, DefaultCleanupInterval)
-	if redisClient == nil {
+	// A nil *redis.Client in the interface is not == nil; treat it as "Redis disabled".
+	if c, ok := redisClient.(*redis.Client); redisClient == nil || (ok && c == nil) {
 		return memDedup
 	}
-	redisDedup := NewRedisDeduplicator(redisClient, ttl, DefaultKeyPrefix)
+	redisDedup := NewRedisDeduplicator(redisClient, ttl, keyPrefix)
 	return NewFallbackDeduplicator(redisDedup, memDedup, log)
 }

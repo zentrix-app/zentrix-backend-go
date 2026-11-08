@@ -15,11 +15,9 @@ import (
 const (
 	OutboxStatusPending   = "PENDING"
 	OutboxStatusPublished = "PUBLISHED"
-	OutboxStatusFailed    = "FAILED"
-
-	// OutboxMaxRetries is how many publish attempts a message gets before it is
-	// parked as FAILED for manual inspection.
-	OutboxMaxRetries = 20
+	// OutboxStatusFailed is legacy: messages are no longer parked, a failed publish stays PENDING
+	// and is retried until it succeeds (outbox_oldest_pending_age_seconds alerts on a stuck one).
+	OutboxStatusFailed = "FAILED"
 )
 
 // DBTX abstracts database operations executed on a pool, connection, or transaction.
@@ -195,16 +193,11 @@ func (r *outboxRepository) PublishPending(ctx context.Context, service string, l
 			)
 		default:
 			result.Failed++
-			status := OutboxStatusPending
-			if o.msg.RetryCount+1 >= OutboxMaxRetries {
-				status = OutboxStatusFailed
-			}
-			errMsg := o.err.Error()
 			batch.Queue(`
 				UPDATE outbox_messages
-				SET status = $1, retry_count = retry_count + 1, last_error = $2
-				WHERE id = $3`,
-				status, errMsg, o.msg.ID,
+				SET retry_count = retry_count + 1, last_error = $1
+				WHERE id = $2`,
+				o.err.Error(), o.msg.ID,
 			)
 		}
 	}
