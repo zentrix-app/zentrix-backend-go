@@ -158,19 +158,6 @@ func (m *MockTenantUserRepository) FindChildrenByParentIDs(ctx context.Context, 
 	}
 	return out, nil
 }
-
-// MockUserRepository is a mock implementation of repository.UserRepository.
-type MockUserRepository struct {
-	FindByIDFn func(ctx context.Context, id uint64) (*entity.User, error)
-}
-
-func (m *MockUserRepository) FindByID(ctx context.Context, id uint64) (*entity.User, error) {
-	if m.FindByIDFn != nil {
-		return m.FindByIDFn(ctx, id)
-	}
-	return &entity.User{ID: id, Email: "test@example.com", EmailVerified: true}, nil
-}
-
 // MockWalletRepository is an in-memory repository.WalletRepository; Fn fields override methods.
 // Like the DB CHECKs, negative pending/withdrawn returns ErrBalanceInvariant. Reads return copies.
 type MockWalletRepository struct {

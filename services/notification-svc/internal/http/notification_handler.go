@@ -171,11 +171,6 @@ func (h *NotificationHandler) SendTestNotification(c echo.Context) error {
 	})
 }
 
-// SendTestEmail is an alias for SendTestNotification for backwards compatibility.
-func (h *NotificationHandler) SendTestEmail(c echo.Context) error {
-	return h.SendTestNotification(c)
-}
-
 // PreviewRequest defines the payload for template rendering preview.
 type PreviewRequest struct {
 	Template string         `json:"template" example:"WALLET_OTP" enums:"WALLET_OTP,PAYOUT_RECEIPT,ADMIN_ALERT"`

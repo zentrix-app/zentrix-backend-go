@@ -52,3 +52,8 @@ coverage.txt
 log/
 */log/
 
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo

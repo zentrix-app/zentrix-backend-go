@@ -215,12 +215,12 @@ func TestInfraFailureFailsWholeRequest(t *testing.T) {
 	p, store, pub := newTestProcessor()
 	pub.Err = errors.New("kafka down")
 	_, err := p.IngestTrades(context.Background(), exness, []entity.TradeLine{trade("T-1", "1", "10", "USD")})
-	if err == nil || !IsInfra(err) {
+	if err == nil || !isInfra(err) {
 		t.Fatalf("kafka failure must fail the request for a retry, got %v", err)
 	}
 	pub.Err = nil
 	store.FailWith = errors.New("db down")
-	if _, err := p.IngestTrades(context.Background(), exness, []entity.TradeLine{trade("T-1", "1", "10", "USD")}); !IsInfra(err) {
+	if _, err := p.IngestTrades(context.Background(), exness, []entity.TradeLine{trade("T-1", "1", "10", "USD")}); !isInfra(err) {
 		t.Fatalf("db failure: %v", err)
 	}
 }

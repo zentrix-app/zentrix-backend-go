@@ -86,11 +86,6 @@ func NewMetrics(servicePrefix string) *Metrics {
 	}
 }
 
-// Registry returns the underlying *prometheus.Registry for direct registration.
-func (m *Metrics) Registry() *prometheus.Registry {
-	return m.registry
-}
-
 // HTTPHandler returns a standard http.Handler for serving /metrics in net/http environments.
 func (m *Metrics) HTTPHandler() http.Handler {
 	return m.httpHandler

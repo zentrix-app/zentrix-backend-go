@@ -61,16 +61,6 @@ func GetIPAddress(c echo.Context) string {
 	return ""
 }
 
-func GetTimezone(c echo.Context) string {
-	if c == nil {
-		return DefaultTimezone
-	}
-	if v, ok := c.Get(string(TimezoneKey)).(string); ok {
-		return v
-	}
-	return DefaultTimezone
-}
-
 func GetUserAgent(c echo.Context) string {
 	if c == nil {
 		return ""

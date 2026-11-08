@@ -59,7 +59,7 @@ func TestHealthCheck(t *testing.T) {
 	}
 }
 
-func TestSendTestEmail_BackwardsCompatible(t *testing.T) {
+func TestSendTestNotification_Success(t *testing.T) {
 	e, _, mockEmail, _ := setupTestApp(t)
 
 	payload := map[string]any{

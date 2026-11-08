@@ -122,7 +122,7 @@ func TestAccountCommitFailureIsInfra(t *testing.T) {
 	_, err := p.ProcessWebhook(context.Background(), exness, &entity.WebhookEnvelope{SchemaVersion: "1.0", Events: []entity.WebhookEvent{
 		event(t, entity.EventAccountUpsert, account("exn-hung", "51234567", "USD")),
 	}})
-	if !IsInfra(err) {
+	if !isInfra(err) {
 		t.Fatalf("commit failure must fail the request for retry, got %v", err)
 	}
 }

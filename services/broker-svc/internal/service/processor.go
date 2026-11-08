@@ -434,9 +434,6 @@ func (p *Processor) inTx(ctx context.Context, fn func(context.Context) error) er
 	return infra(err)
 }
 
-// IsInfra reports whether err is an infrastructure failure (retry later).
-func IsInfra(err error) bool { return isInfra(err) }
-
 func isInfra(err error) bool {
 	var ie *infraError
 	return errors.As(err, &ie)
