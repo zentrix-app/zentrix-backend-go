@@ -33,7 +33,8 @@ type MockTenantUserRepository struct {
 	UpdateFn             func(ctx context.Context, user *entity.TenantUser) error
 	FindByUserIDFn       func(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error)
 	FindF0ByTenantFn     func(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error)
-	FindChildrenFn       func(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
+	FindChildrenFn            func(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
+	FindChildrenByParentIDsFn func(ctx context.Context, parentIDs []uuid.UUID) ([]*entity.TenantUser, error)
 
 	Rows        []*entity.TenantUser
 	CreateCount int
@@ -138,6 +139,26 @@ func (m *MockTenantUserRepository) FindChildren(ctx context.Context, parentID uu
 	return out, nil
 }
 
+func (m *MockTenantUserRepository) FindChildrenByParentIDs(ctx context.Context, parentIDs []uuid.UUID) ([]*entity.TenantUser, error) {
+	if m.FindChildrenByParentIDsFn != nil {
+		return m.FindChildrenByParentIDsFn(ctx, parentIDs)
+	}
+	if len(parentIDs) == 0 {
+		return nil, nil
+	}
+	idMap := make(map[uuid.UUID]bool, len(parentIDs))
+	for _, id := range parentIDs {
+		idMap[id] = true
+	}
+	var out []*entity.TenantUser
+	for _, r := range m.Rows {
+		if r.ParentTenantUserID != nil && idMap[*r.ParentTenantUserID] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 // MockUserRepository is a mock implementation of repository.UserRepository.
 type MockUserRepository struct {
 	FindByIDFn func(ctx context.Context, id uint64) (*entity.User, error)
@@ -159,7 +180,7 @@ type MockWalletRepository struct {
 	AdjustBalancesFn       func(ctx context.Context, walletID uuid.UUID, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error)
 	ApplyAvailableDeltaFn  func(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string, delta decimal.Decimal) (*entity.WalletAccount, error)
 	CreateLedgerFn         func(ctx context.Context, ledger *entity.WalletLedger) error
-	ListLedgersFn          func(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error)
+	ListLedgersFn          func(ctx context.Context, walletAccountID uuid.UUID, limit, offset int) ([]entity.WalletLedger, error)
 
 	mu      sync.Mutex
 	Wallets map[uuid.UUID]*entity.WalletAccount // keyed by wallet ID
@@ -309,9 +330,9 @@ func (m *MockWalletRepository) CreateLedger(ctx context.Context, ledger *entity.
 	return nil
 }
 
-func (m *MockWalletRepository) ListLedgers(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error) {
+func (m *MockWalletRepository) ListLedgers(ctx context.Context, walletAccountID uuid.UUID, limit, offset int) ([]entity.WalletLedger, error) {
 	if m.ListLedgersFn != nil {
-		return m.ListLedgersFn(ctx, walletAccountID)
+		return m.ListLedgersFn(ctx, walletAccountID, limit, offset)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -320,6 +341,15 @@ func (m *MockWalletRepository) ListLedgers(ctx context.Context, walletAccountID 
 		if l.WalletAccountID == walletAccountID {
 			out = append(out, *l)
 		}
+	}
+	if offset > 0 {
+		if offset >= len(out) {
+			return nil, nil
+		}
+		out = out[offset:]
+	}
+	if limit > 0 && limit < len(out) {
+		out = out[:limit]
 	}
 	return out, nil
 }
@@ -491,6 +521,7 @@ type MockWithdrawalRepository struct {
 	FindByIdempotencyKeyFn func(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error)
 	CreateFn               func(ctx context.Context, w *entity.Withdrawal) error
 	TransitionStatusFn     func(ctx context.Context, id uuid.UUID, from []string, t repository.WithdrawalTransition) error
+	RecordBroadcastFn      func(ctx context.Context, id uuid.UUID, txHash *string, broadcastAt time.Time) error
 }
 
 func (m *MockWithdrawalRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error) {
@@ -524,6 +555,13 @@ func (m *MockWithdrawalRepository) Create(ctx context.Context, w *entity.Withdra
 func (m *MockWithdrawalRepository) TransitionStatus(ctx context.Context, id uuid.UUID, from []string, t repository.WithdrawalTransition) error {
 	if m.TransitionStatusFn != nil {
 		return m.TransitionStatusFn(ctx, id, from, t)
+	}
+	return nil
+}
+
+func (m *MockWithdrawalRepository) RecordBroadcast(ctx context.Context, id uuid.UUID, txHash *string, broadcastAt time.Time) error {
+	if m.RecordBroadcastFn != nil {
+		return m.RecordBroadcastFn(ctx, id, txHash, broadcastAt)
 	}
 	return nil
 }
@@ -608,7 +646,7 @@ type MockAgreementRepository struct {
 	CloseAgreementFn  func(ctx context.Context, id uuid.UUID, effectiveTo time.Time) error
 	FindCurrentR1Fn   func(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
 	FindCurrentR2Fn   func(ctx context.Context, tenantID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
-	ListHistoryFn     func(ctx context.Context, tenantID, parentID uuid.UUID) ([]*entity.CommissionAgreement, error)
+	ListHistoryFn     func(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error)
 }
 
 func (m *MockAgreementRepository) FindEffectiveR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error) {
@@ -653,9 +691,9 @@ func (m *MockAgreementRepository) FindCurrentR2(ctx context.Context, tenantID, f
 	return nil, repository.ErrAgreementNotFound
 }
 
-func (m *MockAgreementRepository) ListHistory(ctx context.Context, tenantID, parentID uuid.UUID) ([]*entity.CommissionAgreement, error) {
+func (m *MockAgreementRepository) ListHistory(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error) {
 	if m.ListHistoryFn != nil {
-		return m.ListHistoryFn(ctx, tenantID, parentID)
+		return m.ListHistoryFn(ctx, tenantID, parentID, limit, offset)
 	}
 	return nil, nil
 }

@@ -76,6 +76,14 @@ const (
 		ORDER BY created_at ASC
 	`
 
+	queryTenantUserFindChildrenByParentIDs = `
+		SELECT id, tenant_id, user_id, external_user_uuid, role, referral_code,
+		       parent_tenant_user_id, tree_path, linked_at, status, created_at, updated_at
+		FROM tenant_users
+		WHERE parent_tenant_user_id = ANY($1)
+		ORDER BY created_at ASC
+	`
+
 	queryUserFindByID = `
 		SELECT id, name, email, email_verified, status
 		FROM users
@@ -93,6 +101,7 @@ type TenantUserRepository interface {
 	FindByUserID(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error)
 	FindF0ByTenant(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error)
 	FindChildren(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
+	FindChildrenByParentIDs(ctx context.Context, parentIDs []uuid.UUID) ([]*entity.TenantUser, error)
 }
 
 type UserRepository interface {
@@ -292,6 +301,41 @@ func (r *tenantUserRepository) FindF0ByTenant(ctx context.Context, tenantID uuid
 func (r *tenantUserRepository) FindChildren(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	rows, err := executor.Query(ctx, queryTenantUserFindChildren, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users []*entity.TenantUser
+	for rows.Next() {
+		var user entity.TenantUser
+		if err := rows.Scan(
+			&user.ID,
+			&user.TenantID,
+			&user.UserID,
+			&user.ExternalUserUUID,
+			&user.Role,
+			&user.ReferralCode,
+			&user.ParentTenantUserID,
+			&user.TreePath,
+			&user.LinkedAt,
+			&user.Status,
+			&user.CreatedAt,
+			&user.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		users = append(users, &user)
+	}
+	return users, rows.Err()
+}
+
+func (r *tenantUserRepository) FindChildrenByParentIDs(ctx context.Context, parentIDs []uuid.UUID) ([]*entity.TenantUser, error) {
+	if len(parentIDs) == 0 {
+		return nil, nil
+	}
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	rows, err := executor.Query(ctx, queryTenantUserFindChildrenByParentIDs, parentIDs)
 	if err != nil {
 		return nil, err
 	}

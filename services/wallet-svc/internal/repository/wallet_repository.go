@@ -77,6 +77,7 @@ const (
 		FROM wallet_ledgers
 		WHERE wallet_account_id = $1
 		ORDER BY created_at ASC
+		LIMIT $2 OFFSET $3
 	`
 )
 
@@ -109,7 +110,7 @@ type WalletRepository interface {
 	// ApplyAvailableDelta upserts the wallet and adds delta to available_balance in one statement.
 	ApplyAvailableDelta(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string, delta decimal.Decimal) (*entity.WalletAccount, error)
 	CreateLedger(ctx context.Context, ledger *entity.WalletLedger) error
-	ListLedgers(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error)
+	ListLedgers(ctx context.Context, walletAccountID uuid.UUID, limit, offset int) ([]entity.WalletLedger, error)
 }
 
 type walletRepository struct {
@@ -227,9 +228,17 @@ func (r *walletRepository) CreateLedger(ctx context.Context, ledger *entity.Wall
 	).Scan(&ledger.CreatedAt)
 }
 
-func (r *walletRepository) ListLedgers(ctx context.Context, walletAccountID uuid.UUID) ([]entity.WalletLedger, error) {
+func (r *walletRepository) ListLedgers(ctx context.Context, walletAccountID uuid.UUID, limit, offset int) ([]entity.WalletLedger, error) {
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 100 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	rows, err := executor.Query(ctx, queryWalletLedgerList, walletAccountID)
+	rows, err := executor.Query(ctx, queryWalletLedgerList, walletAccountID, limit, offset)
 	if err != nil {
 		return nil, err
 	}

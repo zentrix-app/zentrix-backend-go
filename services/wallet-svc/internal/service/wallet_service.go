@@ -46,6 +46,7 @@ type WalletService interface {
 	RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error)
 	ConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error)
 	FailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error)
+	BroadcastWithdrawal(ctx context.Context, withdrawalID uuid.UUID, txHash *string) error
 	MarkWithdrawalNeedsReview(ctx context.Context, withdrawalID uuid.UUID, reason string) error
 	// AdminConfirmWithdrawal / AdminFailWithdrawal settle manually and record the admin in reviewed_by.
 	AdminConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string, adminID uuid.UUID) (*entity.Withdrawal, error)
@@ -90,8 +91,7 @@ func (s *walletService) GetWallet(ctx context.Context, tenantID, tenantUserID uu
 }
 
 func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error) {
-	minAmount := decimal.NewFromFloat(entity.MinWithdrawalAmountUSDT)
-	if cmd.Amount.LessThan(minAmount) {
+	if cmd.Amount.LessThan(entity.DefaultMinWithdrawal) {
 		return nil, ErrInvalidWithdrawalAmount
 	}
 	if cmd.IdempotencyKey == "" {
@@ -348,6 +348,11 @@ func (s *walletService) MarkWithdrawalNeedsReview(ctx context.Context, withdrawa
 		return nil
 	}
 	return err
+}
+
+// BroadcastWithdrawal records the broadcast of an on-chain transfer (payout-svc).
+func (s *walletService) BroadcastWithdrawal(ctx context.Context, withdrawalID uuid.UUID, txHash *string) error {
+	return s.withdrawalRepo.RecordBroadcast(ctx, withdrawalID, txHash, time.Now().UTC())
 }
 
 // ErrWithdrawalNotSettleable means the withdrawal is not in a state this caller may settle.

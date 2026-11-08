@@ -140,6 +140,19 @@ func TestTradeHandler_IngestTrade(t *testing.T) {
 			t.Errorf("expected status 200, got %d", rec.Code)
 		}
 	})
+
+	t.Run("success with lots as string returns 200", func(t *testing.T) {
+		h := NewTradeHandler(log, &mockAffiliateService{})
+		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","trading_account_id":"` + validAccID + `","external_transaction_id":"tx-125","symbol":"XAUUSD","lots":"2.50","close_time":"` + validCloseTime + `","rebate_amount":"25.00","rebate_currency":"USD"}`
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+
+		if err := h.IngestTrade(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected status 200, got %d", rec.Code)
+		}
+	})
 }
 
 func TestTradeHandler_IngestClawback(t *testing.T) {

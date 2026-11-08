@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
+	"sync"
 
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
@@ -26,21 +25,20 @@ type WithdrawalStatusUpdateEvent = contracts.WithdrawalStatusUpdateEvent
 type WithdrawalStatusWorker struct {
 	subscriber messaging.Subscriber
 	walletSvc  service.WalletService
-	db         database.DBTX
 	logger     logger.Logger
+	cancel     context.CancelFunc
+	mu         sync.Mutex
 }
 
 // NewWithdrawalStatusWorker constructs a WithdrawalStatusWorker.
 func NewWithdrawalStatusWorker(
 	sub messaging.Subscriber,
 	walletSvc service.WalletService,
-	db database.DBTX,
 	log logger.Logger,
 ) *WithdrawalStatusWorker {
 	return &WithdrawalStatusWorker{
 		subscriber: sub,
 		walletSvc:  walletSvc,
-		db:         db,
 		logger:     log,
 	}
 }
@@ -50,6 +48,9 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 	if w.subscriber == nil {
 		return nil
 	}
+	w.mu.Lock()
+	ctx, w.cancel = context.WithCancel(ctx)
+	w.mu.Unlock()
 
 	return w.subscriber.Subscribe(ctx, WithdrawalStatusTopic, WithdrawalStatusGroup, func(msgCtx context.Context, key string, payload []byte) error {
 		var event WithdrawalStatusUpdateEvent
@@ -69,21 +70,8 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 
 		switch event.Status {
 		case entity.WithdrawalStatusBroadcast:
-			now := time.Now().UTC()
-			if w.db != nil {
-				const query = `
-					UPDATE withdrawals
-					SET status = $1, tx_hash = $2, broadcast_at = $3, updated_at = $4
-					WHERE id = $5 AND status = $6
-				`
-				if _, err := w.db.Exec(msgCtx, query,
-					entity.WithdrawalStatusBroadcast,
-					event.TxHash,
-					now,
-					now,
-					event.WithdrawalID,
-					entity.WithdrawalStatusPending,
-				); err != nil {
+			if err := w.walletSvc.BroadcastWithdrawal(msgCtx, event.WithdrawalID, event.TxHash); err != nil {
+				if !errors.Is(err, repository.ErrWithdrawalStateConflict) {
 					return err
 				}
 			}
@@ -147,4 +135,10 @@ func (w *WithdrawalStatusWorker) settleError(event WithdrawalStatusUpdateEvent, 
 }
 
 // Stop terminates the worker.
-func (w *WithdrawalStatusWorker) Stop() {}
+func (w *WithdrawalStatusWorker) Stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.cancel != nil {
+		w.cancel()
+	}
+}

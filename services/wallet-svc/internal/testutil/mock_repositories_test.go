@@ -588,11 +588,11 @@ func TestMockWalletRepository(t *testing.T) {
 	if err := repo.CreateLedger(ctx, &entity.WalletLedger{WalletAccountID: w1.ID}); err != nil {
 		t.Fatalf("CreateLedger failed: %v", err)
 	}
-	ledgers, err := repo.ListLedgers(ctx, walletID)
+	ledgers, err := repo.ListLedgers(ctx, walletID, 0, 0)
 	if err != nil || ledgers != nil {
 		t.Fatalf("ListLedgers for unknown wallet should be empty: %v, %v", ledgers, err)
 	}
-	ledgers, err = repo.ListLedgers(ctx, w1.ID)
+	ledgers, err = repo.ListLedgers(ctx, w1.ID, 0, 0)
 	if err != nil || len(ledgers) != 1 {
 		t.Fatalf("ListLedgers failed: %v, %v", ledgers, err)
 	}
@@ -686,7 +686,7 @@ func TestMockAgreementRepository(t *testing.T) {
 	if err := repo.CloseAgreement(ctx, uuid.New(), time.Now()); err != nil {
 		t.Fatalf("CloseAgreement failed: %v", err)
 	}
-	history, err := repo.ListHistory(ctx, tenantID, f0ID)
+	history, err := repo.ListHistory(ctx, tenantID, f0ID, 0, 0)
 	if err != nil || history != nil {
 		t.Fatalf("ListHistory failed: %v", err)
 	}

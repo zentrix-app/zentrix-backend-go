@@ -307,14 +307,17 @@ func (s *treeService) GetDownline(
 	result := make([]*entity.TenantUser, 0, len(directChildren))
 	result = append(result, directChildren...)
 
-	// If viewer is F0, also fetch F2s under each F1
-	if viewer.Role == entity.RoleF0 {
-		for _, f1 := range directChildren {
-			f2s, err := s.tenantUserRepo.FindChildren(ctx, f1.ID)
-			if err == nil && len(f2s) > 0 {
-				result = append(result, f2s...)
-			}
+	// If viewer is F0, batch fetch F2s under all F1s in one single query
+	if viewer.Role == entity.RoleF0 && len(directChildren) > 0 {
+		f1IDs := make([]uuid.UUID, len(directChildren))
+		for i, f1 := range directChildren {
+			f1IDs[i] = f1.ID
 		}
+		f2s, err := s.tenantUserRepo.FindChildrenByParentIDs(ctx, f1IDs)
+		if err != nil {
+			return nil, nil, err
+		}
+		result = append(result, f2s...)
 	}
 
 	return viewer, result, nil

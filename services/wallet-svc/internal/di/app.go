@@ -34,6 +34,9 @@ func (a *App) Stop() {
 	if a.WithdrawalWorker != nil {
 		a.WithdrawalWorker.Stop()
 	}
+	if a.TradeWorker != nil {
+		a.TradeWorker.Stop()
+	}
 }
 
 func InitApp(
@@ -109,7 +112,7 @@ func InitApp(
 		tradeWorker := worker.NewTradeIngestionWorker(sub, affiliateSvc, appLogger)
 		_ = tradeWorker.Start(context.Background())
 
-		withdrawalWorker := worker.NewWithdrawalStatusWorker(sub, walletSvc, db, appLogger)
+		withdrawalWorker := worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
 		_ = withdrawalWorker.Start(context.Background())
 
 		return &App{
