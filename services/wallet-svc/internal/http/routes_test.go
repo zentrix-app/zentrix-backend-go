@@ -70,18 +70,6 @@ func TestRoutes_ProtectedEndpointWithoutToken(t *testing.T) {
 	}
 }
 
-func TestRoutes_WalletHealthCheck(t *testing.T) {
-	e, _, _ := setupTestRouter(t)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/wallet/health", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK for /api/v1/wallet/health, got %d", rec.Code)
-	}
-}
-
 func TestRoutes_AdminOnlyEndpointRejectsUser(t *testing.T) {
 	e, keys, _ := setupTestRouter(t)
 

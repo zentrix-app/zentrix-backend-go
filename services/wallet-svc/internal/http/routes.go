@@ -36,7 +36,6 @@ func SetupRoutes(
 	}
 
 	api := e.Group("/api/v1/wallet")
-	api.GET("/health", healthCheck)
 
 	api.Use(mw.AuthMiddleware(jwtManager))
 

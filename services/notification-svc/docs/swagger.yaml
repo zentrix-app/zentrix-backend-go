@@ -1,5 +1,13 @@
 basePath: /api/v1
 definitions:
+  contracts.Channel:
+    enum:
+    - EMAIL
+    - TELEGRAM
+    type: string
+    x-enum-varnames:
+    - ChannelEmail
+    - ChannelTelegram
   contracts.TemplateID:
     enum:
     - WALLET_OTP
@@ -25,8 +33,28 @@ definitions:
         example: "2026-10-26T00:00:00Z"
         type: string
     type: object
+  entity.PreviewResponse:
+    properties:
+      html_body:
+        example: <!DOCTYPE html><html>...</html>
+        type: string
+      subject:
+        example: Mã xác thực OTP đăng ký ví rút tiền - Zentrix
+        type: string
+      telegram_html:
+        example: "\U0001F6A8 <b>[ZENTRIX ADMIN ALERT]</b>\n..."
+        type: string
+      text_body:
+        example: 'Mã OTP xác thực đăng ký ví Zentrix của bạn là: 888999 (Hết hạn trong
+          15 phút).'
+        type: string
+    type: object
   entity.TestSendResponse:
     properties:
+      channel:
+        allOf:
+        - $ref: '#/definitions/contracts.Channel'
+        example: EMAIL
       provider:
         example: smtp
         type: string
@@ -53,6 +81,12 @@ definitions:
     type: object
   http.TestSendRequest:
     properties:
+      channel:
+        enum:
+        - EMAIL
+        - TELEGRAM
+        example: EMAIL
+        type: string
       data:
         additionalProperties: {}
         type: object
@@ -79,19 +113,6 @@ definitions:
         type: string
       status_code:
         type: integer
-    type: object
-  template.RenderedEmail:
-    properties:
-      html_body:
-        example: <!DOCTYPE html><html>...</html>
-        type: string
-      subject:
-        example: Mã xác thực OTP đăng ký ví rút tiền - Zentrix
-        type: string
-      text_body:
-        example: 'Mã OTP xác thực đăng ký ví Zentrix của bạn là: 888999 (Hết hạn trong
-          15 phút).'
-        type: string
     type: object
 info:
   contact: {}
@@ -122,8 +143,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Render and preview HTML and plain text email content for a given
-        template and dataset.
+      description: Render and preview HTML and plain text email content or Telegram
+        HTML for a given template and dataset.
       parameters:
       - description: Template preview payload
         in: body
@@ -141,7 +162,7 @@ paths:
             - $ref: '#/definitions/response.ResponseModel'
             - properties:
                 data:
-                  $ref: '#/definitions/template.RenderedEmail'
+                  $ref: '#/definitions/entity.PreviewResponse'
               type: object
         "400":
           description: Bad request
@@ -151,17 +172,25 @@ paths:
           description: Admin token required
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden - admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
-      summary: Preview Rendered Email Template
+      summary: Preview Rendered Notification Template
       tags:
       - Notifications
   /notifications/test-send:
     post:
       consumes:
       - application/json
-      description: Dispatch a test email directly via the configured email provider
-        (SMTP or Mock).
+      description: Dispatch a test notification via Email (SMTP or Mock) or Telegram
+        (Bot API or Mock).
       parameters:
       - description: Notification test send payload
         in: body
@@ -173,7 +202,7 @@ paths:
       - application/json
       responses:
         "200":
-          description: test email sent successfully
+          description: test notification sent successfully
           schema:
             allOf:
             - $ref: '#/definitions/response.ResponseModel'
@@ -189,13 +218,17 @@ paths:
           description: Admin token required
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden - admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "500":
           description: Internal server error
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
-      summary: Send Test Notification Email
+      summary: Send Test Notification
       tags:
       - Notifications
 securityDefinitions:

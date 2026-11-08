@@ -689,6 +689,10 @@ paths:
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Admin identity required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
       summary: Confirm On-Chain Withdrawal (Admin)
@@ -719,6 +723,10 @@ paths:
             $ref: '#/definitions/response.ResponseModel'
         "400":
           description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Admin identity required
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:

@@ -40,7 +40,7 @@ func testRequest(e *echo.Echo, req *http.Request) *http.Response {
 func TestHealthCheck(t *testing.T) {
 	e, _, _, _ := setupTestApp(t)
 
-	for _, path := range []string{"/health", "/api/v1/health", "/api/v1/notifications/health"} {
+	for _, path := range []string{"/health"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		resp := testRequest(e, req)
 

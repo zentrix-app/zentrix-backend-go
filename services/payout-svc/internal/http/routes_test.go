@@ -63,7 +63,7 @@ func doRequest(e *echo.Echo, method, path, token string) (int, map[string]any) {
 
 func TestRoutes_PublicHealthProbes(t *testing.T) {
 	s := setupRoutesTestSuite(t)
-	healthEndpoints := []string{"/health", "/api/v1/health", "/api/v1/payouts/health"}
+	healthEndpoints := []string{"/health"}
 
 	for _, ep := range healthEndpoints {
 		code, body := doRequest(s.router, http.MethodGet, ep, "")

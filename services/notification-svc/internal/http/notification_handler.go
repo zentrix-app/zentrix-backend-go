@@ -30,7 +30,7 @@ func NewNotificationHandler(svc service.NotificationService, provider string, lo
 	}
 }
 
-// HealthCheck handles GET /health, /api/v1/health, and /api/v1/notifications/health
+// HealthCheck handles GET /health
 // @Summary Notification Service Health
 // @Description Health check and service readiness probe for the notification service
 // @Tags System

@@ -369,8 +369,6 @@ func TestAdversarial_PublicHealthProbes(t *testing.T) {
 
 	probePaths := []string{
 		"/health",
-		"/api/v1/health",
-		"/api/v1/payouts/health",
 	}
 
 	for _, path := range probePaths {

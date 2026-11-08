@@ -15,7 +15,7 @@ type Handlers struct {
 }
 
 // SetupRoutes registers payout routes:
-// - Public: /health, /api/v1/health, /api/v1/payouts/health (unauthenticated)
+// - Public: /health (unauthenticated)
 // - Authenticated: GET /api/v1/payouts/:withdrawal_id (User or Admin token, IDOR-protected)
 // - Admin-only: GET /api/v1/payouts/hot-wallet/balance, POST /api/v1/payouts/:withdrawal_id/retry
 func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string, appLogger logger.Logger, jwtManager *security.JWTManager) {
@@ -32,13 +32,11 @@ func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string
 
 	handler := NewPayoutHandler(payoutSvc, chainMode, appLogger)
 
-	// Liveness / readiness probes
+	// Liveness / readiness probe
 	e.GET("/health", handler.HealthCheck)
-	e.GET("/api/v1/health", handler.HealthCheck)
 
 	// Operational and status APIs under /api/v1/payouts
 	api := e.Group("/api/v1/payouts")
-	api.GET("/health", handler.HealthCheck)
 
 	auth := middleware.RequireAuth(jwtManager)
 	admin := middleware.RequireAdminToken(jwtManager)

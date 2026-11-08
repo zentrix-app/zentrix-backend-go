@@ -33,11 +33,9 @@ func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvid
 
 	// Liveness / readiness probes (Public)
 	e.GET("/health", handler.HealthCheck)
-	e.GET("/api/v1/health", handler.HealthCheck)
 
 	// Operational and testing APIs under /api/v1/notifications
 	api := e.Group("/api/v1/notifications")
-	api.GET("/health", handler.HealthCheck)
 
 	admin := middleware.RequireAdminToken(jwtManager)
 	api.POST("/test-send", handler.SendTestNotification, admin)

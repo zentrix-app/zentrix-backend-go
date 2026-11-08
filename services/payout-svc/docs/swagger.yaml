@@ -132,11 +132,19 @@ paths:
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "401":
-          description: Admin token required
+          description: Authentication required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden - IDOR ownership mismatch
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "404":
           description: Payout transaction not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "500":
+          description: Internal server error
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:

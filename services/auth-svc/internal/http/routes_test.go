@@ -83,16 +83,6 @@ func TestRoutes_HealthChecks(t *testing.T) {
 			t.Fatalf("response missing status: %s", rec.Body.String())
 		}
 	})
-
-	t.Run("GET /api/v1/health returns 200", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
-
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected status 200, got %d", rec.Code)
-		}
-	})
 }
 
 func TestRoutes_Metrics(t *testing.T) {
@@ -105,17 +95,9 @@ func TestRoutes_Metrics(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("expected 404 for unconfigured metrics, got %d", rec.Code)
 		}
-
-		reqApi := httptest.NewRequest(http.MethodGet, "/api/v1/metrics", nil)
-		recApi := httptest.NewRecorder()
-		e.ServeHTTP(recApi, reqApi)
-
-		if recApi.Code != http.StatusNotFound {
-			t.Fatalf("expected 404 for unconfigured /api/v1/metrics, got %d", recApi.Code)
-		}
 	})
 
-	t.Run("when metrics is provided, /metrics and /api/v1/metrics return 200", func(t *testing.T) {
+	t.Run("when metrics is provided, /metrics returns 200", func(t *testing.T) {
 		metrics := telemetry.NewMetrics("auth_svc_test")
 		e, _, _ := setupTestRouter(t, metrics)
 
@@ -125,14 +107,6 @@ func TestRoutes_Metrics(t *testing.T) {
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200 for /metrics, got %d", rec.Code)
-		}
-
-		reqApi := httptest.NewRequest(http.MethodGet, "/api/v1/metrics", nil)
-		recApi := httptest.NewRecorder()
-		e.ServeHTTP(recApi, reqApi)
-
-		if recApi.Code != http.StatusOK {
-			t.Fatalf("expected 200 for /api/v1/metrics, got %d", recApi.Code)
 		}
 	})
 }

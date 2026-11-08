@@ -102,8 +102,6 @@ func TestDI_ConstructorSignaturesAndInterfaces(t *testing.T) {
 	routes := e.Routes()
 	expectedPaths := map[string]bool{
 		"/health":                         false,
-		"/api/v1/health":                  false,
-		"/api/v1/notifications/health":    false,
 		"/api/v1/notifications/test-send": false,
 		"/api/v1/notifications/preview":   false,
 	}

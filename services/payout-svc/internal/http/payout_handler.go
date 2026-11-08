@@ -30,7 +30,7 @@ func NewPayoutHandler(svc service.PayoutService, chainMode string, log logger.Lo
 	}
 }
 
-// HealthCheck handles GET /health and /api/v1/payouts/health
+// HealthCheck handles GET /health
 // @Summary Payout Service Health
 // @Description Health check and service readiness probe for the payout service
 // @Tags System

@@ -310,24 +310,6 @@ paths:
       summary: Pull Daily Statement Now (pull)
       tags:
       - Brokers
-  /brokers/health:
-    get:
-      description: Health check and service readiness probe for the broker service
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: broker adapter service is healthy
-          schema:
-            allOf:
-            - $ref: '#/definitions/response.ResponseModel'
-            - properties:
-                data:
-                  $ref: '#/definitions/entity.BrokerHealthResponse'
-              type: object
-      summary: Broker Service Health
-      tags:
-      - System
   /brokers/reports/csv:
     post:
       consumes:
@@ -432,6 +414,24 @@ paths:
       summary: Broker Webhook (push)
       tags:
       - Brokers
+  /health:
+    get:
+      description: Health check and service readiness probe for the broker service
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: broker adapter service is healthy
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.BrokerHealthResponse'
+              type: object
+      summary: Broker Service Health
+      tags:
+      - System
 securityDefinitions:
   BearerAuth:
     description: Type "Bearer" followed by a space and JWT token.

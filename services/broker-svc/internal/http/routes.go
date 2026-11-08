@@ -32,11 +32,9 @@ func SetupRoutes(e *echo.Echo, handler *BrokerHandler, appLogger logger.Logger, 
 
 	// Liveness / readiness probe
 	e.GET("/health", handler.HealthCheck)
-	e.GET("/api/v1/health", handler.HealthCheck)
 
 	// API routes under /api/v1/brokers
 	api := e.Group("/api/v1/brokers")
-	api.GET("/health", handler.HealthCheck)
 	admin := middleware.RequireAdminToken(jwtManager)
 
 	// Push: broker -> Zentrix, signed per broker.

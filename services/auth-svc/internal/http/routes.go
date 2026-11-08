@@ -31,10 +31,6 @@ func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jw
 	e.GET("/.well-known/jwks.json", jwksHandler(jwtManager))
 
 	api := e.Group("/api/v1")
-	api.GET("/health", healthCheck)
-	if metrics != nil {
-		api.GET("/metrics", metrics.Handler)
-	}
 
 	// Auth routes
 	authGroup := api.Group("/auth")

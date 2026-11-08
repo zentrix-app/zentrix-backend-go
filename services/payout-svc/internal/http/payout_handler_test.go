@@ -45,7 +45,7 @@ func testRequest(e *echo.Echo, req *http.Request) *http.Response {
 func TestHealthCheck(t *testing.T) {
 	e, _, _ := setupTestApp(t)
 
-	endpoints := []string{"/health", "/api/v1/health", "/api/v1/payouts/health"}
+	endpoints := []string{"/health"}
 	for _, ep := range endpoints {
 		req := httptest.NewRequest(http.MethodGet, ep, nil)
 		resp := testRequest(e, req)
