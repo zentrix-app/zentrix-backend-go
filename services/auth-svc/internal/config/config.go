@@ -108,7 +108,7 @@ type AuthConfig struct {
 	// JwtPrivateKeyPEM is the RS256 signing key, from AUTH_JWT_PRIVATE_KEY (PEM,
 	// "\n" allowed) or the file at AUTH_JWT_PRIVATE_KEY_FILE. Never from YAML.
 	JwtPrivateKeyPEM         string `yaml:"-"`
-	JwtKeyId                 string `yaml:"jwtKeyId"` // Kong credential key (iss claim), e.g. zentrix-key
+	JwtKeyId                 string `yaml:"jwtKeyId"` // JWT key ID (iss claim), e.g. zentrix-key
 	AccessTokenExpireMinute  int    `yaml:"accessTokenExpireMinute"`
 	RefreshTokenExpireMinute int    `yaml:"refreshTokenExpireMinute"`
 	// DataEncryptionKey is a base64 32-byte AES key. It decrypts Tenant.SsoClientSecretEnc

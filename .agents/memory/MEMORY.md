@@ -15,7 +15,7 @@
 - [project] Transactional Outbox pattern (outbox_messages, FOR UPDATE SKIP LOCKED) with Kafka KRaft → project-conventions.md
 - [project] Baseline migration 000001 is frozen once applied; schema changes go in new 000002+ files (checksummed runner) → project-conventions.md
 - [project] Docker Compose infrastructure: Postgres 16 (:5433), Redis 7 (:6379), Kafka KRaft (:9094), Prometheus, Alertmanager → project-conventions.md
-- [project] Kong API Gateway (:8000) with RS256 JWT validation, admin login rate limits, and HMAC webhook routing → tech-decisions.md
+- [project] Nginx Ingress (:8000) + Cloudflare Tunnel replaced Kong Gateway for lean infrastructure → tech-decisions.md
 - [project] Dedicated branch required for major changes: feature/[slug] or fix/[slug] → project-conventions.md
 
 ## Reference

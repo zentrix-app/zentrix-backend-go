@@ -1,4 +1,4 @@
-.PHONY: all test test-pg build docker-build lint hawk hawk-install lint-all tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger hooks kong-sync
+.PHONY: all test test-pg build docker-build lint hawk hawk-install lint-all tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra run-auth run-wallet run-broker run-payout run-notif swagger hooks nginx-test
 
 # Configurable race detector flag (defaults to -race, pass RACE_FLAG="" if CGO is not available)
 RACE_FLAG ?= -race
@@ -194,15 +194,11 @@ hooks:
 	@chmod +x scripts/pre-commit
 	@echo "==> Git pre-commit hooks configured successfully!"
 
-# Sync declarative config to Kong Gateway via decK
-kong-sync:
-	@test -f .keys/jwt_public.pem || $(MAKE) jwt-keys
-	@DECK_ZENTRIX_JWT_PUBLIC_KEY="$$(cat .keys/jwt_public.pem 2>/dev/null)" \
-	 DECK_REDIS_HOST=localhost \
-	 DECK_REDIS_PASSWORD=redispass \
-	 deck gateway sync --kong-addr http://localhost:8001 infra/kongs/kong.yml
+# Validate Nginx ingress configuration syntax
+nginx-test:
+	docker run --rm -v $$(pwd)/infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro nginx:1.25-alpine nginx -t
 
-# Generate a local RS256 key pair for JWT (auth-svc signs, wallet-svc/Kong verify).
+# Generate a local RS256 key pair for JWT (auth-svc signs, resource services verify).
 # Production keys come from a secret manager, never from this target.
 jwt-keys:
 	@mkdir -p .keys

@@ -52,8 +52,8 @@ updated: 2026-11-01
 
 ## Infrastructure & API Gateway
 - **Docker Compose (`docker-compose.yml`)**:
-  - Container prefix: `zentrix-*` (`zentrix-postgres`, `zentrix-redis`, `zentrix-kafka`, `zentrix-prometheus`, `zentrix-alertmanager`, `zentrix-kong`) trên bridge network `zentrix-net`.
-  - Kong API Gateway v3.6: container `zentrix-kong`, port `8000:8000` (Proxy) và `8001:8001` (Admin API, DB-less mode).
+  - Container prefix: `zentrix-*` (`zentrix-postgres`, `zentrix-redis`, `zentrix-kafka`, `zentrix-prometheus`, `zentrix-alertmanager`, `zentrix-ingress`, `zentrix-cloudflared`) trên bridge network `zentrix-net`.
+  - Nginx Ingress: container `zentrix-ingress`, port `127.0.0.1:8000:8000`. Cloudflare Tunnel: container `zentrix-cloudflared`.
   - PostgreSQL 16: container `zentrix-postgres`, port `5433:5432` (database: `zentrix`, user: `admin`, pass: `admin123`, tự động chạy script init tại `scripts/postgres/init-databases.sh`).
   - Redis 7: container `zentrix-redis`, port `6379:6379` (password: `redispass`).
   - Apache Kafka KRaft 3.9: container `zentrix-kafka`, port `9094:9094`.
@@ -61,8 +61,9 @@ updated: 2026-11-01
   - Alertmanager v0.27.0: container `zentrix-alertmanager`, port `9093:9093`.
 - **Kafka Contracts (`pkg/core/contracts`)**: Nguồn chân lý duy nhất cho toàn bộ Kafka events đa dịch vụ (`broker.rebate-events`, `withdrawals-requested`, `withdrawals-status-updated`, `notification-events`).
 - **Prometheus Alerting**: Định nghĩa tập trung tại `monitoring/prometheus/production-alerts.yml` (ServiceUnavailable, ServiceHighErrorRate, ServiceHighLatencyP99, OutboxWorkerLag, KafkaConsumerLag, PayoutConfirmations). Regex job filter chuẩn hóa theo `zentrix-.+|.*-svc`.
-- **Kong API Gateway (`infra/kongs/kong.yml`)**: Cổng 8000 định tuyến và xác thực:
-  - Route `/api/v1/auth/admin/login`: Rate limit chặt chẽ theo IP (5 req/min, 30 req/hr) chống brute-force 2FA.
-  - Route `/api/v1/brokers/webhooks`: Xác thực qua HMAC-SHA256 signature header, không qua JWT, giới hạn payload 10MB.
-  - Các route protected khác: Bắt buộc RS256 JWT access token từ auth-svc.
+- **Nginx Ingress & Cloudflare Tunnel (`infra/nginx/nginx.conf`)**: Cổng 8000 định tuyến nội bộ:
+  - Định tuyến 5 services: auth (`/api/v1/auth/`), wallet (`/api/v1/wallet/`), broker (`/api/v1/brokers/`), payout (`/api/v1/payouts/`), notification (`/api/v1/notifications/`).
+  - Hỗ trợ tải payload tối đa 25MB cho sao kê Broker CSV (`client_max_body_size 25M`).
+  - Toàn bộ kết nối bên ngoài đi qua Cloudflare Tunnel (`cloudflared`), không mở cổng public trên VPS.
+  - Xác thực RS256 JWT được xử lý độc lập tại middleware của từng microservice Go.
 - **Broker Simulator (`tools/broker-sim`)**: Giả lập sàn đối tác trên cổng 9100 phục vụ test OIDC SSO, webhook events HMAC và sao kê daily.

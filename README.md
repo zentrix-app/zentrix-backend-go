@@ -11,8 +11,11 @@ flowchart TB
         Blockchain["Mạng lưới Blockchain (BEP-20)"]
     end
 
-    subgraph Gateway["🚪 API Gateway (Kong v3.x)"]
-        Kong["Kong API Gateway (:8000 / :8001)\n- Rate Limiting (Redis-backed)\n- RS256 JWT Token Verification\n- HMAC Webhook Routing\n- X-Request-ID Correlation"]
+    subgraph Gateway["🚪 Tầng Biên & Ingress (Cloudflare Tunnel + Nginx)"]
+        CF["Cloudflare (WAF, DDoS, SSL)"]
+        Tunnel["Cloudflare Tunnel (cloudflared)"]
+        Ingress["Nginx Ingress (:8000)\n- Reverse Proxy Routing\n- X-Request-ID Correlation\n- Payload Limit (25MB)"]
+        CF --> Tunnel --> Ingress
     end
 
     subgraph Microservices["⚙️ Tầng Dịch vụ (Echo v4 Monorepo)"]
@@ -25,20 +28,20 @@ flowchart TB
 
     subgraph DataMessaging["💾 Tầng Lưu trữ, Hàng đợi & Giám sát"]
         Postgres[("PostgreSQL 16 (:5433)\nNative SQL + pgxpool\n17 bảng dữ liệu tập trung")]
-        Redis[("Redis 7 (:6379)\nKong Rate Limiting\nSession & Token Blacklist")]
+        Redis[("Redis 7 (:6379)\nIdempotency & Token Blacklist")]
         Kafka{{"Apache Kafka KRaft 3.9 (:9094)\n- broker.rebate-events\n- notification-events\n- withdrawals-requested\n- withdrawals-status-updated"}}
         Prometheus["Prometheus v2.51.0 (:9090)\nAlertmanager v0.27.0 (:9093)"]
     end
 
-    WebUser -->|HTTPS| Kong
-    AdminUser -->|HTTPS| Kong
-    Brokers -->|Webhook HMAC| Kong
+    WebUser -->|HTTPS| CF
+    AdminUser -->|HTTPS| CF
+    Brokers -->|Webhook HMAC| CF
 
-    Kong -->|Reverse Proxy / Auth| AuthSvc
-    Kong -->|Reverse Proxy / RateLimit| WalletSvc
-    Kong -->|Reverse Proxy / Raw Ingest| BrokerSvc
-    Kong -->|Reverse Proxy| PayoutSvc
-    Kong -->|Reverse Proxy| NotifySvc
+    Ingress -->|Reverse Proxy / Auth| AuthSvc
+    Ingress -->|Reverse Proxy / Wallet| WalletSvc
+    Ingress -->|Reverse Proxy / Raw Ingest| BrokerSvc
+    Ingress -->|Reverse Proxy| PayoutSvc
+    Ingress -->|Reverse Proxy| NotifySvc
 
     AuthSvc & WalletSvc & BrokerSvc & PayoutSvc & NotifySvc -->|Connection Pool| Postgres
     AuthSvc & WalletSvc -->|State / Cache| Redis
@@ -114,17 +117,17 @@ sequenceDiagram
   2. `OutboxWorker` độc lập sử dụng câu lệnh `SELECT ... FOR UPDATE SKIP LOCKED` để cho phép scale nhiều worker replica chạy song song mà không tranh chấp lock hay gửi trùng lặp.
   3. Consumer xử lý với cơ chế **Idempotency Guard**: kiểm tra trạng thái trước khi thực thi để bảo đảm tính đúng đắn theo chuẩn *At-least-once Delivery*.
 
-### 2.2. Xác thực và Bảo vệ Gateway (Security & Auth Model)
+### 2.2. Xác thực và Bảo vệ Ingress (Security & Auth Model)
 - **Cơ chế Khóa bất đối xứng RS256**:
   - `auth-svc` nắm giữ Private Key để ký (mint) Access Token và Refresh Token.
-  - Kong API Gateway và các dịch vụ khác (`pkg/core/middleware`) chỉ giữ Public Key (`DECK_ZENTRIX_JWT_PUBLIC_KEY`). Việc giải mã và kiểm tra chữ ký diễn ra hoàn toàn stateless tại Gateway mà không cần gọi ngược về `auth-svc`.
+  - Các microservices tài nguyên (`pkg/core/middleware`) giữ Public Key để giải mã và xác thực chữ ký hoàn toàn stateless mà không cần gọi ngược về `auth-svc`.
 - **Cơ chế Phân loại người dùng**:
   - **End-User (Khách hàng)**: Đăng nhập qua OIDC Tenant Broker SSO. Không lưu mật khẩu người dùng cuối trong hệ thống.
   - **Admin (Quản trị viên)**: Đăng nhập bằng Email + Bcrypt password + 2FA TOTP (Google Authenticator).
-- **Bảo vệ Gateway qua Kong**:
-  - Route `/api/v1/auth/admin/login`: Bắt buộc giới hạn IP nghiêm ngặt (5 request/phút, 30 request/giờ) chống brute-force mật khẩu và OTP.
-  - Route `/api/v1/brokers/webhooks`: Bỏ qua xác thực JWT, yêu cầu header chữ ký `X-Zentrix-Signature` (HMAC-SHA256 với Secret Key của từng sàn), giới hạn payload 10MB.
-  - Route `/api/v1/wallet/withdrawals`: Yêu cầu JWT token hợp lệ + Rate-limiting 10 req/phút theo consumer.
+- **Bảo vệ qua Cloudflare & Nginx Ingress**:
+  - Route `/api/v1/auth/admin/login`: Giới hạn IP nghiêm ngặt (Cloudflare Rate Limiting Rules & Echo Middleware) chống brute-force mật khẩu và OTP.
+  - Route `/api/v1/brokers/webhooks`: Bỏ qua xác thực JWT, yêu cầu header chữ ký `X-Zentrix-Signature` (HMAC-SHA256 với Secret Key của từng sàn), giới hạn payload lên đến 25MB tại Nginx.
+  - Route `/api/v1/wallet/withdrawals`: Yêu cầu JWT token hợp lệ và kiểm tra trạng thái ví verified OTP.
 
 ### 2.3. Độ chính xác tài chính & Tính toán hoa hồng (Financial Math Precision)
 - **Kiểu dữ liệu**: Cột số dư và giao dịch sử dụng `NUMERIC(20,6)` trên PostgreSQL.
@@ -161,10 +164,10 @@ sequenceDiagram
 
 | Dịch vụ | Container Name | Port Host | Port Nội bộ | Mục đích & Ghi chú |
 |---|---|---|---|---|
-| **Kong Gateway (Proxy)** | `zentrix-kong` | `8000` | `8000` | Điểm tiếp nhận API duy nhất từ bên ngoài |
-| **Kong Gateway (Admin)** | `zentrix-kong` | `8001` | `8001` | Quản trị cấu hình Kong declarative (decK) |
+| **Nginx Ingress** | `zentrix-ingress` | `127.0.0.1:8000` | `8000` | Reverse proxy nội bộ tiếp nhận API |
+| **Cloudflare Tunnel** | `zentrix-cloudflared` | `-` | `-` | Kênh kết nối bảo mật ra Cloudflare Edge (không mở port public) |
 | **PostgreSQL 16** | `zentrix-postgres` | `5433` | `5432` | Cơ sở dữ liệu chính (DB: `zentrix`, User: `admin`) |
-| **Redis 7** | `zentrix-redis` | `6379` | `6379` | Cache rate-limit của Kong và Blacklist token |
+| **Redis 7** | `zentrix-redis` | `6379` | `6379` | Idempotency deduplicator và Blacklist token |
 | **Kafka KRaft Broker** | `zentrix-kafka` | `9094` | `9092` | Event Streaming KRaft không ZooKeeper |
 | **Prometheus** | `zentrix-prometheus`| `9090` | `9090` | Thu thập metrics từ `/metrics` của 5 microservices |
 | **Alertmanager** | `zentrix-alertmanager`| `9093` | `9093` | Xử lý và gửi cảnh báo theo rules định nghĩa |
@@ -203,15 +206,11 @@ make migrate
 make migrate-build
 ```
 
-#### Bước 3: Đồng bộ cấu hình Kong API Gateway (decK)
+#### Bước 3: Kiểm tra cấu hình Nginx Ingress
 ```bash
-make kong-sync
-# Hoặc thực hiện thủ công:
-export DECK_ZENTRIX_JWT_PUBLIC_KEY="$(cat .keys/jwt_public.pem)"
-export DECK_REDIS_HOST=localhost
-export DECK_REDIS_PASSWORD=redispass
-deck gateway sync --kong-addr http://localhost:8001 infra/kongs/kong.yml
+make nginx-test
 ```
+*Lệnh này sẽ khởi chạy container Nginx chạy `nginx -t` trên file `infra/nginx/nginx.conf` để bảo đảm cú pháp proxy hợp lệ.*
 
 #### Bước 4: Chạy kiểm thử toàn bộ hệ thống
 ```bash
