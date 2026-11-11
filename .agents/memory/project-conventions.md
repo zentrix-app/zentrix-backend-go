@@ -28,7 +28,8 @@ updated: 2026-11-01
   - `internal/repository/`: Tầng truy xuất database / SQL.
   - `internal/http/`: Tầng HTTP transport (100% sử dụng Echo v4 trên cả 5 services). Đặt tên theo chuẩn `*Handler` (e.g. `AuthHandler`, `WalletHandler`, `BrokerHandler`) và gom nhóm qua struct `Handlers`. Tích hợp `echo-swagger` cho tài liệu OpenAPI và dùng `httptest.NewRecorder` + `e.ServeHTTP` cho handler tests.
   - `internal/middleware/`: Middleware xử lý cross-cutting concerns (Auth RS256 JWT, CORS, RateLimit, RequestID).
-  - `internal/di/app.go`: Manual Dependency Injection rõ ràng, tường minh (auth-svc, wallet-svc dùng internal/di/app.go; broker-svc, payout-svc, notification-svc khởi tạo trực tiếp tại cmd/main.go; không sử dụng Wire).
+  - `module/module.go` (package công khai duy nhất của service): Manual DI rõ ràng, không dùng Wire. `module.New()` đọc config và wire toàn bộ dependency; kiểu `Module` implement `app.Module` của `pkg/core/app` (`Name`, `Mount`, `Start`, `Stop`) và có `ServerConfig()` cho lúc chạy riêng. Module khác chỉ được import package `module`, không bao giờ import `internal/` của service khác (compiler chặn).
+  - `cmd/main.go`: chỉ gọi `module.New()` rồi `app.Run(ctx, m.ServerConfig(), m)`. `app.Run` dùng chung middleware (RequestID → metrics nếu có → Logger → ErrorLogger → Recover → Context), thứ tự tắt: drain HTTP → `Stop` module theo thứ tự ngược → huỷ context worker.
   - `internal/worker/`: Tầng background workers, Kafka consumers, và blockchain confirmation polling. Bộ poller Outbox chung nằm tại `pkg/core/database/outbox_worker.go`.
 - **Database Access & Concurrency**: Native SQL với `pgx/v5` (`pgxpool.Pool`), `database.DBTX`, `database.ResolveExecutor`, và `database.WithinTransaction` context propagation. Tuyệt đối không dùng ORM (GORM đã bị loại bỏ hoàn toàn khỏi toàn bộ workspace).
 - **Core Observability**: Tất cả microservices sử dụng trực tiếp `pkg/core/telemetry` để thu thập Prometheus metrics qua endpoint `/metrics`.

@@ -1,4 +1,5 @@
-package di
+// Package module wires auth-svc so it runs as its own binary or inside a combined one.
+package module
 
 import (
 	"context"
@@ -6,10 +7,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/config"
@@ -19,14 +21,24 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/sso"
 )
 
-// App holds all application dependencies and the HTTP server.
-type App struct {
-	Config *config.Config
-	Echo   *echo.Echo
+// Module is the auth bounded context: users, admins, tenants and token issuing.
+type Module struct {
+	cfg        *config.Config
+	log        logger.Logger
+	metrics    *telemetry.Metrics
+	db         *pgxpool.Pool
+	jwtManager *security.JWTManager
+	handlers   http.Handlers
 }
 
-// InitApp creates and wires all dependencies manually without code generation.
-func InitApp(cfg *config.Config) (*App, func(), error) {
+var _ app.Module = (*Module)(nil)
+
+// New loads the auth config from the environment and wires every dependency.
+func New() (*Module, error) {
+	return newModule(config.LoadConfig())
+}
+
+func newModule(cfg *config.Config) (*Module, error) {
 	// 1. Logger
 	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
 		Path:                 cfg.Logger.Path,
@@ -54,7 +66,7 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 		RefreshExpiry: time.Duration(cfg.Auth.RefreshTokenExpireMinute) * time.Minute,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("jwt manager: %w", err)
+		return nil, fmt.Errorf("jwt manager: %w", err)
 	}
 
 	// 4. Database
@@ -72,14 +84,14 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 
 	db, err := database.InitDatabase(context.Background(), dbConfig)
 	if err != nil {
-		return nil, nil, fmt.Errorf("init database: %w", err)
+		return nil, fmt.Errorf("init database: %w", err)
 	}
 
 	// 5. Broker SSO (OIDC)
 	secretCipher, ticketCipher, err := newSSOCiphers(cfg, appLogger)
 	if err != nil {
 		_ = database.CloseDatabase(db)
-		return nil, nil, err
+		return nil, err
 	}
 	ssoClient := sso.NewClient(ticketCipher, sso.Config{
 		AllowedRedirectURIs: cfg.Auth.SSO.AllowedRedirectURIs,
@@ -94,41 +106,38 @@ func InitApp(cfg *config.Config) (*App, func(), error) {
 	tenantUserRepo := repository.NewTenantUserRepository(db)
 	authService := service.NewAuthService(userRepo, adminRepo, tenantRepo, tenantUserRepo, ssoClient, secretCipher, jwtManager, appLogger)
 
-	// 7. Handlers & HTTP App
-	authHandler := http.NewAuthHandler(appLogger, authService)
-	handlers := http.Handlers{
-		AuthHandler: authHandler,
+	// 7. Handlers
+	return &Module{
+		cfg:        cfg,
+		log:        appLogger,
+		metrics:    metrics,
+		db:         db,
+		jwtManager: jwtManager,
+		handlers:   http.Handlers{AuthHandler: http.NewAuthHandler(appLogger, authService)},
+	}, nil
+}
+
+func (m *Module) Name() string { return "auth" }
+
+// ServerConfig is how auth-svc serves HTTP when it runs alone.
+func (m *Module) ServerConfig() app.Config {
+	return app.Config{
+		Addr:           ":" + m.cfg.Server.Port,
+		ReadBufferSize: m.cfg.Server.ReadBufferSize,
+		Logger:         m.log,
+		RequestMetrics: m.metrics.Middleware(),
 	}
+}
 
-	readBufferSize := cfg.Server.ReadBufferSize
-	if readBufferSize <= 0 {
-		readBufferSize = 16 * 1024
-	}
+func (m *Module) Mount(e *echo.Echo) {
+	http.SetupRoutes(e, m.handlers, m.metrics, m.jwtManager)
+}
 
-	e := echo.New()
-	e.HideBanner = true
-	if readBufferSize > 0 {
-		e.Server.MaxHeaderBytes = readBufferSize
-	}
-	e.Use(
-		middleware.RequestID(),
-		metrics.Middleware(),
-		middleware.Logger(appLogger),
-		middleware.ErrorLogger(appLogger),
-		middleware.Recover(appLogger),
-		middleware.Context(),
-	)
+// Start is a no-op: auth has no background workers.
+func (m *Module) Start(context.Context) error { return nil }
 
-	http.SetupRoutes(e, handlers, metrics, jwtManager)
-
-	cleanup := func() {
-		_ = database.CloseDatabase(db)
-	}
-
-	return &App{
-		Config: cfg,
-		Echo:   e,
-	}, cleanup, nil
+func (m *Module) Stop(context.Context) error {
+	return database.CloseDatabase(m.db)
 }
 
 // newSSOCiphers returns the cipher for tenant SSO secrets (nil without

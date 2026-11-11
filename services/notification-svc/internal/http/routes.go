@@ -14,17 +14,6 @@ type Handlers struct {
 	NotificationHandler *NotificationHandler
 }
 
-// SetupMiddlewares attaches the server global middleware pipeline.
-func SetupMiddlewares(e *echo.Echo, log logger.Logger) {
-	e.Use(
-		middleware.RequestID(),
-		middleware.Logger(log),
-		middleware.ErrorLogger(log),
-		middleware.Recover(log),
-		middleware.Context(),
-	)
-}
-
 // SetupRoutes registers notification routes. test-send and preview are admin-only:
 // test-send dispatches emails/alerts to arbitrary addresses/chats (anti-spam protection),
 // and preview allows administrative inspection of rendered templates.

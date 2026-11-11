@@ -14,17 +14,6 @@ type Handlers struct {
 	PayoutHandler *PayoutHandler
 }
 
-// SetupMiddlewares attaches the server global middleware pipeline.
-func SetupMiddlewares(e *echo.Echo, appLogger logger.Logger) {
-	e.Use(
-		middleware.RequestID(),
-		middleware.Logger(appLogger),
-		middleware.ErrorLogger(appLogger),
-		middleware.Recover(appLogger),
-		middleware.Context(),
-	)
-}
-
 // SetupRoutes registers payout routes:
 // - Public: /health (unauthenticated)
 // - Authenticated: GET /api/v1/payouts/:withdrawal_id (User or Admin token, IDOR-protected)
