@@ -29,6 +29,7 @@ type Module struct {
 	jwtManager  *security.JWTManager
 	notifSvc    service.NotificationService
 	sub         messaging.Subscriber
+	subOwned    bool
 	dedup       idempotency.Deduplicator
 	notifWorker *worker.NotificationWorker
 	stopConsume context.CancelFunc
@@ -36,8 +37,26 @@ type Module struct {
 
 var _ app.Module = (*Module)(nil)
 
+// Option configures the notification module.
+type Option func(*options)
+
+type options struct {
+	sub messaging.Subscriber
+}
+
+// WithSubscriber allows injecting a shared subscriber.
+func WithSubscriber(sub messaging.Subscriber) Option {
+	return func(o *options) {
+		o.sub = sub
+	}
+}
+
 // New loads the notification config from the environment and wires every dependency.
-func New() (*Module, error) {
+func New(opts ...Option) (*Module, error) {
+	var opt options
+	for _, fn := range opts {
+		fn(&opt)
+	}
 	cfg := config.LoadConfig()
 	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
 		Level:  cfg.Logger.Level,
@@ -139,10 +158,18 @@ func New() (*Module, error) {
 	)
 
 	var sub messaging.Subscriber
-	if len(cfg.Kafka.Brokers) > 0 {
+	var subOwned bool
+	if opt.sub != nil {
+		sub = opt.sub
+	} else if len(cfg.Kafka.Brokers) > 0 {
 		subCfg := messaging.DefaultSubscriberConfig()
 		subCfg.Logger = appLogger
 		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers, subCfg)
+		subOwned = true
+	} else {
+		sub = messaging.NewMemoryBus(appLogger)
+		subOwned = true
+		appLogger.Info("using in-memory message bus for local/dev mode")
 	}
 
 	return &Module{
@@ -151,6 +178,7 @@ func New() (*Module, error) {
 		jwtManager:  jwtManager,
 		notifSvc:    notifSvc,
 		sub:         sub,
+		subOwned:    subOwned,
 		dedup:       dedup,
 		notifWorker: worker.NewNotificationWorker(sub, notifSvc, cfg.Kafka.Topic, cfg.Kafka.GroupID, appLogger),
 	}, nil
@@ -178,7 +206,7 @@ func (m *Module) Start(ctx context.Context) error {
 	if err := m.notifWorker.Start(consumeCtx); err != nil {
 		m.log.Warn("failed to start notification worker (Kafka might be offline)", logger.Error(err))
 	} else {
-		m.log.Info("notification worker subscribed to Kafka",
+		m.log.Info("notification worker subscribed to message bus",
 			logger.String("topic", m.cfg.Kafka.Topic),
 			logger.String("group", m.cfg.Kafka.GroupID),
 		)
@@ -192,7 +220,7 @@ func (m *Module) Stop(context.Context) error {
 		m.stopConsume()
 	}
 	var errs []error
-	if m.sub != nil {
+	if m.subOwned && m.sub != nil {
 		errs = append(errs, m.sub.Close())
 	}
 	if m.dedup != nil {

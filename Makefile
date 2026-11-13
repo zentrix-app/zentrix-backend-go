@@ -29,6 +29,8 @@ all: build
 test:
 	@echo "==> Running tests in pkg/core..."
 	@cd pkg/core && go test -v $(RACE_FLAG) ./...
+	@echo "==> Running tests in cmd/server..."
+	@cd cmd/server && go test -v $(RACE_FLAG) ./...
 	@echo "==> Running tests in services/auth-svc..."
 	@cd services/auth-svc && go test -v $(RACE_FLAG) ./...
 	@echo "==> Running tests in services/wallet-svc..."
@@ -55,6 +57,8 @@ test-pg:
 # Build binaries for all services and tools
 build:
 	@mkdir -p bin
+	@echo "==> Building cmd/server (Zentrix Monoservice)..."
+	@go build -o bin/zentrix-server ./cmd/server
 	@echo "==> Building services/auth-svc..."
 	@go build -o bin/auth-svc ./services/auth-svc/cmd/main.go
 	@echo "==> Building services/wallet-svc..."
@@ -69,7 +73,7 @@ build:
 	@go build -o bin/migrate ./cmd/migrate
 	@echo "==> Building tools/broker-sim..."
 	@go build -o bin/broker-sim ./tools/broker-sim
-	@echo "==> All 7 binaries successfully built in bin/!"
+	@echo "==> All 8 binaries successfully built in bin/!"
 
 # Build Docker images for all microservices and migrate
 docker-build:
@@ -91,6 +95,7 @@ docker-build:
 lint:
 	@echo "==> Running go vet across workspace..."
 	@cd pkg/core && go vet ./...
+	@cd cmd/server && go vet ./...
 	@cd services/auth-svc && go vet ./...
 	@cd services/wallet-svc && go vet ./...
 	@cd services/broker-svc && go vet ./...
@@ -131,6 +136,12 @@ lint-all: lint hawk
 	@echo "==> All static analysis checks passed successfully!"
 
 # Run services locally
+run-server: jwt-keys
+	@echo "==> Starting Zentrix Monoservice on :8080..."
+	@AUTH_JWT_PRIVATE_KEY_FILE="$$(pwd)/.keys/jwt_private.pem" \
+	 AUTH_JWT_PUBLIC_KEY_FILE="$$(pwd)/.keys/jwt_public.pem" \
+	 go run ./cmd/server
+
 run-auth:
 	@echo "==> Starting auth-svc on :8080..."
 	@cd services/auth-svc && go run cmd/main.go
@@ -155,6 +166,8 @@ run-notif:
 tidy:
 	@echo "==> Tidying pkg/core..."
 	@cd pkg/core && go mod tidy
+	@echo "==> Tidying cmd/server..."
+	@cd cmd/server && go mod tidy
 	@echo "==> Tidying services/auth-svc..."
 	@cd services/auth-svc && go mod tidy
 	@echo "==> Tidying services/wallet-svc..."

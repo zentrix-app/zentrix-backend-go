@@ -1197,7 +1197,7 @@ var SwaggerInfo = &swag.Spec{
 	Schemes:          []string{},
 	Title:            "Zentrix Wallet & Affiliate Service API",
 	Description:      "Microservice Quản lý Sổ cái, Cây Affiliate F0/F1/F2, Giao kèo hoa hồng R1/R2 và Rút tiền BEP-20.",
-	InfoInstanceName: "swagger",
+	InfoInstanceName: "wallet",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",
 	RightDelim:       "}}",

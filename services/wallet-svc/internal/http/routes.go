@@ -29,7 +29,8 @@ func SetupRoutes(
 	jwtManager *security.JWTManager,
 	tenantUserRepo repository.TenantUserRepository,
 ) {
-	e.GET("/swagger/*", echoSwagger.WrapHandler)
+	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("wallet")))
+	e.GET("/swagger/wallet/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("wallet")))
 	e.GET("/health", healthCheck)
 	if metrics != nil {
 		e.GET("/metrics", metrics.Handler)

@@ -19,7 +19,8 @@ type Handlers struct {
 // and preview allows administrative inspection of rendered templates.
 func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvider string, log logger.Logger, jwtManager *security.JWTManager) {
 	// Swagger UI documentation
-	e.GET("/swagger/*", echoSwagger.WrapHandler)
+	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("notification")))
+	e.GET("/swagger/notification/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("notification")))
 
 	handler := NewNotificationHandler(notifSvc, emailProvider, log)
 

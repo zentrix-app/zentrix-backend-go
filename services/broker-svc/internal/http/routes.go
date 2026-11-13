@@ -20,7 +20,8 @@ type Handlers struct {
 // with an HMAC signature (see webhook_auth.go); everything else is admin-only.
 func SetupRoutes(e *echo.Echo, handler *BrokerHandler, appLogger logger.Logger, jwtManager *security.JWTManager, webhooks map[string]config.WebhookSource) {
 	// Swagger UI documentation
-	e.GET("/swagger/*", echoSwagger.WrapHandler)
+	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("broker")))
+	e.GET("/swagger/broker/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("broker")))
 
 	// Liveness / readiness probe
 	e.GET("/health", handler.HealthCheck)

@@ -14,6 +14,7 @@ type MemoryBus struct {
 	subscribers map[string][]Handler
 	logger      logger.Logger
 	closed      bool
+	wg          sync.WaitGroup
 }
 
 // NewMemoryBus creates a new in-memory message bus.
@@ -44,7 +45,11 @@ func (m *MemoryBus) Publish(ctx context.Context, topic string, key string, paylo
 	// soon as the response is written; handlers must outlive it.
 	hctx := context.WithoutCancel(ctx)
 	for _, h := range handlers {
-		go m.dispatch(hctx, topic, key, payload, h)
+		m.wg.Add(1)
+		go func(fn Handler) {
+			defer m.wg.Done()
+			m.dispatch(hctx, topic, key, payload, fn)
+		}(h)
 	}
 	return nil
 }
@@ -86,11 +91,16 @@ func (m *MemoryBus) Subscribe(ctx context.Context, topic string, groupID string,
 	return nil
 }
 
-// Close clears all subscribers and marks the bus closed.
+// Close clears all subscribers and marks the bus closed, waiting for active handlers to drain.
 func (m *MemoryBus) Close() error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil
+	}
 	m.closed = true
 	m.subscribers = make(map[string][]Handler)
+	m.mu.Unlock()
+	m.wg.Wait()
 	return nil
 }

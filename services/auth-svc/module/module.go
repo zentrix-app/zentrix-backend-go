@@ -27,18 +27,37 @@ type Module struct {
 	log        logger.Logger
 	metrics    *telemetry.Metrics
 	db         *pgxpool.Pool
+	dbOwned    bool
 	jwtManager *security.JWTManager
 	handlers   http.Handlers
 }
 
 var _ app.Module = (*Module)(nil)
 
-// New loads the auth config from the environment and wires every dependency.
-func New() (*Module, error) {
-	return newModule(config.LoadConfig())
+// Option configures the auth module.
+type Option func(*options)
+
+type options struct {
+	db *pgxpool.Pool
 }
 
-func newModule(cfg *config.Config) (*Module, error) {
+// WithDatabase allows sharing an existing database pool.
+func WithDatabase(db *pgxpool.Pool) Option {
+	return func(o *options) {
+		o.db = db
+	}
+}
+
+// New loads the auth config from the environment and wires every dependency.
+func New(opts ...Option) (*Module, error) {
+	var opt options
+	for _, fn := range opts {
+		fn(&opt)
+	}
+	return newModule(config.LoadConfig(), opt)
+}
+
+func newModule(cfg *config.Config, opt options) (*Module, error) {
 	// 1. Logger
 	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
 		Path:                 cfg.Logger.Path,
@@ -70,27 +89,36 @@ func newModule(cfg *config.Config) (*Module, error) {
 	}
 
 	// 4. Database
-	dbConfig := database.DatabaseConfig{
-		Host:            cfg.Database.Host,
-		Port:            cfg.Database.Port,
-		User:            cfg.Database.User,
-		Password:        cfg.Database.Password,
-		DBName:          cfg.Database.DBName,
-		SSLMode:         cfg.Database.SSLMode,
-		MaxOpenConns:    cfg.Database.MaxOpenConns,
-		MaxIdleConns:    cfg.Database.MaxIdleConns,
-		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetime) * time.Hour,
-	}
-
-	db, err := database.InitDatabase(context.Background(), dbConfig)
-	if err != nil {
-		return nil, fmt.Errorf("init database: %w", err)
+	var db *pgxpool.Pool
+	var dbOwned bool
+	if opt.db != nil {
+		db = opt.db
+	} else {
+		dbConfig := database.DatabaseConfig{
+			Host:            cfg.Database.Host,
+			Port:            cfg.Database.Port,
+			User:            cfg.Database.User,
+			Password:        cfg.Database.Password,
+			DBName:          cfg.Database.DBName,
+			SSLMode:         cfg.Database.SSLMode,
+			MaxOpenConns:    cfg.Database.MaxOpenConns,
+			MaxIdleConns:    cfg.Database.MaxIdleConns,
+			ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetime) * time.Hour,
+		}
+		var err error
+		db, err = database.InitDatabase(context.Background(), dbConfig)
+		if err != nil {
+			return nil, fmt.Errorf("init database: %w", err)
+		}
+		dbOwned = true
 	}
 
 	// 5. Broker SSO (OIDC)
 	secretCipher, ticketCipher, err := newSSOCiphers(cfg, appLogger)
 	if err != nil {
-		_ = database.CloseDatabase(db)
+		if dbOwned {
+			_ = database.CloseDatabase(db)
+		}
 		return nil, err
 	}
 	ssoClient := sso.NewClient(ticketCipher, sso.Config{
@@ -112,6 +140,7 @@ func newModule(cfg *config.Config) (*Module, error) {
 		log:        appLogger,
 		metrics:    metrics,
 		db:         db,
+		dbOwned:    dbOwned,
 		jwtManager: jwtManager,
 		handlers:   http.Handlers{AuthHandler: http.NewAuthHandler(appLogger, authService)},
 	}, nil
@@ -137,7 +166,10 @@ func (m *Module) Mount(e *echo.Echo) {
 func (m *Module) Start(context.Context) error { return nil }
 
 func (m *Module) Stop(context.Context) error {
-	return database.CloseDatabase(m.db)
+	if m.dbOwned && m.db != nil {
+		return database.CloseDatabase(m.db)
+	}
+	return nil
 }
 
 // newSSOCiphers returns the cipher for tenant SSO secrets (nil without
