@@ -174,3 +174,53 @@ func TestRefreshRejections(t *testing.T) {
 		})
 	}
 }
+
+func TestRefreshToken_RevocationAndRotation(t *testing.T) {
+	f := newRefreshFixture(t)
+	token := f.userRefresh(t)
+
+	// 1. First refresh succeeds and issues a new pair
+	res1, err := f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: token})
+	if err != nil {
+		t.Fatalf("first refresh failed: %v", err)
+	}
+	if res1.AccessToken == "" || res1.RefreshToken == "" {
+		t.Fatal("expected non-empty token pair")
+	}
+
+	// 2. Second refresh with the SAME token MUST FAIL (Token Rotation / Revocation check)
+	_, err = f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: token})
+	wantErr(t, err, ErrUnauthorized)
+
+	// 3. Refresh with the newly issued token succeeds
+	res2, err := f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: res1.RefreshToken})
+	if err != nil {
+		t.Fatalf("refresh with rotated token failed: %v", err)
+	}
+	if res2.RefreshToken == "" || res2.RefreshToken == res1.RefreshToken {
+		t.Fatal("expected new refresh token after rotation")
+	}
+
+	// 4. Old rotated token is also now revoked
+	_, err = f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: res1.RefreshToken})
+	wantErr(t, err, ErrUnauthorized)
+}
+
+func TestAuthService_Logout(t *testing.T) {
+	f := newRefreshFixture(t)
+	token := f.userRefresh(t)
+
+	// Logout invalidates the token
+	err := f.svc.Logout(context.Background(), &dto.LogoutRequest{RefreshToken: token})
+	if err != nil {
+		t.Fatalf("logout failed: %v", err)
+	}
+
+	// Attempting to refresh with logged-out token fails
+	_, err = f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: token})
+	wantErr(t, err, ErrUnauthorized)
+
+	// Logout with empty token returns ErrBadRequest
+	err = f.svc.Logout(context.Background(), &dto.LogoutRequest{RefreshToken: ""})
+	wantErr(t, err, ErrBadRequest)
+}

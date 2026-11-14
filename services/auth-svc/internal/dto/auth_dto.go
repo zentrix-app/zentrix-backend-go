@@ -66,6 +66,11 @@ type RefreshTokenResponse struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+// LogoutRequest invalidates a refresh token so it cannot be used again.
+type LogoutRequest struct {
+	RefreshToken string `json:"refresh_token" validate:"required"`
+}
+
 // Deprecated: Legacy LoginRequest for backwards compatibility.
 type LoginRequest struct {
 	Email     string `json:"email" validate:"required,email"`

@@ -72,12 +72,15 @@ func main() {
 		logger.String("dbname", dbConfig.DBName),
 	)
 
-	// 4. Initialize shared in-memory event bus
-	sharedBus := messaging.NewMemoryBus(appLogger)
+	// 4. Initialize shared in-memory event bus with synchronous dispatch for reliable outbox delivery
+	sharedBus := messaging.NewMemoryBus(appLogger).WithOptions(
+		messaging.WithSyncDispatch(true),
+		messaging.WithHandlerTimeout(5*time.Second),
+	)
 	defer func() {
 		_ = sharedBus.Close()
 	}()
-	appLogger.Info("using shared in-memory event bus for inter-module domain events")
+	appLogger.Info("using shared in-memory event bus with synchronous outbox dispatch for inter-module domain events")
 
 	// 5. Initialize all 5 domain modules with shared dependencies
 	authMod, err := authModule.New(authModule.WithDatabase(sharedPool))

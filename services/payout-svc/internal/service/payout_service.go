@@ -66,6 +66,9 @@ func NewPayoutService(
 	timeout time.Duration,
 	log logger.Logger,
 ) PayoutService {
+	if log == nil {
+		log = logger.NewNopLogger()
+	}
 	return &payoutService{
 		repo:                  repo,
 		outbox:                outbox,

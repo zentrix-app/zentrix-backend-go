@@ -38,6 +38,7 @@ func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jw
 	auth.POST("/sso/authorize", handlers.AuthHandler.SSOAuthorize)
 	auth.POST("/sso/callback", handlers.AuthHandler.SSOLogin)
 	auth.POST("/token/refresh", handlers.AuthHandler.RefreshToken)
+	auth.POST("/logout", handlers.AuthHandler.Logout)
 
 	protected := auth.Group("", middleware.AuthMiddleware(jwtManager))
 	protected.GET("/me", handlers.AuthHandler.GetProfile)

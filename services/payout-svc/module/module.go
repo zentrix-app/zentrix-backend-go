@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -50,9 +51,10 @@ var _ app.Module = (*Module)(nil)
 type Option func(*options)
 
 type options struct {
-	pool *pgxpool.Pool
-	pub  messaging.Publisher
-	sub  messaging.Subscriber
+	pool        *pgxpool.Pool
+	pub         messaging.Publisher
+	sub         messaging.Subscriber
+	chainClient blockchain.ChainClient
 }
 
 // WithDatabase allows sharing an existing database pool.
@@ -67,6 +69,13 @@ func WithBus(pub messaging.Publisher, sub messaging.Subscriber) Option {
 	return func(o *options) {
 		o.pub = pub
 		o.sub = sub
+	}
+}
+
+// WithChainClient allows injecting a custom or mock ChainClient.
+func WithChainClient(client blockchain.ChainClient) Option {
+	return func(o *options) {
+		o.chainClient = client
 	}
 }
 
@@ -89,12 +98,32 @@ func New(opts ...Option) (*Module, error) {
 		logger.String("env", cfg.Environment),
 	)
 
-	// No real BSC client exists yet: refuse "bsc" mode instead of paying through the mock.
-	if cfg.Blockchain.Mode != "mock" || strings.EqualFold(cfg.Environment, "production") {
-		return nil, fmt.Errorf("no real chain client: only mock mode outside production is supported (mode=%s)", cfg.Blockchain.Mode)
+	var chainClient blockchain.ChainClient
+	if opt.chainClient != nil {
+		chainClient = opt.chainClient
+		appLogger.Info("using injected ChainClient")
+	} else if strings.EqualFold(cfg.Blockchain.Mode, "bsc") {
+		var err error
+		chainClient, err = blockchain.NewBscChainClient(blockchain.BscConfig{
+			RPCURL:              cfg.Blockchain.BSCRPCURL,
+			HotWalletPrivateKey: cfg.Blockchain.HotWalletPrivateKey,
+			USDTContractAddress: cfg.Blockchain.USDTContractAddress,
+			ChainID:             big.NewInt(cfg.Blockchain.ChainID),
+		}, appLogger)
+		if err != nil {
+			return nil, fmt.Errorf("init bsc chain client: %w", err)
+		}
+		appLogger.Info("using real BSC Chain Client",
+			logger.String("rpc_url", cfg.Blockchain.BSCRPCURL),
+			logger.String("contract", cfg.Blockchain.USDTContractAddress),
+		)
+	} else {
+		if strings.EqualFold(cfg.Environment, "production") {
+			return nil, fmt.Errorf("mock chain mode is forbidden in production environment")
+		}
+		chainClient = blockchain.NewMockChainClient(appLogger)
+		appLogger.Info("using Mock EVM Chain Client (dev/simulation mode)")
 	}
-	var chainClient blockchain.ChainClient = blockchain.NewMockChainClient(appLogger)
-	appLogger.Info("using Mock EVM Chain Client (dev/simulation mode)")
 
 	jwtManager, err := security.NewVerifierFromEnv()
 	if err != nil {

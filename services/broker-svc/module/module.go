@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
@@ -22,15 +23,16 @@ import (
 
 // Module is the broker ingestion bounded context: webhooks, statements and rebate events.
 type Module struct {
-	cfg        *config.Config
-	log        logger.Logger
-	pool       *pgxpool.Pool
-	poolOwned  bool
-	pub        messaging.Publisher
-	pubOwned   bool
-	jwtManager *security.JWTManager
-	handler    *http.BrokerHandler
-	puller     *service.StatementPuller
+	cfg          *config.Config
+	log          logger.Logger
+	pool         *pgxpool.Pool
+	poolOwned    bool
+	pub          messaging.Publisher
+	pubOwned     bool
+	jwtManager   *security.JWTManager
+	handler      *http.BrokerHandler
+	puller       *service.StatementPuller
+	outboxWorker *database.OutboxWorker
 
 	stopPull context.CancelFunc
 	pullDone chan struct{}
@@ -122,7 +124,15 @@ func New(opts ...Option) (*Module, error) {
 		pubOwned = true
 	}
 
-	processor := service.NewProcessor(repository.NewStore(pool), pub, appLogger)
+	var outboxWorker *database.OutboxWorker
+	var procOpts []service.ProcessorOption
+	if pool != nil {
+		outboxRepo := database.NewOutboxRepository(pool)
+		procOpts = append(procOpts, service.WithOutbox(outboxRepo))
+		outboxWorker = database.NewOutboxWorker(contracts.ServiceBroker, outboxRepo, pub, nil, appLogger, 1*time.Second)
+	}
+
+	processor := service.NewProcessor(repository.NewStore(pool), pub, appLogger, procOpts...)
 	sources := make(map[string]service.StatementSource, len(cfg.Statements))
 	for code, s := range cfg.Statements {
 		sources[code] = service.StatementSource{Code: code, TenantID: s.TenantID, URL: s.URL, Token: s.Token}
@@ -142,15 +152,16 @@ func New(opts ...Option) (*Module, error) {
 	}
 
 	return &Module{
-		cfg:        cfg,
-		log:        appLogger,
-		pool:       pool,
-		poolOwned:  poolOwned,
-		pub:        pub,
-		pubOwned:   pubOwned,
-		jwtManager: jwtManager,
-		handler:    http.NewBrokerHandler(processor, puller, cfg.Tenants, appLogger),
-		puller:     puller,
+		cfg:          cfg,
+		log:          appLogger,
+		pool:         pool,
+		poolOwned:    poolOwned,
+		pub:          pub,
+		pubOwned:     pubOwned,
+		jwtManager:   jwtManager,
+		handler:      http.NewBrokerHandler(processor, puller, cfg.Tenants, appLogger),
+		puller:       puller,
+		outboxWorker: outboxWorker,
 	}, nil
 }
 
@@ -171,6 +182,9 @@ func (m *Module) Mount(e *echo.Echo) {
 
 // Start pulls yesterday's statement of every source, once a day.
 func (m *Module) Start(ctx context.Context) error {
+	if m.outboxWorker != nil {
+		m.outboxWorker.Start(ctx)
+	}
 	pullCtx, cancel := context.WithCancel(ctx)
 	m.stopPull = cancel
 	m.pullDone = make(chan struct{})
@@ -182,6 +196,9 @@ func (m *Module) Start(ctx context.Context) error {
 }
 
 func (m *Module) Stop(ctx context.Context) error {
+	if m.outboxWorker != nil {
+		m.outboxWorker.Stop()
+	}
 	var errs []error
 	if m.stopPull != nil {
 		m.stopPull()

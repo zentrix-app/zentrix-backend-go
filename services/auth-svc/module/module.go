@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
+	"github.com/redis/go-redis/v9"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -38,13 +39,21 @@ var _ app.Module = (*Module)(nil)
 type Option func(*options)
 
 type options struct {
-	db *pgxpool.Pool
+	db         *pgxpool.Pool
+	tokenStore service.TokenStore
 }
 
 // WithDatabase allows sharing an existing database pool.
 func WithDatabase(db *pgxpool.Pool) Option {
 	return func(o *options) {
 		o.db = db
+	}
+}
+
+// WithTokenStore allows injecting a custom TokenStore (e.g. for testing or external Redis).
+func WithTokenStore(ts service.TokenStore) Option {
+	return func(o *options) {
+		o.tokenStore = ts
 	}
 }
 
@@ -127,14 +136,22 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		HTTPTimeout:         time.Duration(cfg.Auth.SSO.HTTPTimeoutSecond) * time.Second,
 	})
 
-	// 6. Repositories & Services
+	// 6. Token Revocation Store
+	var tokenStore service.TokenStore
+	if opt.tokenStore != nil {
+		tokenStore = opt.tokenStore
+	} else {
+		tokenStore = initTokenStore(cfg, appLogger)
+	}
+
+	// 7. Repositories & Services
 	userRepo := repository.NewUserRepository(db)
 	adminRepo := repository.NewAdminRepository(db)
 	tenantRepo := repository.NewTenantRepository(db)
 	tenantUserRepo := repository.NewTenantUserRepository(db)
-	authService := service.NewAuthService(userRepo, adminRepo, tenantRepo, tenantUserRepo, ssoClient, secretCipher, jwtManager, appLogger)
+	authService := service.NewAuthService(userRepo, adminRepo, tenantRepo, tenantUserRepo, ssoClient, secretCipher, jwtManager, appLogger, tokenStore)
 
-	// 7. Handlers
+	// 8. Handlers
 	return &Module{
 		cfg:        cfg,
 		log:        appLogger,
@@ -144,6 +161,30 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		jwtManager: jwtManager,
 		handlers:   http.Handlers{AuthHandler: http.NewAuthHandler(appLogger, authService)},
 	}, nil
+}
+
+func initTokenStore(cfg *config.Config, log logger.Logger) service.TokenStore {
+	redisAddr := cfg.Redis.Default.Address
+	if redisAddr == "" {
+		log.Info("redis address not configured for auth-svc: using in-memory token store")
+		return service.NewInMemoryTokenStore()
+	}
+	redisClient := redis.NewClient(&redis.Options{
+		Addr:     redisAddr,
+		Password: cfg.Redis.Default.Password,
+		DB:       cfg.Redis.Default.DB,
+	})
+	pingCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := redisClient.Ping(pingCtx).Err(); err != nil {
+		log.Warn("failed to connect to redis for auth token revocation, falling back to in-memory store",
+			logger.String("redis_addr", redisAddr),
+			logger.Error(err),
+		)
+		return service.NewInMemoryTokenStore()
+	}
+	log.Info("connected to redis for auth token revocation", logger.String("redis_addr", redisAddr))
+	return service.NewTokenStore(redisClient, log)
 }
 
 func (m *Module) Name() string { return "auth" }
