@@ -9,7 +9,7 @@
 - [project] Flat idiomatic Go layout with internal/entity, repository, and http handlers (no domain/ wrapper) → project-conventions.md
 - [project] 100% Echo v4 HTTP transport across all 5 microservices; zero Fiber → project-conventions.md
 - [project] Native SQL with pgx/v5 (pgxpool.Pool, DBTX, ResolveExecutor, WithinTransaction); zero GORM → project-conventions.md
-- [project] Explicit Manual DI without Wire code generation (di/app.go or cmd/main.go) → project-conventions.md
+- [project] Explicit Manual DI without Wire code generation (services/*/module, run by pkg/core/app) → project-conventions.md
 - [project] Financial math uses NUMERIC(20,6) with 6-decimal floor rounding and remainder to parent → project-conventions.md
 - [project] Microservices architecture: auth (:8080), wallet (:8081), broker (:8082), payout (:8083), notification (:8084) → tech-decisions.md
 - [project] Transactional Outbox pattern (outbox_messages, FOR UPDATE SKIP LOCKED) with Kafka KRaft → project-conventions.md

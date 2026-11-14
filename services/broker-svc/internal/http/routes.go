@@ -16,17 +16,6 @@ type Handlers struct {
 	BrokerHandler *BrokerHandler
 }
 
-// SetupMiddlewares attaches the server global middleware pipeline.
-func SetupMiddlewares(e *echo.Echo, appLogger logger.Logger) {
-	e.Use(
-		middleware.RequestID(),
-		middleware.Logger(appLogger),
-		middleware.ErrorLogger(appLogger),
-		middleware.Recover(appLogger),
-		middleware.Context(),
-	)
-}
-
 // SetupRoutes registers broker routes. Webhooks are authenticated per broker
 // with an HMAC signature (see webhook_auth.go); everything else is admin-only.
 func SetupRoutes(e *echo.Echo, handler *BrokerHandler, appLogger logger.Logger, jwtManager *security.JWTManager, webhooks map[string]config.WebhookSource) {

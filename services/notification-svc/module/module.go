@@ -1,0 +1,203 @@
+// Package module wires notification-svc so it runs as its own binary or inside a combined one.
+package module
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/labstack/echo/v4"
+	"github.com/redis/go-redis/v9"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/config"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/http"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/idempotency"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/sender"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/worker"
+)
+
+// Module is the notification bounded context: OTP emails, payout receipts and admin alerts.
+type Module struct {
+	cfg         *config.Config
+	log         logger.Logger
+	jwtManager  *security.JWTManager
+	notifSvc    service.NotificationService
+	sub         messaging.Subscriber
+	dedup       idempotency.Deduplicator
+	notifWorker *worker.NotificationWorker
+	stopConsume context.CancelFunc
+}
+
+var _ app.Module = (*Module)(nil)
+
+// New loads the notification config from the environment and wires every dependency.
+func New() (*Module, error) {
+	cfg := config.LoadConfig()
+	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
+		Level:  cfg.Logger.Level,
+		Stdout: cfg.Logger.Stdout,
+		StSkip: 1,
+	}))
+	appLogger.Info("starting notification service",
+		logger.String("port", cfg.Server.Port),
+		logger.String("email_provider", cfg.Email.Provider),
+		logger.String("env", cfg.Environment),
+	)
+
+	jwtManager, err := security.NewVerifierFromEnv()
+	if err != nil {
+		return nil, fmt.Errorf("init jwt verifier: %w", err)
+	}
+
+	// Email Sender (SMTP or Mock)
+	smtpReady := cfg.Email.Provider == "smtp" && cfg.Email.SMTP.Host != "" && cfg.Email.SMTP.User != ""
+	if strings.EqualFold(cfg.Environment, "production") {
+		if !smtpReady {
+			return nil, errors.New("production requires EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER set")
+		}
+		if cfg.Telegram.BotToken == "" || cfg.Telegram.AdminChatID == "" {
+			return nil, errors.New("production requires TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID for payout alerts")
+		}
+	}
+	var emailSender sender.EmailSender
+	if smtpReady {
+		emailSender = sender.NewSMTPEmailSender(
+			cfg.Email.SMTP.Host,
+			cfg.Email.SMTP.Port,
+			cfg.Email.SMTP.User,
+			cfg.Email.SMTP.Password,
+			cfg.Email.From.Email,
+			cfg.Email.From.Name,
+			appLogger,
+		)
+		appLogger.Info("using SMTP email sender",
+			logger.String("host", cfg.Email.SMTP.Host),
+			logger.String("port", cfg.Email.SMTP.Port),
+			logger.String("from", cfg.Email.From.Email),
+		)
+	} else {
+		emailSender = sender.NewMockEmailSender(appLogger)
+		appLogger.Info("using Mock in-memory email sender (local/test mode)")
+	}
+
+	// Telegram Sender (HTTP Bot API client or Mock)
+	var telegramSender sender.TelegramSender
+	if cfg.Telegram.BotToken != "" {
+		telegramSender = sender.NewHTTPTelegramSender(cfg.Telegram.BotToken, appLogger)
+		appLogger.Info("using HTTP Telegram sender",
+			logger.String("admin_chat_id", cfg.Telegram.AdminChatID),
+		)
+	} else {
+		telegramSender = sender.NewMockTelegramSender(appLogger)
+		appLogger.Info("using Mock in-memory Telegram sender (no bot token configured)")
+	}
+
+	// Redis Client & Idempotency Deduplicator
+	var redisClient *redis.Client
+	if cfg.Redis.Enabled {
+		redisAddr := cfg.Redis.Addr()
+		redisClient = redis.NewClient(&redis.Options{
+			Addr:     redisAddr,
+			Password: cfg.Redis.Password,
+			DB:       cfg.Redis.DB,
+		})
+
+		// Probe Redis connectivity with 2s timeout
+		pingCtx, pingCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if err := redisClient.Ping(pingCtx).Err(); err != nil {
+			appLogger.Warn("Redis ping check failed; deduplicator will fall back to in-memory",
+				logger.String("redis_addr", redisAddr),
+				logger.Error(err),
+			)
+		} else {
+			appLogger.Info("connected to Redis for event deduplication",
+				logger.String("redis_addr", redisAddr),
+				logger.Int("db", cfg.Redis.DB),
+			)
+		}
+		pingCancel()
+	} else {
+		appLogger.Info("Redis not enabled; using in-memory deduplicator")
+	}
+
+	// Fails open: if Redis errors, dedup falls back to per-process memory, so replicas may double-send.
+	dedup := idempotency.NewDeduplicator(redisClient, cfg.Idempotency.TTL, cfg.Idempotency.Prefix, appLogger)
+
+	// Core Notification Service
+	notifSvc := service.NewNotificationService(
+		emailSender,
+		telegramSender,
+		dedup,
+		cfg.Telegram.AdminChatID,
+		appLogger,
+	)
+
+	var sub messaging.Subscriber
+	if len(cfg.Kafka.Brokers) > 0 {
+		subCfg := messaging.DefaultSubscriberConfig()
+		subCfg.Logger = appLogger
+		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers, subCfg)
+	}
+
+	return &Module{
+		cfg:         cfg,
+		log:         appLogger,
+		jwtManager:  jwtManager,
+		notifSvc:    notifSvc,
+		sub:         sub,
+		dedup:       dedup,
+		notifWorker: worker.NewNotificationWorker(sub, notifSvc, cfg.Kafka.Topic, cfg.Kafka.GroupID, appLogger),
+	}, nil
+}
+
+func (m *Module) Name() string { return "notification" }
+
+// ServerConfig is how notification-svc serves HTTP when it runs alone.
+func (m *Module) ServerConfig() app.Config {
+	return app.Config{
+		Addr:            ":" + m.cfg.Server.Port,
+		ReadBufferSize:  m.cfg.Server.ReadBufferSize,
+		ShutdownTimeout: 10 * time.Second,
+		Logger:          m.log,
+	}
+}
+
+func (m *Module) Mount(e *echo.Echo) {
+	http.SetupRoutes(e, m.notifSvc, m.cfg.Email.Provider, m.log, m.jwtManager)
+}
+
+func (m *Module) Start(ctx context.Context) error {
+	consumeCtx, cancel := context.WithCancel(ctx)
+	m.stopConsume = cancel
+	if err := m.notifWorker.Start(consumeCtx); err != nil {
+		m.log.Warn("failed to start notification worker (Kafka might be offline)", logger.Error(err))
+	} else {
+		m.log.Info("notification worker subscribed to Kafka",
+			logger.String("topic", m.cfg.Kafka.Topic),
+			logger.String("group", m.cfg.Kafka.GroupID),
+		)
+	}
+	return nil
+}
+
+// Stop ends consuming; an in-flight message is not committed and is redelivered on restart.
+func (m *Module) Stop(context.Context) error {
+	if m.stopConsume != nil {
+		m.stopConsume()
+	}
+	var errs []error
+	if m.sub != nil {
+		errs = append(errs, m.sub.Close())
+	}
+	if m.dedup != nil {
+		errs = append(errs, m.dedup.Close())
+	}
+	_ = m.log.Sync()
+	return errors.Join(errs...)
+}
