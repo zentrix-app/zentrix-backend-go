@@ -237,3 +237,44 @@ func TestAdminRoutesRequireAdmin(t *testing.T) {
 		t.Errorf("admin csv: status %d, want 400", resp.StatusCode)
 	}
 }
+
+type repeatingReader struct {
+	remaining int64
+}
+
+func (r *repeatingReader) Read(p []byte) (n int, err error) {
+	if r.remaining <= 0 {
+		return 0, io.EOF
+	}
+	toRead := int64(len(p))
+	if toRead > r.remaining {
+		toRead = r.remaining
+	}
+	for i := int64(0); i < toRead; i++ {
+		p[i] = ' '
+	}
+	r.remaining -= toRead
+	return int(toRead), nil
+}
+
+func TestWebhook_PayloadLimit(t *testing.T) {
+	app := setupTestApp(t)
+
+	// Create oversized body using repeatingReader (25MB + 1KB) without high memory allocation
+	oversizedBody := &repeatingReader{remaining: MaxWebhookBodyBytes + 1024}
+
+	req := httptest.NewRequest("POST", "/api/v1/brokers/webhooks/exness", oversizedBody)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(HeaderWebhookTimestamp, strconv.FormatInt(time.Now().Unix(), 10))
+	req.Header.Set(HeaderWebhookSignature, "dummy-sig")
+
+	resp := testRequest(app, req)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected status 400 Bad Request for oversized webhook body, got %d", resp.StatusCode)
+	}
+
+	body, _ := io.ReadAll(resp.Body)
+	if !bytes.Contains(body, []byte("exceeds maximum limit of 25MB")) {
+		t.Errorf("expected error message about 25MB limit, got: %s", string(body))
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -31,6 +32,8 @@ type Module struct {
 	log        logger.Logger
 	metrics    *telemetry.Metrics
 	pool       *pgxpool.Pool
+	poolOwned  bool
+	busOwned   bool
 	pub        messaging.Publisher
 	sub        messaging.Subscriber
 	jwtManager *security.JWTManager
@@ -44,8 +47,45 @@ type Module struct {
 
 var _ app.Module = (*Module)(nil)
 
+// Option configures the payout module.
+type Option func(*options)
+
+type options struct {
+	pool        *pgxpool.Pool
+	pub         messaging.Publisher
+	sub         messaging.Subscriber
+	chainClient blockchain.ChainClient
+}
+
+// WithDatabase allows sharing an existing database pool.
+func WithDatabase(pool *pgxpool.Pool) Option {
+	return func(o *options) {
+		o.pool = pool
+	}
+}
+
+// WithBus allows injecting a shared publisher and subscriber.
+func WithBus(pub messaging.Publisher, sub messaging.Subscriber) Option {
+	return func(o *options) {
+		o.pub = pub
+		o.sub = sub
+	}
+}
+
+// WithChainClient allows injecting a custom or mock ChainClient.
+func WithChainClient(client blockchain.ChainClient) Option {
+	return func(o *options) {
+		o.chainClient = client
+	}
+}
+
 // New loads the payout config from the environment and wires every dependency.
-func New() (*Module, error) {
+func New(opts ...Option) (*Module, error) {
+	var opt options
+	for _, fn := range opts {
+		fn(&opt)
+	}
+
 	cfg := config.LoadConfig()
 	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
 		Level:  cfg.Logger.Level,
@@ -58,45 +98,83 @@ func New() (*Module, error) {
 		logger.String("env", cfg.Environment),
 	)
 
-	// No real BSC client exists yet: refuse "bsc" mode instead of paying through the mock.
-	if cfg.Blockchain.Mode != "mock" || strings.EqualFold(cfg.Environment, "production") {
-		return nil, fmt.Errorf("no real chain client: only mock mode outside production is supported (mode=%s)", cfg.Blockchain.Mode)
+	var chainClient blockchain.ChainClient
+	if opt.chainClient != nil {
+		chainClient = opt.chainClient
+		appLogger.Info("using injected ChainClient")
+	} else if strings.EqualFold(cfg.Blockchain.Mode, "bsc") {
+		var err error
+		chainClient, err = blockchain.NewBscChainClient(blockchain.BscConfig{
+			RPCURL:              cfg.Blockchain.BSCRPCURL,
+			HotWalletPrivateKey: cfg.Blockchain.HotWalletPrivateKey,
+			USDTContractAddress: cfg.Blockchain.USDTContractAddress,
+			ChainID:             big.NewInt(cfg.Blockchain.ChainID),
+		}, appLogger)
+		if err != nil {
+			return nil, fmt.Errorf("init bsc chain client: %w", err)
+		}
+		appLogger.Info("using real BSC Chain Client",
+			logger.String("rpc_url", cfg.Blockchain.BSCRPCURL),
+			logger.String("contract", cfg.Blockchain.USDTContractAddress),
+		)
+	} else {
+		if strings.EqualFold(cfg.Environment, "production") {
+			return nil, fmt.Errorf("mock chain mode is forbidden in production environment")
+		}
+		chainClient = blockchain.NewMockChainClient(appLogger)
+		appLogger.Info("using Mock EVM Chain Client (dev/simulation mode)")
 	}
-	var chainClient blockchain.ChainClient = blockchain.NewMockChainClient(appLogger)
-	appLogger.Info("using Mock EVM Chain Client (dev/simulation mode)")
 
 	jwtManager, err := security.NewVerifierFromEnv()
 	if err != nil {
 		return nil, fmt.Errorf("init jwt verifier: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	pool, err := database.InitDatabase(ctx, database.DatabaseConfig{
-		Host:            cfg.Database.Host,
-		Port:            cfg.Database.Port,
-		User:            cfg.Database.User,
-		Password:        cfg.Database.Password,
-		DBName:          cfg.Database.DBName,
-		SSLMode:         cfg.Database.SSLMode,
-		MaxOpenConns:    cfg.Database.MaxOpenConns,
-		MaxIdleConns:    cfg.Database.MaxIdleConns,
-		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("database connection failed: %w", err)
+	var pool *pgxpool.Pool
+	var poolOwned bool
+	if opt.pool != nil {
+		pool = opt.pool
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var err error
+		pool, err = database.InitDatabase(ctx, database.DatabaseConfig{
+			Host:            cfg.Database.Host,
+			Port:            cfg.Database.Port,
+			User:            cfg.Database.User,
+			Password:        cfg.Database.Password,
+			DBName:          cfg.Database.DBName,
+			SSLMode:         cfg.Database.SSLMode,
+			MaxOpenConns:    cfg.Database.MaxOpenConns,
+			MaxIdleConns:    cfg.Database.MaxIdleConns,
+			ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("database connection failed: %w", err)
+		}
+		poolOwned = true
+		appLogger.Info("database connected for payout tracking")
 	}
-	appLogger.Info("database connected for payout tracking")
 
 	var pub messaging.Publisher
 	var sub messaging.Subscriber
-	if len(cfg.Kafka.Brokers) > 0 {
+	var busOwned bool
+	if opt.pub != nil && opt.sub != nil {
+		pub = opt.pub
+		sub = opt.sub
+	} else if len(cfg.Kafka.Brokers) > 0 {
 		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{Brokers: cfg.Kafka.Brokers})
 		// Payout handling is idempotent, so retry forever instead of dead-lettering a withdrawal.
 		subCfg := messaging.DefaultSubscriberConfig()
 		subCfg.MaxAttempts = 0
 		subCfg.Logger = appLogger
 		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers, subCfg)
+		busOwned = true
+	} else {
+		bus := messaging.NewMemoryBus(appLogger)
+		pub, sub = bus, bus
+		busOwned = true
+		appLogger.Info("using in-memory message bus for local/dev mode")
 	}
 
 	outboxRepo := database.NewOutboxRepository(pool)
@@ -116,6 +194,8 @@ func New() (*Module, error) {
 		log:          appLogger,
 		metrics:      metrics,
 		pool:         pool,
+		poolOwned:    poolOwned,
+		busOwned:     busOwned,
 		pub:          pub,
 		sub:          sub,
 		jwtManager:   jwtManager,
@@ -148,7 +228,7 @@ func (m *Module) Start(ctx context.Context) error {
 	if err := m.payoutWorker.Start(consumeCtx); err != nil {
 		m.log.Warn("failed to start payout worker", logger.Error(err))
 	} else {
-		m.log.Info("payout worker subscribed to Kafka",
+		m.log.Info("payout worker subscribed to message bus",
 			logger.String("topic", m.cfg.Kafka.Topics.Request),
 			logger.String("group", m.cfg.Kafka.GroupID),
 		)
@@ -166,13 +246,17 @@ func (m *Module) Stop(context.Context) error {
 	m.confWorker.Stop()
 	m.outboxWorker.Stop()
 	var errs []error
-	if m.sub != nil {
-		errs = append(errs, m.sub.Close())
+	if m.busOwned {
+		if m.sub != nil {
+			errs = append(errs, m.sub.Close())
+		}
+		if m.pub != nil && any(m.pub) != any(m.sub) {
+			errs = append(errs, m.pub.Close())
+		}
 	}
-	if m.pub != nil {
-		errs = append(errs, m.pub.Close())
+	if m.poolOwned && m.pool != nil {
+		errs = append(errs, database.CloseDatabase(m.pool))
 	}
-	errs = append(errs, database.CloseDatabase(m.pool))
 	_ = m.log.Sync()
 	return errors.Join(errs...)
 }

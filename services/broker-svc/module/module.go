@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
@@ -22,13 +23,16 @@ import (
 
 // Module is the broker ingestion bounded context: webhooks, statements and rebate events.
 type Module struct {
-	cfg        *config.Config
-	log        logger.Logger
-	pool       *pgxpool.Pool
-	pub        messaging.Publisher
-	jwtManager *security.JWTManager
-	handler    *http.BrokerHandler
-	puller     *service.StatementPuller
+	cfg          *config.Config
+	log          logger.Logger
+	pool         *pgxpool.Pool
+	poolOwned    bool
+	pub          messaging.Publisher
+	pubOwned     bool
+	jwtManager   *security.JWTManager
+	handler      *http.BrokerHandler
+	puller       *service.StatementPuller
+	outboxWorker *database.OutboxWorker
 
 	stopPull context.CancelFunc
 	pullDone chan struct{}
@@ -36,8 +40,35 @@ type Module struct {
 
 var _ app.Module = (*Module)(nil)
 
+// Option configures the broker module.
+type Option func(*options)
+
+type options struct {
+	pool *pgxpool.Pool
+	pub  messaging.Publisher
+}
+
+// WithDatabase allows sharing an existing database pool.
+func WithDatabase(pool *pgxpool.Pool) Option {
+	return func(o *options) {
+		o.pool = pool
+	}
+}
+
+// WithPublisher allows injecting a shared publisher.
+func WithPublisher(pub messaging.Publisher) Option {
+	return func(o *options) {
+		o.pub = pub
+	}
+}
+
 // New loads the broker config from the environment and wires every dependency.
-func New() (*Module, error) {
+func New(opts ...Option) (*Module, error) {
+	var opt options
+	for _, fn := range opts {
+		fn(&opt)
+	}
+
 	cfg := config.LoadConfig()
 	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
 		Level:  cfg.Logger.Level,
@@ -54,31 +85,54 @@ func New() (*Module, error) {
 		return nil, fmt.Errorf("init jwt verifier: %w", err)
 	}
 
-	// Without the database no account can be resolved, so do not start half-working.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	pool, err := database.InitDatabase(ctx, database.DatabaseConfig{
-		Host:            cfg.Database.Host,
-		Port:            cfg.Database.Port,
-		User:            cfg.Database.User,
-		Password:        cfg.Database.Password,
-		DBName:          cfg.Database.DBName,
-		SSLMode:         cfg.Database.SSLMode,
-		MaxOpenConns:    cfg.Database.MaxOpenConns,
-		MaxIdleConns:    cfg.Database.MaxIdleConns,
-		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("database connection failed: %w", err)
+	var pool *pgxpool.Pool
+	var poolOwned bool
+	if opt.pool != nil {
+		pool = opt.pool
+	} else {
+		// Without the database no account can be resolved, so do not start half-working.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var err error
+		pool, err = database.InitDatabase(ctx, database.DatabaseConfig{
+			Host:            cfg.Database.Host,
+			Port:            cfg.Database.Port,
+			User:            cfg.Database.User,
+			Password:        cfg.Database.Password,
+			DBName:          cfg.Database.DBName,
+			SSLMode:         cfg.Database.SSLMode,
+			MaxOpenConns:    cfg.Database.MaxOpenConns,
+			MaxIdleConns:    cfg.Database.MaxIdleConns,
+			ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("database connection failed: %w", err)
+		}
+		poolOwned = true
+		appLogger.Info("database connected successfully")
 	}
-	appLogger.Info("database connected successfully")
 
 	var pub messaging.Publisher
-	if len(cfg.Kafka.Brokers) > 0 {
+	var pubOwned bool
+	if opt.pub != nil {
+		pub = opt.pub
+	} else if len(cfg.Kafka.Brokers) > 0 {
 		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{Brokers: cfg.Kafka.Brokers})
+		pubOwned = true
+	} else {
+		pub = messaging.NewMemoryBus(appLogger)
+		pubOwned = true
 	}
 
-	processor := service.NewProcessor(repository.NewStore(pool), pub, appLogger)
+	var outboxWorker *database.OutboxWorker
+	var procOpts []service.ProcessorOption
+	if pool != nil {
+		outboxRepo := database.NewOutboxRepository(pool)
+		procOpts = append(procOpts, service.WithOutbox(outboxRepo))
+		outboxWorker = database.NewOutboxWorker(contracts.ServiceBroker, outboxRepo, pub, nil, appLogger, 1*time.Second)
+	}
+
+	processor := service.NewProcessor(repository.NewStore(pool), pub, appLogger, procOpts...)
 	sources := make(map[string]service.StatementSource, len(cfg.Statements))
 	for code, s := range cfg.Statements {
 		sources[code] = service.StatementSource{Code: code, TenantID: s.TenantID, URL: s.URL, Token: s.Token}
@@ -98,13 +152,16 @@ func New() (*Module, error) {
 	}
 
 	return &Module{
-		cfg:        cfg,
-		log:        appLogger,
-		pool:       pool,
-		pub:        pub,
-		jwtManager: jwtManager,
-		handler:    http.NewBrokerHandler(processor, puller, cfg.Tenants, appLogger),
-		puller:     puller,
+		cfg:          cfg,
+		log:          appLogger,
+		pool:         pool,
+		poolOwned:    poolOwned,
+		pub:          pub,
+		pubOwned:     pubOwned,
+		jwtManager:   jwtManager,
+		handler:      http.NewBrokerHandler(processor, puller, cfg.Tenants, appLogger),
+		puller:       puller,
+		outboxWorker: outboxWorker,
 	}, nil
 }
 
@@ -125,6 +182,9 @@ func (m *Module) Mount(e *echo.Echo) {
 
 // Start pulls yesterday's statement of every source, once a day.
 func (m *Module) Start(ctx context.Context) error {
+	if m.outboxWorker != nil {
+		m.outboxWorker.Start(ctx)
+	}
 	pullCtx, cancel := context.WithCancel(ctx)
 	m.stopPull = cancel
 	m.pullDone = make(chan struct{})
@@ -136,6 +196,9 @@ func (m *Module) Start(ctx context.Context) error {
 }
 
 func (m *Module) Stop(ctx context.Context) error {
+	if m.outboxWorker != nil {
+		m.outboxWorker.Stop()
+	}
 	var errs []error
 	if m.stopPull != nil {
 		m.stopPull()
@@ -145,10 +208,10 @@ func (m *Module) Stop(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("statement pull did not stop: %w", ctx.Err()))
 		}
 	}
-	if m.pub != nil {
+	if m.pubOwned && m.pub != nil {
 		errs = append(errs, m.pub.Close())
 	}
-	if m.pool != nil {
+	if m.poolOwned && m.pool != nil {
 		errs = append(errs, database.CloseDatabase(m.pool))
 	}
 	_ = m.log.Sync()

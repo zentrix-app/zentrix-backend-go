@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -160,4 +161,85 @@ func TestMemoryBus_ConcurrentPublishAndSubscribe(t *testing.T) {
 	}
 
 	wg.Wait()
+}
+
+func TestMemoryBus_SyncDispatch_Success(t *testing.T) {
+	bus := NewMemoryBus().WithOptions(WithSyncDispatch(true))
+	called := false
+
+	err := bus.Subscribe(context.Background(), "sync-topic", "g", func(ctx context.Context, key string, payload []byte) error {
+		called = true
+		if key != "key-1" || string(payload) != "hello" {
+			t.Errorf("unexpected key/payload: %s/%s", key, string(payload))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("subscribe failed: %v", err)
+	}
+
+	err = bus.Publish(context.Background(), "sync-topic", "key-1", []byte("hello"))
+	if err != nil {
+		t.Fatalf("publish failed: %v", err)
+	}
+	if !called {
+		t.Fatal("expected handler to be called synchronously")
+	}
+}
+
+func TestMemoryBus_SyncDispatch_PropagatesError(t *testing.T) {
+	bus := NewMemoryBus().WithOptions(WithSyncDispatch(true))
+	expectedErr := errors.New("db connection failure")
+
+	_ = bus.Subscribe(context.Background(), "fail-topic", "g", func(ctx context.Context, key string, payload []byte) error {
+		return expectedErr
+	})
+
+	err := bus.Publish(context.Background(), "fail-topic", "key-fail", []byte("data"))
+	if err == nil {
+		t.Fatal("expected error to propagate back to publisher, got nil")
+	}
+	if !errors.Is(err, expectedErr) {
+		t.Fatalf("expected error %v, got %v", expectedErr, err)
+	}
+}
+
+func TestMemoryBus_SyncDispatch_PerHandlerTimeout(t *testing.T) {
+	bus := NewMemoryBus().WithOptions(
+		WithSyncDispatch(true),
+		WithHandlerTimeout(20*time.Millisecond),
+	)
+
+	_ = bus.Subscribe(context.Background(), "timeout-topic", "g", func(ctx context.Context, key string, payload []byte) error {
+		select {
+		case <-time.After(100 * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+
+	err := bus.Publish(context.Background(), "timeout-topic", "key-slow", []byte("data"))
+	if err == nil {
+		t.Fatal("expected timeout error, got nil")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	}
+}
+
+func TestMemoryBus_SyncDispatch_RecoversPanic(t *testing.T) {
+	bus := NewMemoryBus().WithOptions(WithSyncDispatch(true))
+
+	_ = bus.Subscribe(context.Background(), "panic-topic", "g", func(ctx context.Context, key string, payload []byte) error {
+		panic("unexpected nil pointer")
+	})
+
+	err := bus.Publish(context.Background(), "panic-topic", "key-panic", []byte("data"))
+	if err == nil {
+		t.Fatal("expected error after panic, got nil")
+	}
+	if !strings.Contains(err.Error(), "panic in handler") {
+		t.Fatalf("expected panic error message, got %v", err)
+	}
 }

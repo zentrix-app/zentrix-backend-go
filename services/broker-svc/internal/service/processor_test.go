@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/testutil"
 )
@@ -371,5 +372,93 @@ func TestFetcherRejectsWrongDate(t *testing.T) {
 	_, err := HTTPFetcher{Client: srv.Client()}.Fetch(context.Background(), StatementSource{URL: srv.URL}, "2026-10-22")
 	if err == nil || !strings.Contains(err.Error(), "statement_date") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+type mockOutboxRepo struct {
+	database.OutboxRepository
+	saved []*database.OutboxMessage
+}
+
+func (m *mockOutboxRepo) Save(_ context.Context, _ database.DBTX, msg *database.OutboxMessage) error {
+	m.saved = append(m.saved, msg)
+	return nil
+}
+
+func (m *mockOutboxRepo) SaveBatch(_ context.Context, _ database.DBTX, msgs []*database.OutboxMessage) error {
+	m.saved = append(m.saved, msgs...)
+	return nil
+}
+
+func TestProcessor_WithOutbox_StatementBatch(t *testing.T) {
+	store := testutil.NewMockStore()
+	pub := testutil.NewMockPublisher()
+	outbox := &mockOutboxRepo{}
+
+	p := NewProcessor(store, pub, nil, WithOutbox(outbox))
+	p.now = func() time.Time { return time.Date(2026, 10, 11, 3, 0, 0, 0, time.UTC) }
+
+	trades := []entity.TradeLine{
+		trade("T-1", "1001", "50", "USD"),
+		trade("T-2", "1002", "100", "USD"),
+	}
+	st := statement(trades, nil)
+
+	res, err := p.ProcessStatement(context.Background(), exness, st, "upload")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.Accepted != 2 || res.Rejected != 0 {
+		t.Fatalf("expected 2 accepted, got %d accepted, %d rejected", res.Accepted, res.Rejected)
+	}
+
+	// Verify that trades were saved to outbox instead of being published directly to RAM
+	if len(outbox.saved) != 2 {
+		t.Fatalf("expected 2 outbox messages saved, got %d", len(outbox.saved))
+	}
+	for i, m := range outbox.saved {
+		if m.Service != contracts.ServiceBroker {
+			t.Errorf("msg %d expected service %s, got %s", i, contracts.ServiceBroker, m.Service)
+		}
+		if m.Topic != contracts.TopicRebateEvents {
+			t.Errorf("msg %d expected topic %s, got %s", i, contracts.TopicRebateEvents, m.Topic)
+		}
+		if m.Status != database.OutboxStatusPending {
+			t.Errorf("msg %d expected status PENDING, got %s", i, m.Status)
+		}
+	}
+	// Direct publisher should NOT receive events when outbox is active
+	if len(pub.Events) != 0 {
+		t.Fatalf("expected 0 direct publisher events when outbox active, got %d", len(pub.Events))
+	}
+}
+
+func TestProcessor_WithOutbox_Webhook(t *testing.T) {
+	store := testutil.NewMockStore()
+	pub := testutil.NewMockPublisher()
+	outbox := &mockOutboxRepo{}
+
+	p := NewProcessor(store, pub, nil, WithOutbox(outbox))
+	p.now = func() time.Time { return time.Date(2026, 10, 11, 3, 0, 0, 0, time.UTC) }
+
+	res, err := p.ProcessWebhook(context.Background(), exness, &entity.WebhookEnvelope{
+		SchemaVersion: "1.0",
+		Events: []entity.WebhookEvent{
+			event(t, entity.EventAccountUpsert, account("c-1", "9001", "USD")),
+			event(t, entity.EventTradeClosed, trade("T-WH-1", "9001", "25", "USD")),
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.Accepted != 2 || res.Rejected != 0 {
+		t.Fatalf("expected 2 accepted, got %d", res.Accepted)
+	}
+
+	if len(outbox.saved) != 1 {
+		t.Fatalf("expected 1 outbox message saved from webhook trade, got %d", len(outbox.saved))
+	}
+	if outbox.saved[0].Service != contracts.ServiceBroker {
+		t.Errorf("expected service %s, got %s", contracts.ServiceBroker, outbox.saved[0].Service)
 	}
 }

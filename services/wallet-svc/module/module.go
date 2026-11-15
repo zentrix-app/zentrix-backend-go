@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
@@ -29,6 +30,8 @@ type Module struct {
 	log        logger.Logger
 	metrics    *telemetry.Metrics
 	db         *pgxpool.Pool
+	dbOwned    bool
+	busOwned   bool
 	jwtManager *security.JWTManager
 	pub        messaging.Publisher
 	sub        messaging.Subscriber
@@ -43,9 +46,38 @@ type Module struct {
 
 var _ app.Module = (*Module)(nil)
 
+// Option configures the wallet module.
+type Option func(*options)
+
+type options struct {
+	db  *pgxpool.Pool
+	pub messaging.Publisher
+	sub messaging.Subscriber
+}
+
+// WithDatabase allows sharing an existing database pool.
+func WithDatabase(db *pgxpool.Pool) Option {
+	return func(o *options) {
+		o.db = db
+	}
+}
+
+// WithBus allows injecting a shared publisher and subscriber.
+func WithBus(pub messaging.Publisher, sub messaging.Subscriber) Option {
+	return func(o *options) {
+		o.pub = pub
+		o.sub = sub
+	}
+}
+
 // New loads the wallet config from the environment and wires every dependency.
 // A database outage starts the module in degraded mode instead of failing.
-func New() (*Module, error) {
+func New(opts ...Option) (*Module, error) {
+	var opt options
+	for _, fn := range opts {
+		fn(&opt)
+	}
+
 	cfg := config.LoadConfig()
 	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
 		Level:  cfg.Logger.Level,
@@ -61,27 +93,39 @@ func New() (*Module, error) {
 		return nil, fmt.Errorf("init jwt verifier: %w", err)
 	}
 
-	db, err := database.InitDatabase(context.Background(), database.DatabaseConfig{
-		Host:            cfg.Database.Host,
-		Port:            cfg.Database.Port,
-		User:            cfg.Database.User,
-		Password:        cfg.Database.Password,
-		DBName:          cfg.Database.DBName,
-		SSLMode:         cfg.Database.SSLMode,
-		MaxOpenConns:    cfg.Database.MaxOpenConns,
-		MaxIdleConns:    cfg.Database.MaxIdleConns,
-		ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
-	})
-	if err != nil {
-		appLogger.Warn("database connection failed (service starting in degraded mode)", logger.Error(err))
-		db = nil
+	var db *pgxpool.Pool
+	var dbOwned bool
+	if opt.db != nil {
+		db = opt.db
 	} else {
-		appLogger.Info("database connected successfully")
+		var err error
+		db, err = database.InitDatabase(context.Background(), database.DatabaseConfig{
+			Host:            cfg.Database.Host,
+			Port:            cfg.Database.Port,
+			User:            cfg.Database.User,
+			Password:        cfg.Database.Password,
+			DBName:          cfg.Database.DBName,
+			SSLMode:         cfg.Database.SSLMode,
+			MaxOpenConns:    cfg.Database.MaxOpenConns,
+			MaxIdleConns:    cfg.Database.MaxIdleConns,
+			ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
+		})
+		if err != nil {
+			appLogger.Warn("database connection failed (service starting in degraded mode)", logger.Error(err))
+			db = nil
+		} else {
+			appLogger.Info("database connected successfully")
+			dbOwned = true
+		}
 	}
 
 	var pub messaging.Publisher
 	var sub messaging.Subscriber
-	if len(cfg.Kafka.Brokers) > 0 {
+	var busOwned bool
+	if opt.pub != nil && opt.sub != nil {
+		pub = opt.pub
+		sub = opt.sub
+	} else if len(cfg.Kafka.Brokers) > 0 {
 		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{Brokers: cfg.Kafka.Brokers})
 		// Rebate and withdrawal handlers are idempotent and classify permanent errors themselves,
 		// so retry forever instead of dead-lettering money events.
@@ -89,15 +133,19 @@ func New() (*Module, error) {
 		subCfg.MaxAttempts = 0
 		subCfg.Logger = appLogger
 		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers, subCfg)
+		busOwned = true
 		appLogger.Info("connected to Kafka broker", logger.String("brokers", strings.Join(cfg.Kafka.Brokers, ",")))
 	} else {
-		bus := messaging.NewMemoryBus()
+		bus := messaging.NewMemoryBus(appLogger)
 		pub, sub = bus, bus
+		busOwned = true
 		appLogger.Info("using in-memory message bus for local/dev mode")
 	}
 
 	m := wire(db, appLogger, telemetry.NewMetrics("wallet_svc"), jwtManager, pub, sub)
 	m.cfg = cfg
+	m.dbOwned = dbOwned
+	m.busOwned = busOwned
 	return m, nil
 }
 
@@ -146,7 +194,7 @@ func wire(
 	m.tenantUserRepo = tenantUserRepo
 
 	// Workers (started in Start)
-	m.outboxWorker = database.NewOutboxWorker("wallet_svc", outboxRepo, pub, metrics, appLogger, 1*time.Second)
+	m.outboxWorker = database.NewOutboxWorker(contracts.ServiceWallet, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
 	return m
@@ -197,13 +245,15 @@ func (m *Module) Stop(context.Context) error {
 		m.tradeWorker.Stop()
 	}
 	var errs []error
-	if m.pub != nil {
-		errs = append(errs, m.pub.Close())
+	if m.busOwned {
+		if m.pub != nil {
+			errs = append(errs, m.pub.Close())
+		}
+		if m.sub != nil && any(m.sub) != any(m.pub) {
+			errs = append(errs, m.sub.Close())
+		}
 	}
-	if m.sub != nil && any(m.sub) != any(m.pub) {
-		errs = append(errs, m.sub.Close())
-	}
-	if m.db != nil {
+	if m.dbOwned && m.db != nil {
 		errs = append(errs, database.CloseDatabase(m.db))
 	}
 	return errors.Join(errs...)

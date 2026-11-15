@@ -302,7 +302,7 @@ var SwaggerInfo = &swag.Spec{
 	Schemes:          []string{},
 	Title:            "Zentrix Blockchain Payout Service API",
 	Description:      "Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT và Đối soát xác nhận 15 block BNB Smart Chain.",
-	InfoInstanceName: "swagger",
+	InfoInstanceName: "payout",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",
 	RightDelim:       "}}",

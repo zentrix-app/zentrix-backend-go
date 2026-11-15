@@ -41,6 +41,7 @@ const (
 	claimTokenType    = "token_type"
 	claimAdminID      = "admin_id"
 	claimSub          = "sub"
+	claimJWTID        = "jti"
 	claimIssuer       = "iss"
 	claimIssuedAt     = "iat"
 	claimExpiresAt    = "exp"
@@ -158,6 +159,9 @@ func (m *JWTManager) sign(claims jwt.MapClaims, expiry time.Duration) (string, e
 	claims[claimIssuer] = m.cfg.KeyID
 	claims[claimIssuedAt] = now.Unix()
 	claims[claimExpiresAt] = now.Add(expiry).Unix()
+	if _, ok := claims[claimJWTID]; !ok {
+		claims[claimJWTID] = uuid.NewString()
+	}
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	if m.cfg.KeyID != "" {
 		token.Header[headerKeyID] = m.cfg.KeyID

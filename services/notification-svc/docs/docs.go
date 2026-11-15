@@ -380,7 +380,7 @@ var SwaggerInfo = &swag.Spec{
 	Schemes:          []string{},
 	Title:            "Zentrix Notification & Alert Service API",
 	Description:      "Microservice Gửi OTP Email, Biên lai rút tiền on-chain & Alert cảnh báo cho hệ thống Zentrix Affiliate.",
-	InfoInstanceName: "swagger",
+	InfoInstanceName: "notification",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",
 	RightDelim:       "}}",

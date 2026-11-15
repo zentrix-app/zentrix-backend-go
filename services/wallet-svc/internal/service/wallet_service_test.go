@@ -200,8 +200,8 @@ func TestWalletService_RequestWithdrawal_WithOutbox(t *testing.T) {
 		t.Fatalf("expected 1 outbox message saved, got %d", len(outbox.saved))
 	}
 	msg := outbox.saved[0]
-	if msg.Service != "wallet_svc" {
-		t.Errorf("expected service wallet_svc, got %s", msg.Service)
+	if msg.Service != contracts.ServiceWallet {
+		t.Errorf("expected service %s, got %s", contracts.ServiceWallet, msg.Service)
 	}
 	if msg.Topic != "withdrawals-requested" {
 		t.Errorf("expected topic withdrawals-requested, got %s", msg.Topic)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
@@ -63,16 +64,31 @@ func (r *Result) reject(kind, ref string, err error) {
 	r.Errors = append(r.Errors, LineResult{Kind: kind, Ref: ref, Reason: err.Error()})
 }
 
-// Processor turns broker data into accounts, clients and rebate events.
-type Processor struct {
-	store     Store
-	publisher messaging.Publisher
-	logger    logger.Logger
-	now       func() time.Time
+// ProcessorOption configures Processor.
+type ProcessorOption func(*Processor)
+
+// WithOutbox configures Transactional Outbox persistence for rebate events.
+func WithOutbox(outbox database.OutboxRepository) ProcessorOption {
+	return func(p *Processor) {
+		p.outboxRepo = outbox
+	}
 }
 
-func NewProcessor(store Store, pub messaging.Publisher, log logger.Logger) *Processor {
-	return &Processor{store: store, publisher: pub, logger: log, now: time.Now}
+// Processor turns broker data into accounts, clients and rebate events.
+type Processor struct {
+	store      Store
+	publisher  messaging.Publisher
+	outboxRepo database.OutboxRepository
+	logger     logger.Logger
+	now        func() time.Time
+}
+
+func NewProcessor(store Store, pub messaging.Publisher, log logger.Logger, opts ...ProcessorOption) *Processor {
+	p := &Processor{store: store, publisher: pub, logger: log, now: time.Now}
+	for _, opt := range opts {
+		opt(p)
+	}
+	return p
 }
 
 // ProcessWebhook handles a pushed batch. Clawbacks are not accepted here: the
@@ -162,13 +178,35 @@ func (p *Processor) ProcessStatement(ctx context.Context, tenantID uuid.UUID, st
 		a := st.Accounts[i]
 		err = apply("account", a.AccountNumber, p.account(ctx, tenantID, a))
 	}
+
+	var outboxBatch []*database.OutboxMessage
 	for i := 0; err == nil && i < len(st.Trades); i++ {
 		t := st.Trades[i]
-		err = apply("trade", t.Ticket, p.trade(ctx, tenantID, t))
+		if p.outboxRepo != nil {
+			msg, tErr := p.buildTradeOutboxMessage(ctx, tenantID, t)
+			if tErr == nil && msg != nil {
+				outboxBatch = append(outboxBatch, msg)
+				res.Accepted++
+				continue
+			}
+			err = apply("trade", t.Ticket, tErr)
+		} else {
+			err = apply("trade", t.Ticket, p.trade(ctx, tenantID, t))
+		}
 	}
 	for i := 0; err == nil && i < len(st.Clawbacks); i++ {
 		c := st.Clawbacks[i]
-		err = apply("clawback", c.ID(st.StatementDate), p.clawback(ctx, tenantID, c, st.StatementDate))
+		if p.outboxRepo != nil {
+			msg, cErr := p.buildClawbackOutboxMessage(ctx, tenantID, c, st.StatementDate)
+			if cErr == nil && msg != nil {
+				outboxBatch = append(outboxBatch, msg)
+				res.Accepted++
+				continue
+			}
+			err = apply("clawback", c.ID(st.StatementDate), cErr)
+		} else {
+			err = apply("clawback", c.ID(st.StatementDate), p.clawback(ctx, tenantID, c, st.StatementDate))
+		}
 	}
 	if err != nil {
 		p.recordFailure(ctx, rec, err)
@@ -180,7 +218,18 @@ func (p *Processor) ProcessStatement(ctx context.Context, tenantID uuid.UUID, st
 	if res.Rejected > 0 {
 		rec.Status = entity.StatementPartial
 	}
-	if err := p.store.RecordStatement(ctx, rec); err != nil {
+
+	if len(outboxBatch) > 0 && p.outboxRepo != nil {
+		err = p.inTx(ctx, func(txCtx context.Context) error {
+			if err := p.outboxRepo.SaveBatch(txCtx, nil, outboxBatch); err != nil {
+				return err
+			}
+			return p.store.RecordStatement(txCtx, rec)
+		})
+	} else {
+		err = p.store.RecordStatement(ctx, rec)
+	}
+	if err != nil {
 		return nil, infra(err)
 	}
 	return res, nil
@@ -189,15 +238,37 @@ func (p *Processor) ProcessStatement(ctx context.Context, tenantID uuid.UUID, st
 // IngestTrades handles trades from an admin CSV upload.
 func (p *Processor) IngestTrades(ctx context.Context, tenantID uuid.UUID, trades []entity.TradeLine) (*Result, error) {
 	res := &Result{}
+	var outboxBatch []*database.OutboxMessage
 	for _, t := range trades {
-		if err := p.trade(ctx, tenantID, t); err != nil {
-			if isInfra(err) {
-				return nil, err
+		if p.outboxRepo != nil {
+			msg, err := p.buildTradeOutboxMessage(ctx, tenantID, t)
+			if err != nil {
+				if isInfra(err) {
+					return nil, err
+				}
+				res.reject("trade", t.Ticket, err)
+				continue
 			}
-			res.reject("trade", t.Ticket, err)
-			continue
+			outboxBatch = append(outboxBatch, msg)
+			res.Accepted++
+		} else {
+			if err := p.trade(ctx, tenantID, t); err != nil {
+				if isInfra(err) {
+					return nil, err
+				}
+				res.reject("trade", t.Ticket, err)
+				continue
+			}
+			res.Accepted++
 		}
-		res.Accepted++
+	}
+
+	if len(outboxBatch) > 0 && p.outboxRepo != nil {
+		if err := p.inTx(ctx, func(txCtx context.Context) error {
+			return p.outboxRepo.SaveBatch(txCtx, nil, outboxBatch)
+		}); err != nil {
+			return nil, infra(err)
+		}
 	}
 	return res, nil
 }
@@ -383,16 +454,121 @@ func (p *Processor) clawback(ctx context.Context, tenantID uuid.UUID, c entity.C
 	return p.publish(ctx, &ev)
 }
 
+func (p *Processor) buildTradeOutboxMessage(ctx context.Context, tenantID uuid.UUID, t entity.TradeLine) (*database.OutboxMessage, error) {
+	if err := t.Validate(); err != nil {
+		return nil, err
+	}
+	acc, err := p.resolveAccount(ctx, tenantID, t)
+	if err != nil {
+		return nil, err
+	}
+
+	ev := contracts.RebateEvent{
+		SchemaVersion: contracts.CurrentSchemaVersion,
+		Type:          contracts.RebateEventTrade,
+		TenantID:      tenantID,
+		Trade: &contracts.TradeClosed{
+			TenantUserID:     acc.TenantUserID,
+			TradingAccountID: acc.ID,
+			AccountNumber:    acc.AccountNumber,
+			Ticket:           t.Ticket,
+			Symbol:           strings.ToUpper(t.Symbol),
+			Lots:             t.Lots,
+			OpenTime:         t.OpenTime,
+			CloseTime:        t.CloseTime.UTC(),
+			RebateAmount:     t.RebateAmount,
+			RebateCurrency:   t.RebateCurrency,
+		},
+	}
+	if err := ev.Validate(); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return nil, infra(err)
+	}
+	return &database.OutboxMessage{
+		ID:        uuid.New(),
+		Service:   contracts.ServiceBroker,
+		Topic:     contracts.TopicRebateEvents,
+		Key:       ev.PartitionKey(),
+		Payload:   payload,
+		Status:    database.OutboxStatusPending,
+		CreatedAt: p.now().UTC(),
+	}, nil
+}
+
+func (p *Processor) buildClawbackOutboxMessage(ctx context.Context, tenantID uuid.UUID, c entity.ClawbackLine, statementDate string) (*database.OutboxMessage, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	acc, err := p.store.FindAccount(ctx, tenantID, c.AccountNumber)
+	if err != nil {
+		return nil, infra(err)
+	}
+	if acc == nil {
+		return nil, ErrUnknownAccount
+	}
+	if acc.Currency != c.Currency {
+		return nil, fmt.Errorf("currency %s does not match account currency %s", c.Currency, acc.Currency)
+	}
+
+	ev := contracts.RebateEvent{
+		SchemaVersion: contracts.CurrentSchemaVersion,
+		Type:          contracts.RebateEventClawback,
+		TenantID:      tenantID,
+		Clawback: &contracts.RebateClawback{
+			ClawbackID:     c.ID(statementDate),
+			OriginalTicket: c.OriginalTicket,
+			AccountNumber:  acc.AccountNumber,
+			Amount:         c.Amount,
+			Currency:       c.Currency,
+			Reason:         c.Reason,
+			StatementDate:  statementDate,
+		},
+	}
+	if err := ev.Validate(); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return nil, infra(err)
+	}
+	return &database.OutboxMessage{
+		ID:        uuid.New(),
+		Service:   contracts.ServiceBroker,
+		Topic:     contracts.TopicRebateEvents,
+		Key:       ev.PartitionKey(),
+		Payload:   payload,
+		Status:    database.OutboxStatusPending,
+		CreatedAt: p.now().UTC(),
+	}, nil
+}
+
 func (p *Processor) publish(ctx context.Context, ev *contracts.RebateEvent) error {
 	if err := ev.Validate(); err != nil {
 		return err
 	}
-	if p.publisher == nil {
-		return infra(errors.New("no message publisher configured"))
-	}
 	payload, err := json.Marshal(ev)
 	if err != nil {
 		return infra(err)
+	}
+
+	if p.outboxRepo != nil {
+		msg := &database.OutboxMessage{
+			ID:        uuid.New(),
+			Service:   contracts.ServiceBroker,
+			Topic:     contracts.TopicRebateEvents,
+			Key:       ev.PartitionKey(),
+			Payload:   payload,
+			Status:    database.OutboxStatusPending,
+			CreatedAt: p.now().UTC(),
+		}
+		return infra(p.outboxRepo.Save(ctx, nil, msg))
+	}
+
+	if p.publisher == nil {
+		return infra(errors.New("no message publisher configured"))
 	}
 	return infra(p.publisher.Publish(ctx, contracts.TopicRebateEvents, ev.PartitionKey(), payload))
 }

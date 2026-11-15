@@ -375,6 +375,50 @@ func TestAuthHandler_RefreshToken(t *testing.T) {
 	})
 }
 
+func TestAuthHandler_Logout(t *testing.T) {
+	log := newTestLogger()
+
+	t.Run("missing_refresh_token", func(t *testing.T) {
+		h := NewAuthHandler(log, &mockAuthService{})
+		c, rec := newTestContext(http.MethodPost, "/api/v1/auth/logout", strings.NewReader(`{}`))
+		_ = h.Logout(c)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("invalid_json", func(t *testing.T) {
+		h := NewAuthHandler(log, &mockAuthService{})
+		c, rec := newTestContext(http.MethodPost, "/api/v1/auth/logout", strings.NewReader(`{bad-json`))
+		_ = h.Logout(c)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("happy_path", func(t *testing.T) {
+		logoutCalled := false
+		mockSvc := &mockAuthService{
+			logoutFn: func(ctx context.Context, req *dto.LogoutRequest) error {
+				if req.RefreshToken == "valid-refresh-token" {
+					logoutCalled = true
+					return nil
+				}
+				return service.ErrBadRequest
+			},
+		}
+		h := NewAuthHandler(log, mockSvc)
+		c, rec := newTestContext(http.MethodPost, "/api/v1/auth/logout", strings.NewReader(`{"refresh_token":"valid-refresh-token"}`))
+		_ = h.Logout(c)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+		if !logoutCalled {
+			t.Fatal("expected logoutFn to be called")
+		}
+	})
+}
+
 func TestAuthHandler_GetProfile(t *testing.T) {
 	log := newTestLogger()
 

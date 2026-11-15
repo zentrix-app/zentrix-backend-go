@@ -697,7 +697,7 @@ var SwaggerInfo = &swag.Spec{
 	Schemes:          []string{},
 	Title:            "Zentrix Broker Ingestion Service API",
 	Description:      "Microservice Ingestion & Adapter tiếp nhận báo cáo sàn (MT4/MT5 CSV & Webhooks) cho hệ thống Zentrix Affiliate.",
-	InfoInstanceName: "swagger",
+	InfoInstanceName: "broker",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",
 	RightDelim:       "}}",

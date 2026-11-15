@@ -23,7 +23,8 @@ func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jw
 	e.GET("/swagger", func(c echo.Context) error {
 		return c.Redirect(http.StatusMovedPermanently, "/swagger/index.html")
 	})
-	e.GET("/swagger/*", echoSwagger.WrapHandler)
+	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("auth")))
+	e.GET("/swagger/auth/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("auth")))
 	e.GET("/health", healthCheck)
 	if metrics != nil {
 		e.GET("/metrics", metrics.Handler)
@@ -37,6 +38,7 @@ func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jw
 	auth.POST("/sso/authorize", handlers.AuthHandler.SSOAuthorize)
 	auth.POST("/sso/callback", handlers.AuthHandler.SSOLogin)
 	auth.POST("/token/refresh", handlers.AuthHandler.RefreshToken)
+	auth.POST("/logout", handlers.AuthHandler.Logout)
 
 	protected := auth.Group("", middleware.AuthMiddleware(jwtManager))
 	protected.GET("/me", handlers.AuthHandler.GetProfile)

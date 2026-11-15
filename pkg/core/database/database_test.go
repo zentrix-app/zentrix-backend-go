@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 )
 
 func TestDSN_EscapesCredentials(t *testing.T) {
@@ -117,7 +118,7 @@ func TestOutboxRepository_SaveWithMock(t *testing.T) {
 
 	repo := NewOutboxRepository(nil)
 	msg := &OutboxMessage{
-		Service: "wallet_svc",
+		Service: contracts.ServiceWallet,
 		Topic:   "wallet.events",
 		Key:     "user-123",
 		Payload: []byte(`{"event":"test"}`),
@@ -135,6 +136,43 @@ func TestOutboxRepository_SaveWithMock(t *testing.T) {
 	}
 	if capturedSQL == "" || len(capturedArgs) != 10 {
 		t.Fatalf("expected query executed with 10 arguments, got %d", len(capturedArgs))
+	}
+}
+
+func TestOutboxRepository_SaveBatch(t *testing.T) {
+	var execCount int
+	mock := &mockDBTX{
+		execFn: func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+			execCount++
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+	}
+
+	repo := NewOutboxRepository(nil)
+	msgs := []*OutboxMessage{
+		{Service: "svc", Topic: "t", Key: "k1", Payload: []byte("1")},
+		{Service: "svc", Topic: "t", Key: "k2", Payload: []byte("2")},
+	}
+
+	err := repo.SaveBatch(context.Background(), mock, msgs)
+	if err != nil {
+		t.Fatalf("expected nil error, got %v", err)
+	}
+	if execCount != 2 {
+		t.Fatalf("expected 2 executions, got %d", execCount)
+	}
+	for i, m := range msgs {
+		if m.ID == uuid.Nil {
+			t.Fatalf("expected ID for msg %d", i)
+		}
+		if m.Status != OutboxStatusPending {
+			t.Fatalf("expected PENDING for msg %d", i)
+		}
+	}
+
+	// Empty batch should do nothing
+	if err := repo.SaveBatch(context.Background(), mock, nil); err != nil {
+		t.Fatalf("expected nil for empty batch, got %v", err)
 	}
 }
 
@@ -351,7 +389,7 @@ func TestOutboxRepository_SaveWithContextTx(t *testing.T) {
 	ctx := ContextWithTx(context.Background(), mock)
 	repo := NewOutboxRepository(nil)
 	msg := &OutboxMessage{
-		Service: "wallet_svc",
+		Service: contracts.ServiceWallet,
 		Topic:   "wallet.events",
 		Key:     "tx-1",
 		Payload: []byte(`{"event":"deposit"}`),

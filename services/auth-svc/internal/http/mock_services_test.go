@@ -19,6 +19,7 @@ type mockAuthService struct {
 	ssoAuthorizeFn func(ctx context.Context, req *dto.SSOAuthorizeRequest) (*dto.SSOAuthorizeResponse, error)
 	ssoLoginFn     func(ctx context.Context, req *dto.SSOLoginRequest) (*dto.SSOLoginResponse, error)
 	refreshTokenFn func(ctx context.Context, req *dto.RefreshTokenRequest) (*dto.RefreshTokenResponse, error)
+	logoutFn       func(ctx context.Context, req *dto.LogoutRequest) error
 	loginFn        func(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error)
 	getProfileFn   func(ctx context.Context, userID uint) (*dto.GetProfileResponse, error)
 }
@@ -70,6 +71,13 @@ func (m *mockAuthService) RefreshToken(ctx context.Context, req *dto.RefreshToke
 		AccessToken:  "new-access-token",
 		RefreshToken: "new-refresh-token",
 	}, nil
+}
+
+func (m *mockAuthService) Logout(ctx context.Context, req *dto.LogoutRequest) error {
+	if m.logoutFn != nil {
+		return m.logoutFn(ctx, req)
+	}
+	return nil
 }
 
 func (m *mockAuthService) Login(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error) {

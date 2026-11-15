@@ -454,7 +454,7 @@ var SwaggerInfo = &swag.Spec{
 	Schemes:          []string{},
 	Title:            "Zentrix Auth Service API",
 	Description:      "Service Quản lý Định danh, Phân quyền (Broker SSO & Admin 2FA) cho hệ thống Zentrix Affiliate.",
-	InfoInstanceName: "swagger",
+	InfoInstanceName: "auth",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",
 	RightDelim:       "}}",

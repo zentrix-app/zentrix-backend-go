@@ -63,6 +63,7 @@ type BlockchainConfig struct {
 	USDTContractAddress   string `yaml:"usdt_contract_address"`
 	RequiredConfirmations int64  `yaml:"required_confirmations"`
 	TimeoutMinutes        int    `yaml:"timeout_minute"`
+	ChainID               int64  `yaml:"chain_id"`
 }
 
 func (c *BlockchainConfig) TimeoutDuration() time.Duration {
@@ -155,6 +156,15 @@ func LoadConfig() *Config {
 	config.Blockchain.BSCRPCURL = getEnv("BSC_RPC_URL", defaultString(config.Blockchain.BSCRPCURL, "https://data-seed-prebsc-1-s1.binance.org:8545/"))
 	config.Blockchain.HotWalletPrivateKey = getEnv("HOT_WALLET_PRIVATE_KEY", config.Blockchain.HotWalletPrivateKey)
 	config.Blockchain.USDTContractAddress = getEnv("USDT_CONTRACT_ADDRESS", defaultString(config.Blockchain.USDTContractAddress, "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd"))
+
+	if cid := os.Getenv("CHAIN_ID"); cid != "" {
+		if val, err := strconv.ParseInt(cid, 10, 64); err == nil && val > 0 {
+			config.Blockchain.ChainID = val
+		}
+	}
+	if config.Blockchain.ChainID <= 0 {
+		config.Blockchain.ChainID = 56 // Default BSC Mainnet
+	}
 
 	if rc := os.Getenv("REQUIRED_CONFIRMATIONS"); rc != "" {
 		if val, err := strconv.ParseInt(rc, 10, 64); err == nil && val > 0 {

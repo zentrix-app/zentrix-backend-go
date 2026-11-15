@@ -11,6 +11,7 @@ const (
 
 // Sentinel domain errors for auth-svc.
 var (
+	ErrBadRequest            = errors.New("Bad request")
 	ErrUnauthorized          = errors.New("Unauthorized")
 	ErrWrongPassword         = errors.New("Wrong password")
 	ErrUserNotFound          = errors.New("User not found")

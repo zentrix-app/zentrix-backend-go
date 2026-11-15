@@ -20,6 +20,7 @@ type AuthService interface {
 	SSOAuthorize(ctx context.Context, req *dto.SSOAuthorizeRequest) (*dto.SSOAuthorizeResponse, error)
 	SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*dto.SSOLoginResponse, error)
 	RefreshToken(ctx context.Context, req *dto.RefreshTokenRequest) (*dto.RefreshTokenResponse, error)
+	Logout(ctx context.Context, req *dto.LogoutRequest) error
 	Login(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error)
 	GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error)
 }
@@ -32,7 +33,15 @@ type authService struct {
 	ssoClient      *sso.Client
 	secretCipher   *security.Cipher
 	jwtManager     *security.JWTManager
+	tokenStore     TokenStore
 	logger         logger.Logger
+}
+
+func (s *authService) getTokenStore() TokenStore {
+	if s.tokenStore == nil {
+		s.tokenStore = NewInMemoryTokenStore()
+	}
+	return s.tokenStore
 }
 
 // NewAuthService constructs a production AuthService.
@@ -45,7 +54,14 @@ func NewAuthService(
 	secretCipher *security.Cipher,
 	jwtManager *security.JWTManager,
 	log logger.Logger,
+	tokenStores ...TokenStore,
 ) AuthService {
+	var ts TokenStore
+	if len(tokenStores) > 0 && tokenStores[0] != nil {
+		ts = tokenStores[0]
+	} else {
+		ts = NewInMemoryTokenStore()
+	}
 	return &authService{
 		userRepo:       userRepo,
 		adminRepo:      adminRepo,
@@ -54,8 +70,16 @@ func NewAuthService(
 		ssoClient:      ssoClient,
 		secretCipher:   secretCipher,
 		jwtManager:     jwtManager,
+		tokenStore:     ts,
 		logger:         log,
 	}
+}
+
+func (s *authService) Logout(ctx context.Context, req *dto.LogoutRequest) error {
+	if req == nil || req.RefreshToken == "" {
+		return ErrBadRequest
+	}
+	return s.getTokenStore().Revoke(ctx, req.RefreshToken, DefaultTokenRevocationTTL)
 }
 
 func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest) (*dto.AdminLoginResponse, error) {
