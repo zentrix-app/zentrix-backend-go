@@ -12,21 +12,24 @@ flowchart TB
     end
 
     subgraph Gateway["🚪 Ingress Gateway (Nginx)"]
-        Ingress["Nginx Ingress (:8000)\n- Leaky Bucket Rate Limiting\n- Reverse Proxy / Routing\n- X-Request-ID Correlation\n- Real-IP Resolution"]
+        Ingress["Nginx Ingress (:8000)\n- Leaky Bucket Rate Limiting\n- Reverse Proxy / Routing\n- X-Request-ID Correlation\n- Real-IP Resolution & Cloudflare Tunnel"]
     end
 
-    subgraph Microservices["⚙️ Tầng Dịch vụ (Echo v4 Monorepo)"]
-        AuthSvc["auth-svc (:8080)\n- OIDC Broker SSO\n- Admin 2FA TOTP\n- RS256 JWT Minting\n- Multi-tenant Management"]
-        WalletSvc["wallet-svc (:8081)\n- Cây hoa hồng F0/F1/F2\n- Quản lý số dư NUMERIC(20,6)\n- Transactional Outbox\n- Khóa bi quan (Pessimistic Lock)"]
-        BrokerSvc["broker-svc (:8082)\n- HMAC-SHA256 Webhook Ingestion\n- Statement Pull & Reconcile\n- Standardized Data Contracts"]
-        PayoutSvc["payout-svc (:8083)\n- Quản lý lệnh rút tiền crypto\n- Ký giao dịch USDT BEP-20\n- Poller 15 Blocks Confirmation"]
-        NotifySvc["notification-svc (:8084)\n- Gửi email OTP / Cảnh báo\n- Event Consumer"]
+    subgraph Monolith["⚙️ Zentrix Monoservice (:8080) (Modular Monolith)"]
+        Server["cmd/server (bin/zentrix-server)\nQuản lý vòng đời qua pkg/core/app"]
+        subgraph Modules["Các Module nghiệp vụ (Echo v4)"]
+            AuthMod["auth\n- OIDC Broker SSO\n- Admin 2FA TOTP\n- RS256 JWT Minting\n- Multi-tenant"]
+            WalletMod["wallet\n- Cây hoa hồng F0/F1/F2\n- Số dư NUMERIC(20,6)\n- Transactional Outbox\n- Khóa bi quan"]
+            BrokerMod["broker\n- HMAC-SHA256 Webhook Ingestion\n- Statement Pull & Reconcile\n- Data Contracts"]
+            PayoutMod["payout\n- Quản lý lệnh rút tiền crypto\n- Ký giao dịch USDT BEP-20\n- Poller 15 Blocks Confirmation"]
+            NotifyMod["notification\n- Gửi email OTP / Cảnh báo\n- Event Consumer"]
+        end
+        EventBus{{"In-Memory EventBus (Zero Kafka)\npkg/core/messaging.MemoryBus"}}
     end
 
-    subgraph DataMessaging["💾 Tầng Lưu trữ, Hàng đợi & Giám sát"]
+    subgraph StorageMonitoring["💾 Tầng Lưu trữ & Giám sát"]
         Postgres[("PostgreSQL 16 (:5433)\nNative SQL + pgxpool\n17 bảng dữ liệu tập trung")]
         Redis[("Redis 7 (:6379)\nSession & Token Blacklist")]
-        Kafka{{"Apache Kafka KRaft 3.9 (:9094)\n- broker.rebate-events\n- notification-events\n- withdrawals-requested\n- withdrawals-status-updated"}}
         Prometheus["Prometheus v2.51.0 (:9090)\nAlertmanager v0.27.0 (:9093)"]
     end
 
@@ -34,46 +37,47 @@ flowchart TB
     AdminUser -->|HTTPS| Ingress
     Brokers -->|Webhook HMAC| Ingress
 
-    Ingress -->|Reverse Proxy / Auth| AuthSvc
-    Ingress -->|Reverse Proxy / RateLimit| WalletSvc
-    Ingress -->|Reverse Proxy / Raw Ingest| BrokerSvc
-    Ingress -->|Reverse Proxy| PayoutSvc
-    Ingress -->|Reverse Proxy| NotifySvc
+    Ingress -->|Reverse Proxy :8080| Server
+    Server --> Modules
 
-    AuthSvc & WalletSvc & BrokerSvc & PayoutSvc & NotifySvc -->|Connection Pool| Postgres
-    AuthSvc & WalletSvc -->|State / Cache| Redis
+    Modules -->|Connection Pool| Postgres
+    AuthMod & WalletMod -->|State / Cache| Redis
 
-    WalletSvc -->|Atomic Outbox Write| Postgres
-    WalletSvc -.->|Publish Outbox Event| Kafka
-    BrokerSvc -.->|Publish Rebate Event| Kafka
-    PayoutSvc -.->|Publish Payout Status| Kafka
+    WalletMod -->|Atomic Outbox Write| Postgres
+    WalletMod -.->|Dispatch Outbox Event| EventBus
+    BrokerMod -.->|Publish Rebate Event| EventBus
+    PayoutMod -.->|Publish Payout Status| EventBus
 
-    Kafka -.->|Rebate Consumer| WalletSvc
-    Kafka -.->|Withdrawal Consumer| PayoutSvc
-    Kafka -.->|Notification Consumer| NotifySvc
-    PayoutSvc <-->|Broadcast & Confirm| Blockchain
+    EventBus -.->|In-Process Rebate Consumer| WalletMod
+    EventBus -.->|In-Process Withdrawal Consumer| PayoutMod
+    EventBus -.->|In-Process Notification Consumer| NotifyMod
 
-    Prometheus -.->|Scrape /metrics| AuthSvc & WalletSvc & BrokerSvc & PayoutSvc & NotifySvc
+    PayoutMod <-->|Broadcast & Confirm| Blockchain
+
+    Prometheus -.->|Scrape :8080/metrics| Server
 ```
 
 ### 1.2. Phân chia cấu trúc Monorepo (Flat Idiomatic Go)
-Dự án được cấu trúc theo mô hình **Go Workspaces (`go.work`)** gồm 9 modules vật lý:
-- `pkg/core`: Thư viện lõi dùng chung (Telemetry Metrics & Real Latency Histograms, RS256 JWT Security, Transactional Outbox Worker, Kafka Producer/Consumer với Retry).
-- `services/auth-svc`: Dịch vụ xác thực, OIDC Broker SSO, Admin 2FA TOTP và cấp phát token RS256.
-- `services/wallet-svc`: Dịch vụ kế toán ví, cây hoa hồng 3 tầng, tính toán rebate và cơ chế Transactional Outbox.
-- `services/broker-svc`: Dịch vụ tiếp nhận dữ liệu giao dịch từ sàn (Webhook HMAC-SHA256 và Daily Statement Pull).
-- `services/payout-svc`: Dịch vụ xử lý rút tiền on-chain BEP-20 và background worker giám sát 15 block confirmation.
-- `services/notification-svc`: Dịch vụ gửi email thông báo OTP qua event-driven.
+Dự án được cấu trúc theo mô hình **Go Workspaces (`go.work`)** gồm 10 modules vật lý:
+- `cmd/server`: Binary Monoservice thống nhất (`bin/zentrix-server`) vận hành toàn bộ 5 modules nghiệp vụ trên cổng `:8080`.
+- `pkg/core`: Thư viện lõi dùng chung (Telemetry Metrics & Real Latency Histograms, RS256 JWT Security, Transactional Outbox Worker, In-memory EventBus `messaging.MemoryBus`).
+- `services/auth-svc`: Module xác thực, OIDC Broker SSO, Admin 2FA TOTP và cấp phát token RS256.
+- `services/wallet-svc`: Module kế toán ví, cây hoa hồng 3 tầng, tính toán rebate và Transactional Outbox.
+- `services/broker-svc`: Module tiếp nhận dữ liệu giao dịch từ sàn (Webhook HMAC-SHA256 và Daily Statement Pull).
+- `services/payout-svc`: Module xử lý rút tiền on-chain BEP-20 và background worker giám sát 15 block confirmation.
+- `services/notification-svc`: Module gửi email thông báo OTP qua in-process event.
 - `cmd/migrate`: Công cụ CLI thực thi database migration độc lập.
-- `migrations`: Bộ mã nguồn SQL migration đơn nhất (Single Baseline).
+- `migrations`: Bộ mã nguồn SQL migration đơn nhất (Single Consolidated Baseline).
 - `tools/broker-sim`: Giả lập sàn giao dịch đối tác phục vụ local development và integration test.
+
+*(Ghi chú: Mỗi service trong `services/` vẫn giữ entrypoint `cmd/main.go` độc lập phục vụ nhu cầu debug hoặc cô lập lỗi module trong môi trường dev).*
 
 ---
 
 ## ⚡ 2. Cơ chế hoạt động cốt lõi (Operational Mechanisms)
 
-### 2.1. Cơ chế Transactional Outbox Pattern & Event Streaming
-Để loại bỏ triệt để rủi ro **Dual-write Problem** (dữ liệu ghi vào database thành công nhưng lỗi mạng làm mất sự kiện Kafka, gây sai lệch số dư), hệ thống triển khai chặt chẽ mô hình **Transactional Outbox**:
+### 2.1. Cơ chế Transactional Outbox Pattern & In-Process Event Dispatching
+Để loại bỏ triệt để rủi ro **Dual-write Problem** (dữ liệu ghi vào database thành công nhưng lỗi truyền phát làm mất sự kiện, gây sai lệch số dư), hệ thống triển khai chặt chẽ mô hình **Transactional Outbox** kết hợp cùng In-Memory EventBus (`messaging.MemoryBus`):
 
 ```mermaid
 sequenceDiagram
@@ -83,8 +87,8 @@ sequenceDiagram
     participant Service as Wallet Service
     participant DB as PostgreSQL (pgxpool)
     participant Worker as Outbox Worker (Goroutine)
-    participant Kafka as Kafka KRaft (Topic)
-    participant Consumer as Payout / Event Consumer
+    participant Bus as In-Memory EventBus
+    participant Consumer as Payout / Event Subscriber
 
     Client->>Handler: POST /api/v1/wallet/withdrawals
     Handler->>Service: RequestWithdrawal(ctx, req)
@@ -98,20 +102,20 @@ sequenceDiagram
 
     loop Định kỳ mỗi Polling Interval
         Worker->>DB: SELECT * FROM outbox_messages WHERE status='pending' FOR UPDATE SKIP LOCKED LIMIT 50
-        Worker->>Kafka: Publish sự kiện vào topic 'withdrawals-requested'
-        alt Gửi Kafka thành công
+        Worker->>Bus: Dispatch sự kiện vào topic 'withdrawals-requested'
+        alt Dispatch EventBus thành công
             Worker->>DB: UPDATE outbox_messages SET status='published', published_at=NOW()
-        else Gửi Kafka thất bại
+        else Dispatch EventBus thất bại
             Worker->>DB: Tăng retry_count, tính toán exponential backoff
         end
     end
 
-    Kafka->>Consumer: Tiêu thụ sự kiện với Idempotency Key
+    Bus->>Consumer: In-process chuyển giao sự kiện với Idempotency Key
 ```
 
 - **Nguyên lý bảo đảm**:
   1. Trừ số dư và ghi nhận `outbox_messages` xảy ra trong cùng một transaction `txCtx`.
-  2. `OutboxWorker` độc lập sử dụng câu lệnh `SELECT ... FOR UPDATE SKIP LOCKED` để cho phép scale nhiều worker replica chạy song song mà không tranh chấp lock hay gửi trùng lặp.
+  2. `OutboxWorker` độc lập sử dụng câu lệnh `SELECT ... FOR UPDATE SKIP LOCKED` để đọc và dispatch trực tiếp vào `messaging.MemoryBus` in-process với độ trễ micro-giây, zero network overhead.
   3. Consumer xử lý với cơ chế **Idempotency Guard**: kiểm tra trạng thái trước khi thực thi để bảo đảm tính đúng đắn theo chuẩn *At-least-once Delivery*.
 
 ### 2.2. Xác thực và Bảo vệ Gateway (Security & Auth Model)
