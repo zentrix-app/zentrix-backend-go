@@ -64,7 +64,7 @@ redis:
 
 auth:
   # JWT keys are never set here: auth-svc uses AUTH_JWT_PRIVATE_KEY_FILE, wallet-svc AUTH_JWT_PUBLIC_KEY_FILE (make jwt-keys).
-  jwtKeyId: zentrix-key # Kong consumer key (iss claim), see infra/kongs/kong.yml
+  jwtKeyId: zentrix-key # Key ID (iss claim)
   accessTokenExpireMinute: 60
   refreshTokenExpireMinute: 1440
   sso:

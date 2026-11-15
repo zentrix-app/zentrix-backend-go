@@ -28,7 +28,6 @@ func TestStress_Template_ParallelRendering_200Goroutines(t *testing.T) {
 			defer wg.Done()
 			<-startBarrier
 
-			// 1. Render Wallet OTP
 			otpData := map[string]interface{}{
 				"otp_code":        fmt.Sprintf("%06d", idx),
 				"expired_minutes": 15,
@@ -39,7 +38,6 @@ func TestStress_Template_ParallelRendering_200Goroutines(t *testing.T) {
 				return
 			}
 
-			// 2. Render Payout Receipt
 			payoutData := map[string]interface{}{
 				"receive_amount": "99.800000",
 				"amount":         "100.000000",
@@ -53,7 +51,6 @@ func TestStress_Template_ParallelRendering_200Goroutines(t *testing.T) {
 				return
 			}
 
-			// 3. Render Admin Alert
 			alertData := map[string]interface{}{
 				"severity":      "HIGH",
 				"reason":        fmt.Sprintf("Broker simulator timeout #%d", idx),

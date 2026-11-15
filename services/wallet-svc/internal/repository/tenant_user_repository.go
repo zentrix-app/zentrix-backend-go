@@ -365,8 +365,6 @@ func (r *tenantUserRepository) FindChildrenByParentIDs(ctx context.Context, pare
 	return users, rows.Err()
 }
 
-// --- UserRepository ---
-
 type userRepository struct {
 	db database.DBTX
 }

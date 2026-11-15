@@ -170,7 +170,6 @@ func TestOutboxRepository_SaveBatch(t *testing.T) {
 		}
 	}
 
-	// Empty batch should do nothing
 	if err := repo.SaveBatch(context.Background(), mock, nil); err != nil {
 		t.Fatalf("expected nil for empty batch, got %v", err)
 	}
@@ -349,26 +348,22 @@ func TestResolveExecutor_Priorities(t *testing.T) {
 	ctxTx := &mockDBTX{}
 	explicitTx := &mockDBTX{}
 
-	// 1. Explicit has highest priority
 	ctx := ContextWithTx(context.Background(), ctxTx)
 	exec := ResolveExecutor(ctx, fallback, explicitTx)
 	if exec != explicitTx {
 		t.Fatal("expected explicitTx to have highest priority")
 	}
 
-	// 2. Context has second priority
 	exec = ResolveExecutor(ctx, fallback, nil)
 	if exec != ctxTx {
 		t.Fatal("expected ctxTx from context")
 	}
 
-	// 3. Fallback when context has no tx
 	exec = ResolveExecutor(context.Background(), fallback, nil)
 	if exec != fallback {
 		t.Fatal("expected fallback executor")
 	}
 
-	// 4. TxFromContext nil checks
 	if TxFromContext(nil) != nil {
 		t.Fatal("expected nil from nil context")
 	}

@@ -169,7 +169,6 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 		// Create commission transactions and post to wallets
 		commTxs = make([]*entity.CommissionTransaction, 0, 3)
 
-		// 1. F0
 		if split.F0Amount.IsPositive() {
 			f0Comm := &entity.CommissionTransaction{
 				ID:                      uuid.New(),
@@ -192,7 +191,6 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 			}
 		}
 
-		// 2. F1
 		if split.F1UserID != nil && split.F1Amount.IsPositive() {
 			f1Comm := &entity.CommissionTransaction{
 				ID:                      uuid.New(),
@@ -215,7 +213,6 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 			}
 		}
 
-		// 3. F2
 		if split.F2UserID != nil && split.F2Amount.IsPositive() {
 			f2Comm := &entity.CommissionTransaction{
 				ID:                      uuid.New(),
@@ -491,12 +488,10 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 			var f1ClawFinal decimal.Decimal = f1Claw
 
 			if r2Used != nil && f2Comm != nil {
-				// Step 2: F2 clawback = Truncate6(f1Claw * R2 / 100), F1 gets remainder
 				f2Claw = entity.Truncate6(f1Claw.Mul(*r2Used).Div(entity.Hundred))
 				f1ClawFinal = f1Claw.Sub(f2Claw)
 			}
 
-			// 1. F0 deduction
 			f0Rev := &entity.CommissionTransaction{
 				ID:                      uuid.New(),
 				TenantID:                cmd.TenantID,
@@ -508,7 +503,7 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 				R1Used:                  r1Used,
 				R2Used:                  r2Used,
 				BaseAmount:              negativeRebate,
-				CommissionAmount:        f0Claw.Neg(), // negative
+				CommissionAmount:        f0Claw.Neg(),
 				Currency:                contracts.CurrencyUSD,
 				Status:                  entity.CommissionStatusPosted,
 				ReversalOfID:            &f0Comm.ID,
@@ -518,7 +513,6 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 				return err
 			}
 
-			// 2. F1 deduction
 			if f1Comm != nil {
 				f1Rev := &entity.CommissionTransaction{
 					ID:                      uuid.New(),
@@ -531,7 +525,7 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 					R1Used:                  r1Used,
 					R2Used:                  r2Used,
 					BaseAmount:              negativeRebate,
-					CommissionAmount:        f1ClawFinal.Neg(), // negative
+					CommissionAmount:        f1ClawFinal.Neg(),
 					Currency:                contracts.CurrencyUSD,
 					Status:                  entity.CommissionStatusPosted,
 					ReversalOfID:            &f1Comm.ID,
@@ -542,7 +536,6 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 				}
 			}
 
-			// 3. F2 deduction
 			if f2Comm != nil {
 				f2Rev := &entity.CommissionTransaction{
 					ID:                      uuid.New(),
@@ -555,7 +548,7 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 					R1Used:                  r1Used,
 					R2Used:                  r2Used,
 					BaseAmount:              negativeRebate,
-					CommissionAmount:        f2Claw.Neg(), // negative
+					CommissionAmount:        f2Claw.Neg(),
 					Currency:                contracts.CurrencyUSD,
 					Status:                  entity.CommissionStatusPosted,
 					ReversalOfID:            &f2Comm.ID,

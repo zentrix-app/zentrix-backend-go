@@ -138,8 +138,6 @@ type StatementTotals struct {
 	ClawbackTotalUsd decimal.Decimal `json:"clawback_total_usd"`
 }
 
-// --- validation ---
-
 // Validate checks the envelope version and event count bounds.
 func (w *WebhookEnvelope) Validate() error {
 	if w == nil {

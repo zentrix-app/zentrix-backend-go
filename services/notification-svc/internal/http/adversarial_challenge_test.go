@@ -36,10 +36,6 @@ func setupAdversarialApp(t *testing.T) (*echo.Echo, *jwttest.Pair, *sender.MockE
 	return e, pair, mockEmail, mockTelegram
 }
 
-// ============================================================================
-// 1. JWT & AUTHENTICATION ADVERSARIAL STRESS TESTS
-// ============================================================================
-
 func TestAdversarial_Auth_TamperedSignature(t *testing.T) {
 	e, _, _, _ := setupAdversarialApp(t)
 
@@ -98,13 +94,11 @@ func TestAdversarial_Auth_ExpiredTokens(t *testing.T) {
 func TestAdversarial_Auth_ArbitraryClaimsAndTypeConfusion(t *testing.T) {
 	e, pair, _, _ := setupAdversarialApp(t)
 
-	// 1. Admin Refresh Token should NOT grant access to admin endpoints (type confusion attack)
 	adminRefresh, err := pair.Signer.GenerateAdminRefreshToken("adm-refresh", "SUPER_ADMIN")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// 2. User Refresh Token
 	userRefresh, err := pair.Signer.GenerateRefreshToken(security.UserTokenClaims{
 		UserID: 10, TenantID: uuid.New(), TenantUserID: uuid.New(), Role: "ADMIN",
 	})
@@ -172,10 +166,6 @@ func TestAdversarial_Auth_MalformedAndInjectionHeaders(t *testing.T) {
 		}
 	}
 }
-
-// ============================================================================
-// 2. HTTP PAYLOAD SECURITY FUZZING & EDGE CASES
-// ============================================================================
 
 func TestAdversarial_Payload_EmptyBody(t *testing.T) {
 	e, pair, _, _ := setupAdversarialApp(t)
@@ -258,18 +248,15 @@ func TestAdversarial_Payload_MassivePayload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Massive payload on /api/v1/notifications/test-send
 	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/notifications/test-send", bytes.NewReader(bodyBytes))
 	req1.Header.Set("Authorization", "Bearer "+token)
 	req1.Header.Set("Content-Type", "application/json")
 	resp1 := testRequest(e, req1)
 
-	// Must either process safely or reject without unhandled panic / 500 error
 	if resp1.StatusCode != http.StatusOK && resp1.StatusCode != http.StatusBadRequest && resp1.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Errorf("test-send massive payload: unexpected status code %d", resp1.StatusCode)
 	}
 
-	// 2. Massive payload on /api/v1/notifications/preview
 	previewPayload := map[string]any{
 		"template": "WALLET_OTP",
 		"data": map[string]any{
@@ -289,15 +276,10 @@ func TestAdversarial_Payload_MassivePayload(t *testing.T) {
 	}
 }
 
-// ============================================================================
-// 3. TEMPLATE & RECIPIENT EDGE CASES
-// ============================================================================
-
 func TestAdversarial_Template_MalformedNames(t *testing.T) {
 	e, pair, _, _ := setupAdversarialApp(t)
 	token := pair.AdminToken(t)
 
-	// 1. Verify empty template string "" returns 400 Bad Request on /preview
 	emptyPreviewPayload := map[string]any{
 		"template": "",
 		"data":     map[string]any{"message": "Test with empty template"},
@@ -321,9 +303,6 @@ func TestAdversarial_Template_MalformedNames(t *testing.T) {
 	}
 
 	for _, tmpl := range malformedTemplates {
-		// 1. /preview with malformed template:
-		// Unknown templates fall back to notifSvc.RenderPreview which returns fallback template
-		// or returns 400 Bad Request
 		previewPayload := map[string]any{
 			"template": tmpl,
 			"data":     map[string]any{"message": "Custom test message"},
@@ -338,7 +317,6 @@ func TestAdversarial_Template_MalformedNames(t *testing.T) {
 			t.Errorf("preview with malformed template %q: expected 200 or 400, got %d", tmpl, resp.StatusCode)
 		}
 
-		// 2. /test-send with malformed template:
 		testSendPayload := map[string]any{
 			"channel":   "EMAIL",
 			"recipient": "admin@example.com",
@@ -481,7 +459,6 @@ func TestAdversarial_Payload_NegativeAndNilDataValues(t *testing.T) {
 	for _, tc := range dataEdgeCases {
 		mockEmail.Reset()
 
-		// 1. Verify /preview survives without panic
 		previewPayload := map[string]any{
 			"template": tc.template,
 			"data":     tc.data,
@@ -492,7 +469,6 @@ func TestAdversarial_Payload_NegativeAndNilDataValues(t *testing.T) {
 		reqPrev.Header.Set("Content-Type", "application/json")
 		respPrev := testRequest(e, reqPrev)
 
-		// WALLET_OTP with nil data is missing required OTP code -> 400
 		if tc.name == "wallet_otp_nil_data_map" {
 			if respPrev.StatusCode != http.StatusBadRequest {
 				t.Errorf("[%s] preview expected 400, got %d", tc.name, respPrev.StatusCode)
@@ -503,7 +479,6 @@ func TestAdversarial_Payload_NegativeAndNilDataValues(t *testing.T) {
 			}
 		}
 
-		// 2. Verify /test-send survives without panic
 		sendPayload := map[string]any{
 			"channel":   "EMAIL",
 			"recipient": "stress@example.com",
@@ -521,10 +496,6 @@ func TestAdversarial_Payload_NegativeAndNilDataValues(t *testing.T) {
 		}
 	}
 }
-
-// ============================================================================
-// 4. CONCURRENCY STRESS ON HTTP ENDPOINTS
-// ============================================================================
 
 func TestAdversarial_Concurrency_StressEndpoints(t *testing.T) {
 	e, pair, mockEmail, mockTelegram := setupAdversarialApp(t)

@@ -280,8 +280,6 @@ func (r *userWalletRepository) LockByTenantUser(ctx context.Context, tenantID, t
 	return err
 }
 
-// --- WalletOtpRepository ---
-
 type walletOtpRepository struct {
 	db database.DBTX
 }

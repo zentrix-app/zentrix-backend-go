@@ -11,8 +11,8 @@ flowchart TB
         Blockchain["Mạng lưới Blockchain (BEP-20)"]
     end
 
-    subgraph Gateway["🚪 API Gateway (Kong v3.x)"]
-        Kong["Kong API Gateway (:8000 / :8001)\n- Rate Limiting (Redis-backed)\n- RS256 JWT Token Verification\n- HMAC Webhook Routing\n- X-Request-ID Correlation"]
+    subgraph Gateway["🚪 Ingress Gateway (Nginx)"]
+        Ingress["Nginx Ingress (:8000)\n- Leaky Bucket Rate Limiting\n- Reverse Proxy / Routing\n- X-Request-ID Correlation\n- Real-IP Resolution"]
     end
 
     subgraph Microservices["⚙️ Tầng Dịch vụ (Echo v4 Monorepo)"]
@@ -25,20 +25,20 @@ flowchart TB
 
     subgraph DataMessaging["💾 Tầng Lưu trữ, Hàng đợi & Giám sát"]
         Postgres[("PostgreSQL 16 (:5433)\nNative SQL + pgxpool\n17 bảng dữ liệu tập trung")]
-        Redis[("Redis 7 (:6379)\nKong Rate Limiting\nSession & Token Blacklist")]
+        Redis[("Redis 7 (:6379)\nSession & Token Blacklist")]
         Kafka{{"Apache Kafka KRaft 3.9 (:9094)\n- broker.rebate-events\n- notification-events\n- withdrawals-requested\n- withdrawals-status-updated"}}
         Prometheus["Prometheus v2.51.0 (:9090)\nAlertmanager v0.27.0 (:9093)"]
     end
 
-    WebUser -->|HTTPS| Kong
-    AdminUser -->|HTTPS| Kong
-    Brokers -->|Webhook HMAC| Kong
+    WebUser -->|HTTPS| Ingress
+    AdminUser -->|HTTPS| Ingress
+    Brokers -->|Webhook HMAC| Ingress
 
-    Kong -->|Reverse Proxy / Auth| AuthSvc
-    Kong -->|Reverse Proxy / RateLimit| WalletSvc
-    Kong -->|Reverse Proxy / Raw Ingest| BrokerSvc
-    Kong -->|Reverse Proxy| PayoutSvc
-    Kong -->|Reverse Proxy| NotifySvc
+    Ingress -->|Reverse Proxy / Auth| AuthSvc
+    Ingress -->|Reverse Proxy / RateLimit| WalletSvc
+    Ingress -->|Reverse Proxy / Raw Ingest| BrokerSvc
+    Ingress -->|Reverse Proxy| PayoutSvc
+    Ingress -->|Reverse Proxy| NotifySvc
 
     AuthSvc & WalletSvc & BrokerSvc & PayoutSvc & NotifySvc -->|Connection Pool| Postgres
     AuthSvc & WalletSvc -->|State / Cache| Redis
@@ -117,14 +117,15 @@ sequenceDiagram
 ### 2.2. Xác thực và Bảo vệ Gateway (Security & Auth Model)
 - **Cơ chế Khóa bất đối xứng RS256**:
   - `auth-svc` nắm giữ Private Key để ký (mint) Access Token và Refresh Token.
-  - Kong API Gateway và các dịch vụ khác (`pkg/core/middleware`) chỉ giữ Public Key (`DECK_ZENTRIX_JWT_PUBLIC_KEY`). Việc giải mã và kiểm tra chữ ký diễn ra hoàn toàn stateless tại Gateway mà không cần gọi ngược về `auth-svc`.
+  - Các dịch vụ tài nguyên (`pkg/core/middleware`) chỉ giữ Public Key (`AUTH_JWT_PUBLIC_KEY`). Việc giải mã và kiểm tra chữ ký diễn ra hoàn toàn stateless mà không cần gọi ngược về `auth-svc`.
 - **Cơ chế Phân loại người dùng**:
   - **End-User (Khách hàng)**: Đăng nhập qua OIDC Tenant Broker SSO. Không lưu mật khẩu người dùng cuối trong hệ thống.
   - **Admin (Quản trị viên)**: Đăng nhập bằng Email + Bcrypt password + 2FA TOTP (Google Authenticator).
-- **Bảo vệ Gateway qua Kong**:
-  - Route `/api/v1/auth/admin/login`: Bắt buộc giới hạn IP nghiêm ngặt (5 request/phút, 30 request/giờ) chống brute-force mật khẩu và OTP.
+- **Bảo vệ Gateway qua Nginx Ingress**:
+  - Rate limiting theo thuật toán Leaky Bucket phân cấp theo IP và Client type.
+  - Route `/api/v1/auth/admin/login`: Giới hạn nghiêm ngặt chống brute-force mật khẩu và OTP.
   - Route `/api/v1/brokers/webhooks`: Bỏ qua xác thực JWT, yêu cầu header chữ ký `X-Zentrix-Signature` (HMAC-SHA256 với Secret Key của từng sàn), giới hạn payload 10MB.
-  - Route `/api/v1/wallet/withdrawals`: Yêu cầu JWT token hợp lệ + Rate-limiting 10 req/phút theo consumer.
+  - Route `/api/v1/wallet/withdrawals`: Yêu cầu JWT token hợp lệ + Rate-limiting chống spam lệnh rút.
 
 ### 2.3. Độ chính xác tài chính & Tính toán hoa hồng (Financial Math Precision)
 - **Kiểu dữ liệu**: Cột số dư và giao dịch sử dụng `NUMERIC(20,6)` trên PostgreSQL.
@@ -161,10 +162,9 @@ sequenceDiagram
 
 | Dịch vụ | Container Name | Port Host | Port Nội bộ | Mục đích & Ghi chú |
 |---|---|---|---|---|
-| **Kong Gateway (Proxy)** | `zentrix-kong` | `8000` | `8000` | Điểm tiếp nhận API duy nhất từ bên ngoài |
-| **Kong Gateway (Admin)** | `zentrix-kong` | `8001` | `8001` | Quản trị cấu hình Kong declarative (decK) |
+| **Nginx Ingress** | `zentrix-ingress` | `8000` | `8000` | Điểm tiếp nhận API duy nhất từ bên ngoài (Reverse Proxy & Rate Limit) |
 | **PostgreSQL 16** | `zentrix-postgres` | `5433` | `5432` | Cơ sở dữ liệu chính (DB: `zentrix`, User: `admin`) |
-| **Redis 7** | `zentrix-redis` | `6379` | `6379` | Cache rate-limit của Kong và Blacklist token |
+| **Redis 7** | `zentrix-redis` | `6379` | `6379` | Session, Cache và Token Blacklist |
 | **Kafka KRaft Broker** | `zentrix-kafka` | `9094` | `9092` | Event Streaming KRaft không ZooKeeper |
 | **Prometheus** | `zentrix-prometheus`| `9090` | `9090` | Thu thập metrics từ `/metrics` của 5 microservices |
 | **Alertmanager** | `zentrix-alertmanager`| `9093` | `9093` | Xử lý và gửi cảnh báo theo rules định nghĩa |
@@ -203,15 +203,11 @@ make migrate
 make migrate-build
 ```
 
-#### Bước 3: Đồng bộ cấu hình Kong API Gateway (decK)
+#### Bước 3: Khởi tạo cặp khóa JWT (RS256)
 ```bash
-make kong-sync
-# Hoặc thực hiện thủ công:
-export DECK_ZENTRIX_JWT_PUBLIC_KEY="$(cat .keys/jwt_public.pem)"
-export DECK_REDIS_HOST=localhost
-export DECK_REDIS_PASSWORD=redispass
-deck gateway sync --kong-addr http://localhost:8001 infra/kongs/kong.yml
+make jwt-keys
 ```
+Lệnh này sinh cặp khóa RSA 2048-bit tại `.keys/jwt_private.pem` (dùng cho `auth-svc` ký token) và `.keys/jwt_public.pem` (dùng cho các dịch vụ để xác thực token).
 
 #### Bước 4: Chạy kiểm thử toàn bộ hệ thống
 ```bash

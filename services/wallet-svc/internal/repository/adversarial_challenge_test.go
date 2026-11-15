@@ -64,13 +64,10 @@ func errorRow(err error) pgx.Row {
 	}
 }
 
-// --- R1 Sentinel Error Challenge Suite ---
-
 func TestAdversarial_WithdrawalRepo_FindByID_SentinelErrors(t *testing.T) {
 	ctx := context.Background()
 	testID := uuid.New()
 
-	// 1. Direct pgx.ErrNoRows -> ErrWithdrawalNotFound
 	db := &mockDBTX{
 		queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
 			return errorRow(pgx.ErrNoRows)
@@ -85,7 +82,6 @@ func TestAdversarial_WithdrawalRepo_FindByID_SentinelErrors(t *testing.T) {
 		t.Fatalf("expected nil withdrawal, got %+v", w)
 	}
 
-	// 2. Wrapped pgx.ErrNoRows -> ErrWithdrawalNotFound
 	wrappedErr := fmt.Errorf("query execution failed: %w", pgx.ErrNoRows)
 	db.queryRowFn = func(ctx context.Context, sql string, args ...any) pgx.Row {
 		return errorRow(wrappedErr)
@@ -95,7 +91,6 @@ func TestAdversarial_WithdrawalRepo_FindByID_SentinelErrors(t *testing.T) {
 		t.Fatalf("expected ErrWithdrawalNotFound on wrapped pgx.ErrNoRows, got %v", err)
 	}
 
-	// 3. Unrelated error (e.g. context canceled) -> NOT ErrWithdrawalNotFound
 	db.queryRowFn = func(ctx context.Context, sql string, args ...any) pgx.Row {
 		return errorRow(context.Canceled)
 	}
@@ -142,7 +137,6 @@ func TestAdversarial_UserWalletRepo_FindByID_SentinelErrors(t *testing.T) {
 	ctx := context.Background()
 	testID := uuid.New()
 
-	// 1. Direct pgx.ErrNoRows -> ErrWalletNotFound
 	db := &mockDBTX{
 		queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
 			return errorRow(pgx.ErrNoRows)
@@ -157,7 +151,6 @@ func TestAdversarial_UserWalletRepo_FindByID_SentinelErrors(t *testing.T) {
 		t.Fatalf("expected nil wallet, got %+v", w)
 	}
 
-	// 2. Wrapped pgx.ErrNoRows -> ErrWalletNotFound
 	db.queryRowFn = func(ctx context.Context, sql string, args ...any) pgx.Row {
 		return errorRow(fmt.Errorf("db failure: %w", pgx.ErrNoRows))
 	}
@@ -166,7 +159,6 @@ func TestAdversarial_UserWalletRepo_FindByID_SentinelErrors(t *testing.T) {
 		t.Fatalf("expected ErrWalletNotFound on wrapped pgx.ErrNoRows, got %v", err)
 	}
 
-	// 3. Other error -> returned directly
 	dbErr := errors.New("timeout")
 	db.queryRowFn = func(ctx context.Context, sql string, args ...any) pgx.Row {
 		return errorRow(dbErr)
@@ -185,7 +177,6 @@ func TestAdversarial_UserWalletRepo_FindActiveDefault(t *testing.T) {
 	tenantID := uuid.New()
 	tenantUserID := uuid.New()
 
-	// 1. Both active default and active fallback return pgx.ErrNoRows -> ErrWalletNotFound
 	queryCount := 0
 	db := &mockDBTX{
 		queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
@@ -205,7 +196,6 @@ func TestAdversarial_UserWalletRepo_FindActiveDefault(t *testing.T) {
 		t.Fatalf("expected 2 queries (primary + fallback), got %d", queryCount)
 	}
 
-	// 2. Primary query fails with network error -> fallback must NOT be called
 	queryCount = 0
 	netErr := errors.New("network unreachable")
 	db.queryRowFn = func(ctx context.Context, sql string, args ...any) pgx.Row {
@@ -220,7 +210,6 @@ func TestAdversarial_UserWalletRepo_FindActiveDefault(t *testing.T) {
 		t.Fatalf("expected exactly 1 query when primary returns non-ErrNoRows, got %d", queryCount)
 	}
 
-	// 3. Primary returns pgx.ErrNoRows, fallback succeeds
 	queryCount = 0
 	fallbackID := uuid.New()
 	db.queryRowFn = func(ctx context.Context, sql string, args ...any) pgx.Row {
@@ -315,7 +304,6 @@ func TestAdversarial_WalletOtpRepo_FindLatestActive(t *testing.T) {
 	ctx := context.Background()
 	userWalletID := uuid.New()
 
-	// 1. pgx.ErrNoRows -> ErrOtpExpired
 	db := &mockDBTX{
 		queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
 			return errorRow(pgx.ErrNoRows)
@@ -330,7 +318,6 @@ func TestAdversarial_WalletOtpRepo_FindLatestActive(t *testing.T) {
 		t.Fatalf("expected nil otp, got %+v", otp)
 	}
 
-	// 2. Wrapped pgx.ErrNoRows -> ErrOtpExpired
 	db.queryRowFn = func(ctx context.Context, sql string, args ...any) pgx.Row {
 		return errorRow(fmt.Errorf("wrapped: %w", pgx.ErrNoRows))
 	}
@@ -339,7 +326,6 @@ func TestAdversarial_WalletOtpRepo_FindLatestActive(t *testing.T) {
 		t.Fatalf("expected ErrOtpExpired on wrapped pgx.ErrNoRows, got %v", err)
 	}
 
-	// 3. Other error -> returned as-is
 	otherErr := errors.New("deadlock detected")
 	db.queryRowFn = func(ctx context.Context, sql string, args ...any) pgx.Row {
 		return errorRow(otherErr)
@@ -493,8 +479,6 @@ func TestAdversarial_LockingQueries(t *testing.T) {
 	}
 }
 
-// --- R2 ScanRow Helper Edge Cases (Nullables & Mismatches) ---
-
 func TestAdversarial_ScanWithdrawal_AllNullableFieldsNull(t *testing.T) {
 	// Adversarial test: every single nullable column is SQL NULL (nil pointer passed by scanner)
 	now := time.Now().UTC()
@@ -631,11 +615,7 @@ func TestAdversarial_ScanUserWallet_NullVerifiedAt(t *testing.T) {
 	}
 }
 
-// --- R3 & R5 SQL Query Constants and Predicate Verification ---
-
 func TestAdversarial_SQLConstantsAndPartialIndexMatch(t *testing.T) {
-	// 1. Check user_wallets partial unique index alignment
-	// Migration index: WHERE is_default = TRUE AND status = 'ACTIVE'
 	if !strings.Contains(queryUserWalletFindActiveDefault, "status = 'ACTIVE'") {
 		t.Errorf("queryUserWalletFindActiveDefault must contain literal status = 'ACTIVE' to match partial unique index, got:\n%s", queryUserWalletFindActiveDefault)
 	}
@@ -643,7 +623,6 @@ func TestAdversarial_SQLConstantsAndPartialIndexMatch(t *testing.T) {
 		t.Errorf("queryUserWalletFindActiveDefault must contain is_default = true to match partial unique index, got:\n%s", queryUserWalletFindActiveDefault)
 	}
 
-	// 2. Clear defaults only unsets is_default; other verified wallets stay ACTIVE (user-spec §5)
 	if !strings.Contains(queryUserWalletClearDefaults, "is_default = false") || !strings.Contains(queryUserWalletClearDefaults, "is_default = true") {
 		t.Errorf("queryUserWalletClearDefaults must only unset the default flag, got:\n%s", queryUserWalletClearDefaults)
 	}
@@ -651,17 +630,14 @@ func TestAdversarial_SQLConstantsAndPartialIndexMatch(t *testing.T) {
 		t.Errorf("queryUserWalletClearDefaults must not change wallet status, got:\n%s", queryUserWalletClearDefaults)
 	}
 
-	// 3. Wallet insert query must contain ACTIVE constant
 	if !strings.Contains(queryWalletInsert, "'ACTIVE'") {
 		t.Errorf("queryWalletInsert must contain 'ACTIVE', got:\n%s", queryWalletInsert)
 	}
 
-	// 4. Commission query must contain POSTED constant
 	if !strings.Contains(queryCommissionFindOriginalTransactions, "'POSTED'") {
 		t.Errorf("queryCommissionFindOriginalTransactions must contain 'POSTED', got:\n%s", queryCommissionFindOriginalTransactions)
 	}
 
-	// 5. Tenant user query must contain F0 constant
 	if !strings.Contains(queryTenantUserFindF0ByTenant, "'F0'") {
 		t.Errorf("queryTenantUserFindF0ByTenant must contain 'F0', got:\n%s", queryTenantUserFindF0ByTenant)
 	}

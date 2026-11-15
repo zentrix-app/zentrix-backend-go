@@ -343,7 +343,6 @@ func TestNotificationService_EmptyRecipientEmail(t *testing.T) {
 func TestNotificationService_RenderPreview(t *testing.T) {
 	_, _, _, notifSvc := setupTestService(t)
 
-	// 1. Preview Wallet OTP
 	previewOtp, err := notifSvc.RenderPreview(contracts.TemplateWalletOtp, map[string]interface{}{
 		"otp_code":        "654321",
 		"expired_minutes": 10,
@@ -355,7 +354,6 @@ func TestNotificationService_RenderPreview(t *testing.T) {
 		t.Errorf("preview HTML does not contain OTP code")
 	}
 
-	// 2. Preview Payout Receipt
 	previewPayout, err := notifSvc.RenderPreview(contracts.TemplatePayoutReceipt, map[string]interface{}{
 		"receive_amount": "50.000000",
 		"wallet_address": "0xabc",
@@ -368,7 +366,6 @@ func TestNotificationService_RenderPreview(t *testing.T) {
 		t.Errorf("preview HTML does not contain receive amount")
 	}
 
-	// 3. Preview Admin Alert
 	previewAlert, err := notifSvc.RenderPreview(contracts.TemplateAdminAlert, map[string]interface{}{
 		"severity": "HIGH",
 		"reason":   "Admin preview test reason",
@@ -380,7 +377,6 @@ func TestNotificationService_RenderPreview(t *testing.T) {
 		t.Errorf("preview HTML does not contain alert reason")
 	}
 
-	// 4. Preview default fallback
 	previewDefault, err := notifSvc.RenderPreview("CUSTOM_TEMPLATE", map[string]interface{}{
 		"message": "Custom sample message",
 	})

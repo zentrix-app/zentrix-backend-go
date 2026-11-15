@@ -186,12 +186,10 @@ func TestStress_SMTPEmailSender_HeaderInjection_Adversarial(t *testing.T) {
 	)
 
 	// Since 127.0.0.1:2525 is not running, dial will fail, but we test pre-dial recipient sanitization
-	// 1. Recipient that consists entirely of \r\n should fail immediately with empty recipient error
 	err := smtpSender.SendEmail(context.Background(), "\r\n\r\n  \r\n", "Subject", "HTML", "Text")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "recipient email address cannot be empty")
 
-	// 2. Recipient with injection
 	maliciousTo := "legit@user.com\r\nBcc: attacker@evil.com\r\n"
 	err = smtpSender.SendEmail(context.Background(), maliciousTo, "Clean Subject", "HTML", "Text")
 	require.Error(t, err)

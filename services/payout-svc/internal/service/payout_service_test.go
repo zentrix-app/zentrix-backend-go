@@ -17,8 +17,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/testutil"
 )
 
-// --- mocks ---
-
 type mockChainClient struct {
 	signFn       func(ctx context.Context, toAddress string, amount decimal.Decimal) (*blockchain.SignedTx, error)
 	broadcastFn  func(ctx context.Context, tx *blockchain.SignedTx) error
@@ -91,8 +89,6 @@ func newTestPayoutService(repo *testutil.MockPayoutRepository, chain blockchain.
 	}
 	return NewPayoutService(repo, outbox, chain, topics, 15, 2*time.Hour, logger.NewNopLogger())
 }
-
-// --- unit tests ---
 
 func TestPayoutService_ProcessWithdrawalRequest_Success(t *testing.T) {
 	repo := testutil.NewMockPayoutRepository()

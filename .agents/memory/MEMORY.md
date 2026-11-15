@@ -13,7 +13,7 @@
 - [project] Financial math uses NUMERIC(20,6) with 6-decimal floor rounding and remainder to parent → project-conventions.md
 - [project] Modular Monolith architecture: unified server (:8080) running auth, wallet, broker, payout, notification → tech-decisions.md
 - [project] Transactional Outbox pattern (outbox_messages, FOR UPDATE SKIP LOCKED) with in-process event bus (zero Kafka) → project-conventions.md
-- [project] Baseline migration 000001 is frozen once applied; schema changes go in new 000002+ files (checksummed runner) → project-conventions.md
+- [project] Single consolidated baseline migration 000001_init.up.sql covering all 17 tables (checksummed runner) → project-conventions.md
 - [project] Docker Compose infrastructure: Postgres 16 (:5433), Redis 7 (:6379), Nginx Ingress (:8000), Cloudflare Tunnel, Prometheus, Alertmanager (zero Kafka) → project-conventions.md
 - [project] Nginx Ingress (:8000) with Leaky Bucket rate limiting, real-IP resolution and Cloudflare Tunnel origin protection → tech-decisions.md
 - [project] Dedicated branch required for major changes: feature/[slug] or fix/[slug] → project-conventions.md

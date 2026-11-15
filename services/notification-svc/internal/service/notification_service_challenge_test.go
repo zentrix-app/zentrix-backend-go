@@ -381,7 +381,6 @@ func TestChallenge_Channel_Routing_Safety(t *testing.T) {
 func TestChallenge_RenderPreview_Comprehensive(t *testing.T) {
 	svc := service.NewNotificationService(nil, nil, nil, "", nil)
 
-	// 1. TemplateWalletOtp with dual keys
 	t.Run("WalletOtp_With_otp_code", func(t *testing.T) {
 		preview, err := svc.RenderPreview(contracts.TemplateWalletOtp, map[string]interface{}{
 			"otp_code":        "918273",
@@ -429,7 +428,6 @@ func TestChallenge_RenderPreview_Comprehensive(t *testing.T) {
 		}
 	})
 
-	// 2. TemplatePayoutReceipt
 	t.Run("PayoutReceipt_Valid", func(t *testing.T) {
 		preview, err := svc.RenderPreview(contracts.TemplatePayoutReceipt, map[string]interface{}{
 			"amount":         "500.00",
@@ -456,7 +454,6 @@ func TestChallenge_RenderPreview_Comprehensive(t *testing.T) {
 		}
 	})
 
-	// 3. TemplateAdminAlert
 	t.Run("AdminAlert_FullData", func(t *testing.T) {
 		preview, err := svc.RenderPreview(contracts.TemplateAdminAlert, map[string]interface{}{
 			"severity":      "EMERGENCY",
@@ -488,7 +485,6 @@ func TestChallenge_RenderPreview_Comprehensive(t *testing.T) {
 		}
 	})
 
-	// 4. Default template fallback
 	t.Run("Default_CustomTemplate_WithMessage", func(t *testing.T) {
 		preview, err := svc.RenderPreview("CUSTOM_SYSTEM_EVENT", map[string]interface{}{
 			"message": "Custom event text preview",

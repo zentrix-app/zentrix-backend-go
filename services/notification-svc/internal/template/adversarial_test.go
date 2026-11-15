@@ -44,25 +44,21 @@ func TestAdversarial_RenderAdminAlert_XSSPayloads(t *testing.T) {
 			require.NoError(t, err, "RenderAdminAlert must never fail on malicious input")
 			require.NotNil(t, alert)
 
-			// 1. Verify Email HTMLBody does NOT contain unescaped raw dangerous HTML tags
 			assert.NotContains(t, alert.HTMLBody, "<script>")
 			assert.NotContains(t, alert.HTMLBody, "<img src=x")
 			assert.NotContains(t, alert.HTMLBody, "<svg/onload")
 			assert.NotContains(t, alert.HTMLBody, "<iframe")
 			assert.NotContains(t, alert.HTMLBody, `onclick="alert(1)"`)
 
-			// 2. Verify TelegramHTML does NOT contain raw dangerous tags or unescaped angle brackets in dynamic text
 			assert.NotContains(t, alert.TelegramHTML, "<script>")
 			assert.NotContains(t, alert.TelegramHTML, "<img src=x")
 			assert.NotContains(t, alert.TelegramHTML, "<svg/onload")
 			assert.NotContains(t, alert.TelegramHTML, "<iframe")
 
-			// Check that angle brackets in payload are safely escaped as entities in TelegramHTML
 			if strings.Contains(payload, "<") {
 				assert.NotContains(t, alert.TelegramHTML, payload, "raw unescaped payload containing < must not appear directly in TelegramHTML")
 			}
 
-			// 3. Verify link attribute href="https://bscscan.com/tx/{{.tx_hash}}" is properly quoted/escaped
 			assert.NotContains(t, alert.HTMLBody, `href="https://bscscan.com/tx/"><svg`)
 		})
 	}

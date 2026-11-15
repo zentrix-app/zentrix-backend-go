@@ -17,7 +17,6 @@ import (
 func TestMockTransactionManager(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. Default inline execution
 	tmDefault := &testutil.MockTransactionManager{}
 	executed := false
 	err := tmDefault.WithinTransaction(ctx, func(txCtx context.Context) error {
@@ -28,7 +27,6 @@ func TestMockTransactionManager(t *testing.T) {
 		t.Fatalf("expected inline execution without error, err=%v, executed=%v", err, executed)
 	}
 
-	// 2. Custom function pointer override
 	expectedErr := errors.New("custom tx error")
 	tmCustom := &testutil.MockTransactionManager{
 		WithinTransactionFn: func(txCtx context.Context, fn func(context.Context) error) error {
@@ -324,43 +322,36 @@ func TestMockUserWalletRepository_SliceBackedMutationsAndClearDefaults(t *testin
 
 	repo := testutil.NewMockUserWalletRepository(w1, w2, wOther)
 
-	// 1. FindActiveDefault returns default active wallet
 	def, err := repo.FindActiveDefault(ctx, tenantID, tuID)
 	if err != nil || def.ID != w1.ID {
 		t.Fatalf("expected default wallet w1, got %v (err: %v)", def, err)
 	}
 
-	// 2. FindByAddress case insensitivity
 	byAddr, err := repo.FindByAddress(ctx, tenantID, tuID, strings.ToLower(w1.WalletAddress))
 	if err != nil || byAddr.ID != w1.ID {
 		t.Fatalf("FindByAddress case-insensitive lookup failed: %v", err)
 	}
 
-	// 3. ClearDefaults excluding a new wallet (wNew)
 	wNewID := uuid.New()
 	if err := repo.ClearDefaults(ctx, tenantID, tuID, wNewID); err != nil {
 		t.Fatalf("ClearDefaults failed: %v", err)
 	}
 
-	// w1 and w2 lose the default flag but stay ACTIVE
 	if w1.IsDefault || w1.Status != entity.UserWalletStatusActive {
 		t.Errorf("expected w1 active and not default, got IsDefault=%v, Status=%s", w1.IsDefault, w1.Status)
 	}
 	if w2.IsDefault || w2.Status != entity.UserWalletStatusActive {
 		t.Errorf("expected w2 active and not default, got IsDefault=%v, Status=%s", w2.IsDefault, w2.Status)
 	}
-	// wOther must NOT be affected
 	if !wOther.IsDefault || wOther.Status != entity.UserWalletStatusActive {
 		t.Errorf("wOther for other user should remain untouched, got IsDefault=%v, Status=%s", wOther.IsDefault, wOther.Status)
 	}
 
-	// No default left: FindActiveDefault falls back to an ACTIVE wallet
 	fallback, err := repo.FindActiveDefault(ctx, tenantID, tuID)
 	if err != nil || (fallback.ID != w1.ID && fallback.ID != w2.ID) {
 		t.Fatalf("expected fallback to an active wallet, got %v (err: %v)", fallback, err)
 	}
 
-	// 4. Create and Add wNew as active default
 	wNew := &entity.UserWallet{
 		ID:            wNewID,
 		TenantID:      tenantID,
@@ -377,7 +368,6 @@ func TestMockUserWalletRepository_SliceBackedMutationsAndClearDefaults(t *testin
 		t.Fatalf("expected newly created default wallet wNew, got %v (err: %v)", defNew, err)
 	}
 
-	// 5. Update mutation
 	wNew.WalletAddress = "0xEEEE5555"
 	if err := repo.Update(ctx, wNew); err != nil {
 		t.Fatalf("Update wNew failed: %v", err)
@@ -393,7 +383,6 @@ func TestMockWalletOtpRepository_OverrideAndExpiration(t *testing.T) {
 	walletID := uuid.New()
 	now := time.Now().UTC()
 
-	// 1. Override precedence
 	overrideOtp := &entity.WalletOtp{ID: uuid.New()}
 	customErr := errors.New("otp override error")
 	repo := testutil.NewMockWalletOtpRepository()
@@ -420,19 +409,17 @@ func TestMockWalletOtpRepository_OverrideAndExpiration(t *testing.T) {
 		t.Fatalf("expected custom error on Update override, got %v", err)
 	}
 
-	// 2. Slice-backed behavior: Empty returns ErrOtpExpired
 	freshRepo := testutil.NewMockWalletOtpRepository()
 	_, err = freshRepo.FindLatestActive(ctx, walletID)
 	if !errors.Is(err, repository.ErrOtpExpired) {
 		t.Fatalf("expected ErrOtpExpired on empty repo, got %v", err)
 	}
 
-	// 3. Expired OTP returns ErrOtpExpired
 	expiredOtp := &entity.WalletOtp{
 		ID:           uuid.New(),
 		UserWalletID: walletID,
 		OtpHash:      "hash-expired",
-		ExpiresAt:    now.Add(-10 * time.Minute), // expired in past
+		ExpiresAt:    now.Add(-10 * time.Minute),
 		CreatedAt:    now.Add(-25 * time.Minute),
 	}
 	freshRepo.Otps = append(freshRepo.Otps, expiredOtp)
@@ -441,7 +428,6 @@ func TestMockWalletOtpRepository_OverrideAndExpiration(t *testing.T) {
 		t.Fatalf("expected ErrOtpExpired for expired OTP, got %v", err)
 	}
 
-	// 4. Used OTP returns ErrOtpExpired
 	usedTime := now.Add(-5 * time.Minute)
 	usedOtp := &entity.WalletOtp{
 		ID:           uuid.New(),
@@ -457,7 +443,6 @@ func TestMockWalletOtpRepository_OverrideAndExpiration(t *testing.T) {
 		t.Fatalf("expected ErrOtpExpired for used OTP, got %v", err)
 	}
 
-	// 5. Valid Active OTP returns successfully
 	validOtp := &entity.WalletOtp{
 		ID:           uuid.New(),
 		UserWalletID: walletID,
@@ -474,7 +459,6 @@ func TestMockWalletOtpRepository_OverrideAndExpiration(t *testing.T) {
 		t.Fatalf("expected validOtp to be returned, got %v (err: %v)", latest, err)
 	}
 
-	// 6. Mutate to used via Update and verify it expires
 	validOtp.UsedAt = &now
 	if err := freshRepo.Update(ctx, validOtp); err != nil {
 		t.Fatalf("Update validOtp failed: %v", err)

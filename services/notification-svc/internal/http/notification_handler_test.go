@@ -191,7 +191,6 @@ func TestSendTestNotification_TelegramDefaultChatID(t *testing.T) {
 func TestSendTestNotification_ValidationErrors(t *testing.T) {
 	e, _, _, _ := setupTestApp(t)
 
-	// 1. Missing recipient for EMAIL
 	bodyMissingRecipient, _ := json.Marshal(map[string]any{
 		"channel": "EMAIL",
 	})
@@ -203,7 +202,6 @@ func TestSendTestNotification_ValidationErrors(t *testing.T) {
 		t.Errorf("expected 400 Bad Request for missing recipient, got %d", resp1.StatusCode)
 	}
 
-	// 2. Unsupported channel
 	bodyInvalidChannel, _ := json.Marshal(map[string]any{
 		"channel":   "SMS",
 		"recipient": "+1234567890",
@@ -216,7 +214,6 @@ func TestSendTestNotification_ValidationErrors(t *testing.T) {
 		t.Errorf("expected 400 Bad Request for unsupported channel, got %d", resp2.StatusCode)
 	}
 
-	// 3. Malformed JSON
 	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/notifications/test-send", bytes.NewReader([]byte("{invalid-json")))
 	req3.Header.Set("Authorization", "Bearer "+testKeys.AdminToken(t))
 	req3.Header.Set("Content-Type", "application/json")
@@ -358,7 +355,6 @@ func TestPreviewTemplate_AdminAlert(t *testing.T) {
 func TestPreviewTemplate_ValidationErrors(t *testing.T) {
 	e, _, _, _ := setupTestApp(t)
 
-	// 1. Missing template field
 	bodyMissingTemplate, _ := json.Marshal(map[string]any{
 		"data": map[string]any{"reason": "test"},
 	})
@@ -370,7 +366,6 @@ func TestPreviewTemplate_ValidationErrors(t *testing.T) {
 		t.Errorf("expected 400 Bad Request for missing template, got %d", resp1.StatusCode)
 	}
 
-	// 2. Template rendering failure (missing required OTP code for WALLET_OTP)
 	bodyMissingOtp, _ := json.Marshal(map[string]any{
 		"template": "WALLET_OTP",
 		"data":     map[string]any{},
@@ -383,7 +378,6 @@ func TestPreviewTemplate_ValidationErrors(t *testing.T) {
 		t.Errorf("expected 400 Bad Request for missing required template data, got %d", resp2.StatusCode)
 	}
 
-	// 3. Malformed JSON
 	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/notifications/preview", bytes.NewReader([]byte("{bad-json")))
 	req3.Header.Set("Authorization", "Bearer "+testKeys.AdminToken(t))
 	req3.Header.Set("Content-Type", "application/json")
@@ -433,7 +427,6 @@ func TestNotificationRoutesRequireAdmin(t *testing.T) {
 	for _, ep := range endpoints {
 		bodyBytes, _ := json.Marshal(ep.payload)
 
-		// 1. Missing token -> 401 Unauthorized
 		reqNoToken := httptest.NewRequest(http.MethodPost, ep.path, bytes.NewReader(bodyBytes))
 		reqNoToken.Header.Set("Content-Type", "application/json")
 		respNoToken := testRequest(e, reqNoToken)
@@ -441,7 +434,6 @@ func TestNotificationRoutesRequireAdmin(t *testing.T) {
 			t.Errorf("%s with no token: expected 401, got %d", ep.name, respNoToken.StatusCode)
 		}
 
-		// 2. Malformed token -> 401 Unauthorized
 		reqMalformedToken := httptest.NewRequest(http.MethodPost, ep.path, bytes.NewReader(bodyBytes))
 		reqMalformedToken.Header.Set("Content-Type", "application/json")
 		reqMalformedToken.Header.Set("Authorization", "Bearer not-a-valid-jwt-token")
@@ -450,7 +442,6 @@ func TestNotificationRoutesRequireAdmin(t *testing.T) {
 			t.Errorf("%s with malformed token: expected 401, got %d", ep.name, respMalformedToken.StatusCode)
 		}
 
-		// 3. User token (non-admin) -> 403 Forbidden
 		reqUserToken := httptest.NewRequest(http.MethodPost, ep.path, bytes.NewReader(bodyBytes))
 		reqUserToken.Header.Set("Content-Type", "application/json")
 		reqUserToken.Header.Set("Authorization", "Bearer "+testKeys.UserToken(t))
@@ -459,7 +450,6 @@ func TestNotificationRoutesRequireAdmin(t *testing.T) {
 			t.Errorf("%s with user token: expected 403, got %d", ep.name, respUserToken.StatusCode)
 		}
 
-		// 4. Admin token -> 200 OK
 		reqAdminToken := httptest.NewRequest(http.MethodPost, ep.path, bytes.NewReader(bodyBytes))
 		reqAdminToken.Header.Set("Content-Type", "application/json")
 		reqAdminToken.Header.Set("Authorization", "Bearer "+testKeys.AdminToken(t))

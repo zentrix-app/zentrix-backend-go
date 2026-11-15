@@ -257,7 +257,6 @@ func TestFallbackDeduplicator_PrimaryNil(t *testing.T) {
 }
 
 func TestNewDeduplicator_Factory(t *testing.T) {
-	// 1. Factory with nil redis client -> returns InMemoryDeduplicator
 	dedupNil := idempotency.NewDeduplicator(nil, 24*time.Hour, "", nil)
 	defer dedupNil.Close()
 
@@ -265,7 +264,6 @@ func TestNewDeduplicator_Factory(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok)
 
-	// 2. Factory with mock redis client -> returns FallbackDeduplicator using the configured prefix
 	var gotKey string
 	mockRedis := &mockRedisClient{
 		setNXFn: func(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.BoolCmd {
@@ -285,7 +283,6 @@ func TestNewDeduplicator_Factory(t *testing.T) {
 func TestDeduplicator_Release_Mechanisms(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. InMemoryDeduplicator Release
 	memDedup := idempotency.NewInMemoryDeduplicator(time.Hour, time.Minute)
 	defer memDedup.Close()
 
@@ -293,12 +290,10 @@ func TestDeduplicator_Release_Mechanisms(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok)
 
-	// Second attempt without release is duplicate
 	ok, err = memDedup.ShouldProcess(ctx, "rel-event-1")
 	require.NoError(t, err)
 	assert.False(t, ok)
 
-	// Release allows re-processing
 	err = memDedup.Release(ctx, "rel-event-1")
 	require.NoError(t, err)
 
@@ -306,10 +301,8 @@ func TestDeduplicator_Release_Mechanisms(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok, "event should be processable after Release()")
 
-	// Empty ID release error
 	assert.ErrorIs(t, memDedup.Release(ctx, ""), idempotency.ErrEmptyEventID)
 
-	// 2. RedisDeduplicator Release
 	var deletedKey string
 	mockRedis := &mockRedisClient{
 		delFn: func(ctx context.Context, keys ...string) *redis.IntCmd {
@@ -325,7 +318,6 @@ func TestDeduplicator_Release_Mechanisms(t *testing.T) {
 	assert.Equal(t, "notif:event:redis-rel-1", deletedKey)
 	assert.ErrorIs(t, redisDedup.Release(ctx, ""), idempotency.ErrEmptyEventID)
 
-	// 3. FallbackDeduplicator Release (clears both)
 	fallback := idempotency.NewFallbackDeduplicator(redisDedup, memDedup, nil)
 	err = fallback.Release(ctx, "rel-event-1")
 	require.NoError(t, err)

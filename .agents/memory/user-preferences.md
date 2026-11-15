@@ -1,7 +1,7 @@
 ---
 type: user
 created: 2026-07-18
-updated: 2026-10-27
+updated: 2026-11-16
 ---
 
 # User Preferences
@@ -16,4 +16,4 @@ updated: 2026-10-27
 
 ## Development Environment
 - **Operating System**: Linux bash.
-- **Monorepo**: Go Workspace (`go.work`) đa dịch vụ (microservices).
+- **Monorepo**: Go Workspace (`go.work`) kiến trúc Modular Monolith Monoservice (`cmd/server`), đồng thời giữ khả năng chạy độc lập từng module phục vụ debug.

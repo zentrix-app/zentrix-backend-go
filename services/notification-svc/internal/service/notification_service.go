@@ -57,7 +57,6 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 		return fmt.Errorf("%w: notification event is nil", ErrPermanent)
 	}
 
-	// Step 1: Idempotency deduplication check
 	if event.ID != "" && s.deduplicator != nil {
 		shouldProcess, err := s.deduplicator.ShouldProcess(ctx, event.ID)
 		if err != nil {
@@ -82,7 +81,6 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 		}
 	}
 
-	// Step 2: Channel-based routing
 	var dispatchErr error
 	switch event.Channel {
 	case contracts.ChannelEmail:

@@ -48,10 +48,6 @@ func withCleanEnv(t *testing.T, envs map[string]string, testFn func(t *testing.T
 	testFn(t)
 }
 
-// ============================================================================
-// 3. IDEMPOTENCY_TTL Malformed Strings vs Raw Integer Seconds
-// ============================================================================
-
 func TestChallenge_IdempotencyTTL_DurationsAndIntegers(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -95,10 +91,6 @@ func TestChallenge_IdempotencyTTL_DurationsAndIntegers(t *testing.T) {
 	}
 }
 
-// ============================================================================
-// 4. REDIS_ENABLED Boolean Parsing Variations
-// ============================================================================
-
 func TestChallenge_RedisEnabled_BooleanParsing(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -136,10 +128,6 @@ func TestChallenge_RedisEnabled_BooleanParsing(t *testing.T) {
 	}
 }
 
-// ============================================================================
-// 5. REDIS_DB & Server Buffer Variations
-// ============================================================================
-
 func TestChallenge_RedisDBAndServerBuffer(t *testing.T) {
 	// Valid DB 0
 	withCleanEnv(t, map[string]string{"REDIS_DB": "0"}, func(t *testing.T) {
@@ -176,10 +164,6 @@ func TestChallenge_RedisDBAndServerBuffer(t *testing.T) {
 	})
 }
 
-// ============================================================================
-// 6. KAFKA_BROKERS Comma-Separated Trimming and Fallback
-// ============================================================================
-
 func TestChallenge_KafkaBrokers_Parsing(t *testing.T) {
 	// Standard comma-separated with arbitrary spaces
 	withCleanEnv(t, map[string]string{"KAFKA_BROKERS": " kafka1:9092, kafka2:9092 , kafka3:9092 "}, func(t *testing.T) {
@@ -193,10 +177,6 @@ func TestChallenge_KafkaBrokers_Parsing(t *testing.T) {
 		assert.Equal(t, []string{"localhost:9094"}, cfg.Kafka.Brokers)
 	})
 }
-
-// ============================================================================
-// 7. Case Sensitivity of Config Environment Keys
-// ============================================================================
 
 func TestChallenge_ConfigKeys_CaseSensitivity(t *testing.T) {
 	// Verify that lowercase env keys (redis_enabled, idempotency_ttl) do NOT override uppercase standard keys

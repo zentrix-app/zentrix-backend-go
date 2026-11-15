@@ -108,7 +108,7 @@ type AuthConfig struct {
 	// JwtPrivateKeyPEM is the RS256 signing key, from AUTH_JWT_PRIVATE_KEY (PEM,
 	// "\n" allowed) or the file at AUTH_JWT_PRIVATE_KEY_FILE. Never from YAML.
 	JwtPrivateKeyPEM         string `yaml:"-"`
-	JwtKeyId                 string `yaml:"jwtKeyId"` // Kong credential key (iss claim), e.g. zentrix-key
+	JwtKeyId                 string `yaml:"jwtKeyId"` // Credential key (iss claim), e.g. zentrix-key
 	AccessTokenExpireMinute  int    `yaml:"accessTokenExpireMinute"`
 	RefreshTokenExpireMinute int    `yaml:"refreshTokenExpireMinute"`
 	// DataEncryptionKey is a base64 32-byte AES key. It decrypts Tenant.SsoClientSecretEnc
@@ -178,6 +178,7 @@ func LoadConfig() *Config {
 		log.Fatalf("AUTH_JWT_PRIVATE_KEY_FILE: %v", err)
 	}
 	config.Auth.JwtPrivateKeyPEM = privateKey
+	config.Auth.JwtKeyId = getEnv("AUTH_JWT_KEY_ID", defaultString(config.Auth.JwtKeyId, security.DefaultKeyID))
 	config.Auth.DataEncryptionKey = os.Getenv("DATA_ENCRYPTION_KEY")
 	if uris := os.Getenv("AUTH_SSO_REDIRECT_URIS"); uris != "" {
 		config.Auth.SSO.AllowedRedirectURIs = splitNonEmpty(uris)
