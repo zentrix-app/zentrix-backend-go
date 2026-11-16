@@ -39,7 +39,7 @@ type PayoutService interface {
 	GetHotWalletBalance(ctx context.Context) (map[string]interface{}, error)
 }
 
-// Topics are the Kafka topics payout-svc writes to through the outbox.
+// Topics are the event topics payout-svc writes to through the outbox.
 type Topics struct {
 	Status       string
 	Notification string

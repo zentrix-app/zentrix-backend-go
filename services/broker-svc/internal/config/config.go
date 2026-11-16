@@ -19,7 +19,6 @@ type Config struct {
 	Server      ServerConfig   `yaml:"server"`
 	Logger      LoggerConfig   `yaml:"logger"`
 	Database    DatabaseConfig `yaml:"database"`
-	Kafka       KafkaConfig    `yaml:"kafka"`
 	// Webhooks maps a broker code (the :broker path segment) to its tenant and
 	// HMAC secret. Loaded only from env BROKER_WEBHOOK_SECRETS, never from YAML.
 	Webhooks map[string]WebhookSource `yaml:"-"`
@@ -53,11 +52,6 @@ type DatabaseConfig struct {
 	MaxOpenConns           int    `yaml:"max_open_conns"`
 	MaxIdleConns           int    `yaml:"max_idle_conns"`
 	ConnMaxLifetimeMinutes int    `yaml:"conn_max_lifetime_minute"`
-}
-
-// KafkaConfig: events go to contracts.TopicRebateEvents.
-type KafkaConfig struct {
-	Brokers []string `yaml:"brokers"`
 }
 
 // LoadConfig loads configuration from YAML file with fallback to environment variables.
@@ -129,13 +123,6 @@ func LoadConfig() *Config {
 	}
 	if config.Database.ConnMaxLifetimeMinutes <= 0 {
 		config.Database.ConnMaxLifetimeMinutes = 60
-	}
-
-	if brokers := os.Getenv("KAFKA_BROKERS"); brokers != "" {
-		config.Kafka.Brokers = splitNonEmpty(brokers)
-	}
-	if len(config.Kafka.Brokers) == 0 {
-		config.Kafka.Brokers = []string{"localhost:9094"}
 	}
 
 	webhooks, err := ParseWebhookSources(os.Getenv("BROKER_WEBHOOK_SECRETS"))

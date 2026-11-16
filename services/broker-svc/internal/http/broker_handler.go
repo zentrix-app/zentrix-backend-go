@@ -53,7 +53,7 @@ func (h *BrokerHandler) HealthCheck(c echo.Context) error {
 // @Param file formData file true "Broker Trade CSV File (.csv)"
 // @Success 200 {object} response.ResponseModel{data=service.Result} "broker CSV report processed"
 // @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 503 {object} response.ResponseModel "Database or Kafka unavailable, retry"
+// @Failure 503 {object} response.ResponseModel "Database or event bus unavailable, retry"
 // @Security BearerAuth
 // @Failure 401 {object} response.ResponseModel "Admin token required"
 // @Router /brokers/reports/csv [post]
@@ -98,7 +98,7 @@ func (h *BrokerHandler) UploadCSVReport(ctx echo.Context) error {
 // @Success 200 {object} response.ResponseModel{data=service.Result} "accepted / rejected per event"
 // @Failure 400 {object} response.ResponseModel "Invalid envelope"
 // @Failure 401 {object} response.ResponseModel "Invalid signature"
-// @Failure 503 {object} response.ResponseModel "Database or Kafka unavailable, retry"
+// @Failure 503 {object} response.ResponseModel "Database or event bus unavailable, retry"
 // @Router /brokers/webhooks/{broker} [post]
 func (h *BrokerHandler) WebhookIngest(ctx echo.Context) error {
 	tenantID, ok := webhookTenant(ctx)
@@ -159,7 +159,7 @@ func (h *BrokerHandler) UploadStatement(ctx echo.Context) error {
 // @Success 200 {object} response.ResponseModel{data=service.Result} "statement pulled and processed"
 // @Failure 400 {object} response.ResponseModel "Invalid date or statement"
 // @Failure 404 {object} response.ResponseModel "No statement source for this broker"
-// @Failure 503 {object} response.ResponseModel "Broker endpoint, database or Kafka unavailable"
+// @Failure 503 {object} response.ResponseModel "Broker endpoint, database or event bus unavailable"
 // @Security BearerAuth
 // @Router /brokers/{broker}/statements/pull [post]
 func (h *BrokerHandler) PullStatement(ctx echo.Context) error {

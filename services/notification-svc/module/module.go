@@ -161,15 +161,10 @@ func New(opts ...Option) (*Module, error) {
 	var subOwned bool
 	if opt.sub != nil {
 		sub = opt.sub
-	} else if len(cfg.Kafka.Brokers) > 0 {
-		subCfg := messaging.DefaultSubscriberConfig()
-		subCfg.Logger = appLogger
-		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers, subCfg)
-		subOwned = true
 	} else {
 		sub = messaging.NewMemoryBus(appLogger)
 		subOwned = true
-		appLogger.Info("using in-memory message bus for local/dev mode")
+		appLogger.Info("using in-memory message bus")
 	}
 
 	return &Module{
@@ -180,7 +175,7 @@ func New(opts ...Option) (*Module, error) {
 		sub:         sub,
 		subOwned:    subOwned,
 		dedup:       dedup,
-		notifWorker: worker.NewNotificationWorker(sub, notifSvc, cfg.Kafka.Topic, cfg.Kafka.GroupID, appLogger),
+		notifWorker: worker.NewNotificationWorker(sub, notifSvc, cfg.Events.Topic, cfg.Events.GroupID, appLogger),
 	}, nil
 }
 
@@ -204,11 +199,11 @@ func (m *Module) Start(ctx context.Context) error {
 	consumeCtx, cancel := context.WithCancel(ctx)
 	m.stopConsume = cancel
 	if err := m.notifWorker.Start(consumeCtx); err != nil {
-		m.log.Warn("failed to start notification worker (Kafka might be offline)", logger.Error(err))
+		m.log.Warn("failed to start notification worker", logger.Error(err))
 	} else {
 		m.log.Info("notification worker subscribed to message bus",
-			logger.String("topic", m.cfg.Kafka.Topic),
-			logger.String("group", m.cfg.Kafka.GroupID),
+			logger.String("topic", m.cfg.Events.Topic),
+			logger.String("group", m.cfg.Events.GroupID),
 		)
 	}
 	return nil

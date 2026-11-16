@@ -8,9 +8,7 @@ logger:
   level: "info"
   stdout: true
 
-kafka:
-  brokers:
-    - "localhost:9094"
+events:
   topic: "notification-events"
   group_id: "notification-service-group"
 

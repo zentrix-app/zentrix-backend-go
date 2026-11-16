@@ -204,7 +204,7 @@ func TestPayoutWorker_ProcessingError_PropagatedForRetry(t *testing.T) {
 
 	err := sub.handler(context.Background(), event.WithdrawalID.String(), payload)
 	if err == nil {
-		t.Fatal("expected error to be propagated for Kafka retry, got nil")
+		t.Fatal("expected error to be propagated for retry, got nil")
 	}
 	if err != svc.processErr {
 		t.Fatalf("expected error %v, got %v", svc.processErr, err)

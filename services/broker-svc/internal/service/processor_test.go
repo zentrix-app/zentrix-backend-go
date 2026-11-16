@@ -210,10 +210,10 @@ func TestWebhookRejectsPerEventAndEnvelope(t *testing.T) {
 
 func TestInfraFailureFailsWholeRequest(t *testing.T) {
 	p, store, pub := newTestProcessor()
-	pub.Err = errors.New("kafka down")
+	pub.Err = errors.New("event bus down")
 	_, err := p.IngestTrades(context.Background(), exness, []entity.TradeLine{trade("T-1", "1", "10", "USD")})
 	if err == nil || !isInfra(err) {
-		t.Fatalf("kafka failure must fail the request for a retry, got %v", err)
+		t.Fatalf("event bus failure must fail the request for a retry, got %v", err)
 	}
 	pub.Err = nil
 	store.FailWith = errors.New("db down")

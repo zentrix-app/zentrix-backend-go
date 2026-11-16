@@ -240,7 +240,7 @@ sim-login:
 	@test -f .sim.env || (echo "!! Run make sim-setup first"; exit 1)
 	@set -a && . ./.sim.env && set +a && go run ./tools/broker-sim login $(CLIENT)
 
-# Start local infrastructure (Postgres, Redis, Kafka)
+# Start local infrastructure (Postgres, Redis, Ingress)
 run-infra:
 	docker compose up -d
 

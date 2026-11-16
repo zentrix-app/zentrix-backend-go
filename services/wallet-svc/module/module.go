@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -125,21 +124,11 @@ func New(opts ...Option) (*Module, error) {
 	if opt.pub != nil && opt.sub != nil {
 		pub = opt.pub
 		sub = opt.sub
-	} else if len(cfg.Kafka.Brokers) > 0 {
-		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{Brokers: cfg.Kafka.Brokers})
-		// Rebate and withdrawal handlers are idempotent and classify permanent errors themselves,
-		// so retry forever instead of dead-lettering money events.
-		subCfg := messaging.DefaultSubscriberConfig()
-		subCfg.MaxAttempts = 0
-		subCfg.Logger = appLogger
-		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers, subCfg)
-		busOwned = true
-		appLogger.Info("connected to Kafka broker", logger.String("brokers", strings.Join(cfg.Kafka.Brokers, ",")))
 	} else {
 		bus := messaging.NewMemoryBus(appLogger)
 		pub, sub = bus, bus
 		busOwned = true
-		appLogger.Info("using in-memory message bus for local/dev mode")
+		appLogger.Info("using in-memory message bus")
 	}
 
 	m := wire(db, appLogger, telemetry.NewMetrics("wallet_svc"), jwtManager, pub, sub)

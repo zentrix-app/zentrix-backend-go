@@ -164,20 +164,6 @@ func TestChallenge_RedisDBAndServerBuffer(t *testing.T) {
 	})
 }
 
-func TestChallenge_KafkaBrokers_Parsing(t *testing.T) {
-	// Standard comma-separated with arbitrary spaces
-	withCleanEnv(t, map[string]string{"KAFKA_BROKERS": " kafka1:9092, kafka2:9092 , kafka3:9092 "}, func(t *testing.T) {
-		cfg := config.LoadConfig()
-		assert.Equal(t, []string{"kafka1:9092", "kafka2:9092", "kafka3:9092"}, cfg.Kafka.Brokers)
-	})
-
-	// Commas with only empty spaces -> fallback to localhost:9094
-	withCleanEnv(t, map[string]string{"KAFKA_BROKERS": " ,  , , "}, func(t *testing.T) {
-		cfg := config.LoadConfig()
-		assert.Equal(t, []string{"localhost:9094"}, cfg.Kafka.Brokers)
-	})
-}
-
 func TestChallenge_ConfigKeys_CaseSensitivity(t *testing.T) {
 	// Verify that lowercase env keys (redis_enabled, idempotency_ttl) do NOT override uppercase standard keys
 	withCleanEnv(t, map[string]string{

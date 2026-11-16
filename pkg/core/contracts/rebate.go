@@ -1,4 +1,4 @@
-// Package contracts holds the Kafka message formats shared by producers and
+// Package contracts holds the message formats shared by producers and
 // consumers. Both sides import these types, so a field rename breaks the build
 // instead of silently zeroing fields on the consumer side.
 package contracts

@@ -4,7 +4,6 @@ import (
 	"log"
 	"os"
 	"strconv"
-	"strings"
 
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"gopkg.in/yaml.v3"
@@ -16,7 +15,6 @@ type Config struct {
 	Server      ServerConfig   `yaml:"server"`
 	Logger      LoggerConfig   `yaml:"logger"`
 	Database    DatabaseConfig `yaml:"database"`
-	Kafka       KafkaConfig    `yaml:"kafka"`
 	Auth        AuthConfig     `yaml:"auth"`
 }
 
@@ -41,10 +39,6 @@ type DatabaseConfig struct {
 	MaxOpenConns           int    `yaml:"max_open_conns"`
 	MaxIdleConns           int    `yaml:"max_idle_conns"`
 	ConnMaxLifetimeMinutes int    `yaml:"conn_max_lifetime_minute"`
-}
-
-type KafkaConfig struct {
-	Brokers []string `yaml:"brokers"`
 }
 
 type AuthConfig struct {
@@ -102,10 +96,6 @@ func LoadConfig() *Config {
 		config.Database.ConnMaxLifetimeMinutes = 5
 	}
 
-	if brokers := os.Getenv("KAFKA_BROKERS"); brokers != "" {
-		config.Kafka.Brokers = splitNonEmpty(brokers)
-	}
-
 	publicKey, err := security.LoadPEM(os.Getenv("AUTH_JWT_PUBLIC_KEY"), os.Getenv("AUTH_JWT_PUBLIC_KEY_FILE"))
 	if err != nil {
 		log.Fatalf("AUTH_JWT_PUBLIC_KEY_FILE: %v", err)
@@ -131,15 +121,4 @@ func defaultString(value, fallback string) string {
 		return value
 	}
 	return fallback
-}
-
-func splitNonEmpty(value string) []string {
-	parts := strings.Split(value, ",")
-	result := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			result = append(result, trimmed)
-		}
-	}
-	return result
 }

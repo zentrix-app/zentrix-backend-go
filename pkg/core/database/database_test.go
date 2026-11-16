@@ -53,7 +53,7 @@ func TestPublishInOrder_DefersSameKeyAfterFailure(t *testing.T) {
 	var published []string
 	out := publishInOrder(context.Background(), items, func(ctx context.Context, m *OutboxMessage) error {
 		if string(m.Payload) == "1" {
-			return errors.New("kafka down")
+			return errors.New("bus down")
 		}
 		published = append(published, string(m.Payload))
 		return nil

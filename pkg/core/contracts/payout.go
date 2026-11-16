@@ -7,7 +7,7 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// Payout and withdrawal Kafka topics
+// Payout and withdrawal event topics
 const (
 	TopicWithdrawalsRequested     = "withdrawals-requested"
 	TopicWithdrawalsStatusUpdated = "withdrawals-status-updated"
@@ -27,7 +27,7 @@ const (
 	NetworkBEP20 = "BEP20"
 )
 
-// WithdrawalRequestEvent is published to Kafka topic "withdrawals-requested".
+// WithdrawalRequestEvent is published to topic "withdrawals-requested".
 type WithdrawalRequestEvent struct {
 	WithdrawalID   uuid.UUID       `json:"withdrawal_id"`
 	TenantID       uuid.UUID       `json:"tenant_id"`
@@ -41,7 +41,7 @@ type WithdrawalRequestEvent struct {
 	IdempotencyKey string          `json:"idempotency_key"`
 }
 
-// WithdrawalStatusUpdateEvent is published to Kafka topic "withdrawals-status-updated".
+// WithdrawalStatusUpdateEvent is published to topic "withdrawals-status-updated".
 type WithdrawalStatusUpdateEvent struct {
 	WithdrawalID  uuid.UUID `json:"withdrawal_id"`
 	Status        string    `json:"status"` // BROADCAST, CONFIRMED, FAILED, NEEDS_REVIEW

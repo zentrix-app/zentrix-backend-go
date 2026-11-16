@@ -16,7 +16,6 @@ type Config struct {
 	Server      ServerConfig   `yaml:"server"`
 	Logger      LoggerConfig   `yaml:"logger"`
 	Database    DatabaseConfig `yaml:"database"`
-	Kafka       KafkaConfig    `yaml:"kafka"`
 	Redis       RedisConfig    `yaml:"redis"`
 	Auth        AuthConfig     `yaml:"auth"`
 }
@@ -90,19 +89,6 @@ type RedisDefaultConfig struct {
 	MaxActive       int    `yaml:"maxActive"`
 }
 
-// KafkaTopicsConfig holds Kafka topic names
-type KafkaTopicsConfig struct {
-	ActivityLogs string `yaml:"activity_logs"`
-}
-
-// KafkaConfig holds Kafka configuration
-type KafkaConfig struct {
-	Brokers      []string          `yaml:"brokers"`
-	RequiredAcks int               `yaml:"required_acks"`
-	MaxRetry     int               `yaml:"max_retry"`
-	Topics       KafkaTopicsConfig `yaml:"topics"`
-}
-
 // AuthConfig holds authentication configuration
 type AuthConfig struct {
 	// JwtPrivateKeyPEM is the RS256 signing key, from AUTH_JWT_PRIVATE_KEY (PEM,
@@ -169,9 +155,6 @@ func LoadConfig() *Config {
 	config.Database.SSLMode = getEnv("DB_SSLMODE", defaultString(config.Database.SSLMode, "disable"))
 	config.Redis.Default.Address = getEnv("REDIS_ADDRESS", defaultString(config.Redis.Default.Address, "127.0.0.1:6379"))
 	config.Redis.Default.Password = getEnv("REDIS_PASSWORD", defaultString(config.Redis.Default.Password, "redispass"))
-	if brokers := os.Getenv("KAFKA_BROKERS"); brokers != "" {
-		config.Kafka.Brokers = splitNonEmpty(brokers)
-	}
 
 	privateKey, err := security.LoadPEM(os.Getenv("AUTH_JWT_PRIVATE_KEY"), os.Getenv("AUTH_JWT_PRIVATE_KEY_FILE"))
 	if err != nil {

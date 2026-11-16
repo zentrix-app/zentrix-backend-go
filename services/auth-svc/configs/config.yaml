@@ -41,14 +41,6 @@ database:
   debug: true
   timezone: "UTC"
 
-kafka:
-  brokers:
-    - "localhost:9094"
-  required_acks: 1
-  max_retry: 3
-  topics:
-    activity_logs: "activity-logs"
-
 redis:
   default:
     address: 127.0.0.1:6379

@@ -16,7 +16,7 @@ import (
 // DefaultJobTimeout is the maximum time allowed for dispatching a single notification.
 const DefaultJobTimeout = 30 * time.Second
 
-// NotificationWorker dispatches each event inside the Kafka handler so the offset is committed only after the send.
+// NotificationWorker dispatches each event inside the handler so it is acknowledged only after the send.
 type NotificationWorker struct {
 	subscriber messaging.Subscriber
 	notifSvc   service.NotificationService

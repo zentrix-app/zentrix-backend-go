@@ -171,7 +171,7 @@ func (s *MockStore) ListPartners(context.Context, uuid.UUID) ([]entity.PartnerVi
 	return append([]entity.PartnerView{}, s.Partners...), nil
 }
 
-// MockPublisher records rebate events published to Kafka.
+// MockPublisher records rebate events published to event bus.
 type MockPublisher struct {
 	mu     sync.Mutex
 	Events []contracts.RebateEvent

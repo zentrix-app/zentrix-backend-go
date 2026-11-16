@@ -140,11 +140,12 @@ sequenceDiagram
 
 ### 2.4. Vòng đời rút tiền Blockchain (Payout Lifecycle)
 1. User gửi yêu cầu rút USDT BEP-20 (tỷ giá 1 USD = 1 USDT, phí rút cố định 0.2 USDT).
-2. `wallet-svc` trừ số dư khả dụng, ghi nhận Outbox message.
-3. `payout-svc` nhận sự kiện từ Kafka, xác thực địa chỉ ví EVM hợp lệ và kiểm tra Idempotency.
-4. Hot Wallet ký và phát sóng giao dịch lên mạng blockchain BNB Smart Chain.
-5. Background Poller liên tục kiểm tra trạng thái giao dịch cho đến khi đủ **15 block confirmations**.
-6. Khi xác nhận thành công, `payout-svc` bắn sự kiện `withdrawals-status-updated` sang Kafka để `wallet-svc` chuyển trạng thái sang `COMPLETED`.
+2. `wallet` trừ số dư khả dụng, ghi nhận Outbox message vào bảng `outbox_messages` trong cùng database transaction.
+3. Outbox worker dispatch sự kiện `withdrawals-requested` vào In-Memory EventBus (`messaging.MemoryBus`).
+4. `payout` subscriber nhận sự kiện in-process, xác thực địa chỉ ví EVM hợp lệ và kiểm tra Idempotency.
+5. Hot Wallet ký và phát sóng giao dịch lên mạng blockchain BNB Smart Chain.
+6. Background Poller liên tục kiểm tra trạng thái giao dịch cho đến khi đủ **15 block confirmations**.
+7. Khi xác nhận thành công, `payout` phát sự kiện `withdrawals-status-updated` qua EventBus để `wallet` chuyển trạng thái sang `COMPLETED`.
 
 ---
 
@@ -154,9 +155,9 @@ sequenceDiagram
 |---|---|---|---|
 | **ADR 01** | **Native SQL + `pgx/v5` (`pgxpool.Pool`)** | GORM ORM | GORM sinh query ẩn, reflection chậm, khó kiểm soát connection leak và không tối ưu cho `FOR UPDATE SKIP LOCKED`. `pgx/v5` cho hiệu năng truy vấn tối đa, tường minh và hỗ trợ transaction context (`database.DBTX`) an toàn. |
 | **ADR 02** | **Echo v4 Framework** | GoFiber v2 | GoFiber dựa trên `valyala/fasthttp` không tuân thủ chuẩn `net/http` của Go, gây xung đột thư viện đo lường và khó viết integration test. Echo v4 chuẩn `net/http`, memory profile ổn định và tích hợp mượt mà với `echo-swagger`. |
-| **ADR 03** | **Apache Kafka KRaft 3.9** | Kafka + ZooKeeper | KRaft tích hợp sẵn quorum controller trực tiếp trong Kafka broker, loại bỏ sự phụ thuộc vào cụm ZooKeeper riêng biệt, giảm 50% tài nguyên hạ tầng và tránh lệch metadata. |
+| **ADR 03** | **In-Memory EventBus (`messaging.MemoryBus`) & Modular Monolith** | Apache Kafka KRaft / Microservice IPC mạng | Kafka KRaft tiêu tốn ~1.8GB RAM VPS, độ trễ serialize mạng và gánh nặng vận hành cluster. In-Memory EventBus kết hợp cùng Transactional Outbox trong tiến trình Monoservice duy nhất mang lại hiệu năng tối đa (độ trễ micro-giây), zero event loss và tiết kiệm tài nguyên hạ tầng. |
 | **ADR 04** | **Explicit Manual DI** | Google Wire | Google Wire cần chạy lệnh sinh code `wire_gen.go` mỗi khi đổi dependency, dễ gãy CI/CD. Manual DI (`services/*/module/module.go`, chạy qua `pkg/core/app`) hoàn toàn minh bạch, dễ debug và tường minh luồng khởi tạo. |
-| **ADR 05** | **Baseline Migration (`000001_init.up.sql`) + incremental files** | Sửa trực tiếp baseline | `000001` gom toàn bộ 17 bảng cho môi trường mới. Sau khi đã chạy trên một DB, baseline bị đóng băng (runner kiểm tra checksum); thay đổi schema tiếp theo dùng file `000002+` qua `cmd/migrate`. |
+| **ADR 05** | **Single Consolidated Baseline Migration (`000001_init.up.sql`)** | Multi-file incremental migrations rời rạc | Gom toàn bộ 17 bảng dữ liệu và indexes (bao gồm partial index cho ví mặc định và cột phí rút tiền) vào một baseline duy nhất giúp đơn giản hóa quá trình bootstrap môi trường mới, tránh phân mảnh schema và tối ưu kiểm soát tính toàn vẹn (checksum). |
 
 ---
 
@@ -164,33 +165,31 @@ sequenceDiagram
 
 ### 4.1. Bảng phân bổ cổng kết nối (Port Allocation Matrix)
 
-| Dịch vụ | Container Name | Port Host | Port Nội bộ | Mục đích & Ghi chú |
+| Dịch vụ | Container Name / Runner | Port Host | Port Nội bộ | Mục đích & Ghi chú |
 |---|---|---|---|---|
 | **Nginx Ingress** | `zentrix-ingress` | `8000` | `8000` | Điểm tiếp nhận API duy nhất từ bên ngoài (Reverse Proxy & Rate Limit) |
+| **Zentrix Monoservice** | `cmd/server` (host) | `8080` | `8080` | Hợp nhất 5 module: Auth, Wallet, Broker, Payout, Notification |
 | **PostgreSQL 16** | `zentrix-postgres` | `5433` | `5432` | Cơ sở dữ liệu chính (DB: `zentrix`, User: `admin`) |
 | **Redis 7** | `zentrix-redis` | `6379` | `6379` | Session, Cache và Token Blacklist |
-| **Kafka KRaft Broker** | `zentrix-kafka` | `9094` | `9092` | Event Streaming KRaft không ZooKeeper |
-| **Prometheus** | `zentrix-prometheus`| `9090` | `9090` | Thu thập metrics từ `/metrics` của 5 microservices |
+| **Prometheus** | `zentrix-prometheus`| `9090` | `9090` | Thu thập metrics từ `:8080/metrics` của Monoservice |
 | **Alertmanager** | `zentrix-alertmanager`| `9093` | `9093` | Xử lý và gửi cảnh báo theo rules định nghĩa |
 | **Broker Simulator** | `broker-sim` | `9100` | `9100` | Giả lập sàn đối tác (SSO OIDC, Webhook HMAC, Statements) |
-| **auth-svc** | Microservice | `8080` | `8080` | Dịch vụ định danh và xác thực |
-| **wallet-svc** | Microservice | `8081` | `8081` | Dịch vụ ví và hoa hồng |
-| **broker-svc** | Microservice | `8082` | `8082` | Dịch vụ tiếp nhận dữ liệu sàn |
-| **payout-svc** | Microservice | `8083` | `8083` | Dịch vụ thanh toán on-chain |
-| **notification-svc** | Microservice | `8084` | `8084` | Dịch vụ gửi email thông báo |
+
+> 💡 *Ghi chú debug:* Các cổng độc lập `:8081` (wallet-svc), `:8082` (broker-svc), `:8083` (payout-svc), `:8084` (notification-svc) chỉ kích hoạt khi lập trình viên chạy riêng lẻ từng service trong môi trường local debug.
 
 ### 4.2. Giám sát & Cảnh báo thời gian thực (Prometheus Alerting)
 Hạ tầng tích hợp sẵn bộ quy tắc cảnh báo tại `monitoring/prometheus/production-alerts.yml`:
-- **Độ sẵn sàng dịch vụ (`ServiceUnavailable`)**: Cảnh báo critical khi bất kỳ microservice nào mất kết nối scrape quá 3 phút.
+- **Độ sẵn sàng dịch vụ (`ServiceUnavailable`)**: Cảnh báo critical khi monoservice mất kết nối scrape quá 3 phút.
 - **Tỷ lệ lỗi 5xx (`ServiceHighErrorRate`)**: Cảnh báo khi tỷ lệ lỗi HTTP 5xx vượt 5% trong 10 phút.
 - **Độ trễ phản hồi P99 (`ServiceHighLatencyP99`)**: Cảnh báo khi 99% request có độ trễ vượt ngưỡng 1.0 giây.
-- **Tắc nghẽn Outbox (`OutboxBacklogHigh` & `OutboxOldestMessageStale`)**: Cảnh báo khi còn trên 1,000 bản ghi pending hoặc bản ghi cũ nhất chưa gửi quá 5 phút.
+- **Tắc nghẽn Outbox (`OutboxBacklogHigh` & `OutboxOldestMessageStale`)**: Cảnh báo khi còn trên 1,000 bản ghi pending hoặc bản ghi cũ nhất chưa dispatch quá 5 phút.
 - **Rò rỉ tài nguyên (`GoroutineLeakSuspected` & `ServiceMemoryHigh`)**: Cảnh báo khi goroutines > 5,000 hoặc RSS memory > 1 GiB.
 - **Bảo toàn dữ liệu (`NegativeWalletBalanceDetected`)**: Cảnh báo critical ngay lập tức nếu phát hiện tài khoản có số dư âm trái quy tắc.
 
 ### 4.3. Hướng dẫn khởi chạy từng bước (Step-by-Step Runbook)
 
 #### Bước 1: Khởi động cụm hạ tầng qua Docker Compose
+Khởi chạy cụm hạ tầng cơ sở (Postgres, Redis, Nginx Ingress, Cloudflared, Prometheus, Alertmanager - Zero Kafka, Zero Kong):
 ```bash
 docker compose up -d
 ```
@@ -200,7 +199,7 @@ docker compose ps
 ```
 
 #### Bước 2: Chạy Database Migration
-Thực thi CLI `cmd/migrate` để tạo toàn bộ 17 bảng dữ liệu và indexes:
+Thực thi CLI `cmd/migrate` để áp dụng baseline 17 bảng dữ liệu và indexes:
 ```bash
 make migrate
 # Hoặc tự build và chạy CLI
@@ -211,16 +210,24 @@ make migrate-build
 ```bash
 make jwt-keys
 ```
-Lệnh này sinh cặp khóa RSA 2048-bit tại `.keys/jwt_private.pem` (dùng cho `auth-svc` ký token) và `.keys/jwt_public.pem` (dùng cho các dịch vụ để xác thực token).
+Lệnh này sinh cặp khóa RSA 2048-bit tại `.keys/jwt_private.pem` (dùng ký token) và `.keys/jwt_public.pem` (dùng xác thực token).
 
-#### Bước 4: Chạy kiểm thử toàn bộ hệ thống
+#### Bước 4: Khởi chạy Zentrix Monoservice
+Khởi động toàn bộ 5 modules nghiệp vụ trên cổng `:8080`:
+```bash
+make run-server
+# Hoặc chạy trực tiếp:
+go run ./cmd/server
+```
+
+#### Bước 5: Chạy kiểm thử toàn bộ hệ thống
 ```bash
 make test
 ```
-*Tất cả unit test, integration test và contract test trên toàn bộ 9 module trong Go Workspace phải vượt qua (PASS) trước khi merge.*
+*Tất cả unit test, integration test và contract test trên toàn bộ 10 modules trong Go Workspace phải vượt qua (PASS) trước khi merge.*
 
-#### Bước 5: Kiểm tra chất lượng mã nguồn & Phân tích tĩnh (Static Analysis & Gohawk)
-Hệ thống sử dụng kết hợp `go vet` cho toàn bộ workspace và `gohawk` (symbolic heap concurrency & resource leak analyzer) cho `pkg/core` cùng 5 microservices:
+#### Bước 6: Kiểm tra chất lượng mã nguồn & Phân tích tĩnh (Static Analysis & Gohawk)
+Hệ thống sử dụng kết hợp `go vet` cho toàn bộ workspace và `gohawk` (symbolic heap concurrency & resource leak analyzer) cho `pkg/core` cùng các modules nghiệp vụ:
 ```bash
 # Kiểm tra go vet cho toàn bộ workspace
 make lint
