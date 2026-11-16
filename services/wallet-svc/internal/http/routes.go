@@ -9,9 +9,9 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	_ "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/docs"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	mw "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
-	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 )
 
 type Handlers struct {
@@ -40,30 +40,25 @@ func SetupRoutes(
 	wallet := v1.Group("/wallet")
 	wallet.Use(mw.AuthMiddleware(jwtManager))
 
-	// 1. Trade Ingestion & Clawback (Admin / Broker only)
 	wallet.POST("/trades/ingest", h.TradeHandler.IngestTrade, mw.RequireAdmin())
 	wallet.POST("/trades/clawback", h.TradeHandler.IngestClawback, mw.RequireAdmin())
 
-	// 2. Tree & Referrals (Section 2)
 	wallet.POST("/tree/f0", h.TreeHandler.CreateF0, mw.RequireAdmin())
 	wallet.POST("/tree/register-trader", h.TreeHandler.RegisterTrader, mw.ValidateRegisterTrader(tenantUserRepo))
 	wallet.POST("/tree/link", h.TreeHandler.LinkReferral, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
 	wallet.GET("/tree/:tenantId/:tenantUserId", h.TreeHandler.GetDownline, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 
-	// 3. Commission Agreements (Section 3)
 	wallet.POST("/agreements/r1", h.AgreementHandler.SetR1, mw.ValidateTenantUserBody(tenantUserRepo, "f0_tenant_user_id"))
 	wallet.POST("/agreements/r2", h.AgreementHandler.SetR2, mw.ValidateTenantUserBody(tenantUserRepo, "f1_tenant_user_id"))
 	wallet.GET("/agreements/r1/:tenantId/:f0Id/:f1Id", h.AgreementHandler.GetCurrentR1, mw.ValidateAgreementViewer(tenantUserRepo))
 	wallet.GET("/agreements/r2/:tenantId/:f1Id", h.AgreementHandler.GetCurrentR2, mw.ValidateAgreementViewer(tenantUserRepo))
 	wallet.GET("/agreements/history/:tenantId/:parentTenantUserId", h.AgreementHandler.ListHistory, mw.ValidateTenantUserParam(tenantUserRepo, "parentTenantUserId"))
 
-	// 4. Balances & Payout Wallets (Section 5)
 	wallet.GET("/balances/:tenantId/:tenantUserId", h.WalletHandler.GetBalance, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 	wallet.POST("/payout-wallets", h.WalletHandler.RegisterPayoutWallet, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
 	wallet.POST("/payout-wallets/verify-otp", h.WalletHandler.VerifyPayoutWalletOtp, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
 	wallet.GET("/payout-wallets/:tenantId/:tenantUserId", h.WalletHandler.ListPayoutWallets, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 
-	// 5. Withdrawals (Section 6)
 	wallet.POST("/withdrawals/request", h.WithdrawalHandler.RequestWithdrawal, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
 	wallet.POST("/withdrawals/:id/confirm", h.WithdrawalHandler.ConfirmWithdrawal, mw.RequireAdmin())
 	wallet.POST("/withdrawals/:id/fail", h.WithdrawalHandler.FailWithdrawal, mw.RequireAdmin())

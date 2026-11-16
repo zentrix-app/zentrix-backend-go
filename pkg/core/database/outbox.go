@@ -41,7 +41,6 @@ type OutboxMessage struct {
 	PublishedAt *time.Time `json:"published_at,omitempty" db:"published_at"`
 }
 
-
 // PublishFunc publishes a single outbox message.
 type PublishFunc func(ctx context.Context, msg *OutboxMessage) error
 

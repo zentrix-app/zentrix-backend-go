@@ -22,7 +22,6 @@ func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenReq
 		return nil, ErrUnauthorized
 	}
 
-	// 1. Check if token has been revoked in token store
 	isRevoked, err := s.getTokenStore().IsRevoked(ctx, req.RefreshToken)
 	if err != nil {
 		s.logger.Error("check token revocation failed", logger.Error(err))
@@ -45,14 +44,12 @@ func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenReq
 	case security.TokenTypeAdminRefresh:
 		resp, err = s.refreshAdmin(ctx, req.RefreshToken)
 	default:
-		// Access tokens are not accepted here.
 		return nil, ErrUnauthorized
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	// 2. Token Rotation: Revoke old refresh token so it cannot be reused
 	if rerr := s.getTokenStore().Revoke(ctx, req.RefreshToken, DefaultTokenRevocationTTL); rerr != nil {
 		s.logger.Warn("failed to revoke old refresh token during rotation", logger.Error(rerr))
 	}

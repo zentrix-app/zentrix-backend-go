@@ -8,10 +8,10 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 )
 
-// WithdrawalRequestEvent is received from Kafka topic "withdrawals-requested".
+// WithdrawalRequestEvent is received from event topic "withdrawals-requested".
 type WithdrawalRequestEvent = contracts.WithdrawalRequestEvent
 
-// WithdrawalStatusUpdateEvent is published to Kafka topic "withdrawals-status-updated".
+// WithdrawalStatusUpdateEvent is published to event topic "withdrawals-status-updated".
 type WithdrawalStatusUpdateEvent = contracts.WithdrawalStatusUpdateEvent
 
 // StatusSigning marks a payout claimed by a worker; once TxHash is set the transfer may already be on chain.

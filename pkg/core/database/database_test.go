@@ -53,7 +53,7 @@ func TestPublishInOrder_DefersSameKeyAfterFailure(t *testing.T) {
 	var published []string
 	out := publishInOrder(context.Background(), items, func(ctx context.Context, m *OutboxMessage) error {
 		if string(m.Payload) == "1" {
-			return errors.New("kafka down")
+			return errors.New("bus down")
 		}
 		published = append(published, string(m.Payload))
 		return nil
@@ -170,7 +170,6 @@ func TestOutboxRepository_SaveBatch(t *testing.T) {
 		}
 	}
 
-	// Empty batch should do nothing
 	if err := repo.SaveBatch(context.Background(), mock, nil); err != nil {
 		t.Fatalf("expected nil for empty batch, got %v", err)
 	}
@@ -349,26 +348,22 @@ func TestResolveExecutor_Priorities(t *testing.T) {
 	ctxTx := &mockDBTX{}
 	explicitTx := &mockDBTX{}
 
-	// 1. Explicit has highest priority
 	ctx := ContextWithTx(context.Background(), ctxTx)
 	exec := ResolveExecutor(ctx, fallback, explicitTx)
 	if exec != explicitTx {
 		t.Fatal("expected explicitTx to have highest priority")
 	}
 
-	// 2. Context has second priority
 	exec = ResolveExecutor(ctx, fallback, nil)
 	if exec != ctxTx {
 		t.Fatal("expected ctxTx from context")
 	}
 
-	// 3. Fallback when context has no tx
 	exec = ResolveExecutor(context.Background(), fallback, nil)
 	if exec != fallback {
 		t.Fatal("expected fallback executor")
 	}
 
-	// 4. TxFromContext nil checks
 	if TxFromContext(nil) != nil {
 		t.Fatal("expected nil from nil context")
 	}
@@ -465,12 +460,10 @@ func TestSlowQueryTracer(t *testing.T) {
 		t.Fatal("expected non-nil context")
 	}
 
-	// Fast query: should not panic
 	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{
 		CommandTag: pgconn.NewCommandTag("SELECT 1"),
 	})
 
-	// Query with error: should not panic
 	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{
 		Err: errors.New("connection reset"),
 	})
@@ -492,7 +485,6 @@ func TestWithinTransaction_Success(t *testing.T) {
 	db := &mockTransactor{tx: tx}
 
 	err := WithinTransaction(context.Background(), db, func(txCtx context.Context) error {
-		// Inside callback, tx should be present in txCtx
 		ctxTx := TxFromContext(txCtx)
 		if ctxTx == nil {
 			t.Fatal("expected tx in context")
@@ -517,7 +509,6 @@ func TestWithinTransaction_Nested(t *testing.T) {
 		tx: tx,
 	}
 
-	// Wrap db to count BeginTx calls
 	customTransactor := &countingTransactor{
 		Transactor: db,
 		onBegin: func() {
@@ -526,7 +517,6 @@ func TestWithinTransaction_Nested(t *testing.T) {
 	}
 
 	err := WithinTransaction(context.Background(), customTransactor, func(txCtx context.Context) error {
-		// Nested invocation
 		return WithinTransaction(txCtx, customTransactor, func(nestedCtx context.Context) error {
 			ctxTx := TxFromContext(nestedCtx)
 			if ctxTx == nil {

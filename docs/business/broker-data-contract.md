@@ -165,7 +165,7 @@ Báo cáo cũ hơn (ví dụ sao kê đến muộn) không ghi đè báo cáo m�
 | 200 | Đã xử lý; dòng lỗi liệt kê trong `errors` | Sửa các dòng lỗi rồi gửi lại (các dòng đã nhận sẽ không bị tính 2 lần) |
 | 400 | Envelope sai (phiên bản, JSON, totals lệch) | Sửa toàn bộ request |
 | 401 | Chữ ký sai, sàn lạ, timestamp lệch | Kiểm tra secret, đồng hồ |
-| 503 | Zentrix tạm lỗi (DB/Kafka) | Gửi lại sau |
+| 503 | Zentrix tạm lỗi (DB/EventBus) | Gửi lại sau |
 
 ## 7. Cấu hình (phía Zentrix)
 

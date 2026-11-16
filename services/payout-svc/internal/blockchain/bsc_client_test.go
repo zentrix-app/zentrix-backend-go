@@ -101,7 +101,6 @@ func testKeyAndAddress(t *testing.T) (string, common.Address) {
 }
 
 func TestBscChainClient_MathConversions(t *testing.T) {
-	// 1. Decimal to BigInt
 	amt := decimal.RequireFromString("123.456789")
 	bi := DecimalToBigInt(amt, 18)
 	expectedWei, _ := new(big.Int).SetString("123456789000000000000", 10)
@@ -109,13 +108,11 @@ func TestBscChainClient_MathConversions(t *testing.T) {
 		t.Fatalf("expected wei %s, got %s", expectedWei.String(), bi.String())
 	}
 
-	// 2. BigInt to Decimal round trip
 	dec := BigIntToDecimal(bi, 18)
 	if !dec.Equal(amt) {
 		t.Fatalf("expected decimal %s, got %s", amt.String(), dec.String())
 	}
 
-	// 3. Nil BigInt returns zero decimal
 	zeroDec := BigIntToDecimal(nil, 18)
 	if !zeroDec.IsZero() {
 		t.Errorf("expected zero decimal for nil big.Int")
@@ -126,19 +123,16 @@ func TestBscChainClient_NewClientValidation(t *testing.T) {
 	privHex, _ := testKeyAndAddress(t)
 	usdtAddr := "0x55d398326f99059fF775485246999027B3197955"
 
-	// Missing RPC URL
 	_, err := NewBscChainClient(BscConfig{RPCURL: ""}, nil)
 	if err == nil {
 		t.Error("expected error for empty RPC URL")
 	}
 
-	// Nil EVMClient
 	_, err = NewBscChainClientWithEVM(nil, BscConfig{}, nil)
 	if err == nil {
 		t.Error("expected error for nil EVM client")
 	}
 
-	// Invalid private key
 	_, err = NewBscChainClientWithEVM(&mockEVMClient{}, BscConfig{
 		HotWalletPrivateKey: "invalid-key",
 		USDTContractAddress: usdtAddr,
@@ -147,7 +141,6 @@ func TestBscChainClient_NewClientValidation(t *testing.T) {
 		t.Error("expected error for invalid private key")
 	}
 
-	// Invalid USDT contract address
 	_, err = NewBscChainClientWithEVM(&mockEVMClient{}, BscConfig{
 		HotWalletPrivateKey: privHex,
 		USDTContractAddress: "invalid-address",
@@ -156,7 +149,6 @@ func TestBscChainClient_NewClientValidation(t *testing.T) {
 		t.Error("expected error for invalid USDT contract address")
 	}
 
-	// Success constructor
 	client, err := NewBscChainClientWithEVM(&mockEVMClient{}, BscConfig{
 		HotWalletPrivateKey: privHex,
 		USDTContractAddress: usdtAddr,
@@ -187,19 +179,16 @@ func TestBscChainClient_SignTransfer(t *testing.T) {
 	recipient := "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 	amount := decimal.RequireFromString("99.800000")
 
-	// Invalid recipient
 	_, err = client.SignTransfer(context.Background(), "invalid-addr", amount)
 	if err == nil {
 		t.Error("expected error on invalid recipient address")
 	}
 
-	// Zero or negative amount
 	_, err = client.SignTransfer(context.Background(), recipient, decimal.Zero)
 	if err == nil {
 		t.Error("expected error on zero amount")
 	}
 
-	// Success sign transfer
 	signed, err := client.SignTransfer(context.Background(), recipient, amount)
 	if err != nil {
 		t.Fatalf("SignTransfer failed: %v", err)
@@ -227,7 +216,7 @@ func TestBscChainClient_SignTransfer(t *testing.T) {
 	if data[0] != 0xa9 || data[1] != 0x05 || data[2] != 0x9c || data[3] != 0xbb {
 		t.Errorf("invalid method selector: %x", data[0:4])
 	}
-	// Verify recipient in first 32 bytes slot
+
 	toInSlot := common.BytesToAddress(data[4:36])
 	if toInSlot != common.HexToAddress(recipient) {
 		t.Errorf("expected recipient in slot %s, got %s", recipient, toInSlot.Hex())
@@ -247,12 +236,10 @@ func TestBscChainClient_Broadcast(t *testing.T) {
 
 	signed, _ := client.SignTransfer(context.Background(), "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", decimal.RequireFromString("100"))
 
-	// 1. Success broadcast
 	if err := client.Broadcast(context.Background(), signed); err != nil {
 		t.Fatalf("expected success, got %v", err)
 	}
 
-	// 2. Already known transaction (mempool duplicate): must succeed
 	evm.sendTxFn = func(ctx context.Context, tx *types.Transaction) error {
 		return errors.New("already known")
 	}
@@ -260,7 +247,6 @@ func TestBscChainClient_Broadcast(t *testing.T) {
 		t.Fatalf("already known must return nil, got %v", err)
 	}
 
-	// 3. Network rejected (revert / invalid): returns ErrRejected
 	evm.sendTxFn = func(ctx context.Context, tx *types.Transaction) error {
 		return errors.New("execution reverted: transfer amount exceeds balance")
 	}
@@ -269,7 +255,6 @@ func TestBscChainClient_Broadcast(t *testing.T) {
 		t.Fatalf("expected ErrRejected, got %v", err)
 	}
 
-	// 4. Temporary RPC error: returns original error
 	evm.sendTxFn = func(ctx context.Context, tx *types.Transaction) error {
 		return errors.New("rpc timeout")
 	}
@@ -290,13 +275,11 @@ func TestBscChainClient_GetReceipt(t *testing.T) {
 		ChainID:             big.NewInt(56),
 	}, logger.NewNopLogger())
 
-	// 1. Receipt found and successful
 	receipt, err := client.GetReceipt(context.Background(), "0x1111111111111111111111111111111111111111111111111111111111111111")
 	if err != nil || !receipt.Found || !receipt.Success {
 		t.Fatalf("expected found & successful receipt, got %+v, err=%v", receipt, err)
 	}
 
-	// 2. Receipt found but reverted
 	evm.receiptFn = func(ctx context.Context, txHash common.Hash) (*types.Receipt, error) {
 		return &types.Receipt{Status: types.ReceiptStatusFailed, BlockNumber: big.NewInt(12345)}, nil
 	}
@@ -305,7 +288,6 @@ func TestBscChainClient_GetReceipt(t *testing.T) {
 		t.Fatalf("expected found & failed receipt, got %+v", receipt)
 	}
 
-	// 3. Receipt not found (still pending in mempool)
 	evm.receiptFn = func(ctx context.Context, txHash common.Hash) (*types.Receipt, error) {
 		return nil, ethereum.NotFound
 	}

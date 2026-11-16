@@ -38,8 +38,8 @@ type Withdrawal struct {
 	TenantUserID    uuid.UUID       `json:"tenant_user_id"`
 	WalletAccountID uuid.UUID       `json:"wallet_account_id"`
 	UserWalletID    uuid.UUID       `json:"user_wallet_id"`
-	Amount          decimal.Decimal `json:"amount"` // min 10
-	Fee             decimal.Decimal `json:"fee"` // 0.2 USDT
+	Amount          decimal.Decimal `json:"amount"`         // min 10
+	Fee             decimal.Decimal `json:"fee"`            // 0.2 USDT
 	ReceiveAmount   decimal.Decimal `json:"receive_amount"` // amount - fee
 	Network         string          `json:"network"`
 	WalletAddress   string          `json:"wallet_address"` // snapshot at requested time

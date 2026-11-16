@@ -16,7 +16,7 @@ type Config struct {
 	Environment string            `yaml:"environment"`
 	Server      ServerConfig      `yaml:"server"`
 	Logger      LoggerConfig      `yaml:"logger"`
-	Kafka       KafkaConfig       `yaml:"kafka"`
+	Events      EventsConfig      `yaml:"events"`
 	Redis       RedisConfig       `yaml:"redis"`
 	Idempotency IdempotencyConfig `yaml:"idempotency"`
 	Email       EmailConfig       `yaml:"email"`
@@ -33,10 +33,9 @@ type LoggerConfig struct {
 	Stdout bool   `yaml:"stdout"`
 }
 
-type KafkaConfig struct {
-	Brokers []string `yaml:"brokers"`
-	Topic   string   `yaml:"topic"`
-	GroupID string   `yaml:"group_id"`
+type EventsConfig struct {
+	Topic   string `yaml:"topic"`
+	GroupID string `yaml:"group_id"`
 }
 
 type RedisConfig struct {
@@ -113,15 +112,8 @@ func LoadConfig() *Config {
 
 	config.Logger.Level = getEnv("LOG_LEVEL", defaultString(config.Logger.Level, "info"))
 
-	if brokers := os.Getenv("KAFKA_BROKERS"); brokers != "" {
-		config.Kafka.Brokers = splitNonEmpty(brokers)
-	}
-	if len(config.Kafka.Brokers) == 0 {
-		config.Kafka.Brokers = []string{"localhost:9094"}
-	}
-
-	config.Kafka.Topic = getEnv("KAFKA_NOTIFICATION_TOPIC", defaultString(config.Kafka.Topic, "notification-events"))
-	config.Kafka.GroupID = getEnv("KAFKA_NOTIFICATION_GROUP", defaultString(config.Kafka.GroupID, "notification-service-group"))
+	config.Events.Topic = getEnv("NOTIFICATION_TOPIC", getEnv("KAFKA_NOTIFICATION_TOPIC", defaultString(config.Events.Topic, "notification-events")))
+	config.Events.GroupID = getEnv("NOTIFICATION_GROUP", getEnv("KAFKA_NOTIFICATION_GROUP", defaultString(config.Events.GroupID, "notification-service-group")))
 
 	// Redis overrides
 	if re := os.Getenv("REDIS_ENABLED"); re != "" {
@@ -195,15 +187,4 @@ func defaultString(value, fallback string) string {
 		return value
 	}
 	return fallback
-}
-
-func splitNonEmpty(value string) []string {
-	parts := strings.Split(value, ",")
-	result := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			result = append(result, trimmed)
-		}
-	}
-	return result
 }

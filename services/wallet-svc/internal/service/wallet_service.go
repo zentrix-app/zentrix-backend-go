@@ -111,7 +111,6 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return err
 		}
 
-		// 1. Idempotency: replay only if the key belongs to the same request
 		existing, err := s.withdrawalRepo.FindByIdempotencyKey(txCtx, cmd.TenantID, cmd.IdempotencyKey)
 		if err != nil {
 			return err
@@ -124,7 +123,6 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return nil
 		}
 
-		// Payout address always comes from the user's OTP-verified wallet
 		payout, err := s.userWalletRepo.FindByID(txCtx, cmd.UserWalletID)
 		if errors.Is(err, repository.ErrWalletNotFound) {
 			return ErrPayoutWalletNotActive
@@ -139,36 +137,30 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return ErrPayoutWalletNotActive
 		}
 
-		// 2. Cannot withdraw if wallet account is frozen
 		if wallet.Status == entity.WalletStatusFrozen {
 			return repository.ErrWalletFrozen
 		}
 
-		// 3. Rule from Section 6 & 7:
-		// Cannot withdraw if AvailableBalance is negative (due to clawbacks)
 		if wallet.AvailableBalance.IsNegative() {
 			return repository.ErrNegativeBalanceBlock
 		}
 
-		// 4. Must have sufficient available balance
 		if wallet.AvailableBalance.LessThan(cmd.Amount) {
 			return repository.ErrInsufficientBalance
 		}
 
-		// Calculate fixed fee (default 0.20 USDT)
 		fee := entity.DefaultWithdrawalFee
 		receiveAmount := cmd.Amount.Sub(fee)
 		if !receiveAmount.IsPositive() {
 			return fmt.Errorf("receive amount must be positive after %s USDT fee", fee)
 		}
 
-		// Step 1 of lifecycle: Available - W, Pending + W (atomic delta update protected by FOR UPDATE row lock)
 		updatedWallet, err := s.walletRepo.AdjustBalances(
 			txCtx,
 			wallet.ID,
-			cmd.Amount.Neg(), // AvailDelta: -Amount
-			cmd.Amount,       // PendDelta: +Amount
-			decimal.Zero,     // WithDelta: 0
+			cmd.Amount.Neg(),
+			cmd.Amount,
+			decimal.Zero,
 		)
 		if err != nil {
 			return err
@@ -197,7 +189,6 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 		}
 		created = true
 
-		// Write ledger entry: WITHDRAW_HOLD
 		ledger := &entity.WalletLedger{
 			ID:              uuid.New(),
 			TenantID:        cmd.TenantID,
@@ -216,7 +207,6 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return err
 		}
 
-		// Enqueue Transactional Outbox message atomically with balance deduction
 		if s.outboxRepo != nil {
 			var recipientEmail string
 			if s.tenantUserRepo != nil && s.userRepo != nil {

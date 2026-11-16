@@ -17,6 +17,7 @@ const (
 	// rotated later without guessing how an old value was encrypted.
 	cipherVersion = "v1:"
 )
+
 var (
 	ErrInvalidCipherKey  = errors.New("encryption key must be 32 bytes (base64 encoded)")
 	ErrInvalidCiphertext = errors.New("invalid ciphertext")

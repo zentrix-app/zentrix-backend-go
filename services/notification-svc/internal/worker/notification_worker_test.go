@@ -28,7 +28,7 @@ const (
 	testRecipient = "victim@example.com"
 )
 
-// captureSubscriber records the handler so tests can deliver messages the way the Kafka consumer does.
+// captureSubscriber records the handler so tests can deliver messages.
 type captureSubscriber struct {
 	topic, groupID string
 	handler        messaging.Handler

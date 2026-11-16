@@ -116,9 +116,6 @@ func New(opts ...Option) (*Module, error) {
 	var pubOwned bool
 	if opt.pub != nil {
 		pub = opt.pub
-	} else if len(cfg.Kafka.Brokers) > 0 {
-		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{Brokers: cfg.Kafka.Brokers})
-		pubOwned = true
 	} else {
 		pub = messaging.NewMemoryBus(appLogger)
 		pubOwned = true

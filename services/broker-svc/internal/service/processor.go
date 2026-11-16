@@ -278,8 +278,6 @@ func (p *Processor) ListPartners(ctx context.Context, tenantID uuid.UUID) ([]ent
 	return p.store.ListPartners(ctx, tenantID)
 }
 
-// --- lines ---
-
 func (p *Processor) client(ctx context.Context, tenantID uuid.UUID, c entity.ClientUpsert, reportedAt time.Time) error {
 	if err := c.Validate(); err != nil {
 		return err
@@ -580,8 +578,6 @@ func (p *Processor) recordFailure(ctx context.Context, rec *entity.StatementReco
 		p.logger.Error("record failed statement", logger.Error(err))
 	}
 }
-
-// --- helpers ---
 
 // infraError marks database / broker failures: the whole request fails (5xx)
 // so the sender retries, instead of the line being reported as bad data.

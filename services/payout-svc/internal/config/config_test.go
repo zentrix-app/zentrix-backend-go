@@ -24,8 +24,8 @@ func TestLoadConfig_DefaultsAndFile(t *testing.T) {
 		t.Errorf("expected 15 required confirmations, got %d", cfg.Blockchain.RequiredConfirmations)
 	}
 
-	if cfg.Kafka.Topics.Request != "withdrawals-requested" {
-		t.Errorf("expected request topic 'withdrawals-requested', got %s", cfg.Kafka.Topics.Request)
+	if cfg.Events.Topics.Request != "withdrawals-requested" {
+		t.Errorf("expected request topic 'withdrawals-requested', got %s", cfg.Events.Topics.Request)
 	}
 
 	if cfg.Blockchain.TimeoutDuration() != 120*time.Minute {

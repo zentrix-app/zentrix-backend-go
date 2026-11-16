@@ -96,7 +96,6 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		log = logger.NewNopLogger()
 	}
 
-	// 1. Parse Private Key
 	cleanKey := strings.TrimPrefix(strings.TrimSpace(cfg.HotWalletPrivateKey), "0x")
 	if cleanKey == "" {
 		return nil, errors.New("hot_wallet_private_key is required for bsc chain client")
@@ -107,20 +106,17 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 	}
 	fromAddr := crypto.PubkeyToAddress(privKey.PublicKey)
 
-	// 2. Parse Contract Address
 	if !common.IsHexAddress(cfg.USDTContractAddress) {
 		return nil, fmt.Errorf("invalid usdt contract address: %s", cfg.USDTContractAddress)
 	}
 	usdtAddr := common.HexToAddress(cfg.USDTContractAddress)
 
-	// 3. Resolve Chain ID
 	chainID := cfg.ChainID
 	if chainID == nil || chainID.Sign() <= 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		detected, err := client.ChainID(ctx)
 		cancel()
 		if err != nil {
-			// Fallback to BSC Mainnet 56
 			log.Warn("could not auto-detect chain ID from RPC, using default BSC Mainnet 56", logger.Error(err))
 			chainID = big.NewInt(56)
 		} else {
@@ -171,16 +167,14 @@ func (c *BscChainClient) SignTransfer(ctx context.Context, toAddress string, amo
 	}
 	toAddr := common.HexToAddress(toAddress)
 
-	// 1. Encode ABI data for transfer(address,uint256)
 	amountWei := DecimalToBigInt(amount, c.decimals)
 	data := make([]byte, 68)
 	copy(data[0:4], transferMethodID)
-	copy(data[4+12:36], toAddr.Bytes()) // Pad 20 bytes to 32 bytes
+	copy(data[4+12:36], toAddr.Bytes())
 
 	amountBytes := amountWei.Bytes()
-	copy(data[36+32-len(amountBytes):68], amountBytes) // Pad uint256 to 32 bytes
+	copy(data[36+32-len(amountBytes):68], amountBytes)
 
-	// 2. Fetch pending nonce
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -189,7 +183,6 @@ func (c *BscChainClient) SignTransfer(ctx context.Context, toAddress string, amo
 		return nil, fmt.Errorf("get pending nonce: %w", err)
 	}
 
-	// 3. Resolve gas price (enforce BSC minimum 3 gwei)
 	gasPrice, err := c.client.SuggestGasPrice(ctx)
 	if err != nil {
 		c.logger.Warn("suggest gas price failed, using min 3 gwei", logger.Error(err))
@@ -198,7 +191,6 @@ func (c *BscChainClient) SignTransfer(ctx context.Context, toAddress string, amo
 		gasPrice = minBscGasPrice
 	}
 
-	// 4. Construct EVM transaction to USDT Contract
 	tx := types.NewTx(&types.LegacyTx{
 		Nonce:    nonce,
 		To:       &c.usdtAddr,
@@ -208,7 +200,6 @@ func (c *BscChainClient) SignTransfer(ctx context.Context, toAddress string, amo
 		Data:     data,
 	})
 
-	// 5. Sign with EIP-155 signer
 	signer := types.NewEIP155Signer(c.chainID)
 	signedTx, err := types.SignTx(tx, signer, c.privateKey)
 	if err != nil {
@@ -240,7 +231,6 @@ func (c *BscChainClient) Broadcast(ctx context.Context, tx *SignedTx) error {
 	err := c.client.SendTransaction(ctx, &signedTx)
 	if err != nil {
 		errLower := strings.ToLower(err.Error())
-		// If already in the pool / mempool, treat as successful broadcast
 		if strings.Contains(errLower, "already known") ||
 			strings.Contains(errLower, "known transaction") ||
 			strings.Contains(errLower, "transaction already in pool") {
@@ -248,7 +238,6 @@ func (c *BscChainClient) Broadcast(ctx context.Context, tx *SignedTx) error {
 			return nil
 		}
 
-		// Permanent network rejections trigger a refund
 		if strings.Contains(errLower, "execution reverted") ||
 			strings.Contains(errLower, "invalid sender") ||
 			strings.Contains(errLower, "insufficient funds for gas") ||
@@ -293,14 +282,12 @@ func (c *BscChainClient) GetReceipt(ctx context.Context, txHash string) (Receipt
 
 // GetHotWalletBalance queries both native gas (BNB) and BEP-20 USDT contract balances.
 func (c *BscChainClient) GetHotWalletBalance(ctx context.Context) (decimal.Decimal, decimal.Decimal, error) {
-	// 1. Native BNB balance
 	bnbWei, err := c.client.BalanceAt(ctx, c.fromAddr, nil)
 	if err != nil {
 		return decimal.Zero, decimal.Zero, fmt.Errorf("get BNB native balance: %w", err)
 	}
 	nativeGas := BigIntToDecimal(bnbWei, 18)
 
-	// 2. BEP-20 USDT token balance via balanceOf(c.fromAddr)
 	data := make([]byte, 36)
 	copy(data[0:4], balanceOfMethodID)
 	copy(data[4+12:36], c.fromAddr.Bytes())

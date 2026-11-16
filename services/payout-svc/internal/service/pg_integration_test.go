@@ -232,7 +232,7 @@ func TestPG_LostWriteAfterBroadcastIsTrackedNotResent(t *testing.T) {
 	req := newRequest("u@x.io")
 
 	if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err == nil {
-		t.Fatal("want error so Kafka redelivers")
+		t.Fatal("want error so subscriber retries")
 	}
 	if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err != nil {
 		t.Fatal(err)

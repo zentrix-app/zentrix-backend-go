@@ -20,7 +20,7 @@ const (
 // TopicNotificationEvents carries email and notification dispatch requests.
 const TopicNotificationEvents = "notification-events"
 
-// NotificationEvent represents the incoming Kafka message contract for notifications.
+// NotificationEvent represents the incoming message contract for notifications.
 type NotificationEvent struct {
 	ID        string                 `json:"id"`
 	Channel   Channel                `json:"channel"`

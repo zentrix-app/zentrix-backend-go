@@ -258,15 +258,12 @@ func (s *treeService) LinkReferral(
 		user.UpdatedAt = now
 
 		if parent.Role == entity.RoleF0 {
-			// Linking under F0 makes user an F1
 			user.Role = entity.RoleF1
 			if user.ReferralCode == nil {
-				// Generate F1 referral code if absent
 				generatedCode := fmt.Sprintf("%s%s", entity.ReferralCodePrefix, strings.ToUpper(user.ID.String()[:entity.ReferralCodePrefixLen]))
 				user.ReferralCode = &generatedCode
 			}
 		} else if parent.Role == entity.RoleF1 {
-			// Linking under F1 makes user an F2
 			user.Role = entity.RoleF2
 			user.ReferralCode = nil // F2 does not have referral code per Section 2
 		}

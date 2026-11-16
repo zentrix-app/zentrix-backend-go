@@ -17,8 +17,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// --- Withdrawal settlement ---
-
 type settleFixture struct {
 	svc         WalletService
 	wallets     *testutil.MockWalletRepository
@@ -162,8 +160,6 @@ func TestSettleWithdrawal_LedgerBeforeValuesSurviveInterleavedCredit(t *testing.
 		t.Fatalf("ledger pending %s -> %s, want 100 -> 0", l.PendingBefore, l.PendingAfter)
 	}
 }
-
-// --- RequestWithdrawal ---
 
 const payoutAddr = "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed"
 
@@ -362,8 +358,6 @@ func (m *memWithdrawalsIdem) Create(ctx context.Context, w *entity.Withdrawal) e
 	return m.memWithdrawals.Create(ctx, w)
 }
 
-// --- OTP verification ---
-
 // rollbackTxManager restores OTP state when the closure returns an error, the
 // way a real database transaction would.
 func rollbackTxManager(otps *testutil.MockWalletOtpRepository) *testutil.MockTransactionManager {
@@ -478,8 +472,6 @@ func TestVerifyWalletOtp_LockErrorAborts(t *testing.T) {
 	}
 }
 
-// --- NEEDS_REVIEW ---
-
 func TestMarkWithdrawalNeedsReview_NeverOverwritesFinalState(t *testing.T) {
 	f := newSettleFixture()
 	ctx := context.Background()
@@ -531,8 +523,6 @@ func TestNeedsReview_AdminCanSettle(t *testing.T) {
 		}
 	}
 }
-
-// --- RegisterWallet email check ---
 
 func TestRegisterWallet_RequiresVerifiedEmail(t *testing.T) {
 	tenantID, tuID := uuid.New(), uuid.New()

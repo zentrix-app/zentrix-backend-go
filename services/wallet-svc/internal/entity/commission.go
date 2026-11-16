@@ -23,7 +23,7 @@ type CommissionTransaction struct {
 	R2AgreementID           *uuid.UUID       `json:"r2_agreement_id,omitempty"`
 	R1Used                  *decimal.Decimal `json:"r1_used,omitempty"`
 	R2Used                  *decimal.Decimal `json:"r2_used,omitempty"`
-	BaseAmount              decimal.Decimal  `json:"base_amount"` // P
+	BaseAmount              decimal.Decimal  `json:"base_amount"`       // P
 	CommissionAmount        decimal.Decimal  `json:"commission_amount"` // negative for clawback
 	Currency                string           `json:"currency"`
 	Status                  string           `json:"status"`

@@ -162,19 +162,11 @@ func New(opts ...Option) (*Module, error) {
 	if opt.pub != nil && opt.sub != nil {
 		pub = opt.pub
 		sub = opt.sub
-	} else if len(cfg.Kafka.Brokers) > 0 {
-		pub = messaging.NewKafkaPublisher(messaging.KafkaPublisherConfig{Brokers: cfg.Kafka.Brokers})
-		// Payout handling is idempotent, so retry forever instead of dead-lettering a withdrawal.
-		subCfg := messaging.DefaultSubscriberConfig()
-		subCfg.MaxAttempts = 0
-		subCfg.Logger = appLogger
-		sub = messaging.NewKafkaSubscriber(cfg.Kafka.Brokers, subCfg)
-		busOwned = true
 	} else {
 		bus := messaging.NewMemoryBus(appLogger)
 		pub, sub = bus, bus
 		busOwned = true
-		appLogger.Info("using in-memory message bus for local/dev mode")
+		appLogger.Info("using in-memory message bus")
 	}
 
 	outboxRepo := database.NewOutboxRepository(pool)
@@ -182,7 +174,7 @@ func New(opts ...Option) (*Module, error) {
 		repository.NewPayoutRepository(pool),
 		outboxRepo,
 		chainClient,
-		service.Topics{Status: cfg.Kafka.Topics.Status, Notification: cfg.Kafka.Topics.Notification},
+		service.Topics{Status: cfg.Events.Topics.Status, Notification: cfg.Events.Topics.Notification},
 		cfg.Blockchain.RequiredConfirmations,
 		cfg.Blockchain.TimeoutDuration(),
 		appLogger,
@@ -200,7 +192,7 @@ func New(opts ...Option) (*Module, error) {
 		sub:          sub,
 		jwtManager:   jwtManager,
 		payoutSvc:    payoutSvc,
-		payoutWorker: worker.NewPayoutWorker(sub, payoutSvc, cfg.Kafka.Topics.Request, cfg.Kafka.GroupID, appLogger),
+		payoutWorker: worker.NewPayoutWorker(sub, payoutSvc, cfg.Events.Topics.Request, cfg.Events.GroupID, appLogger),
 		outboxWorker: database.NewOutboxWorker(contracts.ServicePayout, outboxRepo, pub, metrics, appLogger, time.Second),
 		confWorker:   worker.NewConfirmationWorker(payoutSvc, 3*time.Second, appLogger),
 	}, nil
@@ -229,8 +221,8 @@ func (m *Module) Start(ctx context.Context) error {
 		m.log.Warn("failed to start payout worker", logger.Error(err))
 	} else {
 		m.log.Info("payout worker subscribed to message bus",
-			logger.String("topic", m.cfg.Kafka.Topics.Request),
-			logger.String("group", m.cfg.Kafka.GroupID),
+			logger.String("topic", m.cfg.Events.Topics.Request),
+			logger.String("group", m.cfg.Events.GroupID),
 		)
 	}
 	m.outboxWorker.Start(ctx)

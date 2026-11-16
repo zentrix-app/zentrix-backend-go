@@ -54,7 +54,6 @@ func VerifyWebhookSignature(sources map[string]config.WebhookSource, now func() 
 				}
 				return response.BadRequest(c, "failed to read webhook body")
 			}
-			// Restore request body for downstream handler
 			c.Request().Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
 			timestamp := c.Request().Header.Get(HeaderWebhookTimestamp)

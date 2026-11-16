@@ -135,7 +135,6 @@ func TestRoutes_TenantUserOwnershipEnforcement(t *testing.T) {
 		return nil, nil
 	}
 
-	// Generate user token for caller
 	tok, err := keys.Signer.GenerateAccessToken(security.UserTokenClaims{
 		UserID:       1001,
 		TenantID:     tenantID,

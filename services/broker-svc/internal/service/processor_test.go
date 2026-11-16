@@ -18,8 +18,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/testutil"
 )
 
-// --- fixtures ---
-
 var (
 	exness  = uuid.MustParse("00000000-0000-0000-0000-00000000e001")
 	hungTU  = uuid.MustParse("00000000-0000-0000-0000-0000000000a3")
@@ -69,8 +67,6 @@ func statement(trades []entity.TradeLine, clawbacks []entity.ClawbackLine) *enti
 	}
 	return st
 }
-
-// --- webhook ---
 
 func TestWebhookAccountThenTradeOfMember(t *testing.T) {
 	p, store, pub := newTestProcessor()
@@ -214,10 +210,10 @@ func TestWebhookRejectsPerEventAndEnvelope(t *testing.T) {
 
 func TestInfraFailureFailsWholeRequest(t *testing.T) {
 	p, store, pub := newTestProcessor()
-	pub.Err = errors.New("kafka down")
+	pub.Err = errors.New("event bus down")
 	_, err := p.IngestTrades(context.Background(), exness, []entity.TradeLine{trade("T-1", "1", "10", "USD")})
 	if err == nil || !isInfra(err) {
-		t.Fatalf("kafka failure must fail the request for a retry, got %v", err)
+		t.Fatalf("event bus failure must fail the request for a retry, got %v", err)
 	}
 	pub.Err = nil
 	store.FailWith = errors.New("db down")
@@ -225,8 +221,6 @@ func TestInfraFailureFailsWholeRequest(t *testing.T) {
 		t.Fatalf("db failure: %v", err)
 	}
 }
-
-// --- statement ---
 
 func TestStatementTradesThenClawbacksPerOrder(t *testing.T) {
 	p, store, pub := newTestProcessor()
@@ -283,8 +277,6 @@ func TestStatementPartialAndUnknownClawbackAccount(t *testing.T) {
 		t.Fatalf("res %+v", res)
 	}
 }
-
-// --- pull ---
 
 func TestPullerFetchesYesterdayOnceAfterHour(t *testing.T) {
 	var calls []string
@@ -412,7 +404,6 @@ func TestProcessor_WithOutbox_StatementBatch(t *testing.T) {
 		t.Fatalf("expected 2 accepted, got %d accepted, %d rejected", res.Accepted, res.Rejected)
 	}
 
-	// Verify that trades were saved to outbox instead of being published directly to RAM
 	if len(outbox.saved) != 2 {
 		t.Fatalf("expected 2 outbox messages saved, got %d", len(outbox.saved))
 	}
@@ -427,7 +418,6 @@ func TestProcessor_WithOutbox_StatementBatch(t *testing.T) {
 			t.Errorf("msg %d expected status PENDING, got %s", i, m.Status)
 		}
 	}
-	// Direct publisher should NOT receive events when outbox is active
 	if len(pub.Events) != 0 {
 		t.Fatalf("expected 0 direct publisher events when outbox active, got %d", len(pub.Events))
 	}

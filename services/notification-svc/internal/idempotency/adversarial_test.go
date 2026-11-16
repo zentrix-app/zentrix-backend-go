@@ -34,10 +34,6 @@ func newOfflineRedisClient(t *testing.T) *redis.Client {
 	return client
 }
 
-// ============================================================================
-// ADVERSARIAL STRESS TESTS: FallbackDeduplicator with Offline / Dead Redis
-// ============================================================================
-
 func TestAdversarial_FallbackDeduplicator_RealOfflineRedis(t *testing.T) {
 	deadRedisClient := newOfflineRedisClient(t)
 
@@ -51,18 +47,14 @@ func TestAdversarial_FallbackDeduplicator_RealOfflineRedis(t *testing.T) {
 
 	ctx := context.Background()
 
-	// 1. First event: Primary will fail with "connect: connection refused"
-	// Deduplicator MUST seamlessly fall back to memory without returning error or panicking
 	ok, err := dedup.ShouldProcess(ctx, "evt-offline-100")
 	require.NoError(t, err, "offline primary must not cause ShouldProcess to return an error")
 	assert.True(t, ok, "first event must be accepted by fallback in-memory cache")
 
-	// 2. Second event with same ID: Fallback in-memory cache MUST detect duplicate
 	ok, err = dedup.ShouldProcess(ctx, "evt-offline-100")
 	require.NoError(t, err)
 	assert.False(t, ok, "duplicate event must be rejected by fallback in-memory cache")
 
-	// 3. Different event ID: Fallback must accept
 	ok, err = dedup.ShouldProcess(ctx, "evt-offline-200")
 	require.NoError(t, err)
 	assert.True(t, ok, "different event must be accepted by fallback cache")

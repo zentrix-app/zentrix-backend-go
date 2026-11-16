@@ -16,8 +16,8 @@ func TestLoadConfig_DefaultsAndFile(t *testing.T) {
 		t.Errorf("expected default port 8084, got %s", cfg.Server.Port)
 	}
 
-	if cfg.Kafka.Topic != "notification-events" {
-		t.Errorf("expected topic 'notification-events', got %s", cfg.Kafka.Topic)
+	if cfg.Events.Topic != "notification-events" {
+		t.Errorf("expected topic 'notification-events', got %s", cfg.Events.Topic)
 	}
 
 	if cfg.Redis.Host != "localhost" {
@@ -81,8 +81,8 @@ func TestLoadConfig_EnvOverride(t *testing.T) {
 	if cfg.Email.Provider != "smtp" {
 		t.Errorf("expected overridden provider 'smtp', got %s", cfg.Email.Provider)
 	}
-	if cfg.Kafka.Topic != "custom-notif-topic" {
-		t.Errorf("expected overridden topic 'custom-notif-topic', got %s", cfg.Kafka.Topic)
+	if cfg.Events.Topic != "custom-notif-topic" {
+		t.Errorf("expected overridden topic 'custom-notif-topic', got %s", cfg.Events.Topic)
 	}
 	if !cfg.Redis.Enabled {
 		t.Errorf("expected redis enabled true, got false")

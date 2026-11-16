@@ -27,14 +27,12 @@ import (
 )
 
 func main() {
-	// 1. Load environment variables
 	if err := godotenv.Load(); err != nil {
 		if err := godotenv.Load("../.env"); err != nil {
 			_ = godotenv.Load("../../.env")
 		}
 	}
 
-	// 2. Initialize unified Logger
 	logCfg := logger.LoggerConfig{
 		Level:  getEnv("LOG_LEVEL", "info"),
 		Stdout: true,
@@ -43,7 +41,6 @@ func main() {
 	appLogger := logger.NewZapLogger(logger.InitLogger(logCfg))
 	appLogger.Info("initializing Zentrix Modular Monoservice...")
 
-	// 3. Connect shared PostgreSQL pool
 	dbConfig := database.DatabaseConfig{
 		Host:            getEnv("DB_HOST", "127.0.0.1"),
 		Port:            getEnv("DB_PORT", "5433"),
@@ -72,7 +69,6 @@ func main() {
 		logger.String("dbname", dbConfig.DBName),
 	)
 
-	// 4. Initialize shared in-memory event bus with synchronous dispatch for reliable outbox delivery
 	sharedBus := messaging.NewMemoryBus(appLogger).WithOptions(
 		messaging.WithSyncDispatch(true),
 		messaging.WithHandlerTimeout(5*time.Second),
@@ -82,7 +78,6 @@ func main() {
 	}()
 	appLogger.Info("using shared in-memory event bus with synchronous outbox dispatch for inter-module domain events")
 
-	// 5. Initialize all 5 domain modules with shared dependencies
 	authMod, err := authModule.New(authModule.WithDatabase(sharedPool))
 	if err != nil {
 		log.Fatalf("failed to initialize auth module: %v", err)
@@ -119,7 +114,6 @@ func main() {
 		log.Fatalf("failed to initialize notification module: %v", err)
 	}
 
-	// 6. Configure server
 	serverPort := getEnv("PORT", getEnv("SERVER_PORT", "8080"))
 	if serverPort[0] != ':' {
 		serverPort = ":" + serverPort
@@ -132,7 +126,6 @@ func main() {
 		Logger:          appLogger,
 	}
 
-	// 7. Composite module wrapper to inject unified /health endpoint
 	monolithHealthWrapper := &healthModuleWrapper{
 		pool: sharedPool,
 	}

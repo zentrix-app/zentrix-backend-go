@@ -16,7 +16,6 @@ type Config struct {
 	Server      ServerConfig   `yaml:"server"`
 	Logger      LoggerConfig   `yaml:"logger"`
 	Database    DatabaseConfig `yaml:"database"`
-	Kafka       KafkaConfig    `yaml:"kafka"`
 	Redis       RedisConfig    `yaml:"redis"`
 	Auth        AuthConfig     `yaml:"auth"`
 }
@@ -90,25 +89,12 @@ type RedisDefaultConfig struct {
 	MaxActive       int    `yaml:"maxActive"`
 }
 
-// KafkaTopicsConfig holds Kafka topic names
-type KafkaTopicsConfig struct {
-	ActivityLogs string `yaml:"activity_logs"`
-}
-
-// KafkaConfig holds Kafka configuration
-type KafkaConfig struct {
-	Brokers      []string          `yaml:"brokers"`
-	RequiredAcks int               `yaml:"required_acks"`
-	MaxRetry     int               `yaml:"max_retry"`
-	Topics       KafkaTopicsConfig `yaml:"topics"`
-}
-
 // AuthConfig holds authentication configuration
 type AuthConfig struct {
 	// JwtPrivateKeyPEM is the RS256 signing key, from AUTH_JWT_PRIVATE_KEY (PEM,
 	// "\n" allowed) or the file at AUTH_JWT_PRIVATE_KEY_FILE. Never from YAML.
 	JwtPrivateKeyPEM         string `yaml:"-"`
-	JwtKeyId                 string `yaml:"jwtKeyId"` // Kong credential key (iss claim), e.g. zentrix-key
+	JwtKeyId                 string `yaml:"jwtKeyId"` // Credential key (iss claim), e.g. zentrix-key
 	AccessTokenExpireMinute  int    `yaml:"accessTokenExpireMinute"`
 	RefreshTokenExpireMinute int    `yaml:"refreshTokenExpireMinute"`
 	// DataEncryptionKey is a base64 32-byte AES key. It decrypts Tenant.SsoClientSecretEnc
@@ -138,7 +124,6 @@ func LoadConfig() *Config {
 		}
 	}
 
-	// Set derived and default values
 	config.Server.LogLevel = config.Logger.Level
 	if config.Server.Address == "" {
 		config.Server.Address = ":8080"
@@ -169,15 +154,13 @@ func LoadConfig() *Config {
 	config.Database.SSLMode = getEnv("DB_SSLMODE", defaultString(config.Database.SSLMode, "disable"))
 	config.Redis.Default.Address = getEnv("REDIS_ADDRESS", defaultString(config.Redis.Default.Address, "127.0.0.1:6379"))
 	config.Redis.Default.Password = getEnv("REDIS_PASSWORD", defaultString(config.Redis.Default.Password, "redispass"))
-	if brokers := os.Getenv("KAFKA_BROKERS"); brokers != "" {
-		config.Kafka.Brokers = splitNonEmpty(brokers)
-	}
 
 	privateKey, err := security.LoadPEM(os.Getenv("AUTH_JWT_PRIVATE_KEY"), os.Getenv("AUTH_JWT_PRIVATE_KEY_FILE"))
 	if err != nil {
 		log.Fatalf("AUTH_JWT_PRIVATE_KEY_FILE: %v", err)
 	}
 	config.Auth.JwtPrivateKeyPEM = privateKey
+	config.Auth.JwtKeyId = getEnv("AUTH_JWT_KEY_ID", defaultString(config.Auth.JwtKeyId, security.DefaultKeyID))
 	config.Auth.DataEncryptionKey = os.Getenv("DATA_ENCRYPTION_KEY")
 	if uris := os.Getenv("AUTH_SSO_REDIRECT_URIS"); uris != "" {
 		config.Auth.SSO.AllowedRedirectURIs = splitNonEmpty(uris)

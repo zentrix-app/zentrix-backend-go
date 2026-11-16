@@ -112,7 +112,6 @@ func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
 	txHash := "0x9c1fe2a4b8893e"
 	blockNum := int64(45000100)
 
-	// 1. Emit CONFIRMED status update
 	confPayload, _ := json.Marshal(worker.WithdrawalStatusUpdateEvent{
 		WithdrawalID: wID,
 		Status:       entity.WithdrawalStatusConfirmed,
@@ -125,7 +124,6 @@ func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
 		t.Fatalf("failed to publish confirmed status: %v", err)
 	}
 
-	// Wait briefly for in-memory bus dispatch
 	time.Sleep(50 * time.Millisecond)
 
 	got := mockSvc.snapshot()
@@ -139,7 +137,6 @@ func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
 		t.Errorf("expected txHash %s, got %s", txHash, got.confirmedTxHash)
 	}
 
-	// 2. Emit FAILED status update
 	failedWID := uuid.New()
 	reason := "reverted on-chain"
 	failPayload, _ := json.Marshal(worker.WithdrawalStatusUpdateEvent{
@@ -163,7 +160,6 @@ func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
 		t.Errorf("expected failed reason %s, got %s", reason, got.failedReason)
 	}
 
-	// 3. NEEDS_REVIEW goes through the service (guarded transition), not raw SQL
 	reviewWID := uuid.New()
 	reviewReason := "no receipt after 2h"
 	reviewPayload, _ := json.Marshal(worker.WithdrawalStatusUpdateEvent{
@@ -183,7 +179,6 @@ func TestWithdrawalStatusWorker_ConfirmedAndFailed(t *testing.T) {
 		t.Errorf("expected review %s (%s), got %s (%s)", reviewWID, reviewReason, got.reviewID, got.reviewReason)
 	}
 
-	// 4. Emit BROADCAST status update
 	broadcastTxHash := "0xbroadcast123"
 	bcastPayload, _ := json.Marshal(worker.WithdrawalStatusUpdateEvent{
 		WithdrawalID: wID,

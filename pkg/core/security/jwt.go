@@ -47,6 +47,7 @@ const (
 	claimExpiresAt    = "exp"
 	headerKeyID       = "kid"
 )
+
 var (
 	ErrEmptyToken     = errors.New("empty token")
 	ErrInvalidToken   = errors.New("invalid token")
@@ -56,7 +57,7 @@ var (
 )
 
 // JWTConfig holds JWT configuration. Tokens are signed with RS256: only
-// auth-svc holds the private key, every other service (and Kong) verifies
+// auth-svc holds the private key, every other service verifies
 // with the public key.
 type JWTConfig struct {
 	// PrivateKeyPEM signs tokens (auth-svc only). When set, its public half
@@ -64,7 +65,7 @@ type JWTConfig struct {
 	PrivateKeyPEM string `yaml:"-" json:"-"`
 	// PublicKeyPEM verifies tokens (wallet-svc and other resource services).
 	PublicKeyPEM string `yaml:"-" json:"-"`
-	// KeyID is sent as both the "iss" claim (Kong consumer key) and the "kid" header.
+	// KeyID is sent as both the "iss" claim and the "kid" header.
 	KeyID         string        `yaml:"keyId" json:"keyId"`
 	AccessExpiry  time.Duration `yaml:"accessExpiry" json:"accessExpiry"`
 	RefreshExpiry time.Duration `yaml:"refreshExpiry" json:"refreshExpiry"`

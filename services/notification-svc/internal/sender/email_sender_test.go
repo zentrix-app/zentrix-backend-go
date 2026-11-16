@@ -176,7 +176,6 @@ func TestSMTPEmailSender_SuccessWithMockSMTPServer(t *testing.T) {
 		reader := bufio.NewReader(conn)
 		writer := bufio.NewWriter(conn)
 
-		// 1. Initial greeting
 		writer.WriteString("220 127.0.0.1 Simple Mail Service Ready\r\n")
 		writer.Flush()
 

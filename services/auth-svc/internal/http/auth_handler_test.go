@@ -547,29 +547,23 @@ func TestMapAuthError_Exhaustive(t *testing.T) {
 		err          error
 		expectedCode int
 	}{
-		// 401 Unauthorized
 		{service.ErrWrongPassword, http.StatusUnauthorized},
 		{service.ErrUserNotFound, http.StatusUnauthorized},
 		{service.ErrUnauthorized, http.StatusUnauthorized},
 		{service.ErrSSOFailed, http.StatusUnauthorized},
 
-		// 403 Forbidden
 		{service.ErrUserNotActivated, http.StatusForbidden},
 		{service.ErrAccountLocked, http.StatusForbidden},
 		{service.ErrSSOEmailRequired, http.StatusForbidden},
 		{service.ErrSSOEmailNotVerified, http.StatusForbidden},
 
-		// 409 Conflict
 		{service.ErrSSOConflict, http.StatusConflict},
 
-		// 502 Bad Gateway
 		{service.ErrSSOProviderError, http.StatusBadGateway},
 
-		// 500 Internal Server Error
 		{service.ErrDBError, http.StatusInternalServerError},
 		{service.ErrInternal, http.StatusInternalServerError},
 
-		// 400 Bad Request (default)
 		{errors.New("generic application error"), http.StatusBadRequest},
 		{service.ErrSSORedirectNotAllowed, http.StatusBadRequest},
 	}

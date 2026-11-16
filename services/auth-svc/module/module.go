@@ -67,7 +67,6 @@ func New(opts ...Option) (*Module, error) {
 }
 
 func newModule(cfg *config.Config, opt options) (*Module, error) {
-	// 1. Logger
 	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
 		Path:                 cfg.Logger.Path,
 		File:                 cfg.Logger.File,
@@ -83,10 +82,8 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		RotateBackupCompress: cfg.Logger.RotateBackupCompress,
 	}))
 
-	// 2. Metrics
 	metrics := telemetry.NewMetrics("auth_svc")
 
-	// 3. JWT Manager
 	jwtManager, err := security.NewJWTManager(security.JWTConfig{
 		PrivateKeyPEM: cfg.Auth.JwtPrivateKeyPEM,
 		KeyID:         cfg.Auth.JwtKeyId,
@@ -97,7 +94,6 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		return nil, fmt.Errorf("jwt manager: %w", err)
 	}
 
-	// 4. Database
 	var db *pgxpool.Pool
 	var dbOwned bool
 	if opt.db != nil {
@@ -122,7 +118,6 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		dbOwned = true
 	}
 
-	// 5. Broker SSO (OIDC)
 	secretCipher, ticketCipher, err := newSSOCiphers(cfg, appLogger)
 	if err != nil {
 		if dbOwned {
@@ -136,7 +131,6 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		HTTPTimeout:         time.Duration(cfg.Auth.SSO.HTTPTimeoutSecond) * time.Second,
 	})
 
-	// 6. Token Revocation Store
 	var tokenStore service.TokenStore
 	if opt.tokenStore != nil {
 		tokenStore = opt.tokenStore
@@ -144,14 +138,12 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		tokenStore = initTokenStore(cfg, appLogger)
 	}
 
-	// 7. Repositories & Services
 	userRepo := repository.NewUserRepository(db)
 	adminRepo := repository.NewAdminRepository(db)
 	tenantRepo := repository.NewTenantRepository(db)
 	tenantUserRepo := repository.NewTenantUserRepository(db)
 	authService := service.NewAuthService(userRepo, adminRepo, tenantRepo, tenantUserRepo, ssoClient, secretCipher, jwtManager, appLogger, tokenStore)
 
-	// 8. Handlers
 	return &Module{
 		cfg:        cfg,
 		log:        appLogger,

@@ -20,10 +20,5 @@ database:
   max_idle_conns: 5
   conn_max_lifetime_minute: 60
 
-kafka:
-  brokers:
-    - "localhost:9094"
-  # events are published to broker.rebate-events (pkg/core/contracts)
-
 # Hour (UTC) after which yesterday's statement is pulled from BROKER_STATEMENT_SOURCES.
 statementPullHourUTC: 2

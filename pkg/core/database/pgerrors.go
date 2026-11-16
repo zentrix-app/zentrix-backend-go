@@ -82,4 +82,3 @@ func PgErrorCode(err error) string {
 	}
 	return ""
 }
-

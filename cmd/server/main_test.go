@@ -68,8 +68,6 @@ func TestHealthModuleWrapper_DegradedWithoutPool(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
-	// Since pool is nil, ping will panic or fail recovered to 503
-	// Or handler checks pool
 	if rec.Code != http.StatusServiceUnavailable && rec.Code != http.StatusInternalServerError {
 		t.Logf("status code: %d, body: %s", rec.Code, rec.Body.String())
 	}

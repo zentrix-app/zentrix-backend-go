@@ -57,3 +57,6 @@ log/
 __pycache__/
 *.pyc
 *.pyo
+
+# Ephemeral teamwork runtime files
+.agents/teamwork/

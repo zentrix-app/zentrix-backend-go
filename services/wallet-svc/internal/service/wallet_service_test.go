@@ -186,7 +186,6 @@ func TestWalletService_RequestWithdrawal_WithOutbox(t *testing.T) {
 		t.Errorf("expected receive amount 49.8, got %s", w.ReceiveAmount)
 	}
 
-	// Verify wallet balance
 	acc := wallets.Wallets[walletID]
 	if acc.AvailableBalance.Cmp(decimal.NewFromInt(50)) != 0 {
 		t.Errorf("expected available balance 50, got %s", acc.AvailableBalance)
@@ -195,7 +194,6 @@ func TestWalletService_RequestWithdrawal_WithOutbox(t *testing.T) {
 		t.Errorf("expected pending balance 50, got %s", acc.PendingBalance)
 	}
 
-	// Verify Transactional Outbox message
 	if len(outbox.saved) != 1 {
 		t.Fatalf("expected 1 outbox message saved, got %d", len(outbox.saved))
 	}
@@ -221,7 +219,6 @@ func TestWalletService_RequestWithdrawal_WithOutbox(t *testing.T) {
 		t.Errorf("expected to_address 0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed, got %v", payload["to_address"])
 	}
 
-	// Verify direct publish was NOT called because outbox was active
 	if len(pub.published) != 0 {
 		t.Errorf("expected 0 direct publisher calls when outbox is active, got %d", len(pub.published))
 	}

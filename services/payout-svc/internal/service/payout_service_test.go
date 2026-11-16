@@ -17,8 +17,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/testutil"
 )
 
-// --- mocks ---
-
 type mockChainClient struct {
 	signFn       func(ctx context.Context, toAddress string, amount decimal.Decimal) (*blockchain.SignedTx, error)
 	broadcastFn  func(ctx context.Context, tx *blockchain.SignedTx) error
@@ -92,8 +90,6 @@ func newTestPayoutService(repo *testutil.MockPayoutRepository, chain blockchain.
 	return NewPayoutService(repo, outbox, chain, topics, 15, 2*time.Hour, logger.NewNopLogger())
 }
 
-// --- unit tests ---
-
 func TestPayoutService_ProcessWithdrawalRequest_Success(t *testing.T) {
 	repo := testutil.NewMockPayoutRepository()
 	chain := &mockChainClient{}
@@ -117,7 +113,6 @@ func TestPayoutService_ProcessWithdrawalRequest_Success(t *testing.T) {
 		t.Errorf("expected tx hash 0x1234567890abcdef, got %s", p.TxHash)
 	}
 
-	// Verify status update event in outbox
 	if len(outbox.saved) != 1 {
 		t.Fatalf("expected 1 outbox message, got %d", len(outbox.saved))
 	}
@@ -299,7 +294,6 @@ func TestPayoutService_CheckPendingConfirmations_Confirmed(t *testing.T) {
 		t.Errorf("expected confirmed block 1000")
 	}
 
-	// Check status event emitted
 	if len(outbox.saved) != 1 {
 		t.Fatalf("expected 1 outbox message, got %d", len(outbox.saved))
 	}

@@ -46,7 +46,6 @@ func NewMetrics(servicePrefix string) *Metrics {
 
 	reg := prometheus.NewRegistry()
 
-	// Register official Go and Process collectors
 	reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),

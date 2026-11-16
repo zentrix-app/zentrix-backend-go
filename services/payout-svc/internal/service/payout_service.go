@@ -39,7 +39,7 @@ type PayoutService interface {
 	GetHotWalletBalance(ctx context.Context) (map[string]interface{}, error)
 }
 
-// Topics are the Kafka topics payout-svc writes to through the outbox.
+// Topics are the event topics payout-svc writes to through the outbox.
 type Topics struct {
 	Status       string
 	Notification string
@@ -105,7 +105,7 @@ func (s *payoutService) ProcessWithdrawalRequest(ctx context.Context, req *entit
 		}
 		switch {
 		case p.Status != entity.StatusSigning:
-			return nil // duplicate delivery
+			return nil
 		case p.TxHash != "":
 			// A previous attempt stopped after signing; the transfer may be on chain.
 			return s.markBroadcast(ctx, p, now)
