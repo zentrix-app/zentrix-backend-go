@@ -139,14 +139,12 @@ func (s *payoutWalletService) RegisterWallet(
 			}
 		}
 
-		// Generate 6-digit numeric OTP
 		n, err := rand.Int(rand.Reader, big.NewInt(900000))
 		if err != nil {
 			return err
 		}
 		plaintextOtp = fmt.Sprintf("%06d", n.Int64()+100000)
 
-		// Hash OTP using bcrypt
 		hash, err := bcrypt.GenerateFromPassword([]byte(plaintextOtp), bcrypt.DefaultCost)
 		if err != nil {
 			return err
@@ -156,8 +154,8 @@ func (s *payoutWalletService) RegisterWallet(
 			ID:             uuid.New(),
 			UserWalletID:   userWallet.ID,
 			OtpHash:        string(hash),
-			ExpiresAt:      now.Add(entity.OtpValidityDuration), // 15 mins validity
-			FailedAttempts: 0,                                   // Max 5 attempts
+			ExpiresAt:      now.Add(entity.OtpValidityDuration),
+			FailedAttempts: 0,
 			CreatedAt:      now,
 		}
 

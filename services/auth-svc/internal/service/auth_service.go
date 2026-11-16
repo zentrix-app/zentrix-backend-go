@@ -100,7 +100,6 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 		return nil, ErrWrongPassword
 	}
 
-	// Update LastLoginAt
 	now := time.Now().UTC()
 	admin.LastLoginAt = &now
 	_ = s.adminRepo.Update(ctx, admin)
@@ -141,7 +140,6 @@ func (s *authService) Login(ctx context.Context, req *dto.LoginRequest) (*dto.Lo
 		}, nil
 	}
 
-	// Check if this is a User trying to log in with password
 	user, uErr := s.userRepo.FindByEmail(ctx, req.Email)
 	if uErr == nil && user != nil {
 		return nil, errors.New("users must authenticate via broker SSO per user-spec.md Section 2 (users do not have passwords)")

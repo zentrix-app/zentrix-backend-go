@@ -102,7 +102,6 @@ func TestAdminLogin_Success(t *testing.T) {
 		t.Fatalf("caller claims mismatch: %+v", caller)
 	}
 
-	// Verify last login timestamp was updated in repository
 	if len(adminRepo.Rows) == 0 || adminRepo.Rows[0].LastLoginAt == nil {
 		t.Fatal("expected admin LastLoginAt to be updated")
 	}

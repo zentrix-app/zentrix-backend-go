@@ -37,7 +37,6 @@ func TestRenderWalletOtp_WithOtpKeyFallback(t *testing.T) {
 
 	assert.Contains(t, rendered.HTMLBody, "123456")
 	assert.Contains(t, rendered.TextBody, "123456")
-	// Verify default expired_minutes is 15
 	assert.Contains(t, rendered.HTMLBody, "15 phút")
 	assert.Contains(t, rendered.TextBody, "15 phút")
 }

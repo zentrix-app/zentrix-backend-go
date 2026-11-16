@@ -152,7 +152,6 @@ func wire(
 		return m
 	}
 
-	// Repositories
 	txManager := repository.NewTransactionManager(db)
 	tenantUserRepo := repository.NewTenantUserRepository(db)
 	agreementRepo := repository.NewAgreementRepository(db)
@@ -165,14 +164,12 @@ func wire(
 	userRepo := repository.NewUserRepository(db)
 	outboxRepo := database.NewOutboxRepository(db)
 
-	// Services
 	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo)
 	walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, userWalletRepo, tenantUserRepo, userRepo, pub, outboxRepo)
 	treeSvc := service.NewTreeService(txManager, tenantUserRepo)
 	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
 	payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo)
 
-	// Handlers
 	m.handlers = &http.Handlers{
 		TradeHandler:      http.NewTradeHandler(appLogger, affiliateSvc),
 		TreeHandler:       http.NewTreeHandler(appLogger, treeSvc),
@@ -182,7 +179,6 @@ func wire(
 	}
 	m.tenantUserRepo = tenantUserRepo
 
-	// Workers (started in Start)
 	m.outboxWorker = database.NewOutboxWorker(contracts.ServiceWallet, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)

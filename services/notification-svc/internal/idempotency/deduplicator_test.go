@@ -150,7 +150,6 @@ func TestInMemoryDeduplicator_BackgroundCleanup(t *testing.T) {
 
 	time.Sleep(60 * time.Millisecond)
 
-	// Verify Close shuts down cleanly
 	err := dedup.Close()
 	assert.NoError(t, err)
 }

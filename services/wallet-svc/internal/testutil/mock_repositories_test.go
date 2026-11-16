@@ -59,7 +59,6 @@ func TestMockTenantUserRepository_OverridePrecedence(t *testing.T) {
 
 	repo := testutil.NewMockTenantUserRepository(baseUser)
 
-	// FindByID override
 	repo.FindByIDFn = func(_ context.Context, id uuid.UUID) (*entity.TenantUser, error) {
 		return overrideUser, nil
 	}
@@ -68,7 +67,6 @@ func TestMockTenantUserRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected override user, got %v (err: %v)", got, err)
 	}
 
-	// FindByExternalUUID override
 	repo.FindByExternalUUIDFn = func(_ context.Context, tid uuid.UUID, ext string) (*entity.TenantUser, error) {
 		return nil, customErr
 	}
@@ -76,7 +74,6 @@ func TestMockTenantUserRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected custom error on FindByExternalUUID override, got %v", err)
 	}
 
-	// FindByReferralCode override
 	repo.FindByReferralCodeFn = func(_ context.Context, tid uuid.UUID, ref string) (*entity.TenantUser, error) {
 		return overrideUser, nil
 	}
@@ -85,7 +82,6 @@ func TestMockTenantUserRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected override user on FindByReferralCode, got %v (err: %v)", got, err)
 	}
 
-	// Create override
 	repo.CreateFn = func(_ context.Context, user *entity.TenantUser) error {
 		return customErr
 	}
@@ -93,7 +89,6 @@ func TestMockTenantUserRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected custom error on Create override, got %v", err)
 	}
 
-	// Update override
 	repo.UpdateFn = func(_ context.Context, user *entity.TenantUser) error {
 		return customErr
 	}
@@ -101,7 +96,6 @@ func TestMockTenantUserRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected custom error on Update override, got %v", err)
 	}
 
-	// FindByUserID override
 	repo.FindByUserIDFn = func(_ context.Context, tid uuid.UUID, uid uint64) (*entity.TenantUser, error) {
 		return overrideUser, nil
 	}
@@ -110,7 +104,6 @@ func TestMockTenantUserRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected override user on FindByUserID, got %v", got)
 	}
 
-	// FindF0ByTenant override
 	repo.FindF0ByTenantFn = func(_ context.Context, tid uuid.UUID) (*entity.TenantUser, error) {
 		return overrideUser, nil
 	}
@@ -119,7 +112,6 @@ func TestMockTenantUserRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected override user on FindF0ByTenant, got %v", got)
 	}
 
-	// FindChildren override
 	repo.FindChildrenFn = func(_ context.Context, pid uuid.UUID) ([]*entity.TenantUser, error) {
 		return []*entity.TenantUser{overrideUser}, nil
 	}
@@ -145,25 +137,21 @@ func TestMockTenantUserRepository_SliceBackedMutations(t *testing.T) {
 
 	repo := testutil.NewMockTenantUserRepository(u1)
 
-	// Verify initial state
 	found, err := repo.FindByID(ctx, u1ID)
 	if err != nil || found.ID != u1ID {
 		t.Fatalf("FindByID failed: %v", err)
 	}
 
-	// ReferralCode case insensitivity and whitespace trimming
 	foundRef, err := repo.FindByReferralCode(ctx, tenantID, "  code1  ")
 	if err != nil || foundRef.ID != u1ID {
 		t.Fatalf("FindByReferralCode failed case/whitespace match: %v", err)
 	}
 
-	// NotFound check
 	_, err = repo.FindByID(ctx, uuid.New())
 	if !errors.Is(err, repository.ErrTenantUserNotFound) {
 		t.Fatalf("expected ErrTenantUserNotFound, got %v", err)
 	}
 
-	// Create mutation
 	u2ID := uuid.New()
 	u2 := &entity.TenantUser{
 		ID:                 u2ID,
@@ -180,7 +168,6 @@ func TestMockTenantUserRepository_SliceBackedMutations(t *testing.T) {
 		t.Fatalf("expected CreateCount 1, got %d", repo.CreateCount)
 	}
 
-	// Verify newly created user is searchable by ID, ExternalUUID, UserID
 	if u2Found, err := repo.FindByID(ctx, u2ID); err != nil || u2Found.UserID != 102 {
 		t.Fatalf("newly created user not found by ID: %v", err)
 	}
@@ -191,13 +178,11 @@ func TestMockTenantUserRepository_SliceBackedMutations(t *testing.T) {
 		t.Fatalf("newly created user not found by UserID: %v", err)
 	}
 
-	// FindChildren test
 	children, err := repo.FindChildren(ctx, u1ID)
 	if err != nil || len(children) != 1 || children[0].ID != u2ID {
 		t.Fatalf("expected 1 child u2, got %v (err: %v)", children, err)
 	}
 
-	// Update mutation
 	updatedCode := "UPDATED102"
 	u2.ReferralCode = &updatedCode
 	if err := repo.Update(ctx, u2); err != nil {
@@ -228,7 +213,6 @@ func TestMockUserWalletRepository_OverridePrecedence(t *testing.T) {
 
 	repo := testutil.NewMockUserWalletRepository(baseWallet)
 
-	// FindByID override
 	repo.FindByIDFn = func(_ context.Context, id uuid.UUID) (*entity.UserWallet, error) {
 		return overrideWallet, nil
 	}
@@ -237,7 +221,6 @@ func TestMockUserWalletRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected override wallet, got %v", got)
 	}
 
-	// FindByTenantUser override
 	repo.FindByTenantUserFn = func(_ context.Context, tid, tuid uuid.UUID) ([]*entity.UserWallet, error) {
 		return []*entity.UserWallet{overrideWallet}, nil
 	}
@@ -246,7 +229,6 @@ func TestMockUserWalletRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected override wallet on FindByTenantUser, got %v", wallets)
 	}
 
-	// FindActiveDefault override
 	repo.FindActiveDefaultFn = func(_ context.Context, tid, tuid uuid.UUID) (*entity.UserWallet, error) {
 		return overrideWallet, nil
 	}
@@ -255,7 +237,6 @@ func TestMockUserWalletRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected override wallet on FindActiveDefault, got %v", got)
 	}
 
-	// FindByAddress override
 	repo.FindByAddressFn = func(_ context.Context, tid, tuid uuid.UUID, addr string) (*entity.UserWallet, error) {
 		return overrideWallet, nil
 	}
@@ -264,7 +245,6 @@ func TestMockUserWalletRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected override wallet on FindByAddress, got %v", got)
 	}
 
-	// Create override
 	repo.CreateFn = func(_ context.Context, w *entity.UserWallet) error {
 		return customErr
 	}
@@ -272,7 +252,6 @@ func TestMockUserWalletRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected custom error on Create override, got %v", err)
 	}
 
-	// Update override
 	repo.UpdateFn = func(_ context.Context, w *entity.UserWallet) error {
 		return customErr
 	}
@@ -280,7 +259,6 @@ func TestMockUserWalletRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected custom error on Update override, got %v", err)
 	}
 
-	// ClearDefaults override
 	repo.ClearDefaultsFn = func(_ context.Context, tid, tuid, exceptID uuid.UUID) error {
 		return customErr
 	}

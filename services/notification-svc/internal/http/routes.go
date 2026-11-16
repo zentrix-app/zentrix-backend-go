@@ -18,16 +18,13 @@ type Handlers struct {
 // test-send dispatches emails/alerts to arbitrary addresses/chats (anti-spam protection),
 // and preview allows administrative inspection of rendered templates.
 func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvider string, log logger.Logger, jwtManager *security.JWTManager) {
-	// Swagger UI documentation
 	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("notification")))
 	e.GET("/swagger/notification/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("notification")))
 
 	handler := NewNotificationHandler(notifSvc, emailProvider, log)
 
-	// Liveness / readiness probes (Public)
 	e.GET("/health", handler.HealthCheck)
 
-	// Operational and testing APIs under /api/v1/notifications
 	v1 := e.Group("/api/v1")
 	notifications := v1.Group("/notifications")
 

@@ -87,7 +87,6 @@ func TestConfirmationWorker_GracefulShutdown_Stop(t *testing.T) {
 
 	select {
 	case <-done:
-		// Clean stop successful
 	case <-time.After(2 * time.Second):
 		t.Fatal("worker.Stop() timed out")
 	}
@@ -103,7 +102,6 @@ func TestConfirmationWorker_Stop_Idempotent(t *testing.T) {
 	w.Start(ctx)
 	time.Sleep(15 * time.Millisecond)
 
-	// Multiple Stop calls must not panic
 	w.Stop()
 	w.Stop()
 	w.Stop()
@@ -120,7 +118,6 @@ func TestConfirmationWorker_ContextCancellation(t *testing.T) {
 	time.Sleep(15 * time.Millisecond)
 	cancel()
 
-	// Wait briefly to allow loop to exit
 	time.Sleep(30 * time.Millisecond)
 
 	callsBefore := svc.checkCalls.Load()
@@ -152,7 +149,6 @@ func TestConfirmationWorker_InFlightWait(t *testing.T) {
 	w := worker.NewConfirmationWorker(svc, 5*time.Millisecond, log)
 	w.Start(context.Background())
 
-	// Wait until check is in flight
 	for i := 0; i < 50; i++ {
 		if inFlight.Load() {
 			break

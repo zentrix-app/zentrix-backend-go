@@ -341,11 +341,10 @@ func TestPreviewTemplate_AdminAlert(t *testing.T) {
 	_ = json.Unmarshal(respBody, &res)
 	data := res["data"].(map[string]any)
 
-	// Check email HTML
 	if !strings.Contains(data["html_body"].(string), "Database read replica lag") {
 		t.Errorf("expected HTML body to contain alert reason, got: %v", data["html_body"])
 	}
-	// Check telegram HTML
+
 	tgHTML, ok := data["telegram_html"].(string)
 	if !ok || !strings.Contains(tgHTML, "<b>[ZENTRIX ADMIN ALERT]</b>") || !strings.Contains(tgHTML, "Database read replica lag") {
 		t.Errorf("expected telegram_html preview, got: %v", tgHTML)

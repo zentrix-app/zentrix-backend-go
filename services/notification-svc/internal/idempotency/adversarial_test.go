@@ -34,10 +34,6 @@ func newOfflineRedisClient(t *testing.T) *redis.Client {
 	return client
 }
 
-// ============================================================================
-// ADVERSARIAL STRESS TESTS: FallbackDeduplicator with Offline / Dead Redis
-// ============================================================================
-
 func TestAdversarial_FallbackDeduplicator_RealOfflineRedis(t *testing.T) {
 	deadRedisClient := newOfflineRedisClient(t)
 

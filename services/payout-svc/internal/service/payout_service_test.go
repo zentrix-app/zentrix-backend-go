@@ -113,7 +113,6 @@ func TestPayoutService_ProcessWithdrawalRequest_Success(t *testing.T) {
 		t.Errorf("expected tx hash 0x1234567890abcdef, got %s", p.TxHash)
 	}
 
-	// Verify status update event in outbox
 	if len(outbox.saved) != 1 {
 		t.Fatalf("expected 1 outbox message, got %d", len(outbox.saved))
 	}
@@ -295,7 +294,6 @@ func TestPayoutService_CheckPendingConfirmations_Confirmed(t *testing.T) {
 		t.Errorf("expected confirmed block 1000")
 	}
 
-	// Check status event emitted
 	if len(outbox.saved) != 1 {
 		t.Fatalf("expected 1 outbox message, got %d", len(outbox.saved))
 	}

@@ -144,7 +144,6 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 			return err
 		}
 
-		// Persist Transaction
 		transaction = &entity.Transaction{
 			ID:                    uuid.New(),
 			TenantID:              cmd.TenantID,
@@ -166,7 +165,6 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 			return err
 		}
 
-		// Create commission transactions and post to wallets
 		commTxs = make([]*entity.CommissionTransaction, 0, 3)
 
 		if split.F0Amount.IsPositive() {
@@ -363,7 +361,6 @@ func (s *affiliateService) postCommissionToWallet(
 		return fmt.Errorf("post commission to wallet failed: %w", err)
 	}
 
-	// Write immutable ledger entry
 	ledger := &entity.WalletLedger{
 		ID:              uuid.New(),
 		TenantID:        tenantID,
@@ -407,7 +404,6 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 			return nil
 		}
 
-		// Find original trade
 		origTx, err := s.txRepo.FindByExternalID(txCtx, cmd.TenantID, cmd.OriginalExternalTransactionID)
 		if err != nil {
 			return ErrOriginalTradeNotFound
@@ -423,7 +419,6 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 				ErrClawbackExceedsOriginal, origTx.RebateUsd, alreadyRecalled, recallAmount)
 		}
 
-		// Find original commission slices
 		origComms, err := s.commRepo.FindOriginalCommissionTransactions(txCtx, origTx.ID)
 		if err != nil || len(origComms) == 0 {
 			return errors.New("no original commission slices found to reverse")
@@ -597,7 +592,6 @@ func (s *affiliateService) postClawbackToWallet(
 		return fmt.Errorf("post clawback to wallet failed: %w", err)
 	}
 
-	// Write immutable ledger entry
 	ledger := &entity.WalletLedger{
 		ID:              uuid.New(),
 		TenantID:        tenantID,

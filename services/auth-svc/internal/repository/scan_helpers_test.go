@@ -24,7 +24,6 @@ func TestScanUser_Success(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	lastLogin := now.Add(-time.Hour)
 
-	// Case 1: non-nil LastLoginAt
 	scanner := &mockRowScanner{
 		scanFn: func(dest ...any) error {
 			if len(dest) != 8 {
@@ -62,7 +61,6 @@ func TestScanUser_Success(t *testing.T) {
 		t.Errorf("timestamps mismatch: %+v", user)
 	}
 
-	// Case 2: nil LastLoginAt
 	scannerNilLogin := &mockRowScanner{
 		scanFn: func(dest ...any) error {
 			*(dest[0].(*uint64)) = 102

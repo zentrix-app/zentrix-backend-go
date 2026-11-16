@@ -10,10 +10,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/template"
 )
 
-// ============================================================================
-// ADVERSARIAL STRESS TESTS: template.RenderAdminAlert
-// ============================================================================
-
 func TestAdversarial_RenderAdminAlert_XSSPayloads(t *testing.T) {
 	xssPayloads := []string{
 		`<script>alert('xss')</script>`,
@@ -166,10 +162,6 @@ func TestAdversarial_RenderAdminAlert_UnicodeAndEmoji(t *testing.T) {
 	assert.Contains(t, alert.TelegramHTML, "EMERGENCY")
 }
 
-// ============================================================================
-// ADVERSARIAL STRESS TESTS: template.RenderWalletOtp
-// ============================================================================
-
 func TestAdversarial_RenderWalletOtp_TypesAndBoundaries(t *testing.T) {
 	t.Run("numeric_integer_otp", func(t *testing.T) {
 		data := map[string]interface{}{
@@ -234,10 +226,6 @@ func TestAdversarial_RenderWalletOtp_TypesAndBoundaries(t *testing.T) {
 		assert.Contains(t, rendered.HTMLBody, "&lt;script&gt;alert(&#39;otp&#39;)&lt;/script&gt;")
 	})
 }
-
-// ============================================================================
-// ADVERSARIAL STRESS TESTS: template.RenderPayoutReceipt
-// ============================================================================
 
 func TestAdversarial_RenderPayoutReceipt_XSSAndMissingFields(t *testing.T) {
 	t.Run("empty_map_does_not_panic", func(t *testing.T) {

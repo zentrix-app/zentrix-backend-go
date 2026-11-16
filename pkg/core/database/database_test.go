@@ -460,12 +460,10 @@ func TestSlowQueryTracer(t *testing.T) {
 		t.Fatal("expected non-nil context")
 	}
 
-	// Fast query: should not panic
 	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{
 		CommandTag: pgconn.NewCommandTag("SELECT 1"),
 	})
 
-	// Query with error: should not panic
 	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{
 		Err: errors.New("connection reset"),
 	})
@@ -487,7 +485,6 @@ func TestWithinTransaction_Success(t *testing.T) {
 	db := &mockTransactor{tx: tx}
 
 	err := WithinTransaction(context.Background(), db, func(txCtx context.Context) error {
-		// Inside callback, tx should be present in txCtx
 		ctxTx := TxFromContext(txCtx)
 		if ctxTx == nil {
 			t.Fatal("expected tx in context")
@@ -512,7 +509,6 @@ func TestWithinTransaction_Nested(t *testing.T) {
 		tx: tx,
 	}
 
-	// Wrap db to count BeginTx calls
 	customTransactor := &countingTransactor{
 		Transactor: db,
 		onBegin: func() {
@@ -521,7 +517,6 @@ func TestWithinTransaction_Nested(t *testing.T) {
 	}
 
 	err := WithinTransaction(context.Background(), customTransactor, func(txCtx context.Context) error {
-		// Nested invocation
 		return WithinTransaction(txCtx, customTransactor, func(nestedCtx context.Context) error {
 			ctxTx := TxFromContext(nestedCtx)
 			if ctxTx == nil {

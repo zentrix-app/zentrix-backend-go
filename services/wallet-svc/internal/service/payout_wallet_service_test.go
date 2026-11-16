@@ -45,7 +45,6 @@ func TestPayoutWalletService_RegisterWallet_WithOutbox(t *testing.T) {
 		t.Errorf("expected 6-digit OTP, got %s", otp)
 	}
 
-	// Verify Transactional Outbox was populated
 	if len(outbox.saved) != 1 {
 		t.Fatalf("expected 1 outbox message saved, got %d", len(outbox.saved))
 	}
@@ -68,12 +67,10 @@ func TestPayoutWalletService_RegisterWallet_WithOutbox(t *testing.T) {
 		t.Errorf("expected recipient user@example.com, got %v", payload["recipient"])
 	}
 
-	// Verify direct publisher was not called
 	if len(pub.published) != 0 {
 		t.Errorf("expected 0 direct publish calls, got %d", len(pub.published))
 	}
 
-	// Test VerifyWalletOtp
 	verified, err := svc.VerifyWalletOtp(ctx, tenantID, tenantUserID, wallet.ID, otp)
 	if err != nil {
 		t.Fatalf("unexpected verify error: %v", err)

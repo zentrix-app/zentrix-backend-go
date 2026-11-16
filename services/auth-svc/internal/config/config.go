@@ -124,7 +124,6 @@ func LoadConfig() *Config {
 		}
 	}
 
-	// Set derived and default values
 	config.Server.LogLevel = config.Logger.Level
 	if config.Server.Address == "" {
 		config.Server.Address = ":8080"

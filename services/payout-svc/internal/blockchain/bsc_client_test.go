@@ -123,19 +123,16 @@ func TestBscChainClient_NewClientValidation(t *testing.T) {
 	privHex, _ := testKeyAndAddress(t)
 	usdtAddr := "0x55d398326f99059fF775485246999027B3197955"
 
-	// Missing RPC URL
 	_, err := NewBscChainClient(BscConfig{RPCURL: ""}, nil)
 	if err == nil {
 		t.Error("expected error for empty RPC URL")
 	}
 
-	// Nil EVMClient
 	_, err = NewBscChainClientWithEVM(nil, BscConfig{}, nil)
 	if err == nil {
 		t.Error("expected error for nil EVM client")
 	}
 
-	// Invalid private key
 	_, err = NewBscChainClientWithEVM(&mockEVMClient{}, BscConfig{
 		HotWalletPrivateKey: "invalid-key",
 		USDTContractAddress: usdtAddr,
@@ -144,7 +141,6 @@ func TestBscChainClient_NewClientValidation(t *testing.T) {
 		t.Error("expected error for invalid private key")
 	}
 
-	// Invalid USDT contract address
 	_, err = NewBscChainClientWithEVM(&mockEVMClient{}, BscConfig{
 		HotWalletPrivateKey: privHex,
 		USDTContractAddress: "invalid-address",
@@ -153,7 +149,6 @@ func TestBscChainClient_NewClientValidation(t *testing.T) {
 		t.Error("expected error for invalid USDT contract address")
 	}
 
-	// Success constructor
 	client, err := NewBscChainClientWithEVM(&mockEVMClient{}, BscConfig{
 		HotWalletPrivateKey: privHex,
 		USDTContractAddress: usdtAddr,
@@ -184,19 +179,16 @@ func TestBscChainClient_SignTransfer(t *testing.T) {
 	recipient := "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 	amount := decimal.RequireFromString("99.800000")
 
-	// Invalid recipient
 	_, err = client.SignTransfer(context.Background(), "invalid-addr", amount)
 	if err == nil {
 		t.Error("expected error on invalid recipient address")
 	}
 
-	// Zero or negative amount
 	_, err = client.SignTransfer(context.Background(), recipient, decimal.Zero)
 	if err == nil {
 		t.Error("expected error on zero amount")
 	}
 
-	// Success sign transfer
 	signed, err := client.SignTransfer(context.Background(), recipient, amount)
 	if err != nil {
 		t.Fatalf("SignTransfer failed: %v", err)
@@ -224,7 +216,7 @@ func TestBscChainClient_SignTransfer(t *testing.T) {
 	if data[0] != 0xa9 || data[1] != 0x05 || data[2] != 0x9c || data[3] != 0xbb {
 		t.Errorf("invalid method selector: %x", data[0:4])
 	}
-	// Verify recipient in first 32 bytes slot
+
 	toInSlot := common.BytesToAddress(data[4:36])
 	if toInSlot != common.HexToAddress(recipient) {
 		t.Errorf("expected recipient in slot %s, got %s", recipient, toInSlot.Hex())
