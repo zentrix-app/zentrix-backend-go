@@ -18,15 +18,15 @@ type MockPayoutRepository struct {
 	mu      sync.RWMutex
 	payouts map[uuid.UUID]*entity.TrackedPayout
 
-	FailClaim          error
-	FailLock           error
-	FailSetTxHash      error
-	FailTransition     error
-	FailNextBroadcast  error
-	FailTouch          error
-	FailFindByID       error
-	FailCountActive    error
-	FailTx             error
+	FailClaim         error
+	FailLock          error
+	FailSetTxHash     error
+	FailTransition    error
+	FailNextBroadcast error
+	FailTouch         error
+	FailFindByID      error
+	FailCountActive   error
+	FailTx            error
 }
 
 func NewMockPayoutRepository() *MockPayoutRepository {

@@ -26,13 +26,13 @@ func (m *MockTransactionManager) WithinTransaction(ctx context.Context, fn func(
 
 // MockTenantUserRepository is a mock implementation of repository.TenantUserRepository.
 type MockTenantUserRepository struct {
-	FindByIDFn           func(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error)
-	FindByExternalUUIDFn func(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error)
-	FindByReferralCodeFn func(ctx context.Context, tenantID uuid.UUID, referralCode string) (*entity.TenantUser, error)
-	CreateFn             func(ctx context.Context, user *entity.TenantUser) error
-	UpdateFn             func(ctx context.Context, user *entity.TenantUser) error
-	FindByUserIDFn       func(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error)
-	FindF0ByTenantFn     func(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error)
+	FindByIDFn                func(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error)
+	FindByExternalUUIDFn      func(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error)
+	FindByReferralCodeFn      func(ctx context.Context, tenantID uuid.UUID, referralCode string) (*entity.TenantUser, error)
+	CreateFn                  func(ctx context.Context, user *entity.TenantUser) error
+	UpdateFn                  func(ctx context.Context, user *entity.TenantUser) error
+	FindByUserIDFn            func(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error)
+	FindF0ByTenantFn          func(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error)
 	FindChildrenFn            func(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
 	FindChildrenByParentIDsFn func(ctx context.Context, parentIDs []uuid.UUID) ([]*entity.TenantUser, error)
 
@@ -158,6 +158,7 @@ func (m *MockTenantUserRepository) FindChildrenByParentIDs(ctx context.Context, 
 	}
 	return out, nil
 }
+
 // MockWalletRepository is an in-memory repository.WalletRepository; Fn fields override methods.
 // Like the DB CHECKs, negative pending/withdrawn returns ErrBalanceInvariant. Reads return copies.
 type MockWalletRepository struct {

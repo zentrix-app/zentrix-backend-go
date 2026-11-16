@@ -577,7 +577,6 @@ func TestChallenge_MissingSender_Configuration(t *testing.T) {
 	}
 }
 
-
 // TestChallenge_Concurrent_Scale500_Repeat verifies that 500 concurrent goroutines
 // across multiple iterations execute with zero race conditions and exact single-dispatch guarantees.
 func TestChallenge_Concurrent_Scale500_Repeat(t *testing.T) {
@@ -588,9 +587,9 @@ func TestChallenge_Concurrent_Scale500_Repeat(t *testing.T) {
 		svc := service.NewNotificationService(mockEmail, nil, memDedup, "", nil)
 
 		const (
-			uniqueIDs     = 10
-			workersPerID  = 50
-			totalCalls    = uniqueIDs * workersPerID // 500 concurrent calls per iteration
+			uniqueIDs    = 10
+			workersPerID = 50
+			totalCalls   = uniqueIDs * workersPerID // 500 concurrent calls per iteration
 		)
 
 		var wg sync.WaitGroup

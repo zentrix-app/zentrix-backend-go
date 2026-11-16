@@ -45,4 +45,3 @@ type BrokerHealthResponse struct {
 	Status    string `json:"status" example:"UP"`
 	Timestamp string `json:"timestamp" example:"2026-11-01T15:00:00Z"`
 }
-

@@ -157,7 +157,7 @@ func (s *payoutWalletService) RegisterWallet(
 			UserWalletID:   userWallet.ID,
 			OtpHash:        string(hash),
 			ExpiresAt:      now.Add(entity.OtpValidityDuration), // 15 mins validity
-			FailedAttempts: 0,                                  // Max 5 attempts
+			FailedAttempts: 0,                                   // Max 5 attempts
 			CreatedAt:      now,
 		}
 

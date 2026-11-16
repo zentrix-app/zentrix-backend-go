@@ -9,9 +9,9 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	_ "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/docs"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	mw "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
-	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 )
 
 type Handlers struct {

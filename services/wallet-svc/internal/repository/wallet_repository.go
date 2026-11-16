@@ -267,4 +267,3 @@ func (r *walletRepository) ListLedgers(ctx context.Context, walletAccountID uuid
 	}
 	return ledgers, rows.Err()
 }
-

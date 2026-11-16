@@ -47,6 +47,7 @@ const (
 	claimExpiresAt    = "exp"
 	headerKeyID       = "kid"
 )
+
 var (
 	ErrEmptyToken     = errors.New("empty token")
 	ErrInvalidToken   = errors.New("invalid token")

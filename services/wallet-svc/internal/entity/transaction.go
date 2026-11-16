@@ -18,8 +18,8 @@ const (
 
 // Transaction represents a closed trade reported by the broker, or a clawback deduction.
 type Transaction struct {
-	ID                    uuid.UUID       `json:"id"`
-	TenantID              uuid.UUID       `json:"tenant_id"`
+	ID       uuid.UUID `json:"id"`
+	TenantID uuid.UUID `json:"tenant_id"`
 	// TenantUserID is the trader; nil when the trading account has no Zentrix
 	// member yet (the tenant's F0 then keeps 100%).
 	TenantUserID          *uuid.UUID      `json:"tenant_user_id,omitempty"`

@@ -48,12 +48,12 @@ type IngestTradeCommand struct {
 }
 
 type IngestClawbackCommand struct {
-	TenantID                    uuid.UUID
-	ExternalTransactionID       string
+	TenantID                      uuid.UUID
+	ExternalTransactionID         string
 	OriginalExternalTransactionID string
-	CloseTime                   time.Time
-	RecallAmount                decimal.Decimal // Positive amount being recalled by broker
-	Currency                    string          // "USD" or "USC"
+	CloseTime                     time.Time
+	RecallAmount                  decimal.Decimal // Positive amount being recalled by broker
+	Currency                      string          // "USD" or "USC"
 }
 
 type CommissionSplitResult struct {

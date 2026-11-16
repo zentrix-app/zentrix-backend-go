@@ -498,7 +498,7 @@ func TestAdversarial_ScanWithdrawal_AllNullableFieldsNull(t *testing.T) {
 			*(dest[8].(*string)) = contracts.NetworkBEP20
 			*(dest[9].(*string)) = "0x1234567890123456789012345678901234567890"
 			*(dest[10].(*string)) = entity.WithdrawalStatusPending
-			*(dest[11].(**string)) = nil    // tx_hash = NULL
+			*(dest[11].(**string)) = nil // tx_hash = NULL
 			*(dest[12].(*string)) = "idemp-null-test"
 			*(dest[13].(*time.Time)) = now
 			*(dest[14].(**time.Time)) = nil // broadcast_at = NULL

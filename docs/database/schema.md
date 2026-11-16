@@ -346,20 +346,20 @@ Từ `CLIENT_UPSERT`. Chỉ là **gợi ý** cho Admin chọn F0, không tự đ
 
 ## 13d. OutboxMessage – Sự kiện giao dịch tin cậy (Transactional Outbox)
 
-Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) để `OutboxWorker` đọc và xuất bản lên Kafka, bảo đảm zero event loss.
+Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) để `OutboxWorker` đọc và xuất bản qua EventBus, bảo đảm zero event loss.
 
 | Field       | Kiểu         | Ý nghĩa                                                   | Ví dụ                  |
 | :---------- | :----------- | :-------------------------------------------------------- | :--------------------- |
 | Id          | UUID         | Khóa chính                                                | `ob-001`               |
 | Service     | VARCHAR(64)  | Dịch vụ tạo sự kiện                                       | `wallet-svc`           |
-| Topic       | VARCHAR(120) | Kafka topic đích                                          | `withdrawals-requested`|
+| Topic       | VARCHAR(120) | Topic đích                                                | `withdrawals-requested`|
 | Key         | VARCHAR(120) | Partition key đảm bảo thứ tự xử lý                        | `tu-lan`               |
 | Payload     | BYTEA        | Dữ liệu JSON của sự kiện                                  | `{"withdrawal_id":"..."}` |
 | Status      | VARCHAR(24)  | `PENDING` / `PUBLISHED` (publish lỗi thì giữ `PENDING` và thử lại mãi; `FAILED` chỉ còn ở dữ liệu cũ) | `PUBLISHED`            |
 | RetryCount  | INT          | Số lần đã thử xuất bản lại                                | `0`                    |
 | LastError   | TEXT         | Chi tiết lỗi nếu publish thất bại                         | `null`                 |
 | CreatedAt   | TIMESTAMPTZ  | Lúc tạo sự kiện (cùng transaction nghiệp vụ)              | `2026-10-12 09:00`     |
-| PublishedAt | TIMESTAMPTZ  | Lúc xuất bản thành công lên Kafka                         | `2026-10-12 09:00:01`  |
+| PublishedAt | TIMESTAMPTZ  | Lúc xuất bản thành công qua EventBus                      | `2026-10-12 09:00:01`  |
 ---
 
 ## 14. PayoutTransaction – Quản lý trạng thái lệnh rút trên blockchain BSC (EVM BEP-20)

@@ -36,8 +36,8 @@ type WalletOtp struct {
 	ID             uuid.UUID  `json:"id"`
 	UserWalletID   uuid.UUID  `json:"user_wallet_id"`
 	OtpHash        string     `json:"-"`
-	ExpiresAt      time.Time  `json:"expires_at"` // 15 mins
-	FailedAttempts int        `json:"failed_attempts"`   // max 5
+	ExpiresAt      time.Time  `json:"expires_at"`      // 15 mins
+	FailedAttempts int        `json:"failed_attempts"` // max 5
 	UsedAt         *time.Time `json:"used_at,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
 }

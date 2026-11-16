@@ -469,7 +469,6 @@ func TestMockWalletOtpRepository_OverrideAndExpiration(t *testing.T) {
 	}
 }
 
-
 func TestMockWithdrawalRepository(t *testing.T) {
 	ctx := context.Background()
 	wID := uuid.New()
