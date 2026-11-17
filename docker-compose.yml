@@ -45,6 +45,63 @@ services:
     networks:
       - zentrix-net
 
+  migrate:
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: cmd/migrate/Dockerfile
+    image: zentrix/migrate:latest
+    container_name: zentrix-migrate
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=admin
+      - DB_PASSWORD=admin123
+      - DB_NAME=zentrix
+      - DB_SSLMODE=disable
+    networks:
+      - zentrix-net
+
+  server:
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: cmd/server/Dockerfile
+    image: zentrix/server:latest
+    container_name: zentrix-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      - PORT=8080
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=admin
+      - DB_PASSWORD=admin123
+      - DB_NAME=zentrix
+      - DB_SSLMODE=disable
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=redispass
+      - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
+      - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
+      - LOG_LEVEL=info
+    volumes:
+      - ./.keys:/app/.keys:ro
+    ports:
+      - "8080:8080"
+    networks:
+      - zentrix-net
+
   prometheus:
     logging: *default-logging
     image: prom/prometheus:v2.51.0
@@ -87,6 +144,8 @@ services:
     image: nginx:1.27-alpine
     container_name: zentrix-ingress
     restart: unless-stopped
+    depends_on:
+      - server
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
