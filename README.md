@@ -242,6 +242,22 @@ make run-server
 
 ---
 
+#### 🔨 Hướng dẫn Biên dịch & Tối ưu dung lượng (Build & Compilation)
+
+Mọi lệnh build đều đã được cấu hình mặc định cờ tối ưu hóa kích thước (`-trimpath -ldflags="-s -w -buildid="` và `CGO_ENABLED=0`), giảm tới 25% kích thước file:
+
+```bash
+# 1. Biên dịch local bằng Go toolchain của máy host (kết quả xuất ra thư mục bin/)
+make build-server          # Chỉ build zentrix-server (monoservice)
+make build                 # Build toàn bộ 8 binaries (services, migrate, simulator)
+
+# 2. Biên dịch qua Docker-as-a-Compiler (BuildKit Output - Không cần cài Go trên máy host)
+make docker-compile        # Build & xuất các binary cốt lõi (server, migrate, broker-sim) ra bin/
+make docker-compile-all    # Build & xuất toàn bộ 8 binaries ra bin/
+```
+
+---
+
 #### 🧪 Hướng dẫn Kiểm thử & Chất lượng mã nguồn (Testing & Quality Gates)
 
 ##### 1. Chạy Unit & Integration Tests:

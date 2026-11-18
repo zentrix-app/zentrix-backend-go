@@ -1,7 +1,11 @@
-.PHONY: all test test-server test-e2e test-pg build build-server docker-build docker-build-server lint hawk hawk-install lint-all tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra compose-up compose-down compose-logs compose-logs-server compose-ps run-server run-auth run-wallet run-broker run-payout run-notif swagger hooks
+.PHONY: all test test-server test-e2e test-pg build build-server docker-build docker-build-server docker-compile docker-compile-all lint hawk hawk-install lint-all tidy clean migrate migrate-build jwt-keys sim-setup sim-seed-db run-broker-sim sim-login run-infra stop-infra compose-up compose-down compose-logs compose-logs-server compose-ps run-server run-auth run-wallet run-broker run-payout run-notif swagger hooks
 
 # Configurable race detector flag (defaults to -race, pass RACE_FLAG="" if CGO is not available)
 RACE_FLAG ?= -race
+
+# Compiler and linker flags for optimized, stripped, statically-linked binaries
+CGO_ENABLED ?= 0
+GO_BUILD_FLAGS ?= -trimpath -ldflags="-s -w -buildid="
 
 # Path to gohawk binary (defaults to PATH or GOPATH/bin/gohawk)
 GOHAWK ?= $(shell which gohawk 2>/dev/null || echo $(shell go env GOPATH)/bin/gohawk)
@@ -52,28 +56,28 @@ test-pg:
 build-server:
 	@mkdir -p bin
 	@echo "==> Building cmd/server (Zentrix Monoservice)..."
-	@go build -o bin/zentrix-server ./cmd/server
+	@CGO_ENABLED=$(CGO_ENABLED) go build $(GO_BUILD_FLAGS) -o bin/zentrix-server ./cmd/server
 
 # Build database migration tool
 migrate-build:
 	@mkdir -p bin
 	@echo "==> Building cmd/migrate..."
-	@go build -o bin/migrate ./cmd/migrate
+	@CGO_ENABLED=$(CGO_ENABLED) go build $(GO_BUILD_FLAGS) -o bin/migrate ./cmd/migrate
 
 # Build binaries for all services and tools
 build: build-server migrate-build
 	@for svc in $(SERVICES); do \
 		echo "==> Building services/$$svc..."; \
-		go build -o bin/$$svc ./services/$$svc/cmd/main.go || exit 1; \
+		CGO_ENABLED=$(CGO_ENABLED) go build $(GO_BUILD_FLAGS) -o bin/$$svc ./services/$$svc/cmd/main.go || exit 1; \
 	done
 	@echo "==> Building tools/broker-sim..."
-	@go build -o bin/broker-sim ./tools/broker-sim
+	@CGO_ENABLED=$(CGO_ENABLED) go build $(GO_BUILD_FLAGS) -o bin/broker-sim ./tools/broker-sim
 	@echo "==> All 8 binaries successfully built in bin/!"
 
 # Build Docker image for zentrix-server (monoservice)
 docker-build-server:
 	@echo "==> Building Docker image for zentrix-server (monoservice)..."
-	@docker build -f cmd/server/Dockerfile -t zentrix/server:latest .
+	@docker build -t zentrix/server:latest .
 
 # Build Docker images for all microservices, monoservice and migrate
 docker-build: docker-build-server
@@ -84,6 +88,19 @@ docker-build: docker-build-server
 	@echo "==> Building Docker image for migrate..."
 	@docker build -f cmd/migrate/Dockerfile -t zentrix/migrate:latest .
 	@echo "==> All 7 Docker images successfully built!"
+
+# Build Linux binaries into bin/ using Docker BuildKit (Docker-as-a-Compiler, no local Go toolchain required)
+docker-compile:
+	@mkdir -p bin
+	@echo "==> Compiling core binaries via Docker BuildKit into bin/..."
+	@DOCKER_BUILDKIT=1 docker build --target export-bin --output bin/ .
+	@echo "==> Core binaries successfully compiled and exported to bin/!"
+
+docker-compile-all:
+	@mkdir -p bin
+	@echo "==> Compiling all 8 binaries via Docker BuildKit into bin/..."
+	@DOCKER_BUILDKIT=1 docker build --target export-all-bin --output bin/ .
+	@echo "==> All 8 binaries successfully compiled and exported to bin/!"
 
 # Run go vet across all modules
 lint:

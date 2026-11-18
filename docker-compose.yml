@@ -70,7 +70,7 @@ services:
     logging: *default-logging
     build:
       context: .
-      dockerfile: cmd/server/Dockerfile
+      dockerfile: Dockerfile
     image: zentrix/server:latest
     container_name: zentrix-server
     restart: unless-stopped
