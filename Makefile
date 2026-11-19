@@ -122,7 +122,7 @@ migrate:
 compose-up run-infra:   ; @docker compose up -d
 compose-down stop-infra:; @docker compose down
 compose-logs:           ; @docker compose logs -f
-compose-logs-server:    ; @docker compose logs -f server
+compose-logs-server:    ; @docker compose logs -f server-blue server-green
 compose-ps:             ; @docker compose ps
 
 # ------------------------------------------------------------------------------

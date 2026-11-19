@@ -1,0 +1,152 @@
+name: Deploy Staging
+
+on:
+  push:
+    branches:
+      - dev
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.agents/**'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Custom Staging Image Tag (default: stag-latest & stag-<sha>)'
+        required: false
+        default: ''
+
+concurrency:
+  group: deploy-staging-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: zentrix-app/zentrix-server
+
+jobs:
+  # ----------------------------------------------------------------------------
+  # Job 1: Test & Quality Gate
+  # ----------------------------------------------------------------------------
+  quality-gate:
+    name: Staging Quality Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: true
+          cache-dependency-path: "**/go.sum"
+
+      - name: Run Workspace Lint
+        run: make lint
+
+      - name: Cache Gohawk Binary
+        id: cache-gohawk
+        uses: actions/cache@v4
+        with:
+          path: ~/go/bin/gohawk
+          key: ${{ runner.os }}-gohawk-v0.7.1-go1.27
+
+      - name: Run Gohawk Static Analysis
+        run: make hawk
+
+      - name: Run Unit & Contract Tests
+        run: make test RACE_FLAG=""
+
+  # ----------------------------------------------------------------------------
+  # Job 2: Build & Push Staging Docker Image to GHCR
+  # ----------------------------------------------------------------------------
+  build-and-push:
+    name: Build & Push Staging Image
+    needs: quality-gate
+    runs-on: ubuntu-latest
+    outputs:
+      deploy_tag: ${{ steps.version_calc.outputs.deploy_tag }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute Staging Image Tag
+        id: version_calc
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+            TAG="stag-${SHORT_SHA}"
+          fi
+          echo "deploy_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Target Staging Tag: ${TAG}"
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=${{ steps.version_calc.outputs.deploy_tag }}
+            type=raw,value=stag-latest
+
+      - name: Build and Push Monoservice Staging Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          target: runner
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ----------------------------------------------------------------------------
+  # Job 3: Deploy to Staging VPS via SSH
+  # ----------------------------------------------------------------------------
+  deploy-staging:
+    name: Deploy to Staging VPS
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Execute Staging Deployment on VPS via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          TAG: ${{ needs.build-and-push.outputs.deploy_tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+          DEPLOY_PATH: ${{ secrets.STAG_VPS_DEPLOY_PATH || secrets.VPS_DEPLOY_PATH || '/home/dev/orca/workspaces/zentrix-backend-go/dev' }}
+        with:
+          host: ${{ secrets.STAG_VPS_SSH_HOST || secrets.VPS_SSH_HOST }}
+          port: ${{ secrets.STAG_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
+          username: ${{ secrets.STAG_VPS_SSH_USER || secrets.VPS_SSH_USER || 'dev' }}
+          key: ${{ secrets.STAG_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
+          envs: TAG,GH_TOKEN,GH_ACTOR,DEPLOY_PATH
+          script: |
+            TARGET_DIR="${DEPLOY_PATH}"
+            echo "==> Navigating to Staging deploy directory: ${TARGET_DIR}"
+            cd "${TARGET_DIR}"
+
+            echo "==> Authenticating Docker to GitHub Container Registry..."
+            echo "${GH_TOKEN}" | docker login ghcr.io -u "${GH_ACTOR}" --password-stdin
+
+            echo "==> Executing Staging deployment for tag: ${TAG}..."
+            ./scripts/deploy-staging.sh deploy "${TAG}"
+
+            echo "==> Staging deployment completed successfully!"

@@ -20,7 +20,7 @@ scrape_configs:
   - job_name: zentrix-server
     metrics_path: /metrics
     static_configs:
-      - targets: ["server:8080"]
+      - targets: ["server-blue:8080", "server-green:8080"]
         labels:
           service: zentrix-server
           env: local
