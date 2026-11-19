@@ -94,6 +94,8 @@ services:
       - REDIS_PASSWORD=redispass
       - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
       - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
+      - SWAGGER_USER=${SWAGGER_USER:-}
+      - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
       - LOG_LEVEL=info
     volumes:
       - ./.keys:/app/.keys:ro
@@ -130,6 +132,8 @@ services:
       - REDIS_PASSWORD=redispass
       - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
       - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
+      - SWAGGER_USER=${SWAGGER_USER:-}
+      - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
       - LOG_LEVEL=info
     volumes:
       - ./.keys:/app/.keys:ro
@@ -165,6 +169,8 @@ services:
       - REDIS_PASSWORD=redispass
       - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
       - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
+      - SWAGGER_USER=${SWAGGER_USER:-}
+      - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
       - LOG_LEVEL=debug
     volumes:
       - ./.keys:/app/.keys:ro
