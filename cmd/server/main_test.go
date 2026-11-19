@@ -72,3 +72,29 @@ func TestHealthModuleWrapper_DegradedWithoutPool(t *testing.T) {
 		t.Logf("status code: %d, body: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestSwaggerPortalModuleWrapper(t *testing.T) {
+	e := echo.New()
+	wrapper := &swaggerPortalModuleWrapper{}
+	if wrapper.Name() != "swagger-portal" {
+		t.Errorf("expected swagger-portal, got %s", wrapper.Name())
+	}
+	if err := wrapper.Start(context.Background()); err != nil {
+		t.Errorf("unexpected start error: %v", err)
+	}
+	if err := wrapper.Stop(context.Background()); err != nil {
+		t.Errorf("unexpected stop error: %v", err)
+	}
+
+	wrapper.Mount(e)
+
+	for _, path := range []string{"/swagger", "/swagger/", "/swagger/index.html"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected 200 OK for %s, got %d", path, rec.Code)
+		}
+	}
+}

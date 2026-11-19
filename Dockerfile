@@ -111,7 +111,7 @@ COPY --from=build-notif /out/notification-svc /notification-svc
 # ------------------------------------------------------------------------------
 # Stage 4: Production Runtime Image (Default Target)
 # ------------------------------------------------------------------------------
-FROM alpine:3.22 AS runner
+FROM alpine:3.22 AS runner-base
 
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -S -g 10001 zentrix \
@@ -120,14 +120,48 @@ RUN apk add --no-cache ca-certificates tzdata \
     && chown -R zentrix:zentrix /app
 
 WORKDIR /app
-
-COPY --from=build-server --chown=zentrix:zentrix /out/zentrix-server /app/zentrix-server
-
 USER 10001:10001
 
+# Default runner: Zentrix Monoservice
+FROM runner-base AS runner
+COPY --from=build-server --chown=zentrix:zentrix /out/zentrix-server /app/zentrix-server
 EXPOSE 8080
-
 HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
     CMD wget -q -T 2 -O /dev/null http://127.0.0.1:8080/health || exit 1
-
 ENTRYPOINT ["/app/zentrix-server"]
+
+# Database migration CLI runner
+FROM runner-base AS runner-migrate
+COPY --from=build-migrate --chown=zentrix:zentrix /out/migrate /app/migrate
+ENTRYPOINT ["/app/migrate"]
+
+# Broker simulator CLI runner
+FROM runner-base AS runner-sim
+COPY --from=build-sim --chown=zentrix:zentrix /out/broker-sim /app/broker-sim
+ENTRYPOINT ["/app/broker-sim"]
+
+# Standalone microservice runners
+FROM runner-base AS runner-auth
+COPY --from=build-auth --chown=zentrix:zentrix /out/auth-svc /app/auth-svc
+EXPOSE 8080
+ENTRYPOINT ["/app/auth-svc"]
+
+FROM runner-base AS runner-wallet
+COPY --from=build-wallet --chown=zentrix:zentrix /out/wallet-svc /app/wallet-svc
+EXPOSE 8081
+ENTRYPOINT ["/app/wallet-svc"]
+
+FROM runner-base AS runner-broker
+COPY --from=build-broker --chown=zentrix:zentrix /out/broker-svc /app/broker-svc
+EXPOSE 8082
+ENTRYPOINT ["/app/broker-svc"]
+
+FROM runner-base AS runner-payout
+COPY --from=build-payout --chown=zentrix:zentrix /out/payout-svc /app/payout-svc
+EXPOSE 8083
+ENTRYPOINT ["/app/payout-svc"]
+
+FROM runner-base AS runner-notif
+COPY --from=build-notif --chown=zentrix:zentrix /out/notification-svc /app/notification-svc
+EXPOSE 8084
+ENTRYPOINT ["/app/notification-svc"]

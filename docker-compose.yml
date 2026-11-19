@@ -49,7 +49,8 @@ services:
     logging: *default-logging
     build:
       context: .
-      dockerfile: cmd/migrate/Dockerfile
+      dockerfile: Dockerfile
+      target: runner-migrate
     image: zentrix/migrate:latest
     container_name: zentrix-migrate
     restart: "no"

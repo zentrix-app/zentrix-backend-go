@@ -47,10 +47,10 @@ docker-build-server:
 	@docker build -t zentrix/server:latest .
 
 docker-build: docker-build-server
-	@for svc in $(SERVICES); do \
-		docker build -f services/$$svc/Dockerfile -t zentrix/$$svc:latest . || exit 1; \
+	@for svc in auth wallet broker payout notif; do \
+		docker build --target runner-$$svc -t zentrix/$$svc-svc:latest . || exit 1; \
 	done
-	@docker build -f cmd/migrate/Dockerfile -t zentrix/migrate:latest .
+	@docker build --target runner-migrate -t zentrix/migrate:latest .
 
 # ------------------------------------------------------------------------------
 # Testing & Quality Gates
