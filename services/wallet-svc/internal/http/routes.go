@@ -31,6 +31,9 @@ func SetupRoutes(
 	tenantUserRepo repository.TenantUserRepository,
 ) {
 	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("wallet")))
+	e.GET("/swagger/wallet", func(c echo.Context) error {
+		return c.Redirect(http.StatusMovedPermanently, "/swagger/wallet/index.html")
+	})
 	e.GET("/swagger/wallet/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("wallet")))
 	e.GET("/health", healthCheck)
 	if metrics != nil {

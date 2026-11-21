@@ -55,11 +55,14 @@ updated: 2026-11-16
 
 ## Infrastructure & Ingress Gateway
 - **Docker Compose (`docker-compose.yml`)**:
-  - Container prefix: `zentrix-*` (`zentrix-postgres`, `zentrix-redis`, `zentrix-ingress`, `zentrix-cloudflared`, `zentrix-prometheus`, `zentrix-alertmanager`) trên bridge network `zentrix-net`. Hoàn toàn loại bỏ Kafka và Kong (tiết kiệm ~1.8GB RAM VPS).
+  - Container prefix: `zentrix-*` (`zentrix-server`, `zentrix-migrate`, `zentrix-postgres`, `zentrix-redis`, `zentrix-ingress`, `zentrix-cloudflared`, `zentrix-prometheus`, `zentrix-alertmanager`) trên bridge network `zentrix-net`. Hoàn toàn loại bỏ Kafka và Kong (tiết kiệm ~1.8GB RAM VPS).
+  - Khởi chạy trọn gói 1 lệnh: `make compose-up` (hoặc `docker compose up -d --build`).
+  - Init Container: `zentrix-migrate` tự động áp dụng migration 17 bảng trước khi `zentrix-server` khởi động.
+  - Monoservice Container: `zentrix-server` chạy `cmd/server/Dockerfile` (chạy dưới non-root user `zentrix:10001`, stripped binary, healthcheck `/health`).
   - Nginx Ingress Gateway: container `zentrix-ingress`, port `127.0.0.1:8000:8000` (Reverse Proxy, Leaky Bucket Rate Limiting, X-Request-ID, Real-IP resolution).
   - PostgreSQL 16: container `zentrix-postgres`, port `5433:5432` (database: `zentrix`, user: `admin`, pass: `admin123`, tự động chạy script init tại `scripts/postgres/init-databases.sh`).
   - Redis 7: container `zentrix-redis`, port `6379:6379` (password: `redispass`).
-  - Prometheus v2.51.0: container `zentrix-prometheus`, port `9090:9090` (scrape `:8080/metrics`).
+  - Prometheus v2.51.0: container `zentrix-prometheus`, port `9090:9090` (scrape `server:8080/metrics`).
   - Alertmanager v0.27.0: container `zentrix-alertmanager`, port `9093:9093`.
   - Cloudflare Tunnel (`zentrix-cloudflared`): Origin protection và bảo vệ chống tấn công DDoS trực diện.
 - **Prometheus Alerting**: Định nghĩa tập trung tại `monitoring/prometheus/production-alerts.yml` (ServiceUnavailable, ServiceHighErrorRate, ServiceHighLatencyP99, OutboxBacklogHigh, GoroutineLeakSuspected, NegativeWalletBalanceDetected).

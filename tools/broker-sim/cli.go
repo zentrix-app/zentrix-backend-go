@@ -46,6 +46,7 @@ func setup(args []string) error {
 	secret := keep("SIM_WEBHOOK_SECRET", func() string { return randomHex(32) })
 	token := keep("SIM_STATEMENT_TOKEN", func() string { return randomHex(24) })
 	adminPassword := keep("SIM_ADMIN_PASSWORD", func() string { return randomHex(12) })
+	webhookURL := keep("SIM_WEBHOOK_URL", func() string { return "http://localhost:8000/api/v1/brokers/webhooks/sim" })
 	issuer := "http://localhost:9100"
 
 	lines := []string{
@@ -55,7 +56,7 @@ func setup(args []string) error {
 		`SIM_ISSUER="` + issuer + `"`,
 		`SIM_CLIENT_ID="zentrix-local"`,
 		`SIM_REDIRECT_URIS="http://localhost:3000/auth/sso/callback"`,
-		`SIM_WEBHOOK_URL="http://localhost:8082/api/v1/brokers/webhooks/sim"`,
+		`SIM_WEBHOOK_URL="` + webhookURL + `"`,
 		`SIM_WEBHOOK_SECRET="` + secret + `"`,
 		`SIM_STATEMENT_TOKEN="` + token + `"`,
 		`SIM_BROKER_CODE="sim"`,

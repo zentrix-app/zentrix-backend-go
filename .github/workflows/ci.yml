@@ -41,6 +41,7 @@ jobs:
         with:
           go-version: "1.27.x"
           cache: true
+          cache-dependency-path: "**/go.sum"
 
       - name: Print Go version
         run: go version
@@ -67,6 +68,7 @@ jobs:
       - name: Verify Built Binaries
         run: |
           ls -lh bin/
+          test -f bin/zentrix-server
           test -f bin/auth-svc
           test -f bin/wallet-svc
           test -f bin/broker-svc
@@ -74,4 +76,4 @@ jobs:
           test -f bin/notification-svc
           test -f bin/migrate
           test -f bin/broker-sim
-          echo "==> All 7 binaries successfully verified!"
+          echo "==> All 8 binaries successfully verified!"

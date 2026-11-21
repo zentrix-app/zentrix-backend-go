@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/config"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
@@ -129,6 +129,7 @@ func main() {
 	monolithHealthWrapper := &healthModuleWrapper{
 		pool: sharedPool,
 	}
+	monolithSwaggerPortal := &swaggerPortalModuleWrapper{}
 
 	appLogger.Info("all 5 modules wired successfully, starting server...",
 		logger.String("addr", cfg.Addr),
@@ -144,6 +145,7 @@ func main() {
 		payoutMod,
 		notifMod,
 		monolithHealthWrapper,
+		monolithSwaggerPortal,
 	); err != nil {
 		log.Fatalf("server stopped with error: %v", err)
 	}
@@ -193,18 +195,96 @@ func (h *healthModuleWrapper) Mount(e *echo.Echo) {
 func (h *healthModuleWrapper) Start(context.Context) error { return nil }
 func (h *healthModuleWrapper) Stop(context.Context) error  { return nil }
 
-func getEnv(key, defaultVal string) string {
-	if val := os.Getenv(key); val != "" {
-		return val
+// swaggerPortalModuleWrapper provides a unified Swagger documentation dashboard for the monolith.
+type swaggerPortalModuleWrapper struct{}
+
+func (s *swaggerPortalModuleWrapper) Name() string { return "swagger-portal" }
+
+func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
+	renderPortal := func(c echo.Context) error {
+		html := `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Zentrix API Documentation Portal</title>
+    <style>
+        :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --border: #334155; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 2rem; display: flex; justify-content: center; }
+        .container { max-width: 800px; width: 100%; }
+        header { margin-bottom: 2rem; border-bottom: 1px solid var(--border); padding-bottom: 1.5rem; }
+        h1 { font-size: 2rem; margin: 0 0 0.5rem 0; color: #fff; }
+        p { color: var(--muted); margin: 0; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
+        .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; text-decoration: none; color: inherit; transition: transform 0.15s, border-color 0.15s; display: flex; flex-direction: column; justify-content: space-between; }
+        .card:hover { transform: translateY(-2px); border-color: var(--accent); }
+        .card h2 { font-size: 1.25rem; margin: 0 0 0.5rem 0; color: var(--accent); }
+        .card p { font-size: 0.875rem; color: var(--muted); margin-bottom: 1rem; line-height: 1.4; }
+        .badge { align-self: flex-start; font-size: 0.75rem; font-weight: 600; padding: 0.25rem 0.5rem; border-radius: 4px; background: rgba(56, 189, 248, 0.1); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.2); }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Zentrix Modular Monolith API Docs</h1>
+            <p>Unified Swagger API specifications for Zentrix backend bounded contexts.</p>
+        </header>
+        <div class="grid">
+            <a class="card" href="/swagger/auth/index.html">
+                <div>
+                    <h2>Auth Service API</h2>
+                    <p>Identity, OAuth2/OIDC Broker SSO, Admin 2FA (TOTP), and RS256 JWT lifecycle.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+            <a class="card" href="/swagger/wallet/index.html">
+                <div>
+                    <h2>Wallet Service API</h2>
+                    <p>Balance, Financial Ledger (6-decimal floor), Outbox Withdrawals, Payout Wallets.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+            <a class="card" href="/swagger/broker/index.html">
+                <div>
+                    <h2>Broker Service API</h2>
+                    <p>Tenant Management, HMAC Push Webhook Ingestion, MT5/cTrader Trade Reports.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+            <a class="card" href="/swagger/payout/index.html">
+                <div>
+                    <h2>Payout Service API</h2>
+                    <p>Blockchain EVM Hot Wallet, BEP-20 USDT Broadcast, 15 Blocks Confirmations.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+            <a class="card" href="/swagger/notification/index.html">
+                <div>
+                    <h2>Notification Service API</h2>
+                    <p>Security Alerts, Transaction Confirmations, In-process Event Handlers.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+        </div>
+    </div>
+</body>
+</html>`
+		return c.HTML(http.StatusOK, html)
 	}
-	return defaultVal
+
+	e.GET("/swagger", renderPortal)
+	e.GET("/swagger/", renderPortal)
+	e.GET("/swagger/index.html", renderPortal)
+}
+
+func (s *swaggerPortalModuleWrapper) Start(context.Context) error { return nil }
+func (s *swaggerPortalModuleWrapper) Stop(context.Context) error  { return nil }
+
+// Forwarding helpers to shared pkg/core/config
+func getEnv(key, defaultVal string) string {
+	return config.Get(key, defaultVal)
 }
 
 func getIntEnv(key string, defaultVal int) int {
-	if val := os.Getenv(key); val != "" {
-		if i, err := strconv.Atoi(val); err == nil {
-			return i
-		}
-	}
-	return defaultVal
+	return config.GetInt(key, defaultVal)
 }
