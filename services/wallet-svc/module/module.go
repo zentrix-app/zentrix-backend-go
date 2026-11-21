@@ -169,9 +169,11 @@ func wire(
 	treeSvc := service.NewTreeService(txManager, tenantUserRepo)
 	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
 	payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo)
+	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, walletRepo)
 
 	m.handlers = &http.Handlers{
 		TradeHandler:      http.NewTradeHandler(appLogger, affiliateSvc),
+		TradeQueryHandler: http.NewTradeQueryHandler(appLogger, tradeQuerySvc),
 		TreeHandler:       http.NewTreeHandler(appLogger, treeSvc),
 		AgreementHandler:  http.NewAgreementHandler(appLogger, agreementSvc),
 		WalletHandler:     http.NewWalletHandler(appLogger, walletSvc, payoutWalletSvc),

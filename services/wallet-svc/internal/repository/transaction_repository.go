@@ -51,11 +51,61 @@ const (
 		SET status = $1, updated_at = $2
 		WHERE id = $3
 	`
+
+	queryTransactionFindClawbackByOriginalID = `
+		SELECT id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
+		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
+		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at
+		FROM transactions
+		WHERE tenant_id = $1 AND original_transaction_id = $2 AND type = 'CLAWBACK'
+		LIMIT 1
+	`
+
+	queryTransactionListByTenant = `
+		SELECT id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
+		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
+		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at
+		FROM transactions
+		WHERE tenant_id = $1
+		ORDER BY close_time DESC
+		LIMIT $2 OFFSET $3
+	`
+
+	queryTransactionListByTenantUser = `
+		SELECT id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
+		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
+		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at
+		FROM transactions
+		WHERE tenant_id = $1 AND (tenant_user_id = $2 OR trading_account_id IN (
+			SELECT id FROM trading_accounts WHERE tenant_user_id = $2
+		))
+		ORDER BY close_time DESC
+		LIMIT $3 OFFSET $4
+	`
+
+	queryTransactionListByDownlines = `
+		SELECT id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
+		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
+		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at
+		FROM transactions
+		WHERE tenant_id = $1 AND tenant_user_id = ANY($2)
+		ORDER BY close_time DESC
+		LIMIT $3 OFFSET $4
+	`
+
+	queryGetTradingAccountNumber = `
+		SELECT COALESCE((SELECT account_number FROM trading_accounts WHERE id = $1 LIMIT 1), '')
+	`
 )
 
 type TransactionRepository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*entity.Transaction, error)
 	FindByExternalID(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
+	FindClawbackByOriginalID(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) (*entity.Transaction, error)
+	ListByTenant(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	ListByDownlines(ctx context.Context, tenantID uuid.UUID, downlineUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	ListByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
 	Create(ctx context.Context, tx *entity.Transaction) error
 	// SumClawbackUsd returns the USD already recalled from an original trade (positive).
 	SumClawbackUsd(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
@@ -70,10 +120,9 @@ func NewTransactionRepository(db database.DBTX) TransactionRepository {
 	return &transactionRepository{db: db}
 }
 
-func (r *transactionRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Transaction, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
+func scanTransactionRow(row pgx.Row) (*entity.Transaction, error) {
 	var tx entity.Transaction
-	err := executor.QueryRow(ctx, queryTransactionFindByID, id).Scan(
+	err := row.Scan(
 		&tx.ID,
 		&tx.TenantID,
 		&tx.TenantUserID,
@@ -102,36 +151,86 @@ func (r *transactionRepository) FindByID(ctx context.Context, id uuid.UUID) (*en
 	return &tx, nil
 }
 
+func scanTransactionRows(rows pgx.Rows) ([]*entity.Transaction, error) {
+	defer rows.Close()
+	var list []*entity.Transaction
+	for rows.Next() {
+		var tx entity.Transaction
+		err := rows.Scan(
+			&tx.ID,
+			&tx.TenantID,
+			&tx.TenantUserID,
+			&tx.TradingAccountID,
+			&tx.ExternalTransactionID,
+			&tx.Type,
+			&tx.OriginalTransactionID,
+			&tx.Symbol,
+			&tx.Lots,
+			&tx.OpenTime,
+			&tx.CloseTime,
+			&tx.RebateAmount,
+			&tx.RebateCurrency,
+			&tx.RebateUsd,
+			&tx.Status,
+			&tx.ReceivedAt,
+			&tx.CreatedAt,
+			&tx.UpdatedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, &tx)
+	}
+	return list, rows.Err()
+}
+
+func (r *transactionRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Transaction, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	return scanTransactionRow(executor.QueryRow(ctx, queryTransactionFindByID, id))
+}
+
 func (r *transactionRepository) FindByExternalID(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	var tx entity.Transaction
-	err := executor.QueryRow(ctx, queryTransactionFindByExternalID, tenantID, externalID).Scan(
-		&tx.ID,
-		&tx.TenantID,
-		&tx.TenantUserID,
-		&tx.TradingAccountID,
-		&tx.ExternalTransactionID,
-		&tx.Type,
-		&tx.OriginalTransactionID,
-		&tx.Symbol,
-		&tx.Lots,
-		&tx.OpenTime,
-		&tx.CloseTime,
-		&tx.RebateAmount,
-		&tx.RebateCurrency,
-		&tx.RebateUsd,
-		&tx.Status,
-		&tx.ReceivedAt,
-		&tx.CreatedAt,
-		&tx.UpdatedAt,
-	)
+	return scanTransactionRow(executor.QueryRow(ctx, queryTransactionFindByExternalID, tenantID, externalID))
+}
+
+func (r *transactionRepository) FindClawbackByOriginalID(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) (*entity.Transaction, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	return scanTransactionRow(executor.QueryRow(ctx, queryTransactionFindClawbackByOriginalID, tenantID, originalID))
+}
+
+func (r *transactionRepository) ListByTenant(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	rows, err := executor.Query(ctx, queryTransactionListByTenant, tenantID, limit, offset)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrTransactionNotFound
-		}
 		return nil, err
 	}
-	return &tx, nil
+	return scanTransactionRows(rows)
+}
+
+func (r *transactionRepository) ListByDownlines(ctx context.Context, tenantID uuid.UUID, downlineUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	rows, err := executor.Query(ctx, queryTransactionListByDownlines, tenantID, downlineUserIDs, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	return scanTransactionRows(rows)
+}
+
+func (r *transactionRepository) ListByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	rows, err := executor.Query(ctx, queryTransactionListByTenantUser, tenantID, tenantUserID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	return scanTransactionRows(rows)
+}
+
+func (r *transactionRepository) GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	var accountNum string
+	err := executor.QueryRow(ctx, queryGetTradingAccountNumber, tradingAccountID).Scan(&accountNum)
+	return accountNum, err
 }
 
 func (r *transactionRepository) Create(ctx context.Context, tx *entity.Transaction) error {

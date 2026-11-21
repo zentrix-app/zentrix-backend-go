@@ -28,6 +28,8 @@ func SetupRoutes(e *echo.Echo, handler *BrokerHandler, appLogger logger.Logger, 
 	brokers := v1.Group("/brokers")
 	admin := middleware.RequireAdminToken(jwtManager)
 
+	brokers.GET("", handler.ListBrokers)
+	brokers.GET("/", handler.ListBrokers)
 	brokers.POST("/webhooks/:broker", handler.WebhookIngest, VerifyWebhookSignature(webhooks, time.Now))
 
 	brokers.POST("/reports/csv", handler.UploadCSVReport, admin)

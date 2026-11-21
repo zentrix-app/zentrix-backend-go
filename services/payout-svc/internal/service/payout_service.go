@@ -111,7 +111,13 @@ func (s *payoutService) ProcessWithdrawalRequest(ctx context.Context, req *entit
 			return s.markBroadcast(ctx, p, now)
 		}
 
-		tx, err := s.chain.SignTransfer(ctx, req.ToAddress, req.ReceiveAmount)
+		tx, err := s.chain.SignPayout(ctx, blockchain.PayoutRequest{
+			WithdrawalID: req.WithdrawalID,
+			ToAddress:    req.ToAddress,
+			GrossAmount:  req.Amount,
+			NetAmount:    req.ReceiveAmount,
+			Fee:          req.Fee,
+		})
 		if err != nil {
 			s.logger.Error("sign payout failed", logger.String("withdrawal_id", req.WithdrawalID.String()), logger.Error(err))
 			return s.fail(ctx, p, []string{entity.StatusSigning}, nil, reasonSignFailed, now)

@@ -43,6 +43,53 @@ func (h *BrokerHandler) HealthCheck(c echo.Context) error {
 	})
 }
 
+type BrokerSummaryDTO struct {
+	BrokerID   string   `json:"brokerId"`
+	Name       string   `json:"name"`
+	Slug       string   `json:"slug"`
+	WebhookURL *string  `json:"webhookUrl"`
+	RefAPIURL  *string  `json:"refApiUrl"`
+	IsActive   bool     `json:"isActive"`
+	Wallets    []string `json:"wallets"`
+}
+
+// ListBrokers handles GET /api/v1/brokers
+func (h *BrokerHandler) ListBrokers(c echo.Context) error {
+	wh := "/api/v1/brokers/webhooks/exness"
+	brokers := []BrokerSummaryDTO{
+		{
+			BrokerID:   "b0000000-0000-0000-0000-000000000001",
+			Name:       "Exness",
+			Slug:       "exness",
+			WebhookURL: &wh,
+			IsActive:   true,
+			Wallets:    []string{},
+		},
+		{
+			BrokerID:   "b0000000-0000-0000-0000-000000000002",
+			Name:       "Binance",
+			Slug:       "binance",
+			IsActive:   true,
+			Wallets:    []string{},
+		},
+		{
+			BrokerID:   "b0000000-0000-0000-0000-000000000003",
+			Name:       "Bybit",
+			Slug:       "bybit",
+			IsActive:   true,
+			Wallets:    []string{},
+		},
+		{
+			BrokerID:   "b0000000-0000-0000-0000-000000000004",
+			Name:       "OKX",
+			Slug:       "okx",
+			IsActive:   true,
+			Wallets:    []string{},
+		},
+	}
+	return response.Success(c, http.StatusOK, "brokers retrieved", brokers)
+}
+
 // UploadCSVReport handles POST /api/v1/brokers/reports/csv
 // @Summary Upload Broker CSV Report
 // @Description Admin upload of a trade report. Required columns: account, ticket, symbol, lots, close_time (UTC), rebate; optional currency (default USD).

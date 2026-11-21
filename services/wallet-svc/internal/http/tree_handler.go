@@ -8,6 +8,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -148,8 +149,20 @@ func (h *TreeHandler) GetDownline(ctx echo.Context) error {
 		return response.Error(ctx, http.StatusForbidden, err.Error(), err)
 	}
 
-	return response.Success(ctx, http.StatusOK, "downline retrieved", echo.Map{
+	data := echo.Map{
 		"viewer":    viewer,
 		"downlines": downlines,
-	})
+	}
+
+	// For F0 IB, also retrieve unlinked traders who have no parent code
+	if viewer.Role == entity.RoleF0 {
+		unlinked, err := h.treeService.GetUnlinked(ctx.Request().Context(), tID)
+		if err == nil && unlinked != nil {
+			data["unlinked"] = unlinked
+		} else {
+			data["unlinked"] = []*entity.TenantUser{}
+		}
+	}
+
+	return response.Success(ctx, http.StatusOK, "downline retrieved", data)
 }

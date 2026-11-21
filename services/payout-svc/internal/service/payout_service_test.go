@@ -31,6 +31,13 @@ func (m *mockChainClient) SignTransfer(ctx context.Context, toAddress string, am
 	return &blockchain.SignedTx{Hash: "0x1234567890abcdef"}, nil
 }
 
+func (m *mockChainClient) SignPayout(ctx context.Context, req blockchain.PayoutRequest) (*blockchain.SignedTx, error) {
+	if m.signFn != nil {
+		return m.signFn(ctx, req.ToAddress, req.NetAmount)
+	}
+	return &blockchain.SignedTx{Hash: "0x1234567890abcdef"}, nil
+}
+
 func (m *mockChainClient) Broadcast(ctx context.Context, tx *blockchain.SignedTx) error {
 	if m.broadcastFn != nil {
 		return m.broadcastFn(ctx, tx)
