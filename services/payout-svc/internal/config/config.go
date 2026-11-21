@@ -59,6 +59,8 @@ type BlockchainConfig struct {
 	BSCRPCURL             string `yaml:"bsc_rpc_url"`
 	HotWalletPrivateKey   string `yaml:"hot_wallet_private_key"`
 	USDTContractAddress   string `yaml:"usdt_contract_address"`
+	VaultContractAddress  string `yaml:"vault_contract_address"`
+	USDTDecimals          int32  `yaml:"usdt_decimals"`
 	RequiredConfirmations int64  `yaml:"required_confirmations"`
 	TimeoutMinutes        int    `yaml:"timeout_minute"`
 	ChainID               int64  `yaml:"chain_id"`
@@ -147,6 +149,13 @@ func LoadConfig() *Config {
 	config.Blockchain.BSCRPCURL = getEnv("BSC_RPC_URL", defaultString(config.Blockchain.BSCRPCURL, "https://data-seed-prebsc-1-s1.binance.org:8545/"))
 	config.Blockchain.HotWalletPrivateKey = getEnv("HOT_WALLET_PRIVATE_KEY", config.Blockchain.HotWalletPrivateKey)
 	config.Blockchain.USDTContractAddress = getEnv("USDT_CONTRACT_ADDRESS", defaultString(config.Blockchain.USDTContractAddress, "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd"))
+	config.Blockchain.VaultContractAddress = getEnv("VAULT_CONTRACT_ADDRESS", config.Blockchain.VaultContractAddress)
+
+	if dec := os.Getenv("USDT_DECIMALS"); dec != "" {
+		if val, err := strconv.Atoi(dec); err == nil && val > 0 {
+			config.Blockchain.USDTDecimals = int32(val)
+		}
+	}
 
 	if cid := os.Getenv("CHAIN_ID"); cid != "" {
 		if val, err := strconv.ParseInt(cid, 10, 64); err == nil && val > 0 {

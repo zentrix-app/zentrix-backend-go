@@ -51,6 +51,10 @@ func (c *fakeChain) SignTransfer(context.Context, string, decimal.Decimal) (*blo
 	return &blockchain.SignedTx{Hash: fmt.Sprintf("0x%s%056x", c.prefix, c.signs)}, nil
 }
 
+func (c *fakeChain) SignPayout(ctx context.Context, req blockchain.PayoutRequest) (*blockchain.SignedTx, error) {
+	return c.SignTransfer(ctx, req.ToAddress, req.NetAmount)
+}
+
 func (c *fakeChain) Broadcast(context.Context, *blockchain.SignedTx) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
@@ -35,6 +36,7 @@ type MockTenantUserRepository struct {
 	FindF0ByTenantFn          func(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error)
 	FindChildrenFn            func(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
 	FindChildrenByParentIDsFn func(ctx context.Context, parentIDs []uuid.UUID) ([]*entity.TenantUser, error)
+	FindUnlinkedByTenantFn    func(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
 
 	Rows        []*entity.TenantUser
 	CreateCount int
@@ -153,6 +155,19 @@ func (m *MockTenantUserRepository) FindChildrenByParentIDs(ctx context.Context, 
 	var out []*entity.TenantUser
 	for _, r := range m.Rows {
 		if r.ParentTenantUserID != nil && idMap[*r.ParentTenantUserID] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (m *MockTenantUserRepository) FindUnlinkedByTenant(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error) {
+	if m.FindUnlinkedByTenantFn != nil {
+		return m.FindUnlinkedByTenantFn(ctx, tenantID)
+	}
+	var out []*entity.TenantUser
+	for _, r := range m.Rows {
+		if r.TenantID == tenantID && r.ParentTenantUserID == nil && r.Role == entity.RoleF2 {
 			out = append(out, r)
 		}
 	}
@@ -508,8 +523,16 @@ type MockWithdrawalRepository struct {
 	FindByIDForUpdateFn    func(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error)
 	FindByIdempotencyKeyFn func(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error)
 	CreateFn               func(ctx context.Context, w *entity.Withdrawal) error
+	ListByTenantUserIDFn   func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error)
 	TransitionStatusFn     func(ctx context.Context, id uuid.UUID, from []string, t repository.WithdrawalTransition) error
 	RecordBroadcastFn      func(ctx context.Context, id uuid.UUID, txHash *string, broadcastAt time.Time) error
+}
+
+func (m *MockWithdrawalRepository) ListByTenantUserID(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error) {
+	if m.ListByTenantUserIDFn != nil {
+		return m.ListByTenantUserIDFn(ctx, tenantID, tenantUserID, limit, offset)
+	}
+	return []entity.Withdrawal{}, nil
 }
 
 func (m *MockWithdrawalRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error) {
@@ -556,11 +579,16 @@ func (m *MockWithdrawalRepository) RecordBroadcast(ctx context.Context, id uuid.
 
 // MockTransactionRepository is a mock implementation of repository.TransactionRepository.
 type MockTransactionRepository struct {
-	FindByIDFn         func(ctx context.Context, id uuid.UUID) (*entity.Transaction, error)
-	FindByExternalIDFn func(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
-	CreateFn           func(ctx context.Context, tx *entity.Transaction) error
-	SumClawbackUsdFn   func(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
-	UpdateStatusFn     func(ctx context.Context, id uuid.UUID, status string) error
+	FindByIDFn                 func(ctx context.Context, id uuid.UUID) (*entity.Transaction, error)
+	FindByExternalIDFn         func(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
+	FindClawbackByOriginalIDFn func(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) (*entity.Transaction, error)
+	ListByTenantFn             func(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	ListByDownlinesFn          func(ctx context.Context, tenantID uuid.UUID, downlineUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	ListByTenantUserFn         func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	GetTradingAccountNumberFn  func(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
+	CreateFn                   func(ctx context.Context, tx *entity.Transaction) error
+	SumClawbackUsdFn           func(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
+	UpdateStatusFn             func(ctx context.Context, id uuid.UUID, status string) error
 }
 
 func (m *MockTransactionRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Transaction, error) {
@@ -575,6 +603,41 @@ func (m *MockTransactionRepository) FindByExternalID(ctx context.Context, tenant
 		return m.FindByExternalIDFn(ctx, tenantID, externalID)
 	}
 	return nil, repository.ErrTransactionNotFound
+}
+
+func (m *MockTransactionRepository) FindClawbackByOriginalID(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) (*entity.Transaction, error) {
+	if m.FindClawbackByOriginalIDFn != nil {
+		return m.FindClawbackByOriginalIDFn(ctx, tenantID, originalID)
+	}
+	return nil, repository.ErrTransactionNotFound
+}
+
+func (m *MockTransactionRepository) ListByTenant(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
+	if m.ListByTenantFn != nil {
+		return m.ListByTenantFn(ctx, tenantID, limit, offset)
+	}
+	return nil, nil
+}
+
+func (m *MockTransactionRepository) ListByDownlines(ctx context.Context, tenantID uuid.UUID, downlineUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
+	if m.ListByDownlinesFn != nil {
+		return m.ListByDownlinesFn(ctx, tenantID, downlineUserIDs, limit, offset)
+	}
+	return nil, nil
+}
+
+func (m *MockTransactionRepository) ListByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
+	if m.ListByTenantUserFn != nil {
+		return m.ListByTenantUserFn(ctx, tenantID, tenantUserID, limit, offset)
+	}
+	return nil, nil
+}
+
+func (m *MockTransactionRepository) GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error) {
+	if m.GetTradingAccountNumberFn != nil {
+		return m.GetTradingAccountNumberFn(ctx, tradingAccountID)
+	}
+	return "", nil
 }
 
 func (m *MockTransactionRepository) Create(ctx context.Context, tx *entity.Transaction) error {
@@ -603,6 +666,12 @@ type MockCommissionRepository struct {
 	CreateCommissionTransactionsFn       func(ctx context.Context, items []*entity.CommissionTransaction) error
 	FindByTransactionIDFn                func(ctx context.Context, transactionID uuid.UUID) ([]*entity.CommissionTransaction, error)
 	FindOriginalCommissionTransactionsFn func(ctx context.Context, originalTxID uuid.UUID) ([]*entity.CommissionTransaction, error)
+	GetDailyCommissionSumsFn             func(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (map[string]decimal.Decimal, error)
+	GetTopAgentsFn                       func(ctx context.Context, tenantID, f0ID uuid.UUID) ([]dto.TopAgentDTO, error)
+	GetTopTradersFn                      func(ctx context.Context, tenantID, f1ID uuid.UUID) ([]dto.TopTraderDTO, error)
+	GetCommissionSplitF0Fn               func(ctx context.Context, tenantID uuid.UUID) (*dto.CommissionSplitDTO, error)
+	GetCommissionSplitF1Fn               func(ctx context.Context, tenantID, f1ID uuid.UUID) (*dto.CommissionSplitDTO, error)
+	GetUnlinkedCountFn                   func(ctx context.Context, tenantID uuid.UUID) (int, error)
 }
 
 func (m *MockCommissionRepository) CreateCommissionTransactions(ctx context.Context, items []*entity.CommissionTransaction) error {
@@ -624,6 +693,48 @@ func (m *MockCommissionRepository) FindOriginalCommissionTransactions(ctx contex
 		return m.FindOriginalCommissionTransactionsFn(ctx, originalTxID)
 	}
 	return nil, nil
+}
+
+func (m *MockCommissionRepository) GetDailyCommissionSums(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (map[string]decimal.Decimal, error) {
+	if m.GetDailyCommissionSumsFn != nil {
+		return m.GetDailyCommissionSumsFn(ctx, tenantID, tenantUserID, since)
+	}
+	return make(map[string]decimal.Decimal), nil
+}
+
+func (m *MockCommissionRepository) GetTopAgents(ctx context.Context, tenantID, f0ID uuid.UUID) ([]dto.TopAgentDTO, error) {
+	if m.GetTopAgentsFn != nil {
+		return m.GetTopAgentsFn(ctx, tenantID, f0ID)
+	}
+	return nil, nil
+}
+
+func (m *MockCommissionRepository) GetTopTraders(ctx context.Context, tenantID, f1ID uuid.UUID) ([]dto.TopTraderDTO, error) {
+	if m.GetTopTradersFn != nil {
+		return m.GetTopTradersFn(ctx, tenantID, f1ID)
+	}
+	return nil, nil
+}
+
+func (m *MockCommissionRepository) GetCommissionSplitF0(ctx context.Context, tenantID uuid.UUID) (*dto.CommissionSplitDTO, error) {
+	if m.GetCommissionSplitF0Fn != nil {
+		return m.GetCommissionSplitF0Fn(ctx, tenantID)
+	}
+	return nil, nil
+}
+
+func (m *MockCommissionRepository) GetCommissionSplitF1(ctx context.Context, tenantID, f1ID uuid.UUID) (*dto.CommissionSplitDTO, error) {
+	if m.GetCommissionSplitF1Fn != nil {
+		return m.GetCommissionSplitF1Fn(ctx, tenantID, f1ID)
+	}
+	return nil, nil
+}
+
+func (m *MockCommissionRepository) GetUnlinkedCount(ctx context.Context, tenantID uuid.UUID) (int, error) {
+	if m.GetUnlinkedCountFn != nil {
+		return m.GetUnlinkedCountFn(ctx, tenantID)
+	}
+	return 0, nil
 }
 
 // MockAgreementRepository is a mock implementation of repository.AgreementRepository.

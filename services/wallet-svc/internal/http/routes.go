@@ -16,6 +16,7 @@ import (
 
 type Handlers struct {
 	TradeHandler      *TradeHandler
+	TradeQueryHandler *TradeQueryHandler
 	TreeHandler       *TreeHandler
 	AgreementHandler  *AgreementHandler
 	WalletHandler     *WalletHandler
@@ -59,9 +60,26 @@ func SetupRoutes(
 	wallet.POST("/payout-wallets/verify-otp", h.WalletHandler.VerifyPayoutWalletOtp, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
 	wallet.GET("/payout-wallets/:tenantId/:tenantUserId", h.WalletHandler.ListPayoutWallets, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 
+	wallet.GET("/withdrawals", h.WithdrawalHandler.ListWithdrawals)
+	wallet.GET("/withdrawals/:tenantId/:tenantUserId", h.WithdrawalHandler.ListWithdrawals, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 	wallet.POST("/withdrawals/request", h.WithdrawalHandler.RequestWithdrawal, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
 	wallet.POST("/withdrawals/:id/confirm", h.WithdrawalHandler.ConfirmWithdrawal, mw.RequireAdmin())
 	wallet.POST("/withdrawals/:id/fail", h.WithdrawalHandler.FailWithdrawal, mw.RequireAdmin())
+
+	if h.TradeQueryHandler != nil {
+		wallet.GET("/trades", h.TradeQueryHandler.ListTrades)
+		wallet.GET("/trades/:ticket", h.TradeQueryHandler.GetTradeDetailByTicket)
+		wallet.GET("/trades/:tenantId/:tenantUserId", h.TradeQueryHandler.ListTrades, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
+		wallet.GET("/trades/:tenantId/:tenantUserId/:ticket", h.TradeQueryHandler.GetTradeDetail, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
+		wallet.GET("/analytics/overview", h.TradeQueryHandler.GetOverviewAnalyticsDefault)
+		wallet.GET("/analytics/overview/:tenantId/:tenantUserId", h.TradeQueryHandler.GetOverviewAnalytics, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
+
+		analytics := v1.Group("/analytics")
+		analytics.Use(mw.AuthMiddleware(jwtManager))
+		analytics.GET("/overview", h.TradeQueryHandler.GetOverviewAnalyticsDefault)
+		analytics.GET("/overview/:tenantId/:tenantUserId", h.TradeQueryHandler.GetOverviewAnalytics, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
+		analytics.GET("/metrics", h.TradeQueryHandler.GetOverviewAnalyticsDefault)
+	}
 }
 
 // healthCheck godoc

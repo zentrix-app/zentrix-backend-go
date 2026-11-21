@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"math/big"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 )
@@ -32,9 +34,21 @@ type Receipt struct {
 	CurrentBlock int64
 }
 
+// PayoutRequest encapsulates the parameters needed to execute a payout.
+type PayoutRequest struct {
+	WithdrawalID uuid.UUID
+	ToAddress    string
+	GrossAmount  decimal.Decimal
+	NetAmount    decimal.Decimal
+	Fee          decimal.Decimal
+	Expiry       *big.Int
+}
+
 type ChainClient interface {
-	// SignTransfer must allocate nonces atomically across replicas.
+	// SignTransfer must allocate nonces atomically across replicas (standard BEP-20 transfer).
 	SignTransfer(ctx context.Context, toAddress string, amount decimal.Decimal) (*SignedTx, error)
+	// SignPayout signs a payout via Vault contract allocateAndClaim, or falls back to SignTransfer.
+	SignPayout(ctx context.Context, req PayoutRequest) (*SignedTx, error)
 	Broadcast(ctx context.Context, tx *SignedTx) error
 	GetReceipt(ctx context.Context, txHash string) (Receipt, error)
 	GetHotWalletBalance(ctx context.Context) (nativeGas decimal.Decimal, usdtBalance decimal.Decimal, err error)
@@ -62,6 +76,10 @@ func (m *MockChainClient) SignTransfer(ctx context.Context, toAddress string, am
 		return nil, err
 	}
 	return &SignedTx{Hash: "0x" + hex.EncodeToString(b)}, nil
+}
+
+func (m *MockChainClient) SignPayout(ctx context.Context, req PayoutRequest) (*SignedTx, error) {
+	return m.SignTransfer(ctx, req.ToAddress, req.NetAmount)
 }
 
 func (m *MockChainClient) Broadcast(ctx context.Context, tx *SignedTx) error {

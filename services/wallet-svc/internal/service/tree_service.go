@@ -29,6 +29,7 @@ type TreeService interface {
 	CreateF0(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string) (*entity.TenantUser, error)
 	LinkReferral(ctx context.Context, tenantID uuid.UUID, tenantUserID uuid.UUID, referralCode string) (*entity.TenantUser, error)
 	GetDownline(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error)
+	GetUnlinked(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
 	RegisterTrader(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error)
 }
 
@@ -318,4 +319,8 @@ func (s *treeService) GetDownline(
 	}
 
 	return viewer, result, nil
+}
+
+func (s *treeService) GetUnlinked(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error) {
+	return s.tenantUserRepo.FindUnlinkedByTenant(ctx, tenantID)
 }

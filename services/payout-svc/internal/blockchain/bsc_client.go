@@ -26,11 +26,23 @@ var (
 	// balanceOfMethodID is the first 4 bytes of Keccak256("balanceOf(address)")
 	balanceOfMethodID = []byte{0x70, 0xa0, 0x82, 0x31}
 
+	// allocateAndClaimMethodID is the first 4 bytes of Keccak256("allocateAndClaim(bytes32,address,uint256,uint256,uint256,uint256,uint256)")
+	allocateAndClaimMethodID = []byte{0x98, 0x9c, 0x11, 0xa7}
+
+	// availableToAllocateMethodID is the first 4 bytes of Keccak256("availableToAllocate()")
+	availableToAllocateMethodID = []byte{0x4a, 0xdf, 0x31, 0xc3}
+
+	// decimalsMethodID is the first 4 bytes of Keccak256("decimals()")
+	decimalsMethodID = []byte{0x31, 0x3c, 0xe5, 0x67}
+
 	// minBscGasPrice is 3 gwei (standard minimum gas price on BSC)
 	minBscGasPrice = big.NewInt(3000000000)
 
 	// defaultBscGasLimit is 100,000 for standard BEP-20 transfer
 	defaultBscGasLimit uint64 = 100000
+
+	// defaultVaultGasLimit is 300,000 for allocateAndClaim execution on ZentrixRebateVault
+	defaultVaultGasLimit uint64 = 300000
 
 	// defaultUsdtDecimals is 18 for BEP-20 USDT on BSC
 	defaultUsdtDecimals int32 = 18
@@ -50,12 +62,13 @@ type EVMClient interface {
 
 // BscConfig holds the connection and contract parameters for BSC.
 type BscConfig struct {
-	RPCURL              string
-	ChainID             *big.Int
-	HotWalletPrivateKey string
-	USDTContractAddress string
-	USDTDecimals        int32
-	GasLimit            uint64
+	RPCURL               string
+	ChainID              *big.Int
+	HotWalletPrivateKey  string
+	USDTContractAddress  string
+	VaultContractAddress string
+	USDTDecimals         int32
+	GasLimit             uint64
 }
 
 // BscChainClient implements ChainClient against real BSC nodes (EVM-compatible).
@@ -64,6 +77,7 @@ type BscChainClient struct {
 	privateKey *ecdsa.PrivateKey
 	fromAddr   common.Address
 	usdtAddr   common.Address
+	vaultAddr  common.Address
 	chainID    *big.Int
 	decimals   int32
 	gasLimit   uint64
@@ -111,6 +125,14 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 	}
 	usdtAddr := common.HexToAddress(cfg.USDTContractAddress)
 
+	var vaultAddr common.Address
+	if cfg.VaultContractAddress != "" {
+		if !common.IsHexAddress(cfg.VaultContractAddress) {
+			return nil, fmt.Errorf("invalid vault contract address: %s", cfg.VaultContractAddress)
+		}
+		vaultAddr = common.HexToAddress(cfg.VaultContractAddress)
+	}
+
 	chainID := cfg.ChainID
 	if chainID == nil || chainID.Sign() <= 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -131,13 +153,19 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 
 	gasLimit := cfg.GasLimit
 	if gasLimit == 0 {
-		gasLimit = defaultBscGasLimit
+		if vaultAddr != (common.Address{}) {
+			gasLimit = defaultVaultGasLimit
+		} else {
+			gasLimit = defaultBscGasLimit
+		}
 	}
 
 	log.Info("initialized BSC Chain Client",
 		logger.String("from_address", fromAddr.Hex()),
 		logger.String("usdt_contract", usdtAddr.Hex()),
+		logger.String("vault_contract", vaultAddr.Hex()),
 		logger.String("chain_id", chainID.String()),
+		logger.Int("decimals", int(decimals)),
 	)
 
 	return &BscChainClient{
@@ -145,6 +173,7 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		privateKey: privKey,
 		fromAddr:   fromAddr,
 		usdtAddr:   usdtAddr,
+		vaultAddr:  vaultAddr,
 		chainID:    chainID,
 		decimals:   decimals,
 		gasLimit:   gasLimit,
@@ -155,6 +184,100 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 // HotWalletAddress returns the derived public address of the configured private key.
 func (c *BscChainClient) HotWalletAddress() common.Address {
 	return c.fromAddr
+}
+
+// VaultAddress returns the configured ZentrixRebateVault contract address, or zero address if direct transfer mode.
+func (c *BscChainClient) VaultAddress() common.Address {
+	return c.vaultAddr
+}
+
+// SignPayout signs a payout transaction. When VaultContractAddress is set, it calls allocateAndClaim
+// on the ZentrixRebateVault contract (Option 1A Automated Push); otherwise it falls back to a direct BEP-20 transfer.
+func (c *BscChainClient) SignPayout(ctx context.Context, req PayoutRequest) (*SignedTx, error) {
+	if c.vaultAddr == (common.Address{}) {
+		return c.SignTransfer(ctx, req.ToAddress, req.NetAmount)
+	}
+
+	if !common.IsHexAddress(req.ToAddress) {
+		return nil, fmt.Errorf("invalid recipient BSC address: %s", req.ToAddress)
+	}
+	if req.GrossAmount.Sign() <= 0 || req.NetAmount.Sign() <= 0 {
+		return nil, fmt.Errorf("invalid payout amounts: gross=%s, net=%s", req.GrossAmount.String(), req.NetAmount.String())
+	}
+
+	recipient := common.HexToAddress(req.ToAddress)
+	payoutID := crypto.Keccak256Hash(req.WithdrawalID[:])
+
+	// Calculate standard fee units based on token decimals: feeUnit = 10^decimals / 20 ($0.05)
+	feeUnit := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(c.decimals)), nil)
+	feeUnit = feeUnit.Div(feeUnit, big.NewInt(20))
+	relayerFee := new(big.Int).Set(feeUnit)            // 50,000 for 6 dec ($0.05)
+	devFee := new(big.Int).Mul(feeUnit, big.NewInt(3)) // 150,000 for 6 dec ($0.15)
+
+	grossAmountWei := DecimalToBigInt(req.GrossAmount, c.decimals)
+	netAmountWei := DecimalToBigInt(req.NetAmount, c.decimals)
+
+	// Invariant check required by ZentrixRebateVault: grossAmount == netAmount + relayerFee + devFee
+	splitTotal := new(big.Int).Add(netAmountWei, relayerFee)
+	splitTotal.Add(splitTotal, devFee)
+	if grossAmountWei.Cmp(splitTotal) != 0 {
+		return nil, fmt.Errorf("gross amount %s does not match split total %s (net: %s + relayerFee: %s + devFee: %s)",
+			grossAmountWei.String(), splitTotal.String(), netAmountWei.String(), relayerFee.String(), devFee.String())
+	}
+
+	expiry := req.Expiry
+	if expiry == nil || expiry.Sign() <= 0 {
+		// Default expiry: 7 days from now
+		expiry = big.NewInt(time.Now().Unix() + 7*24*3600)
+	}
+
+	data := packAllocateAndClaim(payoutID, recipient, grossAmountWei, netAmountWei, relayerFee, devFee, expiry)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	nonce, err := c.client.PendingNonceAt(ctx, c.fromAddr)
+	if err != nil {
+		return nil, fmt.Errorf("get pending nonce: %w", err)
+	}
+
+	gasPrice, err := c.client.SuggestGasPrice(ctx)
+	if err != nil {
+		c.logger.Warn("suggest gas price failed, using min 3 gwei", logger.Error(err))
+		gasPrice = minBscGasPrice
+	} else if gasPrice == nil || gasPrice.Cmp(minBscGasPrice) < 0 {
+		gasPrice = minBscGasPrice
+	}
+
+	gasLimit := c.gasLimit
+	if gasLimit < defaultVaultGasLimit {
+		gasLimit = defaultVaultGasLimit
+	}
+
+	tx := types.NewTx(&types.LegacyTx{
+		Nonce:    nonce,
+		To:       &c.vaultAddr,
+		Value:    big.NewInt(0),
+		Gas:      gasLimit,
+		GasPrice: gasPrice,
+		Data:     data,
+	})
+
+	signer := types.NewEIP155Signer(c.chainID)
+	signedTx, err := types.SignTx(tx, signer, c.privateKey)
+	if err != nil {
+		return nil, fmt.Errorf("sign vault transaction: %w", err)
+	}
+
+	raw, err := signedTx.MarshalBinary()
+	if err != nil {
+		return nil, fmt.Errorf("marshal signed transaction: %w", err)
+	}
+
+	return &SignedTx{
+		Hash: signedTx.Hash().Hex(),
+		Raw:  raw,
+	}, nil
 }
 
 // SignTransfer encodes the BEP-20 transfer and signs it locally with the hot wallet key.
@@ -280,13 +403,27 @@ func (c *BscChainClient) GetReceipt(ctx context.Context, txHash string) (Receipt
 	}, nil
 }
 
-// GetHotWalletBalance queries both native gas (BNB) and BEP-20 USDT contract balances.
+// GetHotWalletBalance queries native gas (BNB) and USDT balance (Vault availableToAllocate if configured, else token balanceOf).
 func (c *BscChainClient) GetHotWalletBalance(ctx context.Context) (decimal.Decimal, decimal.Decimal, error) {
 	bnbWei, err := c.client.BalanceAt(ctx, c.fromAddr, nil)
 	if err != nil {
 		return decimal.Zero, decimal.Zero, fmt.Errorf("get BNB native balance: %w", err)
 	}
 	nativeGas := BigIntToDecimal(bnbWei, 18)
+
+	// If Vault is configured, query available balance directly from the Vault contract
+	if c.vaultAddr != (common.Address{}) {
+		msg := ethereum.CallMsg{
+			To:   &c.vaultAddr,
+			Data: availableToAllocateMethodID,
+		}
+		result, err := c.client.CallContract(ctx, msg, nil)
+		if err == nil && len(result) >= 32 {
+			vaultWei := new(big.Int).SetBytes(result)
+			return nativeGas, BigIntToDecimal(vaultWei, c.decimals), nil
+		}
+		c.logger.Warn("query vault availableToAllocate failed, falling back to hot wallet USDT balance", logger.Error(err))
+	}
 
 	data := make([]byte, 36)
 	copy(data[0:4], balanceOfMethodID)
@@ -306,6 +443,39 @@ func (c *BscChainClient) GetHotWalletBalance(ctx context.Context) (decimal.Decim
 	usdtBalance := BigIntToDecimal(usdtWei, c.decimals)
 
 	return nativeGas, usdtBalance, nil
+}
+
+// packAllocateAndClaim encodes arguments for allocateAndClaim(bytes32,address,uint256,uint256,uint256,uint256,uint256)
+func packAllocateAndClaim(
+	payoutID [32]byte,
+	recipient common.Address,
+	grossAmount *big.Int,
+	netAmount *big.Int,
+	relayerFee *big.Int,
+	devFee *big.Int,
+	expiry *big.Int,
+) []byte {
+	data := make([]byte, 4+7*32)
+	copy(data[0:4], allocateAndClaimMethodID)
+	copy(data[4:36], payoutID[:])
+	copy(data[36+12:68], recipient.Bytes())
+	putBigInt(data[68:100], grossAmount)
+	putBigInt(data[100:132], netAmount)
+	putBigInt(data[132:164], relayerFee)
+	putBigInt(data[164:196], devFee)
+	putBigInt(data[196:228], expiry)
+	return data
+}
+
+func putBigInt(dst []byte, n *big.Int) {
+	if n == nil {
+		return
+	}
+	bytes := n.Bytes()
+	if len(bytes) > 32 {
+		bytes = bytes[len(bytes)-32:]
+	}
+	copy(dst[32-len(bytes):32], bytes)
 }
 
 // DecimalToBigInt converts a decimal amount (e.g. 100.5) to a scaled integer *big.Int using the given decimal places.

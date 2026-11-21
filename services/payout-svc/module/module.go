@@ -105,10 +105,12 @@ func New(opts ...Option) (*Module, error) {
 	} else if strings.EqualFold(cfg.Blockchain.Mode, "bsc") {
 		var err error
 		chainClient, err = blockchain.NewBscChainClient(blockchain.BscConfig{
-			RPCURL:              cfg.Blockchain.BSCRPCURL,
-			HotWalletPrivateKey: cfg.Blockchain.HotWalletPrivateKey,
-			USDTContractAddress: cfg.Blockchain.USDTContractAddress,
-			ChainID:             big.NewInt(cfg.Blockchain.ChainID),
+			RPCURL:               cfg.Blockchain.BSCRPCURL,
+			HotWalletPrivateKey:  cfg.Blockchain.HotWalletPrivateKey,
+			USDTContractAddress:  cfg.Blockchain.USDTContractAddress,
+			VaultContractAddress: cfg.Blockchain.VaultContractAddress,
+			USDTDecimals:         cfg.Blockchain.USDTDecimals,
+			ChainID:              big.NewInt(cfg.Blockchain.ChainID),
 		}, appLogger)
 		if err != nil {
 			return nil, fmt.Errorf("init bsc chain client: %w", err)
@@ -116,6 +118,7 @@ func New(opts ...Option) (*Module, error) {
 		appLogger.Info("using real BSC Chain Client",
 			logger.String("rpc_url", cfg.Blockchain.BSCRPCURL),
 			logger.String("contract", cfg.Blockchain.USDTContractAddress),
+			logger.String("vault", cfg.Blockchain.VaultContractAddress),
 		)
 	} else {
 		if strings.EqualFold(cfg.Environment, "production") {

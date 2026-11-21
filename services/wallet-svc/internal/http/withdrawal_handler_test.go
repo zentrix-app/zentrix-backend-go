@@ -316,3 +316,66 @@ func TestWithdrawalHandler_SettleRecordsReviewer(t *testing.T) {
 		})
 	}
 }
+
+func TestWithdrawalHandler_ListWithdrawals(t *testing.T) {
+	log := newTestLogger()
+	tenantID := uuid.New()
+	tenantUserID := uuid.New()
+
+	t.Run("unauthenticated rejected", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		c, rec := newTestContext(http.MethodGet, "/withdrawals", nil)
+		if err := h.ListWithdrawals(c); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("expected 401, got %d", rec.Code)
+		}
+	})
+
+	t.Run("user lists own withdrawals successfully", func(t *testing.T) {
+		svc := &mockWalletService{
+			listWithdrawalsFn: func(ctx context.Context, tID, tuID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error) {
+				if tID != tenantID || tuID != tenantUserID {
+					return nil, errors.New("mismatched IDs")
+				}
+				return []entity.Withdrawal{
+					{ID: uuid.New(), TenantID: tID, TenantUserID: tuID, Status: "CONFIRMED"},
+				}, nil
+			},
+		}
+		h := NewWithdrawalHandler(log, svc)
+		c, rec := newTestContext(http.MethodGet, "/withdrawals?limit=10&offset=0", nil)
+		c.Set(coremw.LocalsCaller, &security.CallerClaims{
+			TenantID:     tenantID,
+			TenantUserID: tenantUserID,
+			IsAdmin:      false,
+		})
+
+		if err := h.ListWithdrawals(c); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("IDOR check forbids mismatched tenant or user for non-admin", func(t *testing.T) {
+		h := NewWithdrawalHandler(log, &mockWalletService{})
+		c, rec := newTestContext(http.MethodGet, "/withdrawals", nil)
+		c.SetParamNames("tenantId", "tenantUserId")
+		c.SetParamValues(tenantID.String(), uuid.New().String()) // other user
+		c.Set(coremw.LocalsCaller, &security.CallerClaims{
+			TenantID:     tenantID,
+			TenantUserID: tenantUserID,
+			IsAdmin:      false,
+		})
+
+		if err := h.ListWithdrawals(c); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("expected 403, got %d", rec.Code)
+		}
+	})
+}

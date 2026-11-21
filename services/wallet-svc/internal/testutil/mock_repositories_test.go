@@ -480,6 +480,13 @@ func TestMockWithdrawalRepository(t *testing.T) {
 		t.Fatalf("expected ErrWithdrawalNotFound from FindByIDForUpdate, got %v", err)
 	}
 
+	// Default ListByTenantUserID returns empty slice
+	testTuID := uuid.New()
+	list, err := repo.ListByTenantUserID(ctx, tenantID, testTuID, 20, 0)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("expected empty slice, nil, got %v, %v", list, err)
+	}
+
 	// Function pointer override
 	expectedWithdrawal := &entity.Withdrawal{ID: wID}
 	repo.FindByIDFn = func(_ context.Context, id uuid.UUID) (*entity.Withdrawal, error) {

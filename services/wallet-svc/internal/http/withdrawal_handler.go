@@ -3,6 +3,7 @@ package http
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -147,6 +148,89 @@ func (h *WithdrawalHandler) FailWithdrawal(ctx echo.Context) error {
 	}
 
 	return response.Success(ctx, http.StatusOK, "withdrawal failed and refunded", w)
+}
+
+// ListWithdrawals godoc
+// @Summary List User Withdrawals
+// @Description Returns paginated withdrawal history for the authenticated user or specified tenant user.
+// @Tags Withdrawals
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId query string false "Tenant UUID (Admin or own tenant)"
+// @Param tenantUserId query string false "Tenant User UUID (Admin or own tenant user)"
+// @Param limit query int false "Pagination limit (default 20, max 100)"
+// @Param offset query int false "Pagination offset (default 0)"
+// @Success 200 {object} response.ResponseModel "Withdrawals retrieved"
+// @Router /withdrawals [get]
+func (h *WithdrawalHandler) ListWithdrawals(ctx echo.Context) error {
+	caller, _ := ctx.Get(coremw.LocalsCaller).(*security.CallerClaims)
+	if caller == nil {
+		return response.Unauthorized(ctx, "Authentication required")
+	}
+
+	var tenantID uuid.UUID
+	var tenantUserID uuid.UUID
+
+	// Admins can inspect any user's withdrawals via query/route params; regular users are scoped to self.
+	if caller.IsAdmin {
+		rawTenant := ctx.QueryParam("tenant_id")
+		if rawTenant == "" {
+			rawTenant = ctx.Param("tenantId")
+		}
+		rawTU := ctx.QueryParam("tenant_user_id")
+		if rawTU == "" {
+			rawTU = ctx.Param("tenantUserId")
+		}
+		if rawTenant != "" {
+			var err error
+			tenantID, err = uuid.Parse(rawTenant)
+			if err != nil {
+				return response.BadRequest(ctx, "invalid tenant_id")
+			}
+		}
+		if rawTU != "" {
+			var err error
+			tenantUserID, err = uuid.Parse(rawTU)
+			if err != nil {
+				return response.BadRequest(ctx, "invalid tenant_user_id")
+			}
+		}
+	} else {
+		tenantID = caller.TenantID
+		tenantUserID = caller.TenantUserID
+
+		// IDOR check: if params were supplied, must match own caller
+		if pTenant := ctx.Param("tenantId"); pTenant != "" {
+			if parsed, err := uuid.Parse(pTenant); err != nil || parsed != caller.TenantID {
+				return response.Forbidden(ctx, "access denied: token is not valid for this tenant")
+			}
+		}
+		if pTU := ctx.Param("tenantUserId"); pTU != "" {
+			if parsed, err := uuid.Parse(pTU); err != nil || parsed != caller.TenantUserID {
+				return response.Forbidden(ctx, "access denied: you do not own this tenant account")
+			}
+		}
+	}
+
+	limit := 20
+	if rawLimit := ctx.QueryParam("limit"); rawLimit != "" {
+		if val, err := strconv.Atoi(rawLimit); err == nil && val > 0 {
+			limit = val
+		}
+	}
+	offset := 0
+	if rawOffset := ctx.QueryParam("offset"); rawOffset != "" {
+		if val, err := strconv.Atoi(rawOffset); err == nil && val >= 0 {
+			offset = val
+		}
+	}
+
+	withdrawals, err := h.walletSvc.ListWithdrawals(ctx.Request().Context(), tenantID, tenantUserID, limit, offset)
+	if err != nil {
+		return response.InternalError(ctx, "failed to list withdrawals", err)
+	}
+
+	return response.Success(ctx, http.StatusOK, "withdrawals retrieved", withdrawals)
 }
 
 // settlementError maps admin settlement errors without leaking database details.

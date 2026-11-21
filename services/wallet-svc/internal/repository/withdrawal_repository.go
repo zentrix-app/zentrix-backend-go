@@ -69,6 +69,17 @@ const (
 		SET status = $1, tx_hash = COALESCE($2, tx_hash), broadcast_at = $3, updated_at = $3
 		WHERE id = $4 AND status = $5
 	`
+
+	queryWithdrawalListByTenantUser = `
+		SELECT id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
+		       receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
+		       requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
+		       reviewed_by, created_at, updated_at
+		FROM withdrawals
+		WHERE tenant_id = $1 AND tenant_user_id = $2
+		ORDER BY requested_at DESC
+		LIMIT $3 OFFSET $4
+	`
 )
 
 func scanWithdrawal(s rowScanner) (*entity.Withdrawal, error) {
@@ -118,6 +129,8 @@ type WithdrawalRepository interface {
 	FindByIDForUpdate(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error)
 	FindByIdempotencyKey(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error)
 	Create(ctx context.Context, w *entity.Withdrawal) error
+	// ListByTenantUserID retrieves paginated withdrawals for a user ordered by requested_at DESC.
+	ListByTenantUserID(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error)
 	// TransitionStatus applies t only if the current status is in from, else ErrWithdrawalStateConflict.
 	TransitionStatus(ctx context.Context, id uuid.UUID, from []string, t WithdrawalTransition) error
 	RecordBroadcast(ctx context.Context, id uuid.UUID, txHash *string, broadcastAt time.Time) error
@@ -204,6 +217,41 @@ func (r *withdrawalRepository) Create(ctx context.Context, w *entity.Withdrawal)
 		w.CreatedAt,
 		w.UpdatedAt,
 	).Scan(&w.RequestedAt, &w.CreatedAt, &w.UpdatedAt)
+}
+
+func (r *withdrawalRepository) ListByTenantUserID(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	rows, err := executor.Query(ctx, queryWithdrawalListByTenantUser, tenantID, tenantUserID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var list []entity.Withdrawal
+	for rows.Next() {
+		w, err := scanWithdrawal(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, *w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if list == nil {
+		list = []entity.Withdrawal{}
+	}
+	return list, nil
 }
 
 func (r *withdrawalRepository) TransitionStatus(ctx context.Context, id uuid.UUID, from []string, t WithdrawalTransition) error {

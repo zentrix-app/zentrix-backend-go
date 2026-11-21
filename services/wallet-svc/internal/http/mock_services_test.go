@@ -15,6 +15,7 @@ import (
 
 type mockWalletService struct {
 	getWalletFn         func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error)
+	listWithdrawalsFn   func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error)
 	requestWithdrawalFn func(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error)
 	confirmWithdrawalFn func(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error)
 	failWithdrawalFn    func(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error)
@@ -26,6 +27,13 @@ func (m *mockWalletService) GetWallet(ctx context.Context, tenantID, tenantUserI
 		return m.getWalletFn(ctx, tenantID, tenantUserID)
 	}
 	return &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tenantUserID}, nil
+}
+
+func (m *mockWalletService) ListWithdrawals(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error) {
+	if m.listWithdrawalsFn != nil {
+		return m.listWithdrawalsFn(ctx, tenantID, tenantUserID, limit, offset)
+	}
+	return []entity.Withdrawal{}, nil
 }
 
 func (m *mockWalletService) RequestWithdrawal(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error) {
@@ -160,6 +168,7 @@ type mockTreeService struct {
 	createF0Fn       func(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string) (*entity.TenantUser, error)
 	linkReferralFn   func(ctx context.Context, tenantID uuid.UUID, tenantUserID uuid.UUID, referralCode string) (*entity.TenantUser, error)
 	getDownlineFn    func(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error)
+	getUnlinkedFn    func(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
 	registerTraderFn func(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error)
 }
 
@@ -182,6 +191,13 @@ func (m *mockTreeService) GetDownline(ctx context.Context, tenantID uuid.UUID, v
 		return m.getDownlineFn(ctx, tenantID, viewerTenantUserID)
 	}
 	return &entity.TenantUser{ID: viewerTenantUserID, TenantID: tenantID}, []*entity.TenantUser{}, nil
+}
+
+func (m *mockTreeService) GetUnlinked(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error) {
+	if m.getUnlinkedFn != nil {
+		return m.getUnlinkedFn(ctx, tenantID)
+	}
+	return []*entity.TenantUser{}, nil
 }
 
 func (m *mockTreeService) RegisterTrader(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error) {

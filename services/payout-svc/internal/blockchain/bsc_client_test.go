@@ -3,8 +3,10 @@ package blockchain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -318,4 +320,174 @@ func TestBscChainClient_GetHotWalletBalance(t *testing.T) {
 	if !usdt.Equal(decimal.RequireFromString("50000")) {
 		t.Errorf("expected 50000 USDT, got %s", usdt.String())
 	}
+}
+
+func TestBscChainClient_SignPayout_Vault(t *testing.T) {
+	privHex, _ := testKeyAndAddress(t)
+	usdtAddr := "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+	vaultAddr := "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512"
+	evm := &mockEVMClient{}
+
+	client, err := NewBscChainClientWithEVM(evm, BscConfig{
+		HotWalletPrivateKey:  privHex,
+		USDTContractAddress:  usdtAddr,
+		VaultContractAddress: vaultAddr,
+		USDTDecimals:         6,
+		ChainID:              big.NewInt(97),
+	}, logger.NewNopLogger())
+	if err != nil {
+		t.Fatalf("create client: %v", err)
+	}
+
+	withdrawalID := [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	recipient := "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+	gross := decimal.RequireFromString("100.000000")
+	net := decimal.RequireFromString("99.800000")
+	fee := decimal.RequireFromString("0.200000")
+
+	// Test invalid split mismatch
+	_, err = client.SignPayout(context.Background(), PayoutRequest{
+		WithdrawalID: withdrawalID,
+		ToAddress:    recipient,
+		GrossAmount:  decimal.RequireFromString("100.000000"),
+		NetAmount:    decimal.RequireFromString("98.000000"), // split != gross
+		Fee:          fee,
+	})
+	if err == nil {
+		t.Error("expected error on split total mismatch")
+	}
+
+	// Test successful signing with Vault allocateAndClaim
+	signed, err := client.SignPayout(context.Background(), PayoutRequest{
+		WithdrawalID: withdrawalID,
+		ToAddress:    recipient,
+		GrossAmount:  gross,
+		NetAmount:    net,
+		Fee:          fee,
+		Expiry:       big.NewInt(1795366544),
+	})
+	if err != nil {
+		t.Fatalf("SignPayout failed: %v", err)
+	}
+
+	var tx types.Transaction
+	if err := tx.UnmarshalBinary(signed.Raw); err != nil {
+		t.Fatalf("unmarshal binary: %v", err)
+	}
+
+	// Target must be the Vault contract, NOT the USDT contract directly
+	if tx.To() == nil || *tx.To() != common.HexToAddress(vaultAddr) {
+		t.Errorf("expected tx.To to be Vault contract %s, got %v", vaultAddr, tx.To())
+	}
+
+	// Gas limit must be at least defaultVaultGasLimit (300,000)
+	if tx.Gas() < defaultVaultGasLimit {
+		t.Errorf("expected gas limit >= %d, got %d", defaultVaultGasLimit, tx.Gas())
+	}
+
+	// Calldata check: 4-byte selector (0x989c11a7) + 7 * 32 bytes = 228 bytes
+	data := tx.Data()
+	if len(data) != 228 {
+		t.Fatalf("expected 228 bytes calldata for allocateAndClaim, got %d", len(data))
+	}
+	if data[0] != 0x98 || data[1] != 0x9c || data[2] != 0x11 || data[3] != 0xa7 {
+		t.Errorf("invalid method selector: %x, expected 0x989c11a7", data[0:4])
+	}
+
+	// Check recipient in calldata slot 2 (bytes 36..68)
+	decodedRecipient := common.BytesToAddress(data[36:68])
+	if decodedRecipient != common.HexToAddress(recipient) {
+		t.Errorf("expected recipient %s in calldata, got %s", recipient, decodedRecipient.Hex())
+	}
+
+	// Check gross amount in calldata slot 3 (bytes 68..100) -> 100 * 10^6 = 100,000,000
+	decodedGross := new(big.Int).SetBytes(data[68:100])
+	if decodedGross.Cmp(big.NewInt(100000000)) != 0 {
+		t.Errorf("expected gross amount 100000000, got %s", decodedGross.String())
+	}
+
+	// Check net amount in calldata slot 4 (bytes 100..132) -> 99.8 * 10^6 = 99,800,000
+	decodedNet := new(big.Int).SetBytes(data[100:132])
+	if decodedNet.Cmp(big.NewInt(99800000)) != 0 {
+		t.Errorf("expected net amount 99800000, got %s", decodedNet.String())
+	}
+
+	// Check relayerFee in calldata slot 5 (bytes 132..164) -> 50,000
+	decodedRelayerFee := new(big.Int).SetBytes(data[132:164])
+	if decodedRelayerFee.Cmp(big.NewInt(50000)) != 0 {
+		t.Errorf("expected relayer fee 50000, got %s", decodedRelayerFee.String())
+	}
+
+	// Check devFee in calldata slot 6 (bytes 164..196) -> 150,000
+	decodedDevFee := new(big.Int).SetBytes(data[164:196])
+	if decodedDevFee.Cmp(big.NewInt(150000)) != 0 {
+		t.Errorf("expected dev fee 150000, got %s", decodedDevFee.String())
+	}
+}
+
+func TestBscChainClient_LiveAnvil_AllocateAndClaim(t *testing.T) {
+	cfg := BscConfig{
+		RPCURL:               "http://127.0.0.1:8545",
+		HotWalletPrivateKey:  "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+		USDTContractAddress:  "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+		VaultContractAddress: "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+		USDTDecimals:         6,
+		ChainID:              big.NewInt(97),
+	}
+
+	client, err := NewBscChainClient(cfg, logger.NewNopLogger())
+	if err != nil {
+		t.Skipf("skipping live test: cannot connect to Anvil (%v)", err)
+		return
+	}
+
+	gas, usdt, err := client.GetHotWalletBalance(context.Background())
+	if err != nil {
+		t.Skipf("skipping live test: failed to get balance (%v)", err)
+		return
+	}
+	if usdt.Sign() <= 0 {
+		t.Skip("skipping live test: vault available balance is zero")
+		return
+	}
+	t.Logf("Anvil Hot Wallet Native Gas: %s BNB, Vault Available: %s USDT", gas.String(), usdt.String())
+
+	recipient := "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+	var withdrawalID [16]byte
+	newUUID := crypto.Keccak256([]byte(fmt.Sprintf("%d", time.Now().UnixNano())))
+	copy(withdrawalID[:], newUUID[:16])
+	gross := decimal.RequireFromString("50.000000")
+	net := decimal.RequireFromString("49.800000")
+	fee := decimal.RequireFromString("0.200000")
+
+	signed, err := client.SignPayout(context.Background(), PayoutRequest{
+		WithdrawalID: withdrawalID,
+		ToAddress:    recipient,
+		GrossAmount:  gross,
+		NetAmount:    net,
+		Fee:          fee,
+	})
+	if err != nil {
+		t.Fatalf("SignPayout failed: %v", err)
+	}
+	t.Logf("Signed tx hash: %s", signed.Hash)
+
+	if err := client.Broadcast(context.Background(), signed); err != nil {
+		t.Fatalf("Broadcast failed: %v", err)
+	}
+
+	// Poll until mined (Anvil block-time is 1s)
+	var receipt Receipt
+	for i := 0; i < 10; i++ {
+		time.Sleep(500 * time.Millisecond)
+		receipt, err = client.GetReceipt(context.Background(), signed.Hash)
+		if err == nil && receipt.Found {
+			break
+		}
+	}
+
+	if !receipt.Found || !receipt.Success {
+		t.Fatalf("tx not mined or failed: %+v, err=%v", receipt, err)
+	}
+	t.Logf("Transaction confirmed in block %d! Current block: %d", receipt.BlockNumber, receipt.CurrentBlock)
 }
