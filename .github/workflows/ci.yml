@@ -213,17 +213,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-go-
 
-      - name: Fast Workspace Compilation Check & Core Binary Build
+      - name: Build & Verify Production Binaries
         run: |
-          echo "==> Verifying workspace compilation across all modules..."
-          go build ./...
           echo "==> Building production binaries: zentrix-server & migrate..."
-          mkdir -p bin
-          go build -o bin/zentrix-server ./cmd/server
-          go build -o bin/migrate ./cmd/migrate
-
-      - name: Verify Built Binaries
-        run: |
+          make build-server migrate-build
+          echo "==> Verifying workspace compilation across all modules..."
+          make compile-check
+          echo "==> Verifying built binaries..."
           ls -lh bin/
           test -f bin/zentrix-server
           test -f bin/migrate
