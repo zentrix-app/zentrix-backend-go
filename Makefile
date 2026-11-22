@@ -164,8 +164,8 @@ tidy:
 	@echo "==> All modules tidied!"
 
 hooks:
-	@git config core.hooksPath scripts && chmod +x scripts/pre-commit
-	@echo "==> Git hooks configured!"
+	@git config core.hooksPath scripts && chmod +x scripts/pre-commit scripts/pre-push
+	@echo "==> Git pre-commit and pre-push hooks configured!"
 
 clean:
 	@rm -rf bin/

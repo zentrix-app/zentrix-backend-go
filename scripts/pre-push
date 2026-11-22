@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -e
+
+# Fast syntax and type verification before push (< 1s)
+echo "==> [PRE-PUSH] Checking Go syntax & vet on changed packages..."
+
+# Determine changed .go files between remote upstream and HEAD
+CHANGED_GO_FILES=$(git diff --name-only @{push}..HEAD 2>/dev/null | grep '\.go$' || git diff --name-only origin/dev..HEAD 2>/dev/null | grep '\.go$' || git diff --name-only HEAD~1..HEAD 2>/dev/null | grep '\.go$' || true)
+
+if [ -z "$CHANGED_GO_FILES" ]; then
+    echo "==> [PRE-PUSH] No Go files modified. Push allowed."
+    exit 0
+fi
+
+# Extract unique directory paths containing modified Go files
+CHANGED_DIRS=$(echo "$CHANGED_GO_FILES" | xargs -n1 dirname 2>/dev/null | sort -u || true)
+
+for dir in $CHANGED_DIRS; do
+    if [ -d "$dir" ]; then
+        echo "  -> go vet in ./$dir"
+        go vet "./$dir" || {
+            echo "❌ [PRE-PUSH ERROR] go vet failed in ./$dir"
+            echo "   Please fix syntax/vet issues before pushing to avoid failing CI."
+            exit 1
+        }
+    fi
+done
+
+echo "✅ [PRE-PUSH] All modified packages passed go vet! Proceeding with push."

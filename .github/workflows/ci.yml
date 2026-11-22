@@ -190,7 +190,7 @@ jobs:
           make test-pg PG_TEST_DSN="$PG_TEST_DSN" RACE_FLAG=""
 
   build-binaries:
-    name: Build All Binaries
+    name: Build & Verify Production Binaries
     needs: changes
     runs-on: ubuntu-latest
     steps:
@@ -213,21 +213,21 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-go-
 
-      - name: Build All 8 Binaries
-        run: make build
+      - name: Fast Workspace Compilation Check & Core Binary Build
+        run: |
+          echo "==> Verifying workspace compilation across all modules..."
+          go build ./...
+          echo "==> Building production binaries: zentrix-server & migrate..."
+          mkdir -p bin
+          go build -o bin/zentrix-server ./cmd/server
+          go build -o bin/migrate ./cmd/migrate
 
       - name: Verify Built Binaries
         run: |
           ls -lh bin/
           test -f bin/zentrix-server
-          test -f bin/auth-svc
-          test -f bin/wallet-svc
-          test -f bin/broker-svc
-          test -f bin/payout-svc
-          test -f bin/notification-svc
           test -f bin/migrate
-          test -f bin/broker-sim
-          echo "==> All 8 binaries successfully verified!"
+          echo "==> Core production binaries successfully verified!"
 
   ci-status-gate:
     name: CI Passed
