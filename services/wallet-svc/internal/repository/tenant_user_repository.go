@@ -17,7 +17,9 @@ const (
 		SELECT tu.id, tu.tenant_id, tu.user_id, tu.external_user_uuid, tu.role, tu.referral_code,
 		       tu.parent_tenant_user_id, tu.tree_path, tu.linked_at, tu.status, tu.created_at, tu.updated_at,
 		       COALESCE(u.name, ''), COALESCE(u.email, ''),
-		       COALESCE((SELECT account_number FROM trading_accounts ta WHERE ta.tenant_user_id = tu.id LIMIT 1), '')
+		       COALESCE((SELECT account_number FROM trading_accounts ta WHERE ta.tenant_user_id = tu.id LIMIT 1), ''),
+		       COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE (ta.tenant_user_id = tu.id OR (tu.role = 'F1' AND ta.tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = tu.id))) AND t.type = 'TRADE'), 0),
+		       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED'), 0)
 		FROM tenant_users tu
 		LEFT JOIN users u ON u.id = tu.user_id
 	`
@@ -235,6 +237,8 @@ func scanTenantUserRow(row interface{ Scan(...any) error }) (*entity.TenantUser,
 		&user.UserName,
 		&user.UserEmail,
 		&user.AccountNumber,
+		&user.TotalLots,
+		&user.TotalCommission,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

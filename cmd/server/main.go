@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 	"github.com/labstack/echo/v4"
@@ -69,6 +71,33 @@ func main() {
 		logger.String("dbname", dbConfig.DBName),
 	)
 
+	// Ensure active tenant from ENV exists in database (Single-Broker white-label model)
+	tenantIDStr := getEnv("TENANT_ID", "00000000-0000-0000-0000-000000005101")
+	brokerCode := strings.ToLower(getEnv("BROKER_CODE", "sim"))
+	brokerName := getEnv("BROKER_NAME", "Zentrix Exchange")
+	if tenantID, err := uuid.Parse(tenantIDStr); err == nil {
+		var existingID uuid.UUID
+		err := sharedPool.QueryRow(initCtx, "SELECT id FROM tenants WHERE LOWER(code) = LOWER($1)", brokerCode).Scan(&existingID)
+		if err == nil && existingID != tenantID {
+			_, _ = sharedPool.Exec(initCtx, "UPDATE tenants SET code = code || '-archived-' || SUBSTRING(id::text, 1, 8) WHERE id = $1", existingID)
+		}
+		_, err = sharedPool.Exec(initCtx, `
+			INSERT INTO tenants (id, code, name, status, created_at, updated_at)
+			VALUES ($1, $2, $3, 'ACTIVE', NOW(), NOW())
+			ON CONFLICT (id) DO UPDATE
+			SET code = EXCLUDED.code, name = EXCLUDED.name, updated_at = NOW();
+		`, tenantID, brokerCode, brokerName)
+		if err != nil {
+			appLogger.Warn("failed to bootstrap tenant from ENV", logger.Error(err))
+		} else {
+			appLogger.Info("bootstrapped active tenant from ENV",
+				logger.String("tenant_id", tenantIDStr),
+				logger.String("broker_code", brokerCode),
+				logger.String("broker_name", brokerName),
+			)
+		}
+	}
+
 	sharedBus := messaging.NewMemoryBus(appLogger).WithOptions(
 		messaging.WithSyncDispatch(true),
 		messaging.WithHandlerTimeout(5*time.Second),
@@ -109,6 +138,7 @@ func main() {
 
 	notifMod, err := notifModule.New(
 		notifModule.WithSubscriber(sharedBus),
+		notifModule.WithDatabase(sharedPool),
 	)
 	if err != nil {
 		log.Fatalf("failed to initialize notification module: %v", err)
@@ -271,6 +301,20 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
 </html>`
 		return c.HTML(http.StatusOK, html)
 	}
+
+	e.GET("/", func(c echo.Context) error {
+		accept := c.Request().Header.Get("Accept")
+		if strings.Contains(accept, "application/json") {
+			return c.JSON(http.StatusOK, map[string]any{
+				"name":    "Zentrix Modular Monolith API Gateway",
+				"status":  "UP",
+				"docs":    "/swagger/index.html",
+				"health":  "/health",
+				"version": "v1",
+			})
+		}
+		return c.Redirect(http.StatusFound, "/swagger/index.html")
+	})
 
 	e.GET("/swagger", renderPortal)
 	e.GET("/swagger/", renderPortal)

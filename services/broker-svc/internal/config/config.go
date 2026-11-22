@@ -125,13 +125,32 @@ func LoadConfig() *Config {
 		config.Database.ConnMaxLifetimeMinutes = 60
 	}
 
-	webhooks, err := ParseWebhookSources(os.Getenv("BROKER_WEBHOOK_SECRETS"))
+	webhookEnv := os.Getenv("BROKER_WEBHOOK_SECRETS")
+	if webhookEnv == "" {
+		singleSecret := os.Getenv("BROKER_WEBHOOK_SECRET")
+		if singleSecret != "" {
+			brokerCode := strings.ToLower(getEnv("BROKER_CODE", "sim"))
+			tenantID := getEnv("TENANT_ID", "00000000-0000-0000-0000-000000005101")
+			webhookEnv = fmt.Sprintf("%s:%s:%s", brokerCode, tenantID, singleSecret)
+		}
+	}
+	webhooks, err := ParseWebhookSources(webhookEnv)
 	if err != nil {
 		log.Fatalf("BROKER_WEBHOOK_SECRETS: %v", err)
 	}
 	config.Webhooks = webhooks
 
-	statements, err := ParseStatementSources(os.Getenv("BROKER_STATEMENT_SOURCES"))
+	statementEnv := os.Getenv("BROKER_STATEMENT_SOURCES")
+	if statementEnv == "" {
+		singleURL := os.Getenv("BROKER_STATEMENT_URL")
+		singleToken := os.Getenv("BROKER_STATEMENT_TOKEN")
+		if singleURL != "" && singleToken != "" {
+			brokerCode := strings.ToLower(getEnv("BROKER_CODE", "sim"))
+			tenantID := getEnv("TENANT_ID", "00000000-0000-0000-0000-000000005101")
+			statementEnv = fmt.Sprintf("%s|%s|%s|%s", brokerCode, tenantID, singleURL, singleToken)
+		}
+	}
+	statements, err := ParseStatementSources(statementEnv)
 	if err != nil {
 		log.Fatalf("BROKER_STATEMENT_SOURCES: %v", err)
 	}

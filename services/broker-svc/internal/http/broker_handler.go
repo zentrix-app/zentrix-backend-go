@@ -3,8 +3,10 @@ package http
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -55,34 +57,29 @@ type BrokerSummaryDTO struct {
 
 // ListBrokers handles GET /api/v1/brokers
 func (h *BrokerHandler) ListBrokers(c echo.Context) error {
-	wh := "/api/v1/brokers/webhooks/exness"
+	brokerName := os.Getenv("BROKER_NAME")
+	if brokerName == "" {
+		brokerName = "Zentrix Exchange"
+	}
+	brokerCode := strings.ToLower(os.Getenv("BROKER_CODE"))
+	if brokerCode == "" {
+		brokerCode = "sim"
+	}
+	tenantID := os.Getenv("TENANT_ID")
+	if tenantID == "" {
+		tenantID = "00000000-0000-0000-0000-000000005101"
+	}
+	if tID, ok := h.tenants[brokerCode]; ok {
+		tenantID = tID.String()
+	}
+	wh := fmt.Sprintf("/api/v1/brokers/webhooks/%s", brokerCode)
+
 	brokers := []BrokerSummaryDTO{
 		{
-			BrokerID:   "b0000000-0000-0000-0000-000000000001",
-			Name:       "Exness",
-			Slug:       "exness",
+			BrokerID:   tenantID,
+			Name:       brokerName,
+			Slug:       brokerCode,
 			WebhookURL: &wh,
-			IsActive:   true,
-			Wallets:    []string{},
-		},
-		{
-			BrokerID:   "b0000000-0000-0000-0000-000000000002",
-			Name:       "Binance",
-			Slug:       "binance",
-			IsActive:   true,
-			Wallets:    []string{},
-		},
-		{
-			BrokerID:   "b0000000-0000-0000-0000-000000000003",
-			Name:       "Bybit",
-			Slug:       "bybit",
-			IsActive:   true,
-			Wallets:    []string{},
-		},
-		{
-			BrokerID:   "b0000000-0000-0000-0000-000000000004",
-			Name:       "OKX",
-			Slug:       "okx",
 			IsActive:   true,
 			Wallets:    []string{},
 		},

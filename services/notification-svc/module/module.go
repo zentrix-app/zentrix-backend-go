@@ -11,12 +11,14 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/redis/go-redis/v9"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/idempotency"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/sender"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/worker"
@@ -42,12 +44,20 @@ type Option func(*options)
 
 type options struct {
 	sub messaging.Subscriber
+	db  database.DBTX
 }
 
 // WithSubscriber allows injecting a shared subscriber.
 func WithSubscriber(sub messaging.Subscriber) Option {
 	return func(o *options) {
 		o.sub = sub
+	}
+}
+
+// WithDatabase allows injecting database connection pool for notification persistence.
+func WithDatabase(db database.DBTX) Option {
+	return func(o *options) {
+		o.db = db
 	}
 }
 
@@ -156,6 +166,11 @@ func New(opts ...Option) (*Module, error) {
 		cfg.Telegram.AdminChatID,
 		appLogger,
 	)
+	if opt.db != nil {
+		repo := repository.NewNotificationRepository(opt.db)
+		notifSvc.SetRepository(repo)
+		appLogger.Info("wired notification repository with database")
+	}
 
 	var sub messaging.Subscriber
 	var subOwned bool

@@ -165,6 +165,12 @@ func LoadConfig() *Config {
 	if uris := os.Getenv("AUTH_SSO_REDIRECT_URIS"); uris != "" {
 		config.Auth.SSO.AllowedRedirectURIs = splitNonEmpty(uris)
 	}
+	if len(config.Auth.SSO.AllowedRedirectURIs) == 0 {
+		config.Auth.SSO.AllowedRedirectURIs = []string{
+			"http://localhost:3000/auth/sso/callback",
+			"http://127.0.0.1:3000/auth/sso/callback",
+		}
+	}
 
 	if config.Auth.JwtPrivateKeyPEM == "" {
 		log.Fatal("AUTH_JWT_PRIVATE_KEY_FILE (or AUTH_JWT_PRIVATE_KEY) is required, see `make jwt-keys`")

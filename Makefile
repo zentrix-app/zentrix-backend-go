@@ -1,6 +1,6 @@
 .PHONY: all build build-server migrate-build compile-check docker-build docker-build-server docker-compile docker-compile-all \
         test test-server test-e2e test-pg lint hawk hawk-install lint-all tidy clean migrate jwt-keys \
-        sim-setup sim-seed-db run-broker-sim sim-login run-server run-auth run-wallet run-broker run-payout run-notif \
+        sim-setup sim-seed-db seed-personas run-broker-sim sim-login run-server run-auth run-wallet run-broker run-payout run-notif \
         compose-up compose-down compose-logs compose-logs-server compose-ps run-infra stop-infra swagger hooks
 
 # ------------------------------------------------------------------------------
@@ -73,6 +73,9 @@ test-server:
 test-e2e:
 	@./scripts/test-e2e-monoservice.sh $${TARGET_URL:-http://127.0.0.1:8000}
 
+test-e2e-full:
+	@./scripts/test-e2e-full-flow.sh
+
 test-pg:
 	@test -n "$(PG_TEST_DSN)" || (echo "PG_TEST_DSN is required" && exit 1)
 	@for svc in auth-svc broker-svc payout-svc; do \
@@ -143,10 +146,16 @@ jwt-keys:
 sim-setup:
 	@go run ./tools/broker-sim setup -dir .
 	@$(MAKE) --no-print-directory sim-seed-db
+	@$(MAKE) --no-print-directory seed-personas
 
 sim-seed-db:
 	@docker exec -i zentrix-postgres psql -q -U admin -d zentrix -v ON_ERROR_STOP=1 < .sim-seed.sql \
 		&& echo "==> Seeded broker simulator tenant in Postgres" \
+		|| (echo "!! Seeding failed: is Postgres running (make compose-up)?"; exit 1)
+
+seed-personas:
+	@docker exec -i zentrix-postgres psql -q -U admin -d zentrix -v ON_ERROR_STOP=1 < scripts/postgres/seed_personas.sql \
+		&& echo "==> Seeded 3 demo personas (F0, F1, F2) in Postgres and purged redundant data" \
 		|| (echo "!! Seeding failed: is Postgres running (make compose-up)?"; exit 1)
 
 run-broker-sim:

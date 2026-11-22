@@ -36,4 +36,9 @@ func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvid
 	admin := middleware.RequireAdminToken(jwtManager)
 	notifications.POST("/test-send", handler.SendTestNotification, admin)
 	notifications.POST("/preview", handler.PreviewTemplate, admin)
+
+	userAuth := middleware.RequireAuth(jwtManager)
+	notifications.GET("", handler.ListNotifications, userAuth)
+	notifications.PATCH("/:id/read", handler.MarkAsRead, userAuth)
+	notifications.POST("/read-all", handler.MarkAllAsRead, userAuth)
 }

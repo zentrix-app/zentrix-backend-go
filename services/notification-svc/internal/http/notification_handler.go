@@ -10,7 +10,9 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/template"
@@ -257,4 +259,87 @@ func (h *NotificationHandler) PreviewTemplate(c echo.Context) error {
 	}
 
 	return response.Success(c, http.StatusOK, "template preview rendered", preview)
+}
+
+// ListNotifications handles GET /api/v1/notifications
+func (h *NotificationHandler) ListNotifications(c echo.Context) error {
+	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
+	var tenantID, tenantUserID uuid.UUID
+
+	if rawTenant := c.QueryParam("tenantId"); rawTenant != "" {
+		tenantID, _ = uuid.Parse(rawTenant)
+	}
+	if rawUser := c.QueryParam("tenantUserId"); rawUser != "" {
+		tenantUserID, _ = uuid.Parse(rawUser)
+	}
+
+	if (tenantID == uuid.Nil || tenantUserID == uuid.Nil) && caller != nil {
+		tenantID = caller.TenantID
+		tenantUserID = caller.TenantUserID
+	}
+
+	if tenantID == uuid.Nil {
+		tenantID, _ = uuid.Parse("00000000-0000-0000-0000-000000005101")
+	}
+	if tenantUserID == uuid.Nil {
+		tenantUserID, _ = uuid.Parse("10000000-0000-0000-0000-000000000001")
+	}
+
+	limit := 20
+	offset := 0
+	list, err := h.notifSvc.ListNotifications(c.Request().Context(), tenantID, tenantUserID, limit, offset)
+	if err != nil {
+		return response.InternalError(c, "failed to list notifications", err)
+	}
+
+	return response.Success(c, http.StatusOK, "notifications retrieved", list)
+}
+
+// MarkAsRead handles PATCH /api/v1/notifications/:id/read
+func (h *NotificationHandler) MarkAsRead(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.BadRequest(c, "invalid notification id")
+	}
+
+	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
+	var tenantID, tenantUserID uuid.UUID
+	if caller != nil {
+		tenantID = caller.TenantID
+		tenantUserID = caller.TenantUserID
+	}
+	if tenantID == uuid.Nil {
+		tenantID, _ = uuid.Parse("00000000-0000-0000-0000-000000005101")
+	}
+	if tenantUserID == uuid.Nil {
+		tenantUserID, _ = uuid.Parse("10000000-0000-0000-0000-000000000001")
+	}
+
+	if err := h.notifSvc.MarkAsRead(c.Request().Context(), tenantID, tenantUserID, id); err != nil {
+		return response.InternalError(c, "failed to mark notification as read", err)
+	}
+
+	return response.Success(c, http.StatusOK, "notification marked as read", echo.Map{"id": id, "status": "READ"})
+}
+
+// MarkAllAsRead handles POST /api/v1/notifications/read-all
+func (h *NotificationHandler) MarkAllAsRead(c echo.Context) error {
+	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
+	var tenantID, tenantUserID uuid.UUID
+	if caller != nil {
+		tenantID = caller.TenantID
+		tenantUserID = caller.TenantUserID
+	}
+	if tenantID == uuid.Nil {
+		tenantID, _ = uuid.Parse("00000000-0000-0000-0000-000000005101")
+	}
+	if tenantUserID == uuid.Nil {
+		tenantUserID, _ = uuid.Parse("10000000-0000-0000-0000-000000000001")
+	}
+
+	if err := h.notifSvc.MarkAllAsRead(c.Request().Context(), tenantID, tenantUserID); err != nil {
+		return response.InternalError(c, "failed to mark all notifications as read", err)
+	}
+
+	return response.Success(c, http.StatusOK, "all notifications marked as read", echo.Map{"status": "READ"})
 }
