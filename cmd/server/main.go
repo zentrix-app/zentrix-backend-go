@@ -302,6 +302,20 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
 		return c.HTML(http.StatusOK, html)
 	}
 
+	e.GET("/", func(c echo.Context) error {
+		accept := c.Request().Header.Get("Accept")
+		if strings.Contains(accept, "application/json") {
+			return c.JSON(http.StatusOK, map[string]any{
+				"name":    "Zentrix Modular Monolith API Gateway",
+				"status":  "UP",
+				"docs":    "/swagger/index.html",
+				"health":  "/health",
+				"version": "v1",
+			})
+		}
+		return c.Redirect(http.StatusFound, "/swagger/index.html")
+	})
+
 	e.GET("/swagger", renderPortal)
 	e.GET("/swagger/", renderPortal)
 	e.GET("/swagger/index.html", renderPortal)

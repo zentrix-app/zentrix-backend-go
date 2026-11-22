@@ -146,6 +146,7 @@ jwt-keys:
 sim-setup:
 	@go run ./tools/broker-sim setup -dir .
 	@$(MAKE) --no-print-directory sim-seed-db
+	@$(MAKE) --no-print-directory seed-personas
 
 sim-seed-db:
 	@docker exec -i zentrix-postgres psql -q -U admin -d zentrix -v ON_ERROR_STOP=1 < .sim-seed.sql \

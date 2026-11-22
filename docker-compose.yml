@@ -72,6 +72,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runner
     image: ${SERVER_IMAGE_BLUE:-zentrix/server:latest}
     container_name: zentrix-server-blue
     restart: unless-stopped
@@ -83,6 +84,7 @@ services:
       migrate:
         condition: service_completed_successfully
     environment:
+      - APP_ENV=${APP_ENV:-local}
       - PORT=8080
       - DB_HOST=postgres
       - DB_PORT=5432
@@ -95,6 +97,7 @@ services:
       - REDIS_PASSWORD=redispass
       - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
       - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
+      - AUTH_SSO_REDIRECT_URIS=${AUTH_SSO_REDIRECT_URIS:-http://localhost:3000/auth/sso/callback}
       - SWAGGER_USER=${SWAGGER_USER:-}
       - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
       - LOG_LEVEL=info
@@ -119,6 +122,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runner
     image: ${SERVER_IMAGE_GREEN:-zentrix/server:latest}
     container_name: zentrix-server-green
     restart: unless-stopped
@@ -130,6 +134,7 @@ services:
       migrate:
         condition: service_completed_successfully
     environment:
+      - APP_ENV=${APP_ENV:-local}
       - PORT=8080
       - DB_HOST=postgres
       - DB_PORT=5432
@@ -142,6 +147,7 @@ services:
       - REDIS_PASSWORD=redispass
       - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
       - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
+      - AUTH_SSO_REDIRECT_URIS=${AUTH_SSO_REDIRECT_URIS:-http://localhost:3000/auth/sso/callback}
       - SWAGGER_USER=${SWAGGER_USER:-}
       - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
       - LOG_LEVEL=info
@@ -166,6 +172,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runner
     image: ${SERVER_IMAGE_STAGING:-ghcr.io/zentrix-app/zentrix-server:stag-latest}
     container_name: zentrix-server-staging
     restart: unless-stopped
@@ -175,6 +182,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      - APP_ENV=${APP_ENV:-local}
       - PORT=8080
       - DB_HOST=postgres
       - DB_PORT=5432
@@ -188,6 +196,7 @@ services:
       - REDIS_PASSWORD=redispass
       - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
       - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
+      - AUTH_SSO_REDIRECT_URIS=${AUTH_SSO_REDIRECT_URIS:-http://localhost:3000/auth/sso/callback}
       - SWAGGER_USER=${SWAGGER_USER:-}
       - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
       - LOG_LEVEL=debug
@@ -254,6 +263,7 @@ services:
       - zentrix-net
 
   cloudflared:
+    profiles: ["tunnel"]
     logging: *default-logging
     image: cloudflare/cloudflared:latest
     container_name: zentrix-cloudflared

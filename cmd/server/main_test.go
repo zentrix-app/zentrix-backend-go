@@ -88,6 +88,30 @@ func TestSwaggerPortalModuleWrapper(t *testing.T) {
 
 	wrapper.Mount(e)
 
+	// Test root GET / redirects to Swagger portal by default
+	{
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusFound {
+			t.Errorf("expected 302 Found for root /, got %d", rec.Code)
+		}
+		if loc := rec.Header().Get("Location"); loc != "/swagger/index.html" {
+			t.Errorf("expected Location /swagger/index.html, got %s", loc)
+		}
+	}
+
+	// Test root GET / with Accept: application/json returns JSON summary
+	{
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Accept", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected 200 OK for root / with JSON accept, got %d", rec.Code)
+		}
+	}
+
 	for _, path := range []string{"/swagger", "/swagger/", "/swagger/index.html"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
