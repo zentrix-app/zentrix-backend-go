@@ -32,7 +32,7 @@ migrate-build: | bin
 
 compile-check:
 	@for mod in $(TEST_MODULES); do \
-		(cd $$mod && go build ./...) || exit 1; \
+		(cd $$mod && go build -o /dev/null ./...) || exit 1; \
 	done
 	@echo "==> All modules compiled successfully!"
 
