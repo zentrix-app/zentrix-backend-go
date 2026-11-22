@@ -1,0 +1,114 @@
+package middleware
+
+import (
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+
+	"github.com/labstack/echo/v4"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestSwaggerBasicAuth(t *testing.T) {
+	e := echo.New()
+	dummyHandler := func(c echo.Context) error {
+		return c.String(http.StatusOK, "welcome")
+	}
+
+	t.Run("NonSwaggerPath_BypassesAuthEvenWhenEnvSet", func(t *testing.T) {
+		t.Setenv("SWAGGER_USER", "admin")
+		t.Setenv("SWAGGER_PASSWORD", "secret123")
+
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		mw := SwaggerBasicAuth()
+		handler := mw(dummyHandler)
+
+		err := handler(c)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "welcome", rec.Body.String())
+	})
+
+	t.Run("SwaggerPath_UnsetEnv_AllowsPublicAccess", func(t *testing.T) {
+		os.Unsetenv("SWAGGER_USER")
+		os.Unsetenv("SWAGGER_PASSWORD")
+
+		req := httptest.NewRequest(http.MethodGet, "/swagger/index.html", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		mw := SwaggerBasicAuth()
+		handler := mw(dummyHandler)
+
+		err := handler(c)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
+
+	t.Run("SwaggerPath_EnvSet_MissingAuthHeader_Returns401", func(t *testing.T) {
+		t.Setenv("SWAGGER_USER", "zentrix")
+		t.Setenv("SWAGGER_PASSWORD", "supersecret")
+
+		req := httptest.NewRequest(http.MethodGet, "/swagger/index.html", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		mw := SwaggerBasicAuth()
+		handler := mw(dummyHandler)
+
+		err := handler(c)
+		require.Error(t, err)
+
+		he, ok := err.(*echo.HTTPError)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusUnauthorized, he.Code)
+		assert.Equal(t, defaultSwaggerRealm, rec.Header().Get(echo.HeaderWWWAuthenticate))
+	})
+
+	t.Run("SwaggerPath_EnvSet_InvalidCredentials_Returns401", func(t *testing.T) {
+		t.Setenv("SWAGGER_USER", "zentrix")
+		t.Setenv("SWAGGER_PASSWORD", "supersecret")
+
+		req := httptest.NewRequest(http.MethodGet, "/swagger/auth/doc.json", nil)
+		authHeader := "Basic " + base64.StdEncoding.EncodeToString([]byte("zentrix:wrongpass"))
+		req.Header.Set(echo.HeaderAuthorization, authHeader)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		mw := SwaggerBasicAuth()
+		handler := mw(dummyHandler)
+
+		err := handler(c)
+		require.Error(t, err)
+
+		he, ok := err.(*echo.HTTPError)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusUnauthorized, he.Code)
+		assert.Equal(t, defaultSwaggerRealm, rec.Header().Get(echo.HeaderWWWAuthenticate))
+	})
+
+	t.Run("SwaggerPath_EnvSet_ValidCredentials_Returns200", func(t *testing.T) {
+		t.Setenv("SWAGGER_USER", "zentrix")
+		t.Setenv("SWAGGER_PASSWORD", "supersecret")
+
+		req := httptest.NewRequest(http.MethodGet, "/swagger/auth/doc.json", nil)
+		authHeader := "Basic " + base64.StdEncoding.EncodeToString([]byte("zentrix:supersecret"))
+		req.Header.Set(echo.HeaderAuthorization, authHeader)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		mw := SwaggerBasicAuth()
+		handler := mw(dummyHandler)
+
+		err := handler(c)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "welcome", rec.Body.String())
+	})
+}

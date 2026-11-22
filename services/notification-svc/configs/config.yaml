@@ -8,11 +8,20 @@ logger:
   level: "info"
   stdout: true
 
-kafka:
-  brokers:
-    - "localhost:9094"
+events:
   topic: "notification-events"
   group_id: "notification-service-group"
+
+redis:
+  enabled: false
+  host: "localhost"
+  port: "6379"
+  password: "redispass"
+  db: 0
+
+idempotency:
+  ttl: 24h
+  prefix: "notif:event:"
 
 email:
   provider: "mock" # "mock" hoặc "smtp"

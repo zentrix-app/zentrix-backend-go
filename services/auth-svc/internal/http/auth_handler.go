@@ -183,6 +183,33 @@ func (h *AuthHandler) RefreshToken(ctx echo.Context) error {
 	return response.Success(ctx, http.StatusOK, service.SuccessMessage, result)
 }
 
+// Logout godoc
+// @Summary Revoke Refresh Token
+// @Description Invalidates a refresh token so it cannot be used again to issue new tokens.
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param request body dto.LogoutRequest true "Refresh Token to Revoke"
+// @Success 200 {object} response.ResponseModel "Logout success"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Router /auth/logout [post]
+func (h *AuthHandler) Logout(ctx echo.Context) error {
+	var req dto.LogoutRequest
+	if err := ctx.Bind(&req); err != nil {
+		return response.BadRequest(ctx, "invalid request body")
+	}
+	req.RefreshToken = strings.TrimSpace(req.RefreshToken)
+	if req.RefreshToken == "" {
+		return response.BadRequest(ctx, "refresh_token is required")
+	}
+
+	if err := h.authService.Logout(ctx.Request().Context(), &req); err != nil {
+		return mapAuthError(ctx, err)
+	}
+
+	return response.Success(ctx, http.StatusOK, "logged out successfully", nil)
+}
+
 // GetProfile godoc
 // @Summary Get Current Authenticated User Profile
 // @Description Retrieves profile information of the authenticated user from JWT token.

@@ -97,7 +97,6 @@ func InitLogger(config LoggerConfig) *zap.Logger {
 	var cores []zapcore.Core
 	var setupErr error
 
-	// File rotation via lumberjack
 	if config.File != "" && config.Path != "" {
 		if err := os.MkdirAll(config.Path, 0755); err != nil {
 			setupErr = err
@@ -119,7 +118,6 @@ func InitLogger(config LoggerConfig) *zap.Logger {
 		cores = append(cores, fileCore)
 	}
 
-	// Stdout output
 	if config.Stdout || len(cores) == 0 {
 		encoder := zapcore.NewConsoleEncoder(encoderConfig)
 		if config.Format == "json" {

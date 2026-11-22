@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/entity"
@@ -25,11 +26,15 @@ var (
 // Store persists what the broker reports. It works on the shared database
 // (trading_accounts, broker_clients, broker_statements; reads tenant_users).
 type Store interface {
+	// WithinTransaction runs fn in one transaction; row locks last until it returns.
+	WithinTransaction(ctx context.Context, fn func(context.Context) error) error
 	UpsertClient(ctx context.Context, tenantID uuid.UUID, c entity.ClientUpsert, reportedAt time.Time) error
 	// FindAccount returns nil, nil when the account is unknown.
 	FindAccount(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*entity.TradingAccount, error)
+	// FindAccountForUpdate is FindAccount plus a row lock (inside WithinTransaction).
+	FindAccountForUpdate(ctx context.Context, tenantID uuid.UUID, accountNumber string) (*entity.TradingAccount, error)
 	// CreateAccountIfAbsent inserts acc unless the account number exists, and
-	// returns the stored row either way (safe under concurrent first trades).
+	// returns the stored row either way (locked when inside a transaction).
 	CreateAccountIfAbsent(ctx context.Context, acc *entity.TradingAccount) (*entity.TradingAccount, error)
 	SaveAccount(ctx context.Context, acc *entity.TradingAccount) error
 	// FindMembershipByClient returns the membership whose SSO subject is the
@@ -59,16 +64,31 @@ func (r *Result) reject(kind, ref string, err error) {
 	r.Errors = append(r.Errors, LineResult{Kind: kind, Ref: ref, Reason: err.Error()})
 }
 
-// Processor turns broker data into accounts, clients and rebate events.
-type Processor struct {
-	store     Store
-	publisher messaging.Publisher
-	logger    logger.Logger
-	now       func() time.Time
+// ProcessorOption configures Processor.
+type ProcessorOption func(*Processor)
+
+// WithOutbox configures Transactional Outbox persistence for rebate events.
+func WithOutbox(outbox database.OutboxRepository) ProcessorOption {
+	return func(p *Processor) {
+		p.outboxRepo = outbox
+	}
 }
 
-func NewProcessor(store Store, pub messaging.Publisher, log logger.Logger) *Processor {
-	return &Processor{store: store, publisher: pub, logger: log, now: time.Now}
+// Processor turns broker data into accounts, clients and rebate events.
+type Processor struct {
+	store      Store
+	publisher  messaging.Publisher
+	outboxRepo database.OutboxRepository
+	logger     logger.Logger
+	now        func() time.Time
+}
+
+func NewProcessor(store Store, pub messaging.Publisher, log logger.Logger, opts ...ProcessorOption) *Processor {
+	p := &Processor{store: store, publisher: pub, logger: log, now: time.Now}
+	for _, opt := range opts {
+		opt(p)
+	}
+	return p
 }
 
 // ProcessWebhook handles a pushed batch. Clawbacks are not accepted here: the
@@ -158,13 +178,35 @@ func (p *Processor) ProcessStatement(ctx context.Context, tenantID uuid.UUID, st
 		a := st.Accounts[i]
 		err = apply("account", a.AccountNumber, p.account(ctx, tenantID, a))
 	}
+
+	var outboxBatch []*database.OutboxMessage
 	for i := 0; err == nil && i < len(st.Trades); i++ {
 		t := st.Trades[i]
-		err = apply("trade", t.Ticket, p.trade(ctx, tenantID, t))
+		if p.outboxRepo != nil {
+			msg, tErr := p.buildTradeOutboxMessage(ctx, tenantID, t)
+			if tErr == nil && msg != nil {
+				outboxBatch = append(outboxBatch, msg)
+				res.Accepted++
+				continue
+			}
+			err = apply("trade", t.Ticket, tErr)
+		} else {
+			err = apply("trade", t.Ticket, p.trade(ctx, tenantID, t))
+		}
 	}
 	for i := 0; err == nil && i < len(st.Clawbacks); i++ {
 		c := st.Clawbacks[i]
-		err = apply("clawback", c.ID(st.StatementDate), p.clawback(ctx, tenantID, c, st.StatementDate))
+		if p.outboxRepo != nil {
+			msg, cErr := p.buildClawbackOutboxMessage(ctx, tenantID, c, st.StatementDate)
+			if cErr == nil && msg != nil {
+				outboxBatch = append(outboxBatch, msg)
+				res.Accepted++
+				continue
+			}
+			err = apply("clawback", c.ID(st.StatementDate), cErr)
+		} else {
+			err = apply("clawback", c.ID(st.StatementDate), p.clawback(ctx, tenantID, c, st.StatementDate))
+		}
 	}
 	if err != nil {
 		p.recordFailure(ctx, rec, err)
@@ -176,7 +218,18 @@ func (p *Processor) ProcessStatement(ctx context.Context, tenantID uuid.UUID, st
 	if res.Rejected > 0 {
 		rec.Status = entity.StatementPartial
 	}
-	if err := p.store.RecordStatement(ctx, rec); err != nil {
+
+	if len(outboxBatch) > 0 && p.outboxRepo != nil {
+		err = p.inTx(ctx, func(txCtx context.Context) error {
+			if err := p.outboxRepo.SaveBatch(txCtx, nil, outboxBatch); err != nil {
+				return err
+			}
+			return p.store.RecordStatement(txCtx, rec)
+		})
+	} else {
+		err = p.store.RecordStatement(ctx, rec)
+	}
+	if err != nil {
 		return nil, infra(err)
 	}
 	return res, nil
@@ -185,15 +238,37 @@ func (p *Processor) ProcessStatement(ctx context.Context, tenantID uuid.UUID, st
 // IngestTrades handles trades from an admin CSV upload.
 func (p *Processor) IngestTrades(ctx context.Context, tenantID uuid.UUID, trades []entity.TradeLine) (*Result, error) {
 	res := &Result{}
+	var outboxBatch []*database.OutboxMessage
 	for _, t := range trades {
-		if err := p.trade(ctx, tenantID, t); err != nil {
-			if isInfra(err) {
-				return nil, err
+		if p.outboxRepo != nil {
+			msg, err := p.buildTradeOutboxMessage(ctx, tenantID, t)
+			if err != nil {
+				if isInfra(err) {
+					return nil, err
+				}
+				res.reject("trade", t.Ticket, err)
+				continue
 			}
-			res.reject("trade", t.Ticket, err)
-			continue
+			outboxBatch = append(outboxBatch, msg)
+			res.Accepted++
+		} else {
+			if err := p.trade(ctx, tenantID, t); err != nil {
+				if isInfra(err) {
+					return nil, err
+				}
+				res.reject("trade", t.Ticket, err)
+				continue
+			}
+			res.Accepted++
 		}
-		res.Accepted++
+	}
+
+	if len(outboxBatch) > 0 && p.outboxRepo != nil {
+		if err := p.inTx(ctx, func(txCtx context.Context) error {
+			return p.outboxRepo.SaveBatch(txCtx, nil, outboxBatch)
+		}); err != nil {
+			return nil, infra(err)
+		}
 	}
 	return res, nil
 }
@@ -202,8 +277,6 @@ func (p *Processor) IngestTrades(ctx context.Context, tenantID uuid.UUID, trades
 func (p *Processor) ListPartners(ctx context.Context, tenantID uuid.UUID) ([]entity.PartnerView, error) {
 	return p.store.ListPartners(ctx, tenantID)
 }
-
-// --- lines ---
 
 func (p *Processor) client(ctx context.Context, tenantID uuid.UUID, c entity.ClientUpsert, reportedAt time.Time) error {
 	if err := c.Validate(); err != nil {
@@ -221,44 +294,44 @@ func (p *Processor) account(ctx context.Context, tenantID uuid.UUID, a entity.Ac
 		return infra(err)
 	}
 
-	acc, err := p.store.FindAccount(ctx, tenantID, a.AccountNumber)
-	if err != nil {
-		return infra(err)
-	}
-	if acc == nil {
-		created := &entity.TradingAccount{
-			ID: uuid.New(), TenantID: tenantID, TenantUserID: owner, ExternalClientID: &a.ClientID,
-			AccountNumber: a.AccountNumber, Platform: &a.Platform, AccountType: a.AccountType,
-			Currency: a.Currency, Status: a.Status,
-		}
-		stored, err := p.store.CreateAccountIfAbsent(ctx, created)
+	return p.inTx(ctx, func(ctx context.Context) error {
+		acc, err := p.store.FindAccountForUpdate(ctx, tenantID, a.AccountNumber)
 		if err != nil {
 			return infra(err)
 		}
-		if stored.ID == created.ID {
-			return nil
+		if acc == nil {
+			fresh := &entity.TradingAccount{
+				ID: uuid.New(), TenantID: tenantID, TenantUserID: owner, ExternalClientID: &a.ClientID,
+				AccountNumber: a.AccountNumber, Platform: &a.Platform, AccountType: a.AccountType,
+				Currency: a.Currency, Status: a.Status,
+			}
+			if acc, err = p.store.CreateAccountIfAbsent(ctx, fresh); err != nil {
+				return infra(err)
+			}
+			if acc.ID == fresh.ID {
+				return nil
+			}
 		}
-		acc = stored // created concurrently; reconcile below
-	}
 
-	// An account never moves to another client.
-	if acc.ExternalClientID != nil && *acc.ExternalClientID != a.ClientID {
-		return ErrAccountOwnerConflict
-	}
-	if acc.TenantUserID != nil && (owner == nil || *acc.TenantUserID != *owner) {
-		return ErrAccountOwnerConflict
-	}
-	if acc.AccountType != a.AccountType || acc.Currency != a.Currency {
-		return ErrAccountTypeChange
-	}
+		// An account never moves to another client.
+		if acc.ExternalClientID != nil && *acc.ExternalClientID != a.ClientID {
+			return ErrAccountOwnerConflict
+		}
+		if acc.TenantUserID != nil && (owner == nil || *acc.TenantUserID != *owner) {
+			return ErrAccountOwnerConflict
+		}
+		if acc.AccountType != a.AccountType || acc.Currency != a.Currency {
+			return ErrAccountTypeChange
+		}
 
-	acc.ExternalClientID = &a.ClientID
-	acc.Platform = &a.Platform
-	acc.Status = a.Status
-	if acc.TenantUserID == nil {
-		acc.TenantUserID = owner
-	}
-	return infra(p.store.SaveAccount(ctx, acc))
+		acc.ExternalClientID = &a.ClientID
+		acc.Platform = &a.Platform
+		acc.Status = a.Status
+		if acc.TenantUserID == nil {
+			acc.TenantUserID = owner
+		}
+		return infra(p.store.SaveAccount(ctx, acc))
+	})
 }
 
 func (p *Processor) trade(ctx context.Context, tenantID uuid.UUID, t entity.TradeLine) error {
@@ -317,13 +390,34 @@ func (p *Processor) resolveAccount(ctx context.Context, tenantID uuid.UUID, t en
 			return nil, infra(err)
 		}
 		if owner != nil {
-			acc.TenantUserID = owner
-			if err := p.store.SaveAccount(ctx, acc); err != nil {
-				return nil, infra(err)
-			}
+			return p.claimOwner(ctx, acc, owner)
 		}
 	}
 	return acc, nil
+}
+
+// claimOwner sets the member on the locked row, so a concurrent ACCOUNT_UPSERT
+// (status, platform) is not overwritten by this stale copy.
+func (p *Processor) claimOwner(ctx context.Context, acc *entity.TradingAccount, owner *uuid.UUID) (*entity.TradingAccount, error) {
+	var locked *entity.TradingAccount
+	err := p.inTx(ctx, func(ctx context.Context) error {
+		var err error
+		if locked, err = p.store.FindAccountForUpdate(ctx, acc.TenantID, acc.AccountNumber); err != nil {
+			return infra(err)
+		}
+		if locked == nil {
+			return infra(fmt.Errorf("trading account %s vanished", acc.AccountNumber))
+		}
+		if locked.TenantUserID != nil {
+			return nil
+		}
+		locked.TenantUserID = owner
+		return infra(p.store.SaveAccount(ctx, locked))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return locked, nil
 }
 
 func (p *Processor) clawback(ctx context.Context, tenantID uuid.UUID, c entity.ClawbackLine, statementDate string) error {
@@ -358,16 +452,121 @@ func (p *Processor) clawback(ctx context.Context, tenantID uuid.UUID, c entity.C
 	return p.publish(ctx, &ev)
 }
 
+func (p *Processor) buildTradeOutboxMessage(ctx context.Context, tenantID uuid.UUID, t entity.TradeLine) (*database.OutboxMessage, error) {
+	if err := t.Validate(); err != nil {
+		return nil, err
+	}
+	acc, err := p.resolveAccount(ctx, tenantID, t)
+	if err != nil {
+		return nil, err
+	}
+
+	ev := contracts.RebateEvent{
+		SchemaVersion: contracts.CurrentSchemaVersion,
+		Type:          contracts.RebateEventTrade,
+		TenantID:      tenantID,
+		Trade: &contracts.TradeClosed{
+			TenantUserID:     acc.TenantUserID,
+			TradingAccountID: acc.ID,
+			AccountNumber:    acc.AccountNumber,
+			Ticket:           t.Ticket,
+			Symbol:           strings.ToUpper(t.Symbol),
+			Lots:             t.Lots,
+			OpenTime:         t.OpenTime,
+			CloseTime:        t.CloseTime.UTC(),
+			RebateAmount:     t.RebateAmount,
+			RebateCurrency:   t.RebateCurrency,
+		},
+	}
+	if err := ev.Validate(); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return nil, infra(err)
+	}
+	return &database.OutboxMessage{
+		ID:        uuid.New(),
+		Service:   contracts.ServiceBroker,
+		Topic:     contracts.TopicRebateEvents,
+		Key:       ev.PartitionKey(),
+		Payload:   payload,
+		Status:    database.OutboxStatusPending,
+		CreatedAt: p.now().UTC(),
+	}, nil
+}
+
+func (p *Processor) buildClawbackOutboxMessage(ctx context.Context, tenantID uuid.UUID, c entity.ClawbackLine, statementDate string) (*database.OutboxMessage, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	acc, err := p.store.FindAccount(ctx, tenantID, c.AccountNumber)
+	if err != nil {
+		return nil, infra(err)
+	}
+	if acc == nil {
+		return nil, ErrUnknownAccount
+	}
+	if acc.Currency != c.Currency {
+		return nil, fmt.Errorf("currency %s does not match account currency %s", c.Currency, acc.Currency)
+	}
+
+	ev := contracts.RebateEvent{
+		SchemaVersion: contracts.CurrentSchemaVersion,
+		Type:          contracts.RebateEventClawback,
+		TenantID:      tenantID,
+		Clawback: &contracts.RebateClawback{
+			ClawbackID:     c.ID(statementDate),
+			OriginalTicket: c.OriginalTicket,
+			AccountNumber:  acc.AccountNumber,
+			Amount:         c.Amount,
+			Currency:       c.Currency,
+			Reason:         c.Reason,
+			StatementDate:  statementDate,
+		},
+	}
+	if err := ev.Validate(); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return nil, infra(err)
+	}
+	return &database.OutboxMessage{
+		ID:        uuid.New(),
+		Service:   contracts.ServiceBroker,
+		Topic:     contracts.TopicRebateEvents,
+		Key:       ev.PartitionKey(),
+		Payload:   payload,
+		Status:    database.OutboxStatusPending,
+		CreatedAt: p.now().UTC(),
+	}, nil
+}
+
 func (p *Processor) publish(ctx context.Context, ev *contracts.RebateEvent) error {
 	if err := ev.Validate(); err != nil {
 		return err
 	}
-	if p.publisher == nil {
-		return infra(errors.New("no message publisher configured"))
-	}
 	payload, err := json.Marshal(ev)
 	if err != nil {
 		return infra(err)
+	}
+
+	if p.outboxRepo != nil {
+		msg := &database.OutboxMessage{
+			ID:        uuid.New(),
+			Service:   contracts.ServiceBroker,
+			Topic:     contracts.TopicRebateEvents,
+			Key:       ev.PartitionKey(),
+			Payload:   payload,
+			Status:    database.OutboxStatusPending,
+			CreatedAt: p.now().UTC(),
+		}
+		return infra(p.outboxRepo.Save(ctx, nil, msg))
+	}
+
+	if p.publisher == nil {
+		return infra(errors.New("no message publisher configured"))
 	}
 	return infra(p.publisher.Publish(ctx, contracts.TopicRebateEvents, ev.PartitionKey(), payload))
 }
@@ -379,8 +578,6 @@ func (p *Processor) recordFailure(ctx context.Context, rec *entity.StatementReco
 		p.logger.Error("record failed statement", logger.Error(err))
 	}
 }
-
-// --- helpers ---
 
 // infraError marks database / broker failures: the whole request fails (5xx)
 // so the sender retries, instead of the line being reported as bad data.
@@ -396,8 +593,18 @@ func infra(err error) error {
 	return &infraError{err}
 }
 
-// IsInfra reports whether err is an infrastructure failure (retry later).
-func IsInfra(err error) bool { return isInfra(err) }
+// inTx runs fn in a store transaction; a begin/commit failure is infra.
+func (p *Processor) inTx(ctx context.Context, fn func(context.Context) error) error {
+	var fnErr error
+	err := p.store.WithinTransaction(ctx, func(ctx context.Context) error {
+		fnErr = fn(ctx)
+		return fnErr
+	})
+	if fnErr != nil {
+		return fnErr
+	}
+	return infra(err)
+}
 
 func isInfra(err error) bool {
 	var ie *infraError

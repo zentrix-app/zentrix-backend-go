@@ -52,3 +52,11 @@ coverage.txt
 log/
 */log/
 
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Ephemeral teamwork runtime files
+.agents/teamwork/

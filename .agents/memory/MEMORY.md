@@ -5,17 +5,17 @@
 - [user] Communication language is Vietnamese; code, comments, and identifiers in English → user-preferences.md
 
 ## Project
-- [project] Standard Go monorepo prefix is github.com/zentrix-app/zentrix-backend-go with 9 modules in go.work → project-conventions.md
+- [project] Standard Go monorepo prefix is github.com/zentrix-app/zentrix-backend-go with 10 modules in go.work (including cmd/server) → project-conventions.md
 - [project] Flat idiomatic Go layout with internal/entity, repository, and http handlers (no domain/ wrapper) → project-conventions.md
-- [project] 100% Echo v4 HTTP transport across all 5 microservices; zero Fiber → project-conventions.md
+- [project] 100% Echo v4 HTTP transport across all 5 modules and monoservice; zero Fiber → project-conventions.md
 - [project] Native SQL with pgx/v5 (pgxpool.Pool, DBTX, ResolveExecutor, WithinTransaction); zero GORM → project-conventions.md
-- [project] Explicit Manual DI without Wire code generation (di/app.go or cmd/main.go) → project-conventions.md
+- [project] Explicit Manual DI without Wire code generation (services/*/module, run by pkg/core/app) → project-conventions.md
 - [project] Financial math uses NUMERIC(20,6) with 6-decimal floor rounding and remainder to parent → project-conventions.md
-- [project] Microservices architecture: auth (:8080), wallet (:8081), broker (:8082), payout (:8083), notification (:8084) → tech-decisions.md
-- [project] Transactional Outbox pattern (outbox_messages, FOR UPDATE SKIP LOCKED) with Kafka KRaft → project-conventions.md
-- [project] Consolidated single baseline database migration in migrations/000001_init.up.sql via cmd/migrate → tech-decisions.md
-- [project] Docker Compose infrastructure: Postgres 16 (:5433), Redis 7 (:6379), Kafka KRaft (:9094), Prometheus, Alertmanager → project-conventions.md
-- [project] Kong API Gateway (:8000) with RS256 JWT validation, admin login rate limits, and HMAC webhook routing → tech-decisions.md
+- [project] Modular Monolith architecture: unified server (:8080) running auth, wallet, broker, payout, notification → tech-decisions.md
+- [project] Transactional Outbox pattern (outbox_messages, FOR UPDATE SKIP LOCKED) with in-process event bus (zero Kafka) → project-conventions.md
+- [project] Single consolidated baseline migration 000001_init.up.sql covering all 17 tables (checksummed runner) → project-conventions.md
+- [project] Docker Compose full-stack: zentrix-server, zentrix-migrate, Postgres 16 (:5433), Redis 7 (:6379), Nginx Ingress (:8000), Prometheus, Alertmanager (1-command make compose-up) → project-conventions.md
+- [project] Nginx Ingress (:8000) with Leaky Bucket rate limiting, real-IP resolution and Cloudflare Tunnel origin protection → tech-decisions.md
 - [project] Dedicated branch required for major changes: feature/[slug] or fix/[slug] → project-conventions.md
 
 ## Reference

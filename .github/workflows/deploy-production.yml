@@ -1,0 +1,130 @@
+name: Deploy Production (Blue/Green)
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches:
+      - master
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Custom Production Image Tag (leave blank for auto-detected tag)'
+        required: false
+        default: ''
+
+concurrency:
+  group: deploy-production-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: zentrix-app/zentrix-server
+
+jobs:
+  # ----------------------------------------------------------------------------
+  # Job 1: Build & Push Production Docker Image to GHCR (Only runs if CI succeeded)
+  # ----------------------------------------------------------------------------
+  build-and-push:
+    name: Build & Push Production Image
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      deploy_tag: ${{ steps.version_calc.outputs.deploy_tag }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute Production Version Tag
+        id: version_calc
+        run: |
+          # 1. User manual input tag
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          # 2. Git Tag release (e.g. v1.0.0)
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          # 3. Master commit push (e.g. prod-202611221540-f5d769d)
+          else
+            COMMIT_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+            SHORT_SHA=$(echo "${COMMIT_SHA}" | cut -c1-7)
+            TIMESTAMP=$(date -u +"%Y%m%d%H%M")
+            TAG="prod-${TIMESTAMP}-${SHORT_SHA}"
+          fi
+
+          echo "deploy_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Target Production Tag: ${TAG}"
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=${{ steps.version_calc.outputs.deploy_tag }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v') }}
+
+      - name: Build and Push Monoservice Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          target: runner
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ----------------------------------------------------------------------------
+  # Job 2: Zero-Downtime Blue/Green Deployment to Production VPS
+  # ----------------------------------------------------------------------------
+  deploy-production:
+    name: Deploy to Production VPS (Blue/Green)
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Execute Blue/Green Deployment on Production VPS via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          TAG: ${{ needs.build-and-push.outputs.deploy_tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+          DEPLOY_PATH: ${{ secrets.PROD_VPS_DEPLOY_PATH || secrets.VPS_DEPLOY_PATH || '/home/dev/orca/workspaces/zentrix-backend-go/dev' }}
+        with:
+          host: ${{ secrets.PROD_VPS_SSH_HOST || secrets.VPS_SSH_HOST }}
+          port: ${{ secrets.PROD_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
+          username: ${{ secrets.PROD_VPS_SSH_USER || secrets.VPS_SSH_USER || 'dev' }}
+          key: ${{ secrets.PROD_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
+          envs: TAG,GH_TOKEN,GH_ACTOR,DEPLOY_PATH
+          script: |
+            TARGET_DIR="${DEPLOY_PATH}"
+            echo "==> Navigating to Production deploy directory: ${TARGET_DIR}"
+            cd "${TARGET_DIR}"
+
+            echo "==> Authenticating Docker to GitHub Container Registry..."
+            echo "${GH_TOKEN}" | docker login ghcr.io -u "${GH_ACTOR}" --password-stdin
+
+            echo "==> Triggering Blue/Green zero-downtime deployment for tag: ${TAG}..."
+            ./scripts/deploy.sh deploy "${TAG}"
+
+            echo "==> Production deployment completed successfully!"

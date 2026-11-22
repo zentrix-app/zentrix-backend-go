@@ -28,9 +28,55 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
-  lint-test-build:
-    name: Lint, Test & Build
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.filter.outputs.core }}
+      money_services: ${{ steps.filter.outputs.core == 'true' || steps.filter.outputs.migrations == 'true' || steps.filter.outputs.auth == 'true' || steps.filter.outputs.broker == 'true' || steps.filter.outputs.payout == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')) }}
+      full_run: ${{ steps.filter.outputs.core == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Paths Filter
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            core:
+              - 'pkg/core/**'
+              - 'go.work'
+              - 'go.work.sum'
+              - 'Makefile'
+              - '.github/workflows/ci.yml'
+            auth:
+              - 'services/auth-svc/**'
+            wallet:
+              - 'services/wallet-svc/**'
+            broker:
+              - 'services/broker-svc/**'
+            payout:
+              - 'services/payout-svc/**'
+            notification:
+              - 'services/notification-svc/**'
+            server:
+              - 'cmd/server/**'
+            migrate:
+              - 'cmd/migrate/**'
+            broker_sim:
+              - 'tools/broker-sim/**'
+            migrations:
+              - 'migrations/**'
+
+  lint-and-analysis:
+    name: Lint & Gohawk Analysis
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -40,13 +86,17 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.27.x"
-          cache: true
+          cache: false
 
-      - name: Print Go version
-        run: go version
-
-      - name: Run Workspace Vet & Lint
-        run: make lint
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
 
       - name: Cache Gohawk Binary
         id: cache-gohawk
@@ -55,23 +105,156 @@ jobs:
           path: ~/go/bin/gohawk
           key: ${{ runner.os }}-gohawk-v0.7.1-go1.27
 
+      - name: Run Workspace Vet & Lint
+        run: make lint
+
       - name: Run Gohawk Static Analysis (Concurrency & Resources)
         run: make hawk
+
+  unit-tests:
+    name: Unit & Contract Tests
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
 
       - name: Run Unit & Contract Tests
         run: make test RACE_FLAG=""
 
-      - name: Build All Binaries
-        run: make build
+  postgres-integration-tests:
+    name: Postgres Integration Tests (Money Paths)
+    needs: changes
+    if: needs.changes.outputs.money_services == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: admin
+          POSTGRES_PASSWORD: adminpassword
+          POSTGRES_DB: zentrix_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Verify Built Binaries
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Run Database Migrations
+        env:
+          PG_TEST_DSN: "postgres://admin:adminpassword@localhost:5432/zentrix_test?sslmode=disable"
         run: |
+          go run ./cmd/migrate -dsn "$PG_TEST_DSN"
+
+      - name: Run Real-Postgres Integration Tests
+        env:
+          PG_TEST_DSN: "postgres://admin:adminpassword@localhost:5432/zentrix_test?sslmode=disable"
+        run: |
+          make test-pg PG_TEST_DSN="$PG_TEST_DSN" RACE_FLAG=""
+
+  build-binaries:
+    name: Build & Verify Production Binaries
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Build & Verify Production Binaries
+        run: |
+          echo "==> Building production binaries: zentrix-server & migrate..."
+          make build-server migrate-build
+          echo "==> Verifying workspace compilation across all modules..."
+          make compile-check
+          echo "==> Verifying built binaries..."
           ls -lh bin/
-          test -f bin/auth-svc
-          test -f bin/wallet-svc
-          test -f bin/broker-svc
-          test -f bin/payout-svc
-          test -f bin/notification-svc
+          test -f bin/zentrix-server
           test -f bin/migrate
-          test -f bin/broker-sim
-          echo "==> All 7 binaries successfully verified!"
+          echo "==> Core production binaries successfully verified!"
+
+  ci-status-gate:
+    name: CI Passed
+    needs: [changes, lint-and-analysis, unit-tests, postgres-integration-tests, build-binaries]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate Pipeline Status
+        run: |
+          CHANGES_STATUS="${{ needs.changes.result }}"
+          LINT_STATUS="${{ needs.lint-and-analysis.result }}"
+          UNIT_STATUS="${{ needs.unit-tests.result }}"
+          BUILD_STATUS="${{ needs.build-binaries.result }}"
+          PG_STATUS="${{ needs.postgres-integration-tests.result }}"
+
+          echo "Changes Detection Status: $CHANGES_STATUS"
+          echo "Lint & Analysis Status:   $LINT_STATUS"
+          echo "Unit Tests Status:        $UNIT_STATUS"
+          echo "Build Binaries Status:    $BUILD_STATUS"
+          echo "Postgres Tests Status:    $PG_STATUS"
+
+          # Fail if changes detection or core jobs failed
+          if [ "$CHANGES_STATUS" != "success" ] || [ "$LINT_STATUS" != "success" ] || [ "$UNIT_STATUS" != "success" ] || [ "$BUILD_STATUS" != "success" ]; then
+            echo "::error::One of the core CI jobs (changes, lint, unit-tests, build) failed!"
+            exit 1
+          fi
+
+          # Postgres integration test can be skipped if no money services were modified, but if run, must succeed
+          if [ "$PG_STATUS" != "success" ] && [ "$PG_STATUS" != "skipped" ]; then
+            echo "::error::Postgres integration tests failed!"
+            exit 1
+          fi
+
+          echo "==> All required CI jobs passed successfully!"

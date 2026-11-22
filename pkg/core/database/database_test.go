@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 )
 
 func TestDSN_EscapesCredentials(t *testing.T) {
@@ -52,7 +53,7 @@ func TestPublishInOrder_DefersSameKeyAfterFailure(t *testing.T) {
 	var published []string
 	out := publishInOrder(context.Background(), items, func(ctx context.Context, m *OutboxMessage) error {
 		if string(m.Payload) == "1" {
-			return errors.New("kafka down")
+			return errors.New("bus down")
 		}
 		published = append(published, string(m.Payload))
 		return nil
@@ -117,7 +118,7 @@ func TestOutboxRepository_SaveWithMock(t *testing.T) {
 
 	repo := NewOutboxRepository(nil)
 	msg := &OutboxMessage{
-		Service: "wallet_svc",
+		Service: contracts.ServiceWallet,
 		Topic:   "wallet.events",
 		Key:     "user-123",
 		Payload: []byte(`{"event":"test"}`),
@@ -135,6 +136,42 @@ func TestOutboxRepository_SaveWithMock(t *testing.T) {
 	}
 	if capturedSQL == "" || len(capturedArgs) != 10 {
 		t.Fatalf("expected query executed with 10 arguments, got %d", len(capturedArgs))
+	}
+}
+
+func TestOutboxRepository_SaveBatch(t *testing.T) {
+	var execCount int
+	mock := &mockDBTX{
+		execFn: func(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+			execCount++
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+	}
+
+	repo := NewOutboxRepository(nil)
+	msgs := []*OutboxMessage{
+		{Service: "svc", Topic: "t", Key: "k1", Payload: []byte("1")},
+		{Service: "svc", Topic: "t", Key: "k2", Payload: []byte("2")},
+	}
+
+	err := repo.SaveBatch(context.Background(), mock, msgs)
+	if err != nil {
+		t.Fatalf("expected nil error, got %v", err)
+	}
+	if execCount != 2 {
+		t.Fatalf("expected 2 executions, got %d", execCount)
+	}
+	for i, m := range msgs {
+		if m.ID == uuid.Nil {
+			t.Fatalf("expected ID for msg %d", i)
+		}
+		if m.Status != OutboxStatusPending {
+			t.Fatalf("expected PENDING for msg %d", i)
+		}
+	}
+
+	if err := repo.SaveBatch(context.Background(), mock, nil); err != nil {
+		t.Fatalf("expected nil for empty batch, got %v", err)
 	}
 }
 
@@ -311,26 +348,22 @@ func TestResolveExecutor_Priorities(t *testing.T) {
 	ctxTx := &mockDBTX{}
 	explicitTx := &mockDBTX{}
 
-	// 1. Explicit has highest priority
 	ctx := ContextWithTx(context.Background(), ctxTx)
 	exec := ResolveExecutor(ctx, fallback, explicitTx)
 	if exec != explicitTx {
 		t.Fatal("expected explicitTx to have highest priority")
 	}
 
-	// 2. Context has second priority
 	exec = ResolveExecutor(ctx, fallback, nil)
 	if exec != ctxTx {
 		t.Fatal("expected ctxTx from context")
 	}
 
-	// 3. Fallback when context has no tx
 	exec = ResolveExecutor(context.Background(), fallback, nil)
 	if exec != fallback {
 		t.Fatal("expected fallback executor")
 	}
 
-	// 4. TxFromContext nil checks
 	if TxFromContext(nil) != nil {
 		t.Fatal("expected nil from nil context")
 	}
@@ -351,7 +384,7 @@ func TestOutboxRepository_SaveWithContextTx(t *testing.T) {
 	ctx := ContextWithTx(context.Background(), mock)
 	repo := NewOutboxRepository(nil)
 	msg := &OutboxMessage{
-		Service: "wallet_svc",
+		Service: contracts.ServiceWallet,
 		Topic:   "wallet.events",
 		Key:     "tx-1",
 		Payload: []byte(`{"event":"deposit"}`),
@@ -427,12 +460,10 @@ func TestSlowQueryTracer(t *testing.T) {
 		t.Fatal("expected non-nil context")
 	}
 
-	// Fast query: should not panic
 	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{
 		CommandTag: pgconn.NewCommandTag("SELECT 1"),
 	})
 
-	// Query with error: should not panic
 	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{
 		Err: errors.New("connection reset"),
 	})
@@ -454,7 +485,6 @@ func TestWithinTransaction_Success(t *testing.T) {
 	db := &mockTransactor{tx: tx}
 
 	err := WithinTransaction(context.Background(), db, func(txCtx context.Context) error {
-		// Inside callback, tx should be present in txCtx
 		ctxTx := TxFromContext(txCtx)
 		if ctxTx == nil {
 			t.Fatal("expected tx in context")
@@ -479,7 +509,6 @@ func TestWithinTransaction_Nested(t *testing.T) {
 		tx: tx,
 	}
 
-	// Wrap db to count BeginTx calls
 	customTransactor := &countingTransactor{
 		Transactor: db,
 		onBegin: func() {
@@ -488,7 +517,6 @@ func TestWithinTransaction_Nested(t *testing.T) {
 	}
 
 	err := WithinTransaction(context.Background(), customTransactor, func(txCtx context.Context) error {
-		// Nested invocation
 		return WithinTransaction(txCtx, customTransactor, func(nestedCtx context.Context) error {
 			ctxTx := TxFromContext(nestedCtx)
 			if ctxTx == nil {
@@ -537,45 +565,5 @@ func TestWithinTransaction_ErrorRollback(t *testing.T) {
 	}
 	if tx.commitCalled {
 		t.Fatal("commit must not be called on error")
-	}
-}
-
-func TestArgsBuilder(t *testing.T) {
-	ab := NewArgsBuilder()
-	if ab.Len() != 0 {
-		t.Fatalf("expected 0 args, got %d", ab.Len())
-	}
-
-	p1 := ab.Add("user@example.com")
-	if p1 != "$1" {
-		t.Fatalf("expected $1, got %s", p1)
-	}
-
-	p2 := ab.Add(100)
-	if p2 != "$2" {
-		t.Fatalf("expected $2, got %s", p2)
-	}
-
-	pMany := ab.AddMany("ACTIVE", true)
-	if pMany != "$3, $4" {
-		t.Fatalf("expected '$3, $4', got '%s'", pMany)
-	}
-
-	if ab.Len() != 4 {
-		t.Fatalf("expected 4 args, got %d", ab.Len())
-	}
-
-	args := ab.Args()
-	if len(args) != 4 || args[0] != "user@example.com" || args[1] != 100 || args[2] != "ACTIVE" || args[3] != true {
-		t.Fatalf("unexpected args content: %+v", args)
-	}
-
-	ab.Reset()
-	if ab.Len() != 0 || len(ab.Args()) != 0 {
-		t.Fatal("expected args to be reset")
-	}
-
-	if ab.AddMany() != "" {
-		t.Fatal("expected empty string for empty AddMany")
 	}
 }

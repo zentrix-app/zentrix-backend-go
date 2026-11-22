@@ -2,6 +2,7 @@ package http
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -172,6 +173,8 @@ func (h *AgreementHandler) GetCurrentR2(ctx echo.Context) error {
 // @Security BearerAuth
 // @Param tenantId path string true "Tenant UUID"
 // @Param parentTenantUserId path string true "Parent Tenant User UUID"
+// @Param limit query int false "Page limit (default 50, max 100)"
+// @Param offset query int false "Page offset (default 0)"
 // @Success 200 {object} response.ResponseModel "Agreement history retrieved"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Router /agreements/history/{tenantId}/{parentTenantUserId} [get]
@@ -185,7 +188,10 @@ func (h *AgreementHandler) ListHistory(ctx echo.Context) error {
 		return response.BadRequest(ctx, "invalid parentTenantUserId")
 	}
 
-	list, err := h.agreementSvc.ListAgreementHistory(ctx.Request().Context(), tID, parentID)
+	limit, _ := strconv.Atoi(ctx.QueryParam("limit"))
+	offset, _ := strconv.Atoi(ctx.QueryParam("offset"))
+
+	list, err := h.agreementSvc.ListAgreementHistory(ctx.Request().Context(), tID, parentID, limit, offset)
 	if err != nil {
 		return response.InternalError(ctx, "list agreement history failed", err)
 	}

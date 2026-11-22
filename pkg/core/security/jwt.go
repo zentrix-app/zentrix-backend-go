@@ -41,11 +41,13 @@ const (
 	claimTokenType    = "token_type"
 	claimAdminID      = "admin_id"
 	claimSub          = "sub"
+	claimJWTID        = "jti"
 	claimIssuer       = "iss"
 	claimIssuedAt     = "iat"
 	claimExpiresAt    = "exp"
 	headerKeyID       = "kid"
 )
+
 var (
 	ErrEmptyToken     = errors.New("empty token")
 	ErrInvalidToken   = errors.New("invalid token")
@@ -55,7 +57,7 @@ var (
 )
 
 // JWTConfig holds JWT configuration. Tokens are signed with RS256: only
-// auth-svc holds the private key, every other service (and Kong) verifies
+// auth-svc holds the private key, every other service verifies
 // with the public key.
 type JWTConfig struct {
 	// PrivateKeyPEM signs tokens (auth-svc only). When set, its public half
@@ -63,7 +65,7 @@ type JWTConfig struct {
 	PrivateKeyPEM string `yaml:"-" json:"-"`
 	// PublicKeyPEM verifies tokens (wallet-svc and other resource services).
 	PublicKeyPEM string `yaml:"-" json:"-"`
-	// KeyID is sent as both the "iss" claim (Kong consumer key) and the "kid" header.
+	// KeyID is sent as both the "iss" claim and the "kid" header.
 	KeyID         string        `yaml:"keyId" json:"keyId"`
 	AccessExpiry  time.Duration `yaml:"accessExpiry" json:"accessExpiry"`
 	RefreshExpiry time.Duration `yaml:"refreshExpiry" json:"refreshExpiry"`
@@ -158,6 +160,9 @@ func (m *JWTManager) sign(claims jwt.MapClaims, expiry time.Duration) (string, e
 	claims[claimIssuer] = m.cfg.KeyID
 	claims[claimIssuedAt] = now.Unix()
 	claims[claimExpiresAt] = now.Add(expiry).Unix()
+	if _, ok := claims[claimJWTID]; !ok {
+		claims[claimJWTID] = uuid.NewString()
+	}
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	if m.cfg.KeyID != "" {
 		token.Header[headerKeyID] = m.cfg.KeyID
@@ -206,6 +211,22 @@ func (m *JWTManager) GenerateAdminRefreshToken(adminID string, role string) (str
 		claimRole:      role,
 		claimTokenType: TokenTypeAdminRefresh,
 	}, m.cfg.RefreshExpiry)
+}
+
+// PublicKey returns the RSA public key used for verification, or nil if none configured.
+func (m *JWTManager) PublicKey() *rsa.PublicKey {
+	if m == nil {
+		return nil
+	}
+	return m.publicKey
+}
+
+// KeyID returns the configured key identifier.
+func (m *JWTManager) KeyID() string {
+	if m == nil {
+		return ""
+	}
+	return m.cfg.KeyID
 }
 
 // ParseClaims verifies signature, algorithm (RS256 only, so an HS256 token

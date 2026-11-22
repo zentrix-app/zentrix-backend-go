@@ -1,6 +1,8 @@
 package http
 
 import (
+	"net/http"
+
 	"github.com/labstack/echo/v4"
 	echoSwagger "github.com/swaggo/echo-swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -14,32 +16,27 @@ type Handlers struct {
 	PayoutHandler *PayoutHandler
 }
 
-// SetupRoutes registers payout routes. Everything except health is admin-only:
-// the hot wallet balance and retrying a payout must never be reachable by users
-// or by anything else on the internal network without an admin token.
+// SetupRoutes registers payout routes:
+// - Public: /health (unauthenticated)
+// - Authenticated: GET /api/v1/payouts/:withdrawal_id (User or Admin token, IDOR-protected)
+// - Admin-only: GET /api/v1/payouts/hot-wallet/balance (NEEDS_REVIEW is settled in wallet-svc)
 func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string, appLogger logger.Logger, jwtManager *security.JWTManager) {
-	e.Use(
-		middleware.RequestID(),
-		middleware.Logger(appLogger),
-		middleware.ErrorLogger(appLogger),
-		middleware.Recover(appLogger),
-		middleware.Context(),
-	)
-
-	// Swagger UI documentation
-	e.GET("/swagger/*", echoSwagger.WrapHandler)
+	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("payout")))
+	e.GET("/swagger/payout", func(c echo.Context) error {
+		return c.Redirect(http.StatusMovedPermanently, "/swagger/payout/index.html")
+	})
+	e.GET("/swagger/payout/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("payout")))
 
 	handler := NewPayoutHandler(payoutSvc, chainMode, appLogger)
 
-	// Liveness / readiness probes
 	e.GET("/health", handler.HealthCheck)
-	e.GET("/api/v1/health", handler.HealthCheck)
 
-	// Operational and status APIs under /api/v1/payouts
-	api := e.Group("/api/v1/payouts")
-	api.GET("/health", handler.HealthCheck)
+	v1 := e.Group("/api/v1")
+	payouts := v1.Group("/payouts")
+
+	auth := middleware.RequireAuth(jwtManager)
 	admin := middleware.RequireAdminToken(jwtManager)
-	api.GET("/hot-wallet/balance", handler.GetHotWalletBalance, admin)
-	api.GET("/:withdrawal_id", handler.GetPayoutStatus, admin)
-	api.POST("/:withdrawal_id/retry", handler.RetryPayout, admin)
+
+	payouts.GET("/hot-wallet/balance", handler.GetHotWalletBalance, admin)
+	payouts.GET("/:withdrawal_id", handler.GetPayoutStatus, auth)
 }

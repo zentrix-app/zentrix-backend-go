@@ -5,49 +5,68 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/testutil"
+	"go.uber.org/zap"
 )
 
-type fakeAdmins struct {
-	repository.AdminRepository // only FindByID is used
-	active                     map[uuid.UUID]*entity.Admin
-}
-
-func (f *fakeAdmins) FindByID(_ context.Context, id uuid.UUID) (*entity.Admin, error) {
-	if a, ok := f.active[id]; ok {
-		return a, nil
-	}
-	return nil, repository.ErrAdminNotFound
-}
-
 type refreshFixture struct {
-	svc        *authService
-	keys       *jwttest.Pair
-	store      *fakeStore
-	tenant     *entity.Tenant
-	user       *entity.User
-	membership *entity.TenantUser
-	admin      *entity.Admin
+	svc            *authService
+	keys           *jwttest.Pair
+	userRepo       *testutil.MockUserRepository
+	adminRepo      *testutil.MockAdminRepository
+	tenantRepo     *testutil.MockTenantRepository
+	tenantUserRepo *testutil.MockTenantUserRepository
+	tenant         *entity.Tenant
+	user           *entity.User
+	membership     *entity.TenantUser
+	admin          *entity.Admin
 }
 
 func newRefreshFixture(t *testing.T) *refreshFixture {
 	t.Helper()
 	keys := jwttest.NewPair(t)
-	store := newFakeStore()
 	tenant := &entity.Tenant{ID: exness, Code: "exness", Status: entity.TenantStatusActive}
-	store.tenants[tenant.ID] = tenant
-	user := store.addUser("lan@gmail.com", entity.UserStatusActive)
-	membership := store.addMembership(exness, "exn-lan", user.ID)
+	tenantRepo := testutil.NewMockTenantRepository(tenant)
+	user := &entity.User{ID: 1, Email: "lan@gmail.com", Status: entity.UserStatusActive}
+	userRepo := testutil.NewMockUserRepository(user)
+	membership := &entity.TenantUser{
+		ID:               uuid.New(),
+		TenantID:         exness,
+		ExternalUserUUID: "exn-lan",
+		UserID:           user.ID,
+		Role:             entity.RoleF2,
+		Status:           entity.TenantUserStatusActive,
+	}
+	tenantUserRepo := testutil.NewMockTenantUserRepository(membership)
+	tenantUserRepo.UserRepo = userRepo
 	admin := &entity.Admin{ID: uuid.New(), Role: entity.AdminRoleOperator, Status: entity.AdminStatusActive}
+	adminRepo := testutil.NewMockAdminRepository(admin)
 
-	svc := newTestService(store)
-	svc.jwtManager = keys.Signer
-	svc.adminRepo = &fakeAdmins{active: map[uuid.UUID]*entity.Admin{admin.ID: admin}}
-	return &refreshFixture{svc, keys, store, tenant, user, membership, admin}
+	svc := &authService{
+		userRepo:       userRepo,
+		adminRepo:      adminRepo,
+		tenantRepo:     tenantRepo,
+		tenantUserRepo: tenantUserRepo,
+		jwtManager:     keys.Signer,
+		logger:         logger.NewZapLogger(zap.NewNop()),
+	}
+	return &refreshFixture{
+		svc:            svc,
+		keys:           keys,
+		userRepo:       userRepo,
+		adminRepo:      adminRepo,
+		tenantRepo:     tenantRepo,
+		tenantUserRepo: tenantUserRepo,
+		tenant:         tenant,
+		user:           user,
+		membership:     membership,
+		admin:          admin,
+	}
 }
 
 func (f *refreshFixture) userRefresh(t *testing.T) string {
@@ -63,8 +82,9 @@ func (f *refreshFixture) userRefresh(t *testing.T) string {
 
 func TestRefreshUserPicksUpNewRole(t *testing.T) {
 	f := newRefreshFixture(t)
-	refresh := f.userRefresh(t) // issued while still an unlinked F2
-	f.membership.Role = entity.RoleF1    // then linked under an F0
+	refresh := f.userRefresh(t)       // issued while still an unlinked F2
+	f.membership.Role = entity.RoleF1 // then linked under an F0
+	_ = f.tenantUserRepo.Update(context.Background(), f.membership)
 
 	res, err := f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: refresh})
 	if err != nil {
@@ -86,6 +106,7 @@ func TestRefreshAdmin(t *testing.T) {
 	f := newRefreshFixture(t)
 	refresh, _ := f.keys.Signer.GenerateAdminRefreshToken(f.admin.ID.String(), entity.AdminRoleOperator)
 	f.admin.Role = entity.AdminRoleSuperAdmin
+	_ = f.adminRepo.Update(context.Background(), f.admin)
 
 	res, err := f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: refresh})
 	if err != nil {
@@ -117,15 +138,25 @@ func TestRefreshRejections(t *testing.T) {
 			return tok
 		}, nil, ErrUnauthorized},
 		{"membership of another user", func(f *refreshFixture, t *testing.T) string {
-			other := f.store.addUser("mai@gmail.com", entity.UserStatusActive)
+			other := &entity.User{ID: 2, Email: "mai@gmail.com", Status: entity.UserStatusActive}
+			_ = f.userRepo.Create(context.Background(), other)
 			tok, _ := f.keys.Signer.GenerateRefreshToken(security.UserTokenClaims{
 				UserID: uint(other.ID), TenantID: f.tenant.ID, TenantUserID: f.membership.ID,
 			})
 			return tok
 		}, nil, ErrUnauthorized},
-		{"locked user", (*refreshFixture).userRefresh, func(f *refreshFixture) { f.store.users[f.user.ID].Status = entity.UserStatusLocked }, ErrAccountLocked},
-		{"suspended membership", (*refreshFixture).userRefresh, func(f *refreshFixture) { f.membership.Status = entity.TenantUserStatusSuspended }, ErrAccountLocked},
-		{"suspended tenant", (*refreshFixture).userRefresh, func(f *refreshFixture) { f.tenant.Status = entity.TenantStatusSuspended }, ErrAccountLocked},
+		{"locked user", (*refreshFixture).userRefresh, func(f *refreshFixture) {
+			f.user.Status = entity.UserStatusLocked
+			_ = f.userRepo.Update(context.Background(), f.user)
+		}, ErrAccountLocked},
+		{"suspended membership", (*refreshFixture).userRefresh, func(f *refreshFixture) {
+			f.membership.Status = entity.TenantUserStatusSuspended
+			_ = f.tenantUserRepo.Update(context.Background(), f.membership)
+		}, ErrAccountLocked},
+		{"suspended tenant", (*refreshFixture).userRefresh, func(f *refreshFixture) {
+			f.tenant.Status = entity.TenantStatusSuspended
+			_ = f.tenantRepo.Update(context.Background(), f.tenant)
+		}, ErrAccountLocked},
 		{"disabled admin", func(f *refreshFixture, t *testing.T) string {
 			tok, _ := f.keys.Signer.GenerateAdminRefreshToken(uuid.New().String(), entity.AdminRoleOperator)
 			return tok
@@ -142,4 +173,47 @@ func TestRefreshRejections(t *testing.T) {
 			wantErr(t, err, tc.want)
 		})
 	}
+}
+
+func TestRefreshToken_RevocationAndRotation(t *testing.T) {
+	f := newRefreshFixture(t)
+	token := f.userRefresh(t)
+
+	res1, err := f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: token})
+	if err != nil {
+		t.Fatalf("first refresh failed: %v", err)
+	}
+	if res1.AccessToken == "" || res1.RefreshToken == "" {
+		t.Fatal("expected non-empty token pair")
+	}
+
+	_, err = f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: token})
+	wantErr(t, err, ErrUnauthorized)
+
+	res2, err := f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: res1.RefreshToken})
+	if err != nil {
+		t.Fatalf("refresh with rotated token failed: %v", err)
+	}
+	if res2.RefreshToken == "" || res2.RefreshToken == res1.RefreshToken {
+		t.Fatal("expected new refresh token after rotation")
+	}
+
+	_, err = f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: res1.RefreshToken})
+	wantErr(t, err, ErrUnauthorized)
+}
+
+func TestAuthService_Logout(t *testing.T) {
+	f := newRefreshFixture(t)
+	token := f.userRefresh(t)
+
+	err := f.svc.Logout(context.Background(), &dto.LogoutRequest{RefreshToken: token})
+	if err != nil {
+		t.Fatalf("logout failed: %v", err)
+	}
+
+	_, err = f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: token})
+	wantErr(t, err, ErrUnauthorized)
+
+	err = f.svc.Logout(context.Background(), &dto.LogoutRequest{RefreshToken: ""})
+	wantErr(t, err, ErrBadRequest)
 }

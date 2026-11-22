@@ -43,6 +43,12 @@ const docTemplate = `{
                                 }
                             ]
                         }
+                    },
+                    "503": {
+                        "description": "Database unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
                 }
             }
@@ -147,7 +153,7 @@ const docTemplate = `{
                         }
                     },
                     "401": {
-                        "description": "Admin token required",
+                        "description": "Authentication required",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -157,68 +163,9 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
-                    }
-                }
-            }
-        },
-        "/payouts/{withdrawal_id}/retry": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Manually re-broadcast a failed or stuck payout transaction to the blockchain.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Payouts"
-                ],
-                "summary": "Retry Payout Broadcast",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "default": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
-                        "description": "Withdrawal UUID",
-                        "name": "withdrawal_id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "payout re-broadcast initiated",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/response.ResponseModel"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/entity.RetryPayoutResponse"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
                     },
-                    "400": {
-                        "description": "Bad request",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "401": {
-                        "description": "Admin token required",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "404": {
-                        "description": "Payout transaction not found",
+                    "500": {
+                        "description": "Internal server error",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -274,22 +221,12 @@ const docTemplate = `{
                 }
             }
         },
-        "entity.RetryPayoutResponse": {
-            "type": "object",
-            "properties": {
-                "status": {
-                    "type": "string",
-                    "example": "BROADCAST"
-                },
-                "withdrawal_id": {
-                    "type": "string",
-                    "example": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
-                }
-            }
-        },
         "entity.TrackedPayout": {
             "type": "object",
             "properties": {
+                "amount": {
+                    "type": "number"
+                },
                 "broadcast_at": {
                     "type": "string"
                 },
@@ -298,6 +235,9 @@ const docTemplate = `{
                 },
                 "failure_reason": {
                     "type": "string"
+                },
+                "fee": {
+                    "type": "number"
                 },
                 "receive_amount": {
                     "type": "number"
@@ -362,7 +302,7 @@ var SwaggerInfo = &swag.Spec{
 	Schemes:          []string{},
 	Title:            "Zentrix Blockchain Payout Service API",
 	Description:      "Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT và Đối soát xác nhận 15 block BNB Smart Chain.",
-	InfoInstanceName: "swagger",
+	InfoInstanceName: "payout",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",
 	RightDelim:       "}}",

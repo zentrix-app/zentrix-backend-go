@@ -33,23 +33,18 @@ definitions:
         example: 0
         type: integer
     type: object
-  entity.RetryPayoutResponse:
-    properties:
-      status:
-        example: BROADCAST
-        type: string
-      withdrawal_id:
-        example: a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11
-        type: string
-    type: object
   entity.TrackedPayout:
     properties:
+      amount:
+        type: number
       broadcast_at:
         type: string
       confirmed_block:
         type: integer
       failure_reason:
         type: string
+      fee:
+        type: number
       receive_amount:
         type: number
       recipient_email:
@@ -101,6 +96,10 @@ paths:
                 data:
                   $ref: '#/definitions/entity.PayoutHealthResponse'
               type: object
+        "503":
+          description: Database unavailable
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       summary: Payout Service Health
       tags:
       - System
@@ -132,56 +131,20 @@ paths:
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "401":
-          description: Admin token required
+          description: Authentication required
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "404":
           description: Payout transaction not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "500":
+          description: Internal server error
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
       summary: Get Payout Transaction Status
-      tags:
-      - Payouts
-  /payouts/{withdrawal_id}/retry:
-    post:
-      description: Manually re-broadcast a failed or stuck payout transaction to the
-        blockchain.
-      parameters:
-      - default: a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11
-        description: Withdrawal UUID
-        in: path
-        name: withdrawal_id
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: payout re-broadcast initiated
-          schema:
-            allOf:
-            - $ref: '#/definitions/response.ResponseModel'
-            - properties:
-                data:
-                  $ref: '#/definitions/entity.RetryPayoutResponse'
-              type: object
-        "400":
-          description: Bad request
-          schema:
-            $ref: '#/definitions/response.ResponseModel'
-        "401":
-          description: Admin token required
-          schema:
-            $ref: '#/definitions/response.ResponseModel'
-        "404":
-          description: Payout transaction not found
-          schema:
-            $ref: '#/definitions/response.ResponseModel'
-      security:
-      - BearerAuth: []
-      summary: Retry Payout Broadcast
       tags:
       - Payouts
   /payouts/hot-wallet/balance:

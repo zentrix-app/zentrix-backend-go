@@ -19,7 +19,6 @@ var (
 	ErrF2HasNoReferralCode    = errors.New("F2 has no referral code and cannot have downlines")
 	ErrCircularTreeDependency = errors.New("cannot link to a downline in the tree")
 	ErrF2CannotViewTree       = errors.New("F2 is not permitted to view the affiliate tree")
-	ErrUnauthorizedTreeAction = errors.New("unauthorized action on affiliate tree")
 	ErrAlreadyF0              = errors.New("user is already the F0 of this tenant")
 	ErrTenantHasF0            = errors.New("this tenant already has an F0")
 	ErrPromoteLinkedUser      = errors.New("cannot make F0: user already has an upline or downline in the tree")
@@ -30,6 +29,7 @@ type TreeService interface {
 	CreateF0(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string) (*entity.TenantUser, error)
 	LinkReferral(ctx context.Context, tenantID uuid.UUID, tenantUserID uuid.UUID, referralCode string) (*entity.TenantUser, error)
 	GetDownline(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error)
+	GetUnlinked(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
 	RegisterTrader(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error)
 }
 
@@ -259,15 +259,12 @@ func (s *treeService) LinkReferral(
 		user.UpdatedAt = now
 
 		if parent.Role == entity.RoleF0 {
-			// Linking under F0 makes user an F1
 			user.Role = entity.RoleF1
 			if user.ReferralCode == nil {
-				// Generate F1 referral code if absent
 				generatedCode := fmt.Sprintf("%s%s", entity.ReferralCodePrefix, strings.ToUpper(user.ID.String()[:entity.ReferralCodePrefixLen]))
 				user.ReferralCode = &generatedCode
 			}
 		} else if parent.Role == entity.RoleF1 {
-			// Linking under F1 makes user an F2
 			user.Role = entity.RoleF2
 			user.ReferralCode = nil // F2 does not have referral code per Section 2
 		}
@@ -308,15 +305,22 @@ func (s *treeService) GetDownline(
 	result := make([]*entity.TenantUser, 0, len(directChildren))
 	result = append(result, directChildren...)
 
-	// If viewer is F0, also fetch F2s under each F1
-	if viewer.Role == entity.RoleF0 {
-		for _, f1 := range directChildren {
-			f2s, err := s.tenantUserRepo.FindChildren(ctx, f1.ID)
-			if err == nil && len(f2s) > 0 {
-				result = append(result, f2s...)
-			}
+	// If viewer is F0, batch fetch F2s under all F1s in one single query
+	if viewer.Role == entity.RoleF0 && len(directChildren) > 0 {
+		f1IDs := make([]uuid.UUID, len(directChildren))
+		for i, f1 := range directChildren {
+			f1IDs[i] = f1.ID
 		}
+		f2s, err := s.tenantUserRepo.FindChildrenByParentIDs(ctx, f1IDs)
+		if err != nil {
+			return nil, nil, err
+		}
+		result = append(result, f2s...)
 	}
 
 	return viewer, result, nil
+}
+
+func (s *treeService) GetUnlinked(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error) {
+	return s.tenantUserRepo.FindUnlinkedByTenant(ctx, tenantID)
 }

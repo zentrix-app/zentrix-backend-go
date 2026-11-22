@@ -1,0 +1,216 @@
+package sender
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"net"
+	"net/smtp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+)
+
+// EmailSender defines the contract for sending emails with both HTML and plain text alternatives.
+type EmailSender interface {
+	SendEmail(ctx context.Context, to, subject, htmlBody, textBody string) error
+}
+
+// SentRecord records the details of a sent email in mock/testing environments.
+type SentRecord struct {
+	To       string
+	Subject  string
+	HTMLBody string
+	TextBody string
+}
+
+// MockEmailSender provides an in-memory thread-safe implementation of EmailSender for tests and local dev.
+type MockEmailSender struct {
+	logger        logger.Logger
+	mu            sync.RWMutex
+	SentMails     []SentRecord
+	SimulateError error
+}
+
+// NewMockEmailSender initializes a new MockEmailSender.
+func NewMockEmailSender(log logger.Logger) *MockEmailSender {
+	return &MockEmailSender{
+		logger:    log,
+		SentMails: make([]SentRecord, 0),
+	}
+}
+
+// SendEmail records the email in SentMails and logs the dispatch.
+// If SimulateError is configured, it returns the simulated error.
+func (s *MockEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, textBody string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.SimulateError != nil {
+		return s.SimulateError
+	}
+
+	record := SentRecord{
+		To:       to,
+		Subject:  subject,
+		HTMLBody: htmlBody,
+		TextBody: textBody,
+	}
+	s.SentMails = append(s.SentMails, record)
+
+	if s.logger != nil {
+		s.logger.Info("MockEmailSender sent email",
+			logger.String("to", to),
+			logger.String("subject", subject),
+		)
+	}
+	return nil
+}
+
+// GetSentMails returns a thread-safe snapshot copy of all sent email records.
+func (s *MockEmailSender) GetSentMails() []SentRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	copied := make([]SentRecord, len(s.SentMails))
+	copy(copied, s.SentMails)
+	return copied
+}
+
+// Reset clears all recorded sent emails.
+func (s *MockEmailSender) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.SentMails = make([]SentRecord, 0)
+}
+
+// SetSimulateError configures a simulated error to be returned on subsequent SendEmail calls.
+func (s *MockEmailSender) SetSimulateError(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.SimulateError = err
+}
+
+// SMTPEmailSender sends real emails via SMTP (e.g. Mailjet, SES, SendGrid) using STARTTLS and MIME multipart.
+type SMTPEmailSender struct {
+	host      string
+	port      string
+	user      string
+	pass      string
+	fromEmail string
+	fromName  string
+	logger    logger.Logger
+}
+
+// NewSMTPEmailSender creates a new SMTPEmailSender instance.
+func NewSMTPEmailSender(host, port, user, pass, fromEmail, fromName string, log logger.Logger) *SMTPEmailSender {
+	return &SMTPEmailSender{
+		host:      host,
+		port:      port,
+		user:      user,
+		pass:      pass,
+		fromEmail: fromEmail,
+		fromName:  fromName,
+		logger:    log,
+	}
+}
+
+// SendEmail constructs a multipart MIME email (text/plain and text/html) and dispatches it over SMTP.
+func (s *SMTPEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, textBody string) error {
+	cleanTo := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(to, "\r", ""), "\n", ""))
+	if cleanTo == "" {
+		return fmt.Errorf("recipient email address cannot be empty")
+	}
+	cleanSubject := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(subject, "\r", ""), "\n", ""))
+	cleanFrom := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s.fromEmail, "\r", ""), "\n", ""))
+
+	addr := net.JoinHostPort(s.host, s.port)
+	boundary := "boundary-zentrix-email-part"
+
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("From: %s <%s>\r\n", s.fromName, cleanFrom))
+	b.WriteString(fmt.Sprintf("To: %s\r\n", cleanTo))
+	b.WriteString(fmt.Sprintf("Subject: %s\r\n", cleanSubject))
+	b.WriteString("MIME-Version: 1.0\r\n")
+	b.WriteString(fmt.Sprintf("Content-Type: multipart/alternative; boundary=\"%s\"\r\n\r\n", boundary))
+
+	// Plain text part
+	b.WriteString(fmt.Sprintf("--%s\r\n", boundary))
+	b.WriteString("Content-Type: text/plain; charset=\"utf-8\"\r\n\r\n")
+	b.WriteString(textBody)
+	b.WriteString("\r\n\r\n")
+
+	// HTML part
+	b.WriteString(fmt.Sprintf("--%s\r\n", boundary))
+	b.WriteString("Content-Type: text/html; charset=\"utf-8\"\r\n\r\n")
+	b.WriteString(htmlBody)
+	b.WriteString("\r\n\r\n")
+
+	b.WriteString(fmt.Sprintf("--%s--\r\n", boundary))
+
+	// Connect to SMTP server with timeout and context cancellation support
+	dialer := &net.Dialer{
+		Timeout: 10 * time.Second,
+	}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("failed to dial SMTP server (%s): %w", addr, err)
+	}
+	defer conn.Close()
+
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	}
+
+	client, err := smtp.NewClient(conn, s.host)
+	if err != nil {
+		return fmt.Errorf("failed to create SMTP client: %w", err)
+	}
+	defer client.Quit()
+
+	// Use STARTTLS if advertised by server
+	if ok, _ := client.Extension("STARTTLS"); ok {
+		tlsConfig := &tls.Config{ServerName: s.host}
+		if err = client.StartTLS(tlsConfig); err != nil {
+			return fmt.Errorf("failed to start TLS: %w", err)
+		}
+	}
+
+	// Authenticate if credentials are provided
+	if s.user != "" {
+		auth := smtp.PlainAuth("", s.user, s.pass, s.host)
+		if err = client.Auth(auth); err != nil {
+			return fmt.Errorf("SMTP auth failed: %w", err)
+		}
+	}
+
+	if err = client.Mail(cleanFrom); err != nil {
+		return fmt.Errorf("SMTP Mail command failed: %w", err)
+	}
+
+	if err = client.Rcpt(cleanTo); err != nil {
+		return fmt.Errorf("SMTP Rcpt command failed: %w", err)
+	}
+
+	w, err := client.Data()
+	if err != nil {
+		return fmt.Errorf("SMTP Data command failed: %w", err)
+	}
+	if _, err = w.Write([]byte(b.String())); err != nil {
+		return fmt.Errorf("failed to write email body: %w", err)
+	}
+	if err = w.Close(); err != nil {
+		return fmt.Errorf("failed to close data writer: %w", err)
+	}
+
+	if s.logger != nil {
+		s.logger.Info("email dispatched successfully via SMTP",
+			logger.String("subject", cleanSubject),
+		)
+	}
+	return nil
+}

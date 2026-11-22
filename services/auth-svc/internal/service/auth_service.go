@@ -20,39 +20,66 @@ type AuthService interface {
 	SSOAuthorize(ctx context.Context, req *dto.SSOAuthorizeRequest) (*dto.SSOAuthorizeResponse, error)
 	SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*dto.SSOLoginResponse, error)
 	RefreshToken(ctx context.Context, req *dto.RefreshTokenRequest) (*dto.RefreshTokenResponse, error)
+	Logout(ctx context.Context, req *dto.LogoutRequest) error
 	Login(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error)
 	GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error)
 }
 
 type authService struct {
-	userRepo     repository.UserRepository
-	adminRepo    repository.AdminRepository
-	ssoRepo      repository.SSORepository
-	ssoClient    *sso.Client
-	secretCipher *security.Cipher
-	jwtManager   *security.JWTManager
-	logger       logger.Logger
+	userRepo       repository.UserRepository
+	adminRepo      repository.AdminRepository
+	tenantRepo     repository.TenantRepository
+	tenantUserRepo repository.TenantUserRepository
+	ssoClient      *sso.Client
+	secretCipher   *security.Cipher
+	jwtManager     *security.JWTManager
+	tokenStore     TokenStore
+	logger         logger.Logger
+}
+
+func (s *authService) getTokenStore() TokenStore {
+	if s.tokenStore == nil {
+		s.tokenStore = NewInMemoryTokenStore()
+	}
+	return s.tokenStore
 }
 
 // NewAuthService constructs a production AuthService.
 func NewAuthService(
 	userRepo repository.UserRepository,
 	adminRepo repository.AdminRepository,
-	ssoRepo repository.SSORepository,
+	tenantRepo repository.TenantRepository,
+	tenantUserRepo repository.TenantUserRepository,
 	ssoClient *sso.Client,
 	secretCipher *security.Cipher,
 	jwtManager *security.JWTManager,
 	log logger.Logger,
+	tokenStores ...TokenStore,
 ) AuthService {
-	return &authService{
-		userRepo:     userRepo,
-		adminRepo:    adminRepo,
-		ssoRepo:      ssoRepo,
-		ssoClient:    ssoClient,
-		secretCipher: secretCipher,
-		jwtManager:   jwtManager,
-		logger:       log,
+	var ts TokenStore
+	if len(tokenStores) > 0 && tokenStores[0] != nil {
+		ts = tokenStores[0]
+	} else {
+		ts = NewInMemoryTokenStore()
 	}
+	return &authService{
+		userRepo:       userRepo,
+		adminRepo:      adminRepo,
+		tenantRepo:     tenantRepo,
+		tenantUserRepo: tenantUserRepo,
+		ssoClient:      ssoClient,
+		secretCipher:   secretCipher,
+		jwtManager:     jwtManager,
+		tokenStore:     ts,
+		logger:         log,
+	}
+}
+
+func (s *authService) Logout(ctx context.Context, req *dto.LogoutRequest) error {
+	if req == nil || req.RefreshToken == "" {
+		return ErrBadRequest
+	}
+	return s.getTokenStore().Revoke(ctx, req.RefreshToken, DefaultTokenRevocationTTL)
 }
 
 func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest) (*dto.AdminLoginResponse, error) {
@@ -73,7 +100,6 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 		return nil, ErrWrongPassword
 	}
 
-	// Update LastLoginAt
 	now := time.Now().UTC()
 	admin.LastLoginAt = &now
 	_ = s.adminRepo.Update(ctx, admin)
@@ -114,7 +140,6 @@ func (s *authService) Login(ctx context.Context, req *dto.LoginRequest) (*dto.Lo
 		}, nil
 	}
 
-	// Check if this is a User trying to log in with password
 	user, uErr := s.userRepo.FindByEmail(ctx, req.Email)
 	if uErr == nil && user != nil {
 		return nil, errors.New("users must authenticate via broker SSO per user-spec.md Section 2 (users do not have passwords)")

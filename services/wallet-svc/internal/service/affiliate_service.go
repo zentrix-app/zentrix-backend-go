@@ -48,12 +48,12 @@ type IngestTradeCommand struct {
 }
 
 type IngestClawbackCommand struct {
-	TenantID                    uuid.UUID
-	ExternalTransactionID       string
+	TenantID                      uuid.UUID
+	ExternalTransactionID         string
 	OriginalExternalTransactionID string
-	CloseTime                   time.Time
-	RecallAmount                decimal.Decimal // Positive amount being recalled by broker
-	Currency                    string          // "USD" or "USC"
+	CloseTime                     time.Time
+	RecallAmount                  decimal.Decimal // Positive amount being recalled by broker
+	Currency                      string          // "USD" or "USC"
 }
 
 type CommissionSplitResult struct {
@@ -144,7 +144,6 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 			return err
 		}
 
-		// Persist Transaction
 		transaction = &entity.Transaction{
 			ID:                    uuid.New(),
 			TenantID:              cmd.TenantID,
@@ -166,10 +165,8 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 			return err
 		}
 
-		// Create commission transactions and post to wallets
 		commTxs = make([]*entity.CommissionTransaction, 0, 3)
 
-		// 1. F0
 		if split.F0Amount.IsPositive() {
 			f0Comm := &entity.CommissionTransaction{
 				ID:                      uuid.New(),
@@ -192,7 +189,6 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 			}
 		}
 
-		// 2. F1
 		if split.F1UserID != nil && split.F1Amount.IsPositive() {
 			f1Comm := &entity.CommissionTransaction{
 				ID:                      uuid.New(),
@@ -215,7 +211,6 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 			}
 		}
 
-		// 3. F2
 		if split.F2UserID != nil && split.F2Amount.IsPositive() {
 			f2Comm := &entity.CommissionTransaction{
 				ID:                      uuid.New(),
@@ -360,43 +355,21 @@ func (s *affiliateService) postCommissionToWallet(
 	amount decimal.Decimal,
 	commTxID uuid.UUID,
 ) error {
-	var wallet *entity.WalletAccount
-	var updatedWallet *entity.WalletAccount
-	var lastErr error
-
-	for attempt := range 5 {
-		w, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
-		if err != nil {
-			return err
-		}
-		wallet = w
-
-		// Update balance atomically: AvailableBalance += amount
-		updatedWallet, err = s.walletRepo.UpdateBalances(ctx, wallet.ID, wallet.RowVersion, amount, decimal.Zero, decimal.Zero)
-		if err == nil {
-			lastErr = nil
-			break
-		}
-		if errors.Is(err, repository.ErrOptimisticLockFailed) {
-			lastErr = err
-			time.Sleep(time.Duration(10*(attempt+1)) * time.Millisecond)
-			continue
-		}
-		return err
+	// Create-or-credit in one statement: AvailableBalance += amount
+	updatedWallet, err := s.walletRepo.ApplyAvailableDelta(ctx, tenantID, tenantUserID, contracts.CurrencyUSD, amount)
+	if err != nil {
+		return fmt.Errorf("post commission to wallet failed: %w", err)
 	}
-	if lastErr != nil {
-		return fmt.Errorf("post commission to wallet failed after retries: %w", lastErr)
-	}
-	// Write immutable ledger entry
+
 	ledger := &entity.WalletLedger{
 		ID:              uuid.New(),
 		TenantID:        tenantID,
-		WalletAccountID: wallet.ID,
+		WalletAccountID: updatedWallet.ID,
 		Type:            entity.LedgerTypeCommission,
 		Amount:          amount,
-		AvailableBefore: wallet.AvailableBalance,
+		AvailableBefore: updatedWallet.AvailableBalance.Sub(amount),
 		AvailableAfter:  updatedWallet.AvailableBalance,
-		PendingBefore:   wallet.PendingBalance,
+		PendingBefore:   updatedWallet.PendingBalance,
 		PendingAfter:    updatedWallet.PendingBalance,
 		ReferenceType:   entity.LedgerRefCommissionTx,
 		ReferenceID:     commTxID,
@@ -431,7 +404,6 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 			return nil
 		}
 
-		// Find original trade
 		origTx, err := s.txRepo.FindByExternalID(txCtx, cmd.TenantID, cmd.OriginalExternalTransactionID)
 		if err != nil {
 			return ErrOriginalTradeNotFound
@@ -447,7 +419,6 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 				ErrClawbackExceedsOriginal, origTx.RebateUsd, alreadyRecalled, recallAmount)
 		}
 
-		// Find original commission slices
 		origComms, err := s.commRepo.FindOriginalCommissionTransactions(txCtx, origTx.ID)
 		if err != nil || len(origComms) == 0 {
 			return errors.New("no original commission slices found to reverse")
@@ -512,12 +483,10 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 			var f1ClawFinal decimal.Decimal = f1Claw
 
 			if r2Used != nil && f2Comm != nil {
-				// Step 2: F2 clawback = Truncate6(f1Claw * R2 / 100), F1 gets remainder
 				f2Claw = entity.Truncate6(f1Claw.Mul(*r2Used).Div(entity.Hundred))
 				f1ClawFinal = f1Claw.Sub(f2Claw)
 			}
 
-			// 1. F0 deduction
 			f0Rev := &entity.CommissionTransaction{
 				ID:                      uuid.New(),
 				TenantID:                cmd.TenantID,
@@ -529,7 +498,7 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 				R1Used:                  r1Used,
 				R2Used:                  r2Used,
 				BaseAmount:              negativeRebate,
-				CommissionAmount:        f0Claw.Neg(), // negative
+				CommissionAmount:        f0Claw.Neg(),
 				Currency:                contracts.CurrencyUSD,
 				Status:                  entity.CommissionStatusPosted,
 				ReversalOfID:            &f0Comm.ID,
@@ -539,7 +508,6 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 				return err
 			}
 
-			// 2. F1 deduction
 			if f1Comm != nil {
 				f1Rev := &entity.CommissionTransaction{
 					ID:                      uuid.New(),
@@ -552,7 +520,7 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 					R1Used:                  r1Used,
 					R2Used:                  r2Used,
 					BaseAmount:              negativeRebate,
-					CommissionAmount:        f1ClawFinal.Neg(), // negative
+					CommissionAmount:        f1ClawFinal.Neg(),
 					Currency:                contracts.CurrencyUSD,
 					Status:                  entity.CommissionStatusPosted,
 					ReversalOfID:            &f1Comm.ID,
@@ -563,7 +531,6 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 				}
 			}
 
-			// 3. F2 deduction
 			if f2Comm != nil {
 				f2Rev := &entity.CommissionTransaction{
 					ID:                      uuid.New(),
@@ -576,7 +543,7 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 					R1Used:                  r1Used,
 					R2Used:                  r2Used,
 					BaseAmount:              negativeRebate,
-					CommissionAmount:        f2Claw.Neg(), // negative
+					CommissionAmount:        f2Claw.Neg(),
 					Currency:                contracts.CurrencyUSD,
 					Status:                  entity.CommissionStatusPosted,
 					ReversalOfID:            &f2Comm.ID,
@@ -619,43 +586,21 @@ func (s *affiliateService) postClawbackToWallet(
 	deductAmount decimal.Decimal,
 	commTxID uuid.UUID,
 ) error {
-	var wallet *entity.WalletAccount
-	var updatedWallet *entity.WalletAccount
-	var lastErr error
-
-	for attempt := range 5 {
-		w, err := s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
-		if err != nil {
-			return err
-		}
-		wallet = w
-
-		// Update balance: AvailableBalance -= deductAmount (can go negative!)
-		updatedWallet, err = s.walletRepo.UpdateBalances(ctx, wallet.ID, wallet.RowVersion, deductAmount.Neg(), decimal.Zero, decimal.Zero)
-		if err == nil {
-			lastErr = nil
-			break
-		}
-		if errors.Is(err, repository.ErrOptimisticLockFailed) {
-			lastErr = err
-			time.Sleep(time.Duration(10*(attempt+1)) * time.Millisecond)
-			continue
-		}
-		return err
+	// Create-or-debit in one statement: AvailableBalance -= deductAmount (can go negative!)
+	updatedWallet, err := s.walletRepo.ApplyAvailableDelta(ctx, tenantID, tenantUserID, contracts.CurrencyUSD, deductAmount.Neg())
+	if err != nil {
+		return fmt.Errorf("post clawback to wallet failed: %w", err)
 	}
-	if lastErr != nil {
-		return fmt.Errorf("post clawback to wallet failed after retries: %w", lastErr)
-	}
-	// Write immutable ledger entry
+
 	ledger := &entity.WalletLedger{
 		ID:              uuid.New(),
 		TenantID:        tenantID,
-		WalletAccountID: wallet.ID,
+		WalletAccountID: updatedWallet.ID,
 		Type:            entity.LedgerTypeClawback,
 		Amount:          deductAmount, // stored positive
-		AvailableBefore: wallet.AvailableBalance,
+		AvailableBefore: updatedWallet.AvailableBalance.Add(deductAmount),
 		AvailableAfter:  updatedWallet.AvailableBalance,
-		PendingBefore:   wallet.PendingBalance,
+		PendingBefore:   updatedWallet.PendingBalance,
 		PendingAfter:    updatedWallet.PendingBalance,
 		ReferenceType:   entity.LedgerRefCommissionTx,
 		ReferenceID:     commTxID,

@@ -32,4 +32,9 @@ type TenantUser struct {
 	Status             string     `json:"status"`
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`
+
+	// Enriched display fields
+	UserName      string `json:"user_name,omitempty"`
+	UserEmail     string `json:"user_email,omitempty"`
+	AccountNumber string `json:"account_number,omitempty"`
 }

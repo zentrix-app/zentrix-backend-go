@@ -12,27 +12,49 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 )
 
-// RefreshToken issues a new token pair. Nothing is copied from the old token
-// except the identity: account, membership and tenant must still be ACTIVE,
-// and the F0/F1/F2 role is re-read, so a refresh also picks up a role change.
-//
-// Refresh tokens are not stored, so they cannot be revoked one by one; a
-// locked user or suspended membership is cut off at the next refresh instead.
+// RefreshToken issues a new token pair and revokes the old refresh token (Token Rotation).
+// Replaying an already-revoked refresh token is immediately rejected.
+// Nothing is copied from the old token except the identity: account, membership
+// and tenant must still be ACTIVE, and the F0/F1/F2 role is re-read, so a refresh
+// also picks up a role change.
 func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenRequest) (*dto.RefreshTokenResponse, error) {
+	if req == nil || req.RefreshToken == "" {
+		return nil, ErrUnauthorized
+	}
+
+	isRevoked, err := s.getTokenStore().IsRevoked(ctx, req.RefreshToken)
+	if err != nil {
+		s.logger.Error("check token revocation failed", logger.Error(err))
+		return nil, ErrInternal
+	}
+	if isRevoked {
+		s.logger.Warn("refresh attempted with revoked token")
+		return nil, ErrUnauthorized
+	}
+
 	tokenType, err := s.jwtManager.TokenType(req.RefreshToken)
 	if err != nil {
 		return nil, ErrUnauthorized
 	}
 
+	var resp *dto.RefreshTokenResponse
 	switch tokenType {
 	case security.TokenTypeRefresh:
-		return s.refreshUser(ctx, req.RefreshToken)
+		resp, err = s.refreshUser(ctx, req.RefreshToken)
 	case security.TokenTypeAdminRefresh:
-		return s.refreshAdmin(ctx, req.RefreshToken)
+		resp, err = s.refreshAdmin(ctx, req.RefreshToken)
 	default:
-		// Access tokens are not accepted here.
 		return nil, ErrUnauthorized
 	}
+	if err != nil {
+		return nil, err
+	}
+
+	if rerr := s.getTokenStore().Revoke(ctx, req.RefreshToken, DefaultTokenRevocationTTL); rerr != nil {
+		s.logger.Warn("failed to revoke old refresh token during rotation", logger.Error(rerr))
+	}
+
+	return resp, nil
 }
 
 func (s *authService) refreshUser(ctx context.Context, token string) (*dto.RefreshTokenResponse, error) {
@@ -41,7 +63,7 @@ func (s *authService) refreshUser(ctx context.Context, token string) (*dto.Refre
 		return nil, ErrUnauthorized
 	}
 
-	user, err := s.ssoRepo.FindUserByIDAnyStatus(ctx, uint64(claims.UserID))
+	user, err := s.userRepo.FindByIDAnyStatus(ctx, uint64(claims.UserID))
 	if errors.Is(err, repository.ErrUserNotFound) {
 		return nil, ErrUnauthorized
 	}
@@ -50,7 +72,7 @@ func (s *authService) refreshUser(ctx context.Context, token string) (*dto.Refre
 		return nil, ErrDBError
 	}
 
-	membership, err := s.ssoRepo.FindTenantUserByID(ctx, claims.TenantUserID)
+	membership, err := s.tenantUserRepo.FindByID(ctx, claims.TenantUserID)
 	if errors.Is(err, repository.ErrTenantUserNotFound) {
 		return nil, ErrUnauthorized
 	}
@@ -62,7 +84,7 @@ func (s *authService) refreshUser(ctx context.Context, token string) (*dto.Refre
 		return nil, ErrUnauthorized
 	}
 
-	tenant, err := s.ssoRepo.FindTenantByID(ctx, claims.TenantID)
+	tenant, err := s.tenantRepo.FindByID(ctx, claims.TenantID)
 	if errors.Is(err, repository.ErrTenantNotFound) {
 		return nil, ErrUnauthorized
 	}

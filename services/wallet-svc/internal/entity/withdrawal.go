@@ -24,6 +24,13 @@ const (
 	NetworkBEP20            = contracts.NetworkBEP20
 )
 
+var (
+	// DefaultMinWithdrawal is the minimum allowed withdrawal amount (10.0 USDT).
+	DefaultMinWithdrawal = decimal.RequireFromString("10.0")
+	// DefaultWithdrawalFee is the fixed network processing fee (0.20 USDT).
+	DefaultWithdrawalFee = decimal.RequireFromString("0.2")
+)
+
 // Withdrawal represents a payout request to BEP-20 USDT.
 type Withdrawal struct {
 	ID              uuid.UUID       `json:"id"`
@@ -31,8 +38,8 @@ type Withdrawal struct {
 	TenantUserID    uuid.UUID       `json:"tenant_user_id"`
 	WalletAccountID uuid.UUID       `json:"wallet_account_id"`
 	UserWalletID    uuid.UUID       `json:"user_wallet_id"`
-	Amount          decimal.Decimal `json:"amount"` // min 10
-	Fee             decimal.Decimal `json:"fee"` // 0.2 USDT
+	Amount          decimal.Decimal `json:"amount"`         // min 10
+	Fee             decimal.Decimal `json:"fee"`            // 0.2 USDT
 	ReceiveAmount   decimal.Decimal `json:"receive_amount"` // amount - fee
 	Network         string          `json:"network"`
 	WalletAddress   string          `json:"wallet_address"` // snapshot at requested time

@@ -1,0 +1,247 @@
+// Package module wires wallet-svc so it runs as its own binary or inside a combined one.
+package module
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/config"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/http"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/worker"
+)
+
+// Module is the wallet bounded context: ledger, affiliate tree, agreements and withdrawals.
+type Module struct {
+	cfg        *config.Config
+	log        logger.Logger
+	metrics    *telemetry.Metrics
+	db         *pgxpool.Pool
+	dbOwned    bool
+	busOwned   bool
+	jwtManager *security.JWTManager
+	pub        messaging.Publisher
+	sub        messaging.Subscriber
+
+	// Nil in degraded mode (no database): no routes are served, so probes fail.
+	handlers         *http.Handlers
+	tenantUserRepo   repository.TenantUserRepository
+	outboxWorker     *database.OutboxWorker
+	tradeWorker      *worker.TradeIngestionWorker
+	withdrawalWorker *worker.WithdrawalStatusWorker
+}
+
+var _ app.Module = (*Module)(nil)
+
+// Option configures the wallet module.
+type Option func(*options)
+
+type options struct {
+	db  *pgxpool.Pool
+	pub messaging.Publisher
+	sub messaging.Subscriber
+}
+
+// WithDatabase allows sharing an existing database pool.
+func WithDatabase(db *pgxpool.Pool) Option {
+	return func(o *options) {
+		o.db = db
+	}
+}
+
+// WithBus allows injecting a shared publisher and subscriber.
+func WithBus(pub messaging.Publisher, sub messaging.Subscriber) Option {
+	return func(o *options) {
+		o.pub = pub
+		o.sub = sub
+	}
+}
+
+// New loads the wallet config from the environment and wires every dependency.
+// A database outage starts the module in degraded mode instead of failing.
+func New(opts ...Option) (*Module, error) {
+	var opt options
+	for _, fn := range opts {
+		fn(&opt)
+	}
+
+	cfg := config.LoadConfig()
+	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
+		Level:  cfg.Logger.Level,
+		Stdout: cfg.Logger.Stdout,
+		StSkip: 1,
+	}))
+
+	jwtManager, err := security.NewJWTManager(security.JWTConfig{
+		PublicKeyPEM: cfg.Auth.JwtPublicKeyPEM,
+		KeyID:        cfg.Auth.JwtKeyId,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init jwt verifier: %w", err)
+	}
+
+	var db *pgxpool.Pool
+	var dbOwned bool
+	if opt.db != nil {
+		db = opt.db
+	} else {
+		var err error
+		db, err = database.InitDatabase(context.Background(), database.DatabaseConfig{
+			Host:            cfg.Database.Host,
+			Port:            cfg.Database.Port,
+			User:            cfg.Database.User,
+			Password:        cfg.Database.Password,
+			DBName:          cfg.Database.DBName,
+			SSLMode:         cfg.Database.SSLMode,
+			MaxOpenConns:    cfg.Database.MaxOpenConns,
+			MaxIdleConns:    cfg.Database.MaxIdleConns,
+			ConnMaxLifetime: time.Duration(cfg.Database.ConnMaxLifetimeMinutes) * time.Minute,
+		})
+		if err != nil {
+			appLogger.Warn("database connection failed (service starting in degraded mode)", logger.Error(err))
+			db = nil
+		} else {
+			appLogger.Info("database connected successfully")
+			dbOwned = true
+		}
+	}
+
+	var pub messaging.Publisher
+	var sub messaging.Subscriber
+	var busOwned bool
+	if opt.pub != nil && opt.sub != nil {
+		pub = opt.pub
+		sub = opt.sub
+	} else {
+		bus := messaging.NewMemoryBus(appLogger)
+		pub, sub = bus, bus
+		busOwned = true
+		appLogger.Info("using in-memory message bus")
+	}
+
+	m := wire(db, appLogger, telemetry.NewMetrics("wallet_svc"), jwtManager, pub, sub)
+	m.cfg = cfg
+	m.dbOwned = dbOwned
+	m.busOwned = busOwned
+	return m, nil
+}
+
+// wire builds repositories, services, handlers and workers; db may be nil (degraded mode).
+func wire(
+	db *pgxpool.Pool,
+	appLogger logger.Logger,
+	metrics *telemetry.Metrics,
+	jwtManager *security.JWTManager,
+	pub messaging.Publisher,
+	sub messaging.Subscriber,
+) *Module {
+	m := &Module{log: appLogger, metrics: metrics, db: db, jwtManager: jwtManager, pub: pub, sub: sub}
+	if db == nil {
+		return m
+	}
+
+	txManager := repository.NewTransactionManager(db)
+	tenantUserRepo := repository.NewTenantUserRepository(db)
+	agreementRepo := repository.NewAgreementRepository(db)
+	txRepo := repository.NewTransactionRepository(db)
+	commRepo := repository.NewCommissionRepository(db)
+	walletRepo := repository.NewWalletRepository(db)
+	withdrawalRepo := repository.NewWithdrawalRepository(db)
+	userWalletRepo := repository.NewUserWalletRepository(db)
+	walletOtpRepo := repository.NewWalletOtpRepository(db)
+	userRepo := repository.NewUserRepository(db)
+	outboxRepo := database.NewOutboxRepository(db)
+
+	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo)
+	walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, userWalletRepo, tenantUserRepo, userRepo, pub, outboxRepo)
+	treeSvc := service.NewTreeService(txManager, tenantUserRepo)
+	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
+	payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo)
+	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, walletRepo)
+
+	m.handlers = &http.Handlers{
+		TradeHandler:      http.NewTradeHandler(appLogger, affiliateSvc),
+		TradeQueryHandler: http.NewTradeQueryHandler(appLogger, tradeQuerySvc),
+		TreeHandler:       http.NewTreeHandler(appLogger, treeSvc),
+		AgreementHandler:  http.NewAgreementHandler(appLogger, agreementSvc),
+		WalletHandler:     http.NewWalletHandler(appLogger, walletSvc, payoutWalletSvc),
+		WithdrawalHandler: http.NewWithdrawalHandler(appLogger, walletSvc),
+	}
+	m.tenantUserRepo = tenantUserRepo
+
+	m.outboxWorker = database.NewOutboxWorker(contracts.ServiceWallet, outboxRepo, pub, metrics, appLogger, 1*time.Second)
+	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, appLogger)
+	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
+	return m
+}
+
+func (m *Module) Name() string { return "wallet" }
+
+// ServerConfig is how wallet-svc serves HTTP when it runs alone.
+func (m *Module) ServerConfig() app.Config {
+	return app.Config{
+		Addr:           ":" + m.cfg.Server.Port,
+		ReadBufferSize: m.cfg.Server.ReadBufferSize,
+		Logger:         m.log,
+		RequestMetrics: m.metrics.Middleware(),
+	}
+}
+
+func (m *Module) Mount(e *echo.Echo) {
+	if m.handlers == nil {
+		return
+	}
+	http.SetupRoutes(e, *m.handlers, m.metrics, m.jwtManager, m.tenantUserRepo)
+}
+
+func (m *Module) Start(ctx context.Context) error {
+	if m.handlers == nil {
+		return nil
+	}
+	m.outboxWorker.Start(ctx)
+	if err := m.tradeWorker.Start(ctx); err != nil {
+		return fmt.Errorf("start trade worker: %w", err)
+	}
+	if err := m.withdrawalWorker.Start(ctx); err != nil {
+		return fmt.Errorf("start withdrawal worker: %w", err)
+	}
+	return nil
+}
+
+// Stop drains the outbox before closing the bus it publishes to.
+func (m *Module) Stop(context.Context) error {
+	if m.outboxWorker != nil {
+		m.outboxWorker.Stop()
+	}
+	if m.withdrawalWorker != nil {
+		m.withdrawalWorker.Stop()
+	}
+	if m.tradeWorker != nil {
+		m.tradeWorker.Stop()
+	}
+	var errs []error
+	if m.busOwned {
+		if m.pub != nil {
+			errs = append(errs, m.pub.Close())
+		}
+		if m.sub != nil && any(m.sub) != any(m.pub) {
+			errs = append(errs, m.sub.Close())
+		}
+	}
+	if m.dbOwned && m.db != nil {
+		errs = append(errs, database.CloseDatabase(m.db))
+	}
+	return errors.Join(errs...)
+}

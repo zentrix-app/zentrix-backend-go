@@ -1,8 +1,26 @@
 #!/usr/bin/env bash
-# Prevent accidentally committing compiled binary executables
 set -e
 
-for file in $(git diff --cached --name-only --diff-filter=ACM); do
+# Retrieve list of staged files (Added, Copied, Modified)
+STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACM)
+
+if [ -z "$STAGED_FILES" ]; then
+    exit 0
+fi
+
+# 1. Prevent accidentally committing secret keys, certificates, and local environment files
+for file in $STAGED_FILES; do
+    case "$file" in
+        *.pem|*.key|*.env|*.env.*|.sim.env|.sim-seed.sql|.sim-state.json)
+            echo "❌ [PRE-COMMIT ERROR] Sensitive file detected: $file"
+            echo "   Never commit secret keys, certificates, or local env files into git."
+            exit 1
+            ;;
+    esac
+done
+
+# 2. Prevent accidentally committing compiled binary executables
+for file in $STAGED_FILES; do
     if [ -f "$file" ]; then
         mime=$(file -b --mime-type "$file" 2>/dev/null || true)
         case "$mime" in
@@ -14,3 +32,14 @@ for file in $(git diff --cached --name-only --diff-filter=ACM); do
         esac
     fi
 done
+
+# 3. Automatically format staged Go source files (< 0.2s)
+GO_FILES=$(echo "$STAGED_FILES" | grep '\.go$' || true)
+if [ -n "$GO_FILES" ]; then
+    for file in $GO_FILES; do
+        if [ -f "$file" ]; then
+            gofmt -w "$file"
+            git add "$file"
+        fi
+    done
+fi

@@ -2,7 +2,9 @@ package http
 
 import (
 	"bytes"
+	"errors"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 
@@ -12,6 +14,9 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/broker-svc/internal/config"
 )
+
+// MaxWebhookBodyBytes is the maximum allowed size for webhook request bodies (25MB).
+const MaxWebhookBodyBytes int64 = 25 * 1024 * 1024
 
 // The signature scheme is part of the contract (brokerv1.Sign / Verify).
 const (
@@ -34,11 +39,21 @@ func VerifyWebhookSignature(sources map[string]config.WebhookSource, now func() 
 				return response.Unauthorized(c, "unknown broker")
 			}
 
-			bodyBytes, err := io.ReadAll(c.Request().Body)
+			var reader io.Reader = c.Request().Body
+			if c.Response() != nil && c.Response().Writer != nil {
+				reader = http.MaxBytesReader(c.Response().Writer, c.Request().Body, MaxWebhookBodyBytes)
+			} else {
+				reader = http.MaxBytesReader(nil, c.Request().Body, MaxWebhookBodyBytes)
+			}
+
+			bodyBytes, err := io.ReadAll(reader)
 			if err != nil {
+				var maxBytesErr *http.MaxBytesError
+				if errors.As(err, &maxBytesErr) {
+					return response.BadRequest(c, "request body exceeds maximum limit of 25MB")
+				}
 				return response.BadRequest(c, "failed to read webhook body")
 			}
-			// Restore request body for downstream handler
 			c.Request().Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
 			timestamp := c.Request().Header.Get(HeaderWebhookTimestamp)

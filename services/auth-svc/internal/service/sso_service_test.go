@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -11,118 +10,20 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/sso"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/testutil"
 	"go.uber.org/zap"
 )
 
-// fakeStore implements both SSORepository and UserRepository in memory.
-type fakeStore struct {
-	tenants     map[uuid.UUID]*entity.Tenant
-	users       map[uint64]*entity.User
-	memberships []*entity.TenantUser
-	nextID      uint64
-	creates     int
-	// onCreate, when set, runs instead of the normal insert (to simulate races).
-	onCreate func(user *entity.User, tu *entity.TenantUser) error
-}
-
-func newFakeStore() *fakeStore {
-	return &fakeStore{tenants: map[uuid.UUID]*entity.Tenant{}, users: map[uint64]*entity.User{}, nextID: 1}
-}
-
-func (f *fakeStore) addUser(email, status string) *entity.User {
-	u := &entity.User{ID: f.nextID, Email: email, Status: status}
-	f.users[u.ID] = u
-	f.nextID++
-	return u
-}
-
-func (f *fakeStore) addMembership(tenantID uuid.UUID, sub string, userID uint64) *entity.TenantUser {
-	tu := &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, ExternalUserUUID: sub, UserID: userID, Role: entity.RoleF2, Status: entity.TenantUserStatusActive}
-	f.memberships = append(f.memberships, tu)
-	return tu
-}
-
-func (f *fakeStore) FindTenantByCode(context.Context, string) (*entity.Tenant, error) {
-	return nil, repository.ErrTenantNotFound
-}
-
-func (f *fakeStore) FindTenantByID(_ context.Context, id uuid.UUID) (*entity.Tenant, error) {
-	if t, ok := f.tenants[id]; ok {
-		return t, nil
-	}
-	return nil, repository.ErrTenantNotFound
-}
-
-func (f *fakeStore) FindTenantUserByID(_ context.Context, id uuid.UUID) (*entity.TenantUser, error) {
-	for _, tu := range f.memberships {
-		if tu.ID == id {
-			return tu, nil
-		}
-	}
-	return nil, repository.ErrTenantUserNotFound
-}
-
-func (f *fakeStore) FindTenantUserByExternalUUID(_ context.Context, tenantID uuid.UUID, sub string) (*entity.TenantUser, error) {
-	for _, tu := range f.memberships {
-		if tu.TenantID == tenantID && tu.ExternalUserUUID == sub {
-			return tu, nil
-		}
-	}
-	return nil, repository.ErrTenantUserNotFound
-}
-
-func (f *fakeStore) FindUserByEmailAnyStatus(_ context.Context, email string) (*entity.User, error) {
-	for _, u := range f.users {
-		if strings.EqualFold(u.Email, email) {
-			cp := *u
-			return &cp, nil
-		}
-	}
-	return nil, repository.ErrUserNotFound
-}
-
-func (f *fakeStore) FindUserByIDAnyStatus(_ context.Context, id uint64) (*entity.User, error) {
-	if u, ok := f.users[id]; ok {
-		cp := *u
-		return &cp, nil
-	}
-	return nil, repository.ErrUserNotFound
-}
-
-func (f *fakeStore) CreateMembership(_ context.Context, user *entity.User, tu *entity.TenantUser) error {
-	f.creates++
-	if f.onCreate != nil {
-		return f.onCreate(user, tu)
-	}
-	if user.ID == 0 {
-		user.ID = f.nextID
-		f.nextID++
-		cp := *user
-		f.users[user.ID] = &cp
-	}
-	tu.UserID = user.ID
-	f.memberships = append(f.memberships, tu)
-	return nil
-}
-
-func (f *fakeStore) FindByEmail(ctx context.Context, email string) (*entity.User, error) {
-	return f.FindUserByEmailAnyStatus(ctx, email)
-}
-func (f *fakeStore) FindByID(ctx context.Context, id uint64) (*entity.User, error) {
-	return f.FindUserByIDAnyStatus(ctx, id)
-}
-func (f *fakeStore) Create(context.Context, *entity.User) error { return errors.New("not used") }
-func (f *fakeStore) Update(_ context.Context, user *entity.User) error {
-	cp := *user
-	f.users[user.ID] = &cp
-	return nil
-}
-
-func newTestService(store *fakeStore) *authService {
+func newTestService(
+	userRepo repository.UserRepository,
+	tenantRepo repository.TenantRepository,
+	tenantUserRepo repository.TenantUserRepository,
+) *authService {
 	return &authService{
-		userRepo: store,
-		ssoRepo:  store,
-		logger:   logger.NewZapLogger(zap.NewNop()),
+		userRepo:       userRepo,
+		tenantRepo:     tenantRepo,
+		tenantUserRepo: tenantUserRepo,
+		logger:         logger.NewZapLogger(zap.NewNop()),
 	}
 }
 
@@ -136,10 +37,20 @@ func wantErr(t *testing.T, err error, want error) {
 }
 
 func TestResolveExistingMembershipUsesSubNotEmail(t *testing.T) {
-	store := newFakeStore()
-	hung := store.addUser("hung@gmail.com", entity.UserStatusActive)
-	tu := store.addMembership(exness, "exn-8f3a21", hung.ID)
-	svc := newTestService(store)
+	hung := &entity.User{ID: 1, Email: "hung@gmail.com", Status: entity.UserStatusActive}
+	userRepo := testutil.NewMockUserRepository(hung)
+	tu := &entity.TenantUser{
+		ID:               uuid.New(),
+		TenantID:         exness,
+		ExternalUserUUID: "exn-8f3a21",
+		UserID:           hung.ID,
+		Role:             entity.RoleF2,
+		Status:           entity.TenantUserStatusActive,
+	}
+	tenantUserRepo := testutil.NewMockTenantUserRepository(tu)
+	tenantUserRepo.UserRepo = userRepo
+	tenantRepo := testutil.NewMockTenantRepository()
+	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
 	// The broker now reports a different email: the account is still found by sub.
 	user, membership, err := svc.resolveSSOUser(context.Background(), exness,
@@ -150,20 +61,27 @@ func TestResolveExistingMembershipUsesSubNotEmail(t *testing.T) {
 	if user.ID != hung.ID || membership.ID != tu.ID {
 		t.Fatalf("resolved wrong account: user %d membership %s", user.ID, membership.ID)
 	}
-	if store.users[hung.ID].Email != "hung@gmail.com" {
+	savedUser, err := userRepo.FindByID(context.Background(), hung.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if savedUser.Email != "hung@gmail.com" {
 		t.Fatal("email must not be overwritten from the broker")
 	}
-	if store.users[hung.ID].Name != "Hùng" || store.users[hung.ID].LastLoginAt == nil {
+	if savedUser.Name != "Hùng" || savedUser.LastLoginAt == nil {
 		t.Fatal("name and last login must be refreshed")
 	}
-	if store.creates != 0 {
+	if tenantUserRepo.CreateMembershipCount != 0 || userRepo.CreateCount != 0 {
 		t.Fatal("must not create anything for a known identity")
 	}
 }
 
 func TestResolveFirstLoginProvisionsUnlinkedF2(t *testing.T) {
-	store := newFakeStore()
-	svc := newTestService(store)
+	userRepo := testutil.NewMockUserRepository()
+	tenantRepo := testutil.NewMockTenantRepository()
+	tenantUserRepo := testutil.NewMockTenantUserRepository()
+	tenantUserRepo.UserRepo = userRepo
+	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
 	user, membership, err := svc.resolveSSOUser(context.Background(), exness,
 		&sso.Identity{Subject: "exn-new", Email: "lan@gmail.com", EmailVerified: true, Name: "Lan"}, true)
@@ -182,10 +100,20 @@ func TestResolveFirstLoginProvisionsUnlinkedF2(t *testing.T) {
 }
 
 func TestResolveLinksVerifiedEmailFromAnotherBroker(t *testing.T) {
-	store := newFakeStore()
-	hung := store.addUser("hung@gmail.com", entity.UserStatusActive)
-	store.addMembership(uuid.New(), "xm-123", hung.ID) // known from XM
-	svc := newTestService(store)
+	hung := &entity.User{ID: 1, Email: "hung@gmail.com", Status: entity.UserStatusActive}
+	userRepo := testutil.NewMockUserRepository(hung)
+	xmMembership := &entity.TenantUser{
+		ID:               uuid.New(),
+		TenantID:         uuid.New(), // known from XM
+		ExternalUserUUID: "xm-123",
+		UserID:           hung.ID,
+		Role:             entity.RoleF2,
+		Status:           entity.TenantUserStatusActive,
+	}
+	tenantUserRepo := testutil.NewMockTenantUserRepository(xmMembership)
+	tenantUserRepo.UserRepo = userRepo
+	tenantRepo := testutil.NewMockTenantRepository()
+	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
 	user, membership, err := svc.resolveSSOUser(context.Background(), exness,
 		&sso.Identity{Subject: "exn-8f3a21", Email: "hung@gmail.com", EmailVerified: true}, true)
@@ -198,56 +126,103 @@ func TestResolveLinksVerifiedEmailFromAnotherBroker(t *testing.T) {
 }
 
 func TestResolveRejectsUnverifiedEmailTakeover(t *testing.T) {
-	store := newFakeStore()
-	victim := store.addUser("victim@gmail.com", entity.UserStatusActive)
-	store.addMembership(uuid.New(), "xm-victim", victim.ID)
-	svc := newTestService(store)
+	victim := &entity.User{ID: 1, Email: "victim@gmail.com", Status: entity.UserStatusActive}
+	userRepo := testutil.NewMockUserRepository(victim)
+	xmMembership := &entity.TenantUser{
+		ID:               uuid.New(),
+		TenantID:         uuid.New(),
+		ExternalUserUUID: "xm-victim",
+		UserID:           victim.ID,
+		Role:             entity.RoleF2,
+		Status:           entity.TenantUserStatusActive,
+	}
+	tenantUserRepo := testutil.NewMockTenantUserRepository(xmMembership)
+	tenantUserRepo.UserRepo = userRepo
+	tenantRepo := testutil.NewMockTenantRepository()
+	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
 	_, _, err := svc.resolveSSOUser(context.Background(), exness,
 		&sso.Identity{Subject: "exn-attacker", Email: "victim@gmail.com", EmailVerified: false}, true)
 	wantErr(t, err, ErrSSOEmailNotVerified)
-	if store.creates != 0 {
+	if tenantUserRepo.CreateMembershipCount != 0 || userRepo.CreateCount != 0 {
 		t.Fatal("must not link an unverified email to an existing user")
 	}
 }
 
 func TestResolveRejections(t *testing.T) {
 	t.Run("locked user via membership", func(t *testing.T) {
-		store := newFakeStore()
-		u := store.addUser("a@gmail.com", entity.UserStatusLocked)
-		store.addMembership(exness, "sub-a", u.ID)
-		_, _, err := newTestService(store).resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
+		u := &entity.User{ID: 1, Email: "a@gmail.com", Status: entity.UserStatusLocked}
+		userRepo := testutil.NewMockUserRepository(u)
+		tu := &entity.TenantUser{
+			ID:               uuid.New(),
+			TenantID:         exness,
+			ExternalUserUUID: "sub-a",
+			UserID:           u.ID,
+			Role:             entity.RoleF2,
+			Status:           entity.TenantUserStatusActive,
+		}
+		tenantUserRepo := testutil.NewMockTenantUserRepository(tu)
+		svc := newTestService(userRepo, testutil.NewMockTenantRepository(), tenantUserRepo)
+		_, _, err := svc.resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
 		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("suspended membership", func(t *testing.T) {
-		store := newFakeStore()
-		u := store.addUser("a@gmail.com", entity.UserStatusActive)
-		store.addMembership(exness, "sub-a", u.ID).Status = entity.TenantUserStatusSuspended
-		_, _, err := newTestService(store).resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
+		u := &entity.User{ID: 1, Email: "a@gmail.com", Status: entity.UserStatusActive}
+		userRepo := testutil.NewMockUserRepository(u)
+		tu := &entity.TenantUser{
+			ID:               uuid.New(),
+			TenantID:         exness,
+			ExternalUserUUID: "sub-a",
+			UserID:           u.ID,
+			Role:             entity.RoleF2,
+			Status:           entity.TenantUserStatusSuspended,
+		}
+		tenantUserRepo := testutil.NewMockTenantUserRepository(tu)
+		svc := newTestService(userRepo, testutil.NewMockTenantRepository(), tenantUserRepo)
+		_, _, err := svc.resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
 		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("locked user via email", func(t *testing.T) {
-		store := newFakeStore()
-		store.addUser("a@gmail.com", entity.UserStatusLocked)
-		_, _, err := newTestService(store).resolveSSOUser(context.Background(), exness,
+		u := &entity.User{ID: 1, Email: "a@gmail.com", Status: entity.UserStatusLocked}
+		userRepo := testutil.NewMockUserRepository(u)
+		tenantUserRepo := testutil.NewMockTenantUserRepository()
+		svc := newTestService(userRepo, testutil.NewMockTenantRepository(), tenantUserRepo)
+		_, _, err := svc.resolveSSOUser(context.Background(), exness,
 			&sso.Identity{Subject: "sub-a", Email: "a@gmail.com", EmailVerified: true}, true)
 		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("first login without email", func(t *testing.T) {
-		_, _, err := newTestService(newFakeStore()).resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
+		svc := newTestService(testutil.NewMockUserRepository(), testutil.NewMockTenantRepository(), testutil.NewMockTenantUserRepository())
+		_, _, err := svc.resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
 		wantErr(t, err, ErrSSOEmailRequired)
 	})
 }
 
 func TestResolveConcurrentFirstLoginRetriesOnce(t *testing.T) {
-	store := newFakeStore()
-	svc := newTestService(store)
+	userRepo := testutil.NewMockUserRepository()
+	tenantRepo := testutil.NewMockTenantRepository()
+	tenantUserRepo := testutil.NewMockTenantUserRepository()
+	tenantUserRepo.UserRepo = userRepo
+	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
+
 	// Another request inserts the same identity first; ours hits the unique index.
-	store.onCreate = func(*entity.User, *entity.TenantUser) error {
-		store.onCreate = nil
-		winner := store.addUser("lan@gmail.com", entity.UserStatusActive)
-		store.addMembership(exness, "exn-new", winner.ID)
-		return repository.ErrDuplicate
+	onCreateCalled := false
+	tenantUserRepo.CreateMembershipFn = func(ctx context.Context, u *entity.User, tu *entity.TenantUser) error {
+		if !onCreateCalled {
+			onCreateCalled = true
+			winner := &entity.User{ID: 10, Email: "lan@gmail.com", Status: entity.UserStatusActive}
+			_ = userRepo.Create(ctx, winner)
+			_ = tenantUserRepo.Create(ctx, &entity.TenantUser{
+				ID:               uuid.New(),
+				TenantID:         exness,
+				ExternalUserUUID: "exn-new",
+				UserID:           winner.ID,
+				Role:             entity.RoleF2,
+				Status:           entity.TenantUserStatusActive,
+			})
+			return repository.ErrDuplicate
+		}
+		return nil
 	}
 
 	user, _, err := svc.resolveSSOUser(context.Background(), exness,
@@ -261,14 +236,22 @@ func TestResolveConcurrentFirstLoginRetriesOnce(t *testing.T) {
 }
 
 func TestResolveSecondSubForSameUserInTenantConflicts(t *testing.T) {
-	store := newFakeStore()
-	svc := newTestService(store)
-	store.onCreate = func(*entity.User, *entity.TenantUser) error { return repository.ErrDuplicate }
+	userRepo := testutil.NewMockUserRepository()
+	tenantRepo := testutil.NewMockTenantRepository()
+	tenantUserRepo := testutil.NewMockTenantUserRepository()
+	tenantUserRepo.UserRepo = userRepo
+
+	var creates int
+	tenantUserRepo.CreateMembershipFn = func(ctx context.Context, u *entity.User, tu *entity.TenantUser) error {
+		creates++
+		return repository.ErrDuplicate
+	}
+	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
 	_, _, err := svc.resolveSSOUser(context.Background(), exness,
 		&sso.Identity{Subject: "exn-other", Email: "lan@gmail.com", EmailVerified: true}, true)
 	wantErr(t, err, ErrSSOConflict)
-	if store.creates != 2 {
-		t.Fatalf("must retry exactly once, got %d attempts", store.creates)
+	if creates != 2 {
+		t.Fatalf("must retry exactly once, got %d attempts", creates)
 	}
 }

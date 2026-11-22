@@ -1,7 +1,6 @@
 package http
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,19 +28,66 @@ func NewBrokerHandler(processor *service.Processor, puller *service.StatementPul
 	return &BrokerHandler{processor: processor, puller: puller, tenants: tenants, logger: log}
 }
 
-// HealthCheck handles GET /health, /api/v1/health and /api/v1/brokers/health
+// HealthCheck handles GET /health
 // @Summary Broker Service Health
 // @Description Health check and service readiness probe for the broker service
 // @Tags System
 // @Produce json
 // @Success 200 {object} response.ResponseModel{data=entity.BrokerHealthResponse} "broker adapter service is healthy"
-// @Router /brokers/health [get]
+// @Router /health [get]
 func (h *BrokerHandler) HealthCheck(c echo.Context) error {
 	return response.Success(c, http.StatusOK, "broker adapter service is healthy", entity.BrokerHealthResponse{
 		Service:   "broker-svc",
 		Status:    "UP",
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+type BrokerSummaryDTO struct {
+	BrokerID   string   `json:"brokerId"`
+	Name       string   `json:"name"`
+	Slug       string   `json:"slug"`
+	WebhookURL *string  `json:"webhookUrl"`
+	RefAPIURL  *string  `json:"refApiUrl"`
+	IsActive   bool     `json:"isActive"`
+	Wallets    []string `json:"wallets"`
+}
+
+// ListBrokers handles GET /api/v1/brokers
+func (h *BrokerHandler) ListBrokers(c echo.Context) error {
+	wh := "/api/v1/brokers/webhooks/exness"
+	brokers := []BrokerSummaryDTO{
+		{
+			BrokerID:   "b0000000-0000-0000-0000-000000000001",
+			Name:       "Exness",
+			Slug:       "exness",
+			WebhookURL: &wh,
+			IsActive:   true,
+			Wallets:    []string{},
+		},
+		{
+			BrokerID:   "b0000000-0000-0000-0000-000000000002",
+			Name:       "Binance",
+			Slug:       "binance",
+			IsActive:   true,
+			Wallets:    []string{},
+		},
+		{
+			BrokerID:   "b0000000-0000-0000-0000-000000000003",
+			Name:       "Bybit",
+			Slug:       "bybit",
+			IsActive:   true,
+			Wallets:    []string{},
+		},
+		{
+			BrokerID:   "b0000000-0000-0000-0000-000000000004",
+			Name:       "OKX",
+			Slug:       "okx",
+			IsActive:   true,
+			Wallets:    []string{},
+		},
+	}
+	return response.Success(c, http.StatusOK, "brokers retrieved", brokers)
 }
 
 // UploadCSVReport handles POST /api/v1/brokers/reports/csv
@@ -54,7 +100,7 @@ func (h *BrokerHandler) HealthCheck(c echo.Context) error {
 // @Param file formData file true "Broker Trade CSV File (.csv)"
 // @Success 200 {object} response.ResponseModel{data=service.Result} "broker CSV report processed"
 // @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 503 {object} response.ResponseModel "Database or Kafka unavailable, retry"
+// @Failure 503 {object} response.ResponseModel "Database or event bus unavailable, retry"
 // @Security BearerAuth
 // @Failure 401 {object} response.ResponseModel "Admin token required"
 // @Router /brokers/reports/csv [post]
@@ -99,7 +145,7 @@ func (h *BrokerHandler) UploadCSVReport(ctx echo.Context) error {
 // @Success 200 {object} response.ResponseModel{data=service.Result} "accepted / rejected per event"
 // @Failure 400 {object} response.ResponseModel "Invalid envelope"
 // @Failure 401 {object} response.ResponseModel "Invalid signature"
-// @Failure 503 {object} response.ResponseModel "Database or Kafka unavailable, retry"
+// @Failure 503 {object} response.ResponseModel "Database or event bus unavailable, retry"
 // @Router /brokers/webhooks/{broker} [post]
 func (h *BrokerHandler) WebhookIngest(ctx echo.Context) error {
 	tenantID, ok := webhookTenant(ctx)
@@ -107,13 +153,8 @@ func (h *BrokerHandler) WebhookIngest(ctx echo.Context) error {
 		return response.Unauthorized(ctx, "webhook not authenticated")
 	}
 
-	bodyBytes, err := io.ReadAll(ctx.Request().Body)
-	if err != nil {
-		return response.BadRequest(ctx, "failed to read request body")
-	}
-
 	var env entity.WebhookEnvelope
-	if err := decodeBody(bodyBytes, &env); err != nil {
+	if err := decodeBody(ctx.Request().Body, &env); err != nil {
 		return response.BadRequest(ctx, "invalid JSON envelope: "+err.Error())
 	}
 
@@ -143,13 +184,8 @@ func (h *BrokerHandler) UploadStatement(ctx echo.Context) error {
 		return response.NotFound(ctx, "unknown broker")
 	}
 
-	bodyBytes, err := io.ReadAll(ctx.Request().Body)
-	if err != nil {
-		return response.BadRequest(ctx, "failed to read request body")
-	}
-
 	var st entity.Statement
-	if err := decodeBody(bodyBytes, &st); err != nil {
+	if err := decodeBody(ctx.Request().Body, &st); err != nil {
 		return response.BadRequest(ctx, "invalid JSON statement: "+err.Error())
 	}
 
@@ -170,7 +206,7 @@ func (h *BrokerHandler) UploadStatement(ctx echo.Context) error {
 // @Success 200 {object} response.ResponseModel{data=service.Result} "statement pulled and processed"
 // @Failure 400 {object} response.ResponseModel "Invalid date or statement"
 // @Failure 404 {object} response.ResponseModel "No statement source for this broker"
-// @Failure 503 {object} response.ResponseModel "Broker endpoint, database or Kafka unavailable"
+// @Failure 503 {object} response.ResponseModel "Broker endpoint, database or event bus unavailable"
 // @Security BearerAuth
 // @Router /brokers/{broker}/statements/pull [post]
 func (h *BrokerHandler) PullStatement(ctx echo.Context) error {
@@ -220,8 +256,14 @@ func (h *BrokerHandler) fail(ctx echo.Context, err error) error {
 
 // decodeBody rejects unknown fields so a misspelled field is reported instead
 // of silently arriving as an empty value.
-func decodeBody(body []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(body))
+func decodeBody(body io.Reader, v any) error {
+	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected data after JSON body")
+	}
+	return nil
 }

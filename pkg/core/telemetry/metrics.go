@@ -46,7 +46,6 @@ func NewMetrics(servicePrefix string) *Metrics {
 
 	reg := prometheus.NewRegistry()
 
-	// Register official Go and Process collectors
 	reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
@@ -84,11 +83,6 @@ func NewMetrics(servicePrefix string) *Metrics {
 		rawGauges:              make(map[string]prometheus.Gauge),
 		httpHandler:            promHandler,
 	}
-}
-
-// Registry returns the underlying *prometheus.Registry for direct registration.
-func (m *Metrics) Registry() *prometheus.Registry {
-	return m.registry
 }
 
 // HTTPHandler returns a standard http.Handler for serving /metrics in net/http environments.

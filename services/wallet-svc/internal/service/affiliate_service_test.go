@@ -10,10 +10,10 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/testutil"
 )
 
-// In-memory repositories for the affiliate flow. They reuse memTenantUsers
-// and inlineTx from tree_service_test.go.
+// In-memory repositories for the affiliate flow.
 
 type memAgreements struct {
 	repository.AgreementRepository
@@ -81,42 +81,10 @@ func (m *memComms) FindOriginalCommissionTransactions(ctx context.Context, txID 
 	return m.FindByTransactionID(ctx, txID)
 }
 
-type memWallets struct {
-	repository.WalletRepository
-	byUser map[uuid.UUID]*entity.WalletAccount
-}
-
-func (m *memWallets) GetOrCreate(_ context.Context, tenantID, tuID uuid.UUID, _ string) (*entity.WalletAccount, error) {
-	if w, ok := m.byUser[tuID]; ok {
-		cp := *w
-		return &cp, nil
-	}
-	w := &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tuID, RowVersion: 1}
-	m.byUser[tuID] = w
-	cp := *w
-	return &cp, nil
-}
-
-func (m *memWallets) UpdateBalances(_ context.Context, walletID uuid.UUID, _ int64, avail, pend, with decimal.Decimal) (*entity.WalletAccount, error) {
-	for _, w := range m.byUser {
-		if w.ID == walletID {
-			w.AvailableBalance = w.AvailableBalance.Add(avail)
-			w.PendingBalance = w.PendingBalance.Add(pend)
-			w.TotalWithdrawn = w.TotalWithdrawn.Add(with)
-			w.RowVersion++
-			cp := *w
-			return &cp, nil
-		}
-	}
-	return nil, repository.ErrWalletNotFound
-}
-
-func (m *memWallets) CreateLedger(context.Context, *entity.WalletLedger) error { return nil }
-
 type affiliateFixture struct {
 	svc             *affiliateService
 	txs             *memTxs
-	wallets         *memWallets
+	wallets         *testutil.MockWalletRepository
 	minh, lan, hung *entity.TenantUser
 	unlinked        *entity.TenantUser
 	accountID       uuid.UUID
@@ -133,10 +101,10 @@ func newAffiliateFixture() *affiliateFixture {
 	r1 := &entity.CommissionAgreement{ID: uuid.New(), Rate: decimal.RequireFromString("70")}
 	r2 := &entity.CommissionAgreement{ID: uuid.New(), Rate: decimal.RequireFromString("40")}
 	txs := &memTxs{}
-	wallets := &memWallets{byUser: map[uuid.UUID]*entity.WalletAccount{}}
+	wallets := testutil.NewMockWalletRepository()
 	svc := &affiliateService{
-		txManager:      inlineTx{},
-		tenantUserRepo: &memTenantUsers{rows: []*entity.TenantUser{minh, lan, hung, unlinked}},
+		txManager:      &testutil.MockTransactionManager{},
+		tenantUserRepo: testutil.NewMockTenantUserRepository(minh, lan, hung, unlinked),
 		agreementRepo:  &memAgreements{r1: r1, r2: r2},
 		txRepo:         txs,
 		commRepo:       &memComms{},
@@ -146,8 +114,8 @@ func newAffiliateFixture() *affiliateFixture {
 }
 
 func (f *affiliateFixture) balance(tu *entity.TenantUser) string {
-	w, ok := f.wallets.byUser[tu.ID]
-	if !ok {
+	w := f.wallets.ByTenantUser(tu.ID)
+	if w == nil {
 		return "0"
 	}
 	return w.AvailableBalance.String()

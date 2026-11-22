@@ -15,11 +15,9 @@ import (
 const (
 	OutboxStatusPending   = "PENDING"
 	OutboxStatusPublished = "PUBLISHED"
-	OutboxStatusFailed    = "FAILED"
-
-	// OutboxMaxRetries is how many publish attempts a message gets before it is
-	// parked as FAILED for manual inspection.
-	OutboxMaxRetries = 20
+	// OutboxStatusFailed is legacy: messages are no longer parked, a failed publish stays PENDING
+	// and is retried until it succeeds (outbox_oldest_pending_age_seconds alerts on a stuck one).
+	OutboxStatusFailed = "FAILED"
 )
 
 // DBTX abstracts database operations executed on a pool, connection, or transaction.
@@ -43,7 +41,6 @@ type OutboxMessage struct {
 	PublishedAt *time.Time `json:"published_at,omitempty" db:"published_at"`
 }
 
-
 // PublishFunc publishes a single outbox message.
 type PublishFunc func(ctx context.Context, msg *OutboxMessage) error
 
@@ -53,6 +50,8 @@ type OutboxRepository interface {
 	// committed atomically with the state change it describes; a nil tx writes
 	// directly to the database pool.
 	Save(ctx context.Context, tx DBTX, msg *OutboxMessage) error
+	// SaveBatch inserts multiple messages efficiently using pgx.Batch when available.
+	SaveBatch(ctx context.Context, tx DBTX, msgs []*OutboxMessage) error
 	// PublishPending claims up to limit pending messages (rows locked with
 	// FOR UPDATE SKIP LOCKED, so concurrent workers never publish the same row),
 	// publishes them, and records the outcome in the same transaction.
@@ -71,12 +70,26 @@ type outboxRepository struct {
 	pool *pgxpool.Pool
 }
 
+type batchSender interface {
+	SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
+}
+
 // NewOutboxRepository constructs an OutboxRepository using pgxpool.
 func NewOutboxRepository(pool *pgxpool.Pool) OutboxRepository {
 	return &outboxRepository{pool: pool}
 }
 
 func (r *outboxRepository) Save(ctx context.Context, tx DBTX, msg *OutboxMessage) error {
+	if msg == nil {
+		return nil
+	}
+	return r.SaveBatch(ctx, tx, []*OutboxMessage{msg})
+}
+
+func (r *outboxRepository) SaveBatch(ctx context.Context, tx DBTX, msgs []*OutboxMessage) error {
+	if len(msgs) == 0 {
+		return nil
+	}
 	var fallback DBTX
 	if r.pool != nil {
 		fallback = r.pool
@@ -85,14 +98,17 @@ func (r *outboxRepository) Save(ctx context.Context, tx DBTX, msg *OutboxMessage
 	if exec == nil {
 		return errors.New("outbox: nil db executor")
 	}
-	if msg.ID == uuid.Nil {
-		msg.ID = uuid.New()
-	}
-	if msg.Status == "" {
-		msg.Status = OutboxStatusPending
-	}
-	if msg.CreatedAt.IsZero() {
-		msg.CreatedAt = time.Now().UTC()
+
+	for _, msg := range msgs {
+		if msg.ID == uuid.Nil {
+			msg.ID = uuid.New()
+		}
+		if msg.Status == "" {
+			msg.Status = OutboxStatusPending
+		}
+		if msg.CreatedAt.IsZero() {
+			msg.CreatedAt = time.Now().UTC()
+		}
 	}
 
 	query := `
@@ -100,20 +116,34 @@ func (r *outboxRepository) Save(ctx context.Context, tx DBTX, msg *OutboxMessage
 			id, service, topic, key, payload, status, retry_count, last_error, created_at, published_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
 
-	_, err := exec.Exec(ctx, query,
-		msg.ID,
-		msg.Service,
-		msg.Topic,
-		msg.Key,
-		msg.Payload,
-		msg.Status,
-		msg.RetryCount,
-		msg.LastError,
-		msg.CreatedAt,
-		msg.PublishedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("outbox save: %w", err)
+	if bs, ok := exec.(batchSender); ok {
+		batch := &pgx.Batch{}
+		for _, msg := range msgs {
+			batch.Queue(query,
+				msg.ID, msg.Service, msg.Topic, msg.Key, msg.Payload,
+				msg.Status, msg.RetryCount, msg.LastError, msg.CreatedAt, msg.PublishedAt,
+			)
+		}
+		br := bs.SendBatch(ctx, batch)
+		for i := 0; i < len(msgs); i++ {
+			if _, err := br.Exec(); err != nil {
+				_ = br.Close()
+				return fmt.Errorf("outbox save batch: %w", err)
+			}
+		}
+		if err := br.Close(); err != nil {
+			return fmt.Errorf("close outbox save batch: %w", err)
+		}
+		return nil
+	}
+
+	for _, msg := range msgs {
+		if _, err := exec.Exec(ctx, query,
+			msg.ID, msg.Service, msg.Topic, msg.Key, msg.Payload,
+			msg.Status, msg.RetryCount, msg.LastError, msg.CreatedAt, msg.PublishedAt,
+		); err != nil {
+			return fmt.Errorf("outbox save: %w", err)
+		}
 	}
 	return nil
 }
@@ -195,16 +225,11 @@ func (r *outboxRepository) PublishPending(ctx context.Context, service string, l
 			)
 		default:
 			result.Failed++
-			status := OutboxStatusPending
-			if o.msg.RetryCount+1 >= OutboxMaxRetries {
-				status = OutboxStatusFailed
-			}
-			errMsg := o.err.Error()
 			batch.Queue(`
 				UPDATE outbox_messages
-				SET status = $1, retry_count = retry_count + 1, last_error = $2
-				WHERE id = $3`,
-				status, errMsg, o.msg.ID,
+				SET retry_count = retry_count + 1, last_error = $1
+				WHERE id = $2`,
+				o.err.Error(), o.msg.ID,
 			)
 		}
 	}

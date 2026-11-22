@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"sync"
 
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -18,6 +19,8 @@ type TradeIngestionWorker struct {
 	subscriber   messaging.Subscriber
 	affiliateSvc service.AffiliateService
 	logger       logger.Logger
+	cancel       context.CancelFunc
+	mu           sync.Mutex
 }
 
 // NewTradeIngestionWorker creates a TradeIngestionWorker.
@@ -38,6 +41,9 @@ func (w *TradeIngestionWorker) Start(ctx context.Context) error {
 	if w.subscriber == nil {
 		return nil
 	}
+	w.mu.Lock()
+	ctx, w.cancel = context.WithCancel(ctx)
+	w.mu.Unlock()
 	return w.subscriber.Subscribe(ctx, contracts.TopicRebateEvents, TradeGroup, w.Handle)
 }
 
@@ -96,5 +102,14 @@ func (w *TradeIngestionWorker) Handle(ctx context.Context, key string, payload [
 func (w *TradeIngestionWorker) logError(msg string, err error, key string) {
 	if w.logger != nil {
 		w.logger.Error(msg, logger.Error(err), logger.String("key", key))
+	}
+}
+
+// Stop terminates the worker.
+func (w *TradeIngestionWorker) Stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.cancel != nil {
+		w.cancel()
 	}
 }

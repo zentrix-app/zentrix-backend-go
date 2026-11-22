@@ -346,20 +346,20 @@ Từ `CLIENT_UPSERT`. Chỉ là **gợi ý** cho Admin chọn F0, không tự đ
 
 ## 13d. OutboxMessage – Sự kiện giao dịch tin cậy (Transactional Outbox)
 
-Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) để `OutboxWorker` đọc và xuất bản lên Kafka, bảo đảm zero event loss.
+Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) để `OutboxWorker` đọc và xuất bản qua EventBus, bảo đảm zero event loss.
 
 | Field       | Kiểu         | Ý nghĩa                                                   | Ví dụ                  |
 | :---------- | :----------- | :-------------------------------------------------------- | :--------------------- |
 | Id          | UUID         | Khóa chính                                                | `ob-001`               |
 | Service     | VARCHAR(64)  | Dịch vụ tạo sự kiện                                       | `wallet-svc`           |
-| Topic       | VARCHAR(120) | Kafka topic đích                                          | `withdrawals-requested`|
+| Topic       | VARCHAR(120) | Topic đích                                                | `withdrawals-requested`|
 | Key         | VARCHAR(120) | Partition key đảm bảo thứ tự xử lý                        | `tu-lan`               |
 | Payload     | BYTEA        | Dữ liệu JSON của sự kiện                                  | `{"withdrawal_id":"..."}` |
-| Status      | VARCHAR(24)  | `PENDING` / `PUBLISHED` / `FAILED`                        | `PUBLISHED`            |
+| Status      | VARCHAR(24)  | `PENDING` / `PUBLISHED` (publish lỗi thì giữ `PENDING` và thử lại mãi; `FAILED` chỉ còn ở dữ liệu cũ) | `PUBLISHED`            |
 | RetryCount  | INT          | Số lần đã thử xuất bản lại                                | `0`                    |
 | LastError   | TEXT         | Chi tiết lỗi nếu publish thất bại                         | `null`                 |
 | CreatedAt   | TIMESTAMPTZ  | Lúc tạo sự kiện (cùng transaction nghiệp vụ)              | `2026-10-12 09:00`     |
-| PublishedAt | TIMESTAMPTZ  | Lúc xuất bản thành công lên Kafka                         | `2026-10-12 09:00:01`  |
+| PublishedAt | TIMESTAMPTZ  | Lúc xuất bản thành công qua EventBus                      | `2026-10-12 09:00:01`  |
 ---
 
 ## 14. PayoutTransaction – Quản lý trạng thái lệnh rút trên blockchain BSC (EVM BEP-20)
@@ -373,13 +373,20 @@ Bảng quản lý việc ký và theo dõi phát lệnh rút từ ví nóng (`pa
 | TenantUserId   | UUID          | Ai rút                                                             | `tu-lan`                                       |
 | RecipientEmail | VARCHAR(255)  | Email nhận thông báo biên lai                                      | `lan@gmail.com`                                |
 | ToAddress      | VARCHAR(42)   | Địa chỉ ví nhận BEP-20 (`0x` + 40 hex)                             | `0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed`   |
+| Amount         | NUMERIC(28,6) | Số tiền rút W (trước phí), hiển thị trên biên lai                  | `400.000000`                                   |
+| Fee            | NUMERIC(28,6) | Phí rút                                                            | `0.200000`                                     |
 | ReceiveAmount  | NUMERIC(28,6) | Số tiền USDT thực chuyển sau trừ phí (USD = USDT)                  | `399.800000`                                   |
-| TxHash         | VARCHAR(66)   | Băm giao dịch blockchain sau khi ký và phát (`0x` + 64 hex)        | `0x4f8b9e...`                                  |
-| Status         | VARCHAR(24)   | `BROADCAST` / `CONFIRMED` / `FAILED` / `NEEDS_REVIEW`              | `CONFIRMED`                                    |
+| TxHash         | VARCHAR(66)   | Băm giao dịch, lưu **trước khi** phát lên mạng (`0x` + 64 hex)     | `0x4f8b9e...`                                  |
+| Status         | VARCHAR(24)   | `SIGNING` / `BROADCAST` / `CONFIRMED` / `FAILED` / `NEEDS_REVIEW`  | `CONFIRMED`                                    |
 | BroadcastAt    | TIMESTAMPTZ   | Thời điểm giao dịch được phát lên mạng BSC                         | `2026-10-12 09:01`                             |
 | ConfirmedBlock | BIGINT        | Số block BSC khi đủ 15 confirmations                               | `43521000`                                     |
 | FailureReason  | VARCHAR(500)  | Lý do lỗi nếu revert / out of gas                                  | `null`                                         |
 | UpdatedAt      | TIMESTAMPTZ   | Lúc cập nhật trạng thái gần nhất                                   | `2026-10-12 09:02`                             |
+
+- Mỗi lệnh rút chỉ được ký và gửi **một lần**: `SIGNING` được ghi và TxHash được lưu trước khi gửi. Nếu xử lý lại một lệnh đã có TxHash thì chỉ theo dõi hash đó, không ký lệnh mới. Lệnh `SIGNING` đã có TxHash mà đứng yên quá 5 phút sẽ được poller chuyển sang `BROADCAST` để theo dõi.
+- `FAILED` (wallet-svc hoàn tiền) chỉ khi chắc chắn tiền chưa đi: ký lỗi, mạng từ chối giao dịch, hoặc chain báo revert. Lỗi mạng không rõ kết quả thì giữ `BROADCAST`.
+- Kiểm tra receipt trước rồi mới xét quá hạn 2 giờ (`NEEDS_REVIEW`). Admin chỉ được xác nhận/hoàn tiền ở wallet-svc khi lệnh đã `NEEDS_REVIEW` (trước đó payout-svc vẫn có thể gửi tiền); payout-svc không tự gửi lại tiền.
+- Sự kiện trạng thái và email biên lai đi qua `outbox_messages` cùng transaction với thay đổi trạng thái.
 
 ---
 

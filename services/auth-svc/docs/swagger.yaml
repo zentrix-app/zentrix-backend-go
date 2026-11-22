@@ -81,6 +81,20 @@ info:
   title: Zentrix Auth Service API
   version: "1.0"
 paths:
+  /.well-known/jwks.json:
+    get:
+      description: Public RSA key that verifies auth-svc RS256 tokens.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: JWKS
+          schema:
+            additionalProperties: true
+            type: object
+      summary: JSON Web Key Set
+      tags:
+      - System
   /auth/admin/login:
     post:
       consumes:

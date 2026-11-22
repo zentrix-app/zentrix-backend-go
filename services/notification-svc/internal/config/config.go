@@ -2,21 +2,25 @@ package config
 
 import (
 	"log"
+	"net"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
 
 // Config holds all notification-svc configuration.
 type Config struct {
-	Environment string         `yaml:"environment"`
-	Server      ServerConfig   `yaml:"server"`
-	Logger      LoggerConfig   `yaml:"logger"`
-	Kafka       KafkaConfig    `yaml:"kafka"`
-	Email       EmailConfig    `yaml:"email"`
-	Telegram    TelegramConfig `yaml:"telegram"`
+	Environment string            `yaml:"environment"`
+	Server      ServerConfig      `yaml:"server"`
+	Logger      LoggerConfig      `yaml:"logger"`
+	Events      EventsConfig      `yaml:"events"`
+	Redis       RedisConfig       `yaml:"redis"`
+	Idempotency IdempotencyConfig `yaml:"idempotency"`
+	Email       EmailConfig       `yaml:"email"`
+	Telegram    TelegramConfig    `yaml:"telegram"`
 }
 
 type ServerConfig struct {
@@ -29,10 +33,27 @@ type LoggerConfig struct {
 	Stdout bool   `yaml:"stdout"`
 }
 
-type KafkaConfig struct {
-	Brokers []string `yaml:"brokers"`
-	Topic   string   `yaml:"topic"`
-	GroupID string   `yaml:"group_id"`
+type EventsConfig struct {
+	Topic   string `yaml:"topic"`
+	GroupID string `yaml:"group_id"`
+}
+
+type RedisConfig struct {
+	Enabled  bool   `yaml:"enabled"`
+	Host     string `yaml:"host"`
+	Port     string `yaml:"port"`
+	Password string `yaml:"password"`
+	DB       int    `yaml:"db"`
+}
+
+// Addr returns host:port formatted for redis.Options.
+func (r *RedisConfig) Addr() string {
+	return net.JoinHostPort(r.Host, r.Port)
+}
+
+type IdempotencyConfig struct {
+	TTL    time.Duration `yaml:"ttl"`
+	Prefix string        `yaml:"prefix"`
 }
 
 type EmailConfig struct {
@@ -55,7 +76,7 @@ type SMTPConfig struct {
 
 type TelegramConfig struct {
 	BotToken    string `yaml:"bot_token"`
-	AdminChatID string `yaml:"admin_chat_ID"`
+	AdminChatID string `yaml:"admin_chat_id"` // Corrected: was admin_chat_ID
 }
 
 // LoadConfig loads configuration from YAML file with fallback to environment variables.
@@ -91,16 +112,37 @@ func LoadConfig() *Config {
 
 	config.Logger.Level = getEnv("LOG_LEVEL", defaultString(config.Logger.Level, "info"))
 
-	if brokers := os.Getenv("KAFKA_BROKERS"); brokers != "" {
-		config.Kafka.Brokers = splitNonEmpty(brokers)
+	config.Events.Topic = getEnv("NOTIFICATION_TOPIC", getEnv("KAFKA_NOTIFICATION_TOPIC", defaultString(config.Events.Topic, "notification-events")))
+	config.Events.GroupID = getEnv("NOTIFICATION_GROUP", getEnv("KAFKA_NOTIFICATION_GROUP", defaultString(config.Events.GroupID, "notification-service-group")))
+
+	// Redis overrides
+	if re := os.Getenv("REDIS_ENABLED"); re != "" {
+		config.Redis.Enabled = strings.ToLower(re) == "true" || re == "1"
 	}
-	if len(config.Kafka.Brokers) == 0 {
-		config.Kafka.Brokers = []string{"localhost:9094"}
+	config.Redis.Host = getEnv("REDIS_HOST", defaultString(config.Redis.Host, "localhost"))
+	config.Redis.Port = getEnv("REDIS_PORT", defaultString(config.Redis.Port, "6379"))
+	config.Redis.Password = getEnv("REDIS_PASSWORD", config.Redis.Password)
+	if rdb := os.Getenv("REDIS_DB"); rdb != "" {
+		if val, err := strconv.Atoi(rdb); err == nil && val >= 0 {
+			config.Redis.DB = val
+		}
 	}
 
-	config.Kafka.Topic = getEnv("KAFKA_NOTIFICATION_TOPIC", defaultString(config.Kafka.Topic, "notification-events"))
-	config.Kafka.GroupID = getEnv("KAFKA_NOTIFICATION_GROUP", defaultString(config.Kafka.GroupID, "notification-service-group"))
+	// Idempotency overrides
+	if ittl := os.Getenv("IDEMPOTENCY_TTL"); ittl != "" {
+		if d, err := time.ParseDuration(ittl); err == nil && d > 0 {
+			config.Idempotency.TTL = d
+		} else if sec, err := strconv.Atoi(ittl); err == nil && sec > 0 {
+			config.Idempotency.TTL = time.Duration(sec) * time.Second
+		}
+	}
+	if config.Idempotency.TTL <= 0 {
+		config.Idempotency.TTL = 24 * time.Hour
+	}
 
+	config.Idempotency.Prefix = getEnv("IDEMPOTENCY_PREFIX", defaultString(config.Idempotency.Prefix, "notif:event:"))
+
+	// Email overrides
 	config.Email.Provider = getEnv("EMAIL_PROVIDER", defaultString(config.Email.Provider, "mock"))
 	config.Email.From.Email = getEnv("FROM_EMAIL", defaultString(config.Email.From.Email, "no-reply@zentrix.io"))
 	config.Email.From.Name = getEnv("FROM_NAME", defaultString(config.Email.From.Name, "Zentrix Official"))
@@ -114,6 +156,7 @@ func LoadConfig() *Config {
 	smtpPass := getEnv("SMTP_PASSWORD", os.Getenv("MAILJET_SECRET_KEY"))
 	config.Email.SMTP.Password = defaultString(smtpPass, config.Email.SMTP.Password)
 
+	// Telegram overrides
 	config.Telegram.BotToken = getEnv("TELEGRAM_BOT_TOKEN", config.Telegram.BotToken)
 	config.Telegram.AdminChatID = getEnv("TELEGRAM_ADMIN_CHAT_ID", config.Telegram.AdminChatID)
 
@@ -144,15 +187,4 @@ func defaultString(value, fallback string) string {
 		return value
 	}
 	return fallback
-}
-
-func splitNonEmpty(value string) []string {
-	parts := strings.Split(value, ",")
-	result := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			result = append(result, trimmed)
-		}
-	}
-	return result
 }

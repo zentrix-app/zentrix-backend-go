@@ -26,6 +26,7 @@ var (
 	ErrOtpTooManyFailedAttempts = errors.New("OTP bị hủy do nhập sai quá 5 lần, phải xin mã mới")
 	ErrInvalidOtp               = errors.New("Mã OTP không chính xác")
 	ErrWalletNotFoundOrNotOwned = errors.New("wallet not found or not owned by user")
+	ErrEmailNotVerified         = errors.New("email is not verified, cannot send OTP")
 )
 
 var evmAddressRegex = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
@@ -68,11 +69,7 @@ func NewPayoutWalletService(
 	}
 }
 
-// RegisterWallet implements Section 5 & 7:
-// 1. Validates EVM address (0x... lowercase, BEP-20)
-// 2. Sets status to PENDING_OTP
-// 3. Generates 6-digit OTP valid for 15 minutes, hashed with bcrypt
-// 4. Emits NotificationEvent via Kafka for async email dispatch
+// RegisterWallet registers a user's payout wallet and generates an OTP for verification.
 func (s *payoutWalletService) RegisterWallet(
 	ctx context.Context,
 	tenantID, tenantUserID uuid.UUID,
@@ -89,10 +86,36 @@ func (s *payoutWalletService) RegisterWallet(
 	var recipientEmail string
 
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		if err := s.userWalletRepo.LockByTenantUser(txCtx, tenantID, tenantUserID); err != nil {
+			return err
+		}
+
+		// OTP is only sent to a broker-verified email (schema §2)
+		if s.tenantUserRepo != nil && s.userRepo != nil {
+			tu, err := s.tenantUserRepo.FindByID(txCtx, tenantUserID)
+			if err != nil {
+				return err
+			}
+			if tu.TenantID != tenantID {
+				return repository.ErrTenantUserNotFound
+			}
+			u, err := s.userRepo.FindByID(txCtx, tu.UserID)
+			if err != nil {
+				return err
+			}
+			if !u.EmailVerified || u.Email == "" {
+				return ErrEmailNotVerified
+			}
+			recipientEmail = u.Email
+		}
+
 		existing, err := s.userWalletRepo.FindByAddress(txCtx, tenantID, tenantUserID, normalizedAddr)
+		if err != nil {
+			return err
+		}
 		now := time.Now().UTC()
 
-		if err == nil && existing != nil {
+		if existing != nil {
 			userWallet = existing
 			userWallet.Status = entity.UserWalletStatusPendingOtp
 			userWallet.UpdatedAt = now
@@ -116,14 +139,12 @@ func (s *payoutWalletService) RegisterWallet(
 			}
 		}
 
-		// Generate 6-digit numeric OTP
 		n, err := rand.Int(rand.Reader, big.NewInt(900000))
 		if err != nil {
 			return err
 		}
 		plaintextOtp = fmt.Sprintf("%06d", n.Int64()+100000)
 
-		// Hash OTP using bcrypt
 		hash, err := bcrypt.GenerateFromPassword([]byte(plaintextOtp), bcrypt.DefaultCost)
 		if err != nil {
 			return err
@@ -133,24 +154,13 @@ func (s *payoutWalletService) RegisterWallet(
 			ID:             uuid.New(),
 			UserWalletID:   userWallet.ID,
 			OtpHash:        string(hash),
-			ExpiresAt:      now.Add(entity.OtpValidityDuration), // 15 mins validity
-			FailedAttempts: 0,                                  // Max 5 attempts
+			ExpiresAt:      now.Add(entity.OtpValidityDuration),
+			FailedAttempts: 0,
 			CreatedAt:      now,
 		}
 
 		if err := s.walletOtpRepo.Create(txCtx, otp); err != nil {
 			return err
-		}
-
-		// Lookup user email for notification
-		if s.tenantUserRepo != nil && s.userRepo != nil {
-			tu, err := s.tenantUserRepo.FindByID(txCtx, tenantUserID)
-			if err == nil && tu != nil {
-				u, err := s.userRepo.FindByID(txCtx, tu.UserID)
-				if err == nil && u != nil && u.Email != "" {
-					recipientEmail = u.Email
-				}
-			}
 		}
 
 		// Enqueue Transactional Outbox message atomically with OTP creation
@@ -203,18 +213,20 @@ func (s *payoutWalletService) RegisterWallet(
 	return userWallet, plaintextOtp, err
 }
 
-// VerifyWalletOtp implements Section 5 & 7:
-// 1. Checks 15-minute expiry
-// 2. Checks failed attempts <= 5
-// 3. Activates wallet upon correct code
+// VerifyWalletOtp verifies the OTP and activates the user's payout wallet.
 func (s *payoutWalletService) VerifyWalletOtp(
 	ctx context.Context,
 	tenantID, tenantUserID, userWalletID uuid.UUID,
 	otpCode string,
 ) (*entity.UserWallet, error) {
 	var verifiedWallet *entity.UserWallet
+	var otpErr error
 
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		if err := s.userWalletRepo.LockByTenantUser(txCtx, tenantID, tenantUserID); err != nil {
+			return err
+		}
+
 		wallet, err := s.userWalletRepo.FindByID(txCtx, userWalletID)
 		if err != nil || wallet.TenantID != tenantID || wallet.TenantUserID != tenantUserID {
 			return ErrWalletNotFoundOrNotOwned
@@ -227,29 +239,35 @@ func (s *payoutWalletService) VerifyWalletOtp(
 
 		now := time.Now().UTC()
 
-		// 1. Expiration check: 15 minutes
 		if now.After(otp.ExpiresAt) {
 			return ErrOtpExpired
 		}
 
-		// 2. Max attempts check: 5
 		if otp.FailedAttempts >= entity.OtpMaxFailedAttempts {
 			return ErrOtpTooManyFailedAttempts
 		}
 
-		// 3. Verify OTP
 		if err := bcrypt.CompareHashAndPassword([]byte(otp.OtpHash), []byte(strings.TrimSpace(otpCode))); err != nil {
 			otp.FailedAttempts++
-			_ = s.walletOtpRepo.Update(txCtx, otp)
-			if otp.FailedAttempts >= entity.OtpMaxFailedAttempts {
-				return ErrOtpTooManyFailedAttempts
+			if err := s.walletOtpRepo.Update(txCtx, otp); err != nil {
+				return err
 			}
-			return ErrInvalidOtp
+			if otp.FailedAttempts >= entity.OtpMaxFailedAttempts {
+				otpErr = ErrOtpTooManyFailedAttempts
+			} else {
+				otpErr = ErrInvalidOtp
+			}
+			return nil
 		}
 
 		// Success: mark OTP used and wallet ACTIVE
 		otp.UsedAt = &now
 		if err := s.walletOtpRepo.Update(txCtx, otp); err != nil {
+			return err
+		}
+
+		// Only one default per user; other verified wallets stay ACTIVE
+		if err := s.userWalletRepo.ClearDefaults(txCtx, tenantID, tenantUserID, wallet.ID); err != nil {
 			return err
 		}
 
@@ -264,8 +282,13 @@ func (s *payoutWalletService) VerifyWalletOtp(
 		verifiedWallet = wallet
 		return nil
 	})
-
-	return verifiedWallet, err
+	if err != nil {
+		return nil, err
+	}
+	if otpErr != nil {
+		return nil, otpErr
+	}
+	return verifiedWallet, nil
 }
 
 func (s *payoutWalletService) ListWallets(ctx context.Context, tenantID, tenantUserID uuid.UUID) ([]*entity.UserWallet, error) {

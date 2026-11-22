@@ -69,4 +69,3 @@ type PartnerView struct {
 	Role         *string    `json:"role,omitempty"`
 	Linked       bool       `json:"linked"`
 }
-

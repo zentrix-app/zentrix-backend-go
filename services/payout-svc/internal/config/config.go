@@ -4,7 +4,6 @@ import (
 	"log"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
@@ -18,7 +17,7 @@ type Config struct {
 	Server      ServerConfig     `yaml:"server"`
 	Logger      LoggerConfig     `yaml:"logger"`
 	Database    DatabaseConfig   `yaml:"database"`
-	Kafka       KafkaConfig      `yaml:"kafka"`
+	Events      EventsConfig     `yaml:"events"`
 	Blockchain  BlockchainConfig `yaml:"blockchain"`
 }
 
@@ -44,13 +43,12 @@ type DatabaseConfig struct {
 	ConnMaxLifetimeMinutes int    `yaml:"conn_max_lifetime_minute"`
 }
 
-type KafkaConfig struct {
-	Brokers []string    `yaml:"brokers"`
-	GroupID string      `yaml:"group_id"`
-	Topics  KafkaTopics `yaml:"topics"`
+type EventsConfig struct {
+	GroupID string       `yaml:"group_id"`
+	Topics  EventsTopics `yaml:"topics"`
 }
 
-type KafkaTopics struct {
+type EventsTopics struct {
 	Request      string `yaml:"request"`
 	Status       string `yaml:"status"`
 	Notification string `yaml:"notification"`
@@ -61,8 +59,11 @@ type BlockchainConfig struct {
 	BSCRPCURL             string `yaml:"bsc_rpc_url"`
 	HotWalletPrivateKey   string `yaml:"hot_wallet_private_key"`
 	USDTContractAddress   string `yaml:"usdt_contract_address"`
+	VaultContractAddress  string `yaml:"vault_contract_address"`
+	USDTDecimals          int32  `yaml:"usdt_decimals"`
 	RequiredConfirmations int64  `yaml:"required_confirmations"`
 	TimeoutMinutes        int    `yaml:"timeout_minute"`
+	ChainID               int64  `yaml:"chain_id"`
 }
 
 func (c *BlockchainConfig) TimeoutDuration() time.Duration {
@@ -139,22 +140,31 @@ func LoadConfig() *Config {
 		config.Database.ConnMaxLifetimeMinutes = 15
 	}
 
-	if brokers := os.Getenv("KAFKA_BROKERS"); brokers != "" {
-		config.Kafka.Brokers = splitNonEmpty(brokers)
-	}
-	if len(config.Kafka.Brokers) == 0 {
-		config.Kafka.Brokers = []string{"localhost:9094"}
-	}
-
-	config.Kafka.GroupID = getEnv("KAFKA_PAYOUT_GROUP", defaultString(config.Kafka.GroupID, "payout-service-group"))
-	config.Kafka.Topics.Request = getEnv("KAFKA_WITHDRAWAL_REQUEST_TOPIC", defaultString(config.Kafka.Topics.Request, contracts.TopicWithdrawalsRequested))
-	config.Kafka.Topics.Status = getEnv("KAFKA_WITHDRAWAL_STATUS_TOPIC", defaultString(config.Kafka.Topics.Status, contracts.TopicWithdrawalsStatusUpdated))
-	config.Kafka.Topics.Notification = getEnv("KAFKA_NOTIFICATION_TOPIC", defaultString(config.Kafka.Topics.Notification, contracts.TopicNotificationEvents))
+	config.Events.GroupID = getEnv("PAYOUT_EVENTS_GROUP", defaultString(config.Events.GroupID, "payout-service-group"))
+	config.Events.Topics.Request = getEnv("WITHDRAWAL_REQUEST_TOPIC", defaultString(config.Events.Topics.Request, contracts.TopicWithdrawalsRequested))
+	config.Events.Topics.Status = getEnv("WITHDRAWAL_STATUS_TOPIC", defaultString(config.Events.Topics.Status, contracts.TopicWithdrawalsStatusUpdated))
+	config.Events.Topics.Notification = getEnv("NOTIFICATION_TOPIC", defaultString(config.Events.Topics.Notification, contracts.TopicNotificationEvents))
 
 	config.Blockchain.Mode = getEnv("CHAIN_MODE", defaultString(config.Blockchain.Mode, "mock"))
 	config.Blockchain.BSCRPCURL = getEnv("BSC_RPC_URL", defaultString(config.Blockchain.BSCRPCURL, "https://data-seed-prebsc-1-s1.binance.org:8545/"))
 	config.Blockchain.HotWalletPrivateKey = getEnv("HOT_WALLET_PRIVATE_KEY", config.Blockchain.HotWalletPrivateKey)
 	config.Blockchain.USDTContractAddress = getEnv("USDT_CONTRACT_ADDRESS", defaultString(config.Blockchain.USDTContractAddress, "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd"))
+	config.Blockchain.VaultContractAddress = getEnv("VAULT_CONTRACT_ADDRESS", config.Blockchain.VaultContractAddress)
+
+	if dec := os.Getenv("USDT_DECIMALS"); dec != "" {
+		if val, err := strconv.Atoi(dec); err == nil && val > 0 {
+			config.Blockchain.USDTDecimals = int32(val)
+		}
+	}
+
+	if cid := os.Getenv("CHAIN_ID"); cid != "" {
+		if val, err := strconv.ParseInt(cid, 10, 64); err == nil && val > 0 {
+			config.Blockchain.ChainID = val
+		}
+	}
+	if config.Blockchain.ChainID <= 0 {
+		config.Blockchain.ChainID = 56 // Default BSC Mainnet
+	}
 
 	if rc := os.Getenv("REQUIRED_CONFIRMATIONS"); rc != "" {
 		if val, err := strconv.ParseInt(rc, 10, 64); err == nil && val > 0 {
@@ -201,15 +211,4 @@ func defaultString(value, fallback string) string {
 		return value
 	}
 	return fallback
-}
-
-func splitNonEmpty(value string) []string {
-	parts := strings.Split(value, ",")
-	result := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			result = append(result, trimmed)
-		}
-	}
-	return result
 }

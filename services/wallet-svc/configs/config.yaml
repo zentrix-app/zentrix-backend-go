@@ -20,10 +20,6 @@ database:
   max_idle_conns: 5
   conn_max_lifetime_minute: 5
 
-kafka:
-  brokers:
-    - "localhost:9094"
-
 auth:
   # JWT keys are never set here: auth-svc uses AUTH_JWT_PRIVATE_KEY_FILE, wallet-svc AUTH_JWT_PUBLIC_KEY_FILE (make jwt-keys).
   jwtKeyId: "zentrix-key"
