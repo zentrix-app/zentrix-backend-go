@@ -1,15 +1,14 @@
 name: Deploy Production (Blue/Green)
 
 on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches:
+      - master
   push:
     tags:
       - 'v*'
-    branches:
-      - master
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.agents/**'
   workflow_dispatch:
     inputs:
       tag:
@@ -31,50 +30,19 @@ env:
 
 jobs:
   # ----------------------------------------------------------------------------
-  # Job 1: Test & Quality Gate
-  # ----------------------------------------------------------------------------
-  quality-gate:
-    name: Production Quality Gate
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.x"
-          cache: true
-          cache-dependency-path: "**/go.sum"
-
-      - name: Run Workspace Lint
-        run: make lint
-
-      - name: Cache Gohawk Binary
-        id: cache-gohawk
-        uses: actions/cache@v4
-        with:
-          path: ~/go/bin/gohawk
-          key: ${{ runner.os }}-gohawk-v0.7.1-go1.27
-
-      - name: Run Gohawk Static Analysis
-        run: make hawk
-
-      - name: Run Unit & Contract Tests
-        run: make test RACE_FLAG=""
-
-  # ----------------------------------------------------------------------------
-  # Job 2: Build & Push Production Docker Image to GHCR
+  # Job 1: Build & Push Production Docker Image to GHCR (Only runs if CI succeeded)
   # ----------------------------------------------------------------------------
   build-and-push:
     name: Build & Push Production Image
-    needs: quality-gate
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     outputs:
       deploy_tag: ${{ steps.version_calc.outputs.deploy_tag }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -95,9 +63,10 @@ jobs:
           # 2. Git Tag release (e.g. v1.0.0)
           elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
-          # 3. Master commit push (e.g. master-20261119-f5d769d)
+          # 3. Master commit push (e.g. prod-202611221540-f5d769d)
           else
-            SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+            COMMIT_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+            SHORT_SHA=$(echo "${COMMIT_SHA}" | cut -c1-7)
             TIMESTAMP=$(date -u +"%Y%m%d%H%M")
             TAG="prod-${TIMESTAMP}-${SHORT_SHA}"
           fi
@@ -127,7 +96,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   # ----------------------------------------------------------------------------
-  # Job 3: Zero-Downtime Blue/Green Deployment to Production VPS
+  # Job 2: Zero-Downtime Blue/Green Deployment to Production VPS
   # ----------------------------------------------------------------------------
   deploy-production:
     name: Deploy to Production VPS (Blue/Green)

@@ -1,4 +1,4 @@
-.PHONY: all build build-server migrate-build docker-build docker-build-server docker-compile docker-compile-all \
+.PHONY: all build build-server migrate-build compile-check docker-build docker-build-server docker-compile docker-compile-all \
         test test-server test-e2e test-pg lint hawk hawk-install lint-all tidy clean migrate jwt-keys \
         sim-setup sim-seed-db run-broker-sim sim-login run-server run-auth run-wallet run-broker run-payout run-notif \
         compose-up compose-down compose-logs compose-logs-server compose-ps run-infra stop-infra swagger hooks
@@ -29,6 +29,12 @@ build-server: | bin
 
 migrate-build: | bin
 	@CGO_ENABLED=$(CGO_ENABLED) go build $(GO_BUILD_FLAGS) -o bin/migrate ./cmd/migrate
+
+compile-check:
+	@for mod in $(TEST_MODULES); do \
+		(cd $$mod && go build -o /dev/null ./...) || exit 1; \
+	done
+	@echo "==> All modules compiled successfully!"
 
 build: build-server migrate-build
 	@for svc in $(SERVICES); do \
@@ -164,8 +170,8 @@ tidy:
 	@echo "==> All modules tidied!"
 
 hooks:
-	@git config core.hooksPath scripts && chmod +x scripts/pre-commit
-	@echo "==> Git hooks configured!"
+	@git config core.hooksPath scripts && chmod +x scripts/pre-commit scripts/pre-push
+	@echo "==> Git pre-commit and pre-push hooks configured!"
 
 clean:
 	@rm -rf bin/
