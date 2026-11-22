@@ -28,6 +28,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   changes:
     name: Detect Changed Paths
@@ -233,19 +237,21 @@ jobs:
     steps:
       - name: Evaluate Pipeline Status
         run: |
+          CHANGES_STATUS="${{ needs.changes.result }}"
           LINT_STATUS="${{ needs.lint-and-analysis.result }}"
           UNIT_STATUS="${{ needs.unit-tests.result }}"
           BUILD_STATUS="${{ needs.build-binaries.result }}"
           PG_STATUS="${{ needs.postgres-integration-tests.result }}"
 
-          echo "Lint & Analysis Status: $LINT_STATUS"
-          echo "Unit Tests Status:      $UNIT_STATUS"
-          echo "Build Binaries Status:  $BUILD_STATUS"
-          echo "Postgres Tests Status:  $PG_STATUS"
+          echo "Changes Detection Status: $CHANGES_STATUS"
+          echo "Lint & Analysis Status:   $LINT_STATUS"
+          echo "Unit Tests Status:        $UNIT_STATUS"
+          echo "Build Binaries Status:    $BUILD_STATUS"
+          echo "Postgres Tests Status:    $PG_STATUS"
 
-          # Fail if core jobs failed
-          if [ "$LINT_STATUS" != "success" ] || [ "$UNIT_STATUS" != "success" ] || [ "$BUILD_STATUS" != "success" ]; then
-            echo "::error::One of the core CI jobs (lint, unit-tests, build) failed!"
+          # Fail if changes detection or core jobs failed
+          if [ "$CHANGES_STATUS" != "success" ] || [ "$LINT_STATUS" != "success" ] || [ "$UNIT_STATUS" != "success" ] || [ "$BUILD_STATUS" != "success" ]; then
+            echo "::error::One of the core CI jobs (changes, lint, unit-tests, build) failed!"
             exit 1
           fi
 
