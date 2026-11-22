@@ -110,6 +110,7 @@ type TransactionRepository interface {
 	// SumClawbackUsd returns the USD already recalled from an original trade (positive).
 	SumClawbackUsd(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, status string) error
+	GetPeriodVolumeSum(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 }
 
 type transactionRepository struct {
@@ -283,4 +284,16 @@ func (r *transactionRepository) UpdateStatus(ctx context.Context, id uuid.UUID, 
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	_, err := executor.Exec(ctx, queryTransactionUpdateStatus, status, time.Now().UTC(), id)
 	return err
+}
+
+func (r *transactionRepository) GetPeriodVolumeSum(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	query := `
+		SELECT COALESCE(SUM(lots), 0)
+		FROM transactions
+		WHERE tenant_id = $1 AND type = 'TRADE' AND close_time >= $2 AND close_time < $3;
+	`
+	var sum decimal.Decimal
+	err := executor.QueryRow(ctx, query, tenantID, from, to).Scan(&sum)
+	return sum, err
 }

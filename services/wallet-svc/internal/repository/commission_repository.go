@@ -48,6 +48,8 @@ type CommissionRepository interface {
 	GetCommissionSplitF0(ctx context.Context, tenantID uuid.UUID) (*dto.CommissionSplitDTO, error)
 	GetCommissionSplitF1(ctx context.Context, tenantID, f1ID uuid.UUID) (*dto.CommissionSplitDTO, error)
 	GetUnlinkedCount(ctx context.Context, tenantID uuid.UUID) (int, error)
+	GetAccumulatedCommission(ctx context.Context, tenantID, tenantUserID uuid.UUID) (decimal.Decimal, error)
+	GetPeriodCommissionSum(ctx context.Context, tenantID, tenantUserID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 }
 
 type commissionRepository struct {
@@ -452,6 +454,31 @@ func (r *commissionRepository) GetUnlinkedCount(ctx context.Context, tenantID uu
 	var count int
 	err := executor.QueryRow(ctx, `SELECT COUNT(*) FROM tenant_users WHERE tenant_id = $1 AND role = 'F2' AND parent_tenant_user_id IS NULL AND status = 'ACTIVE'`, tenantID).Scan(&count)
 	return count, err
+}
+
+func (r *commissionRepository) GetAccumulatedCommission(ctx context.Context, tenantID, tenantUserID uuid.UUID) (decimal.Decimal, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	query := `
+		SELECT COALESCE(SUM(commission_amount), 0)
+		FROM commission_transactions
+		WHERE tenant_id = $1 AND beneficiary_tenant_user_id = $2 AND status = 'POSTED';
+	`
+	var sum decimal.Decimal
+	err := executor.QueryRow(ctx, query, tenantID, tenantUserID).Scan(&sum)
+	return sum, err
+}
+
+func (r *commissionRepository) GetPeriodCommissionSum(ctx context.Context, tenantID, tenantUserID uuid.UUID, from, to time.Time) (decimal.Decimal, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	query := `
+		SELECT COALESCE(SUM(commission_amount), 0)
+		FROM commission_transactions
+		WHERE tenant_id = $1 AND beneficiary_tenant_user_id = $2 AND status = 'POSTED'
+		  AND created_at >= $3 AND created_at < $4;
+	`
+	var sum decimal.Decimal
+	err := executor.QueryRow(ctx, query, tenantID, tenantUserID, from, to).Scan(&sum)
+	return sum, err
 }
 
 func initialsFromName(fullName string) string {

@@ -73,6 +73,9 @@ test-server:
 test-e2e:
 	@./scripts/test-e2e-monoservice.sh $${TARGET_URL:-http://127.0.0.1:8000}
 
+test-e2e-full:
+	@./scripts/test-e2e-full-flow.sh
+
 test-pg:
 	@test -n "$(PG_TEST_DSN)" || (echo "PG_TEST_DSN is required" && exit 1)
 	@for svc in auth-svc broker-svc payout-svc; do \

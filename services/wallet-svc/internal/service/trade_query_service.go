@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -129,7 +130,7 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 		clawbackDTO = &dto.TradeClawbackDTO{
 			RatePercent: ratePct,
 			Amount:      absClawback,
-			Reason:      "scalping",
+			Reason:      "Trade adjustment",
 			Reference:   clawbackTx.ExternalTransactionID,
 			At:          clawbackTx.CloseTime,
 		}
@@ -209,18 +210,27 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 		}
 	}
 
+	brokerName := os.Getenv("BROKER_NAME")
+	if brokerName == "" {
+		brokerName = "Zentrix Exchange"
+	}
+	brokerURL := os.Getenv("BROKER_URL")
+	if brokerURL == "" {
+		brokerURL = "https://zentrix.exchange"
+	}
+
 	resp := &dto.TradeDetailResponse{
 		Scope:       scope,
 		Ticket:      trade.ExternalTransactionID,
 		Symbol:      trade.Symbol,
 		Volume:      trade.Lots,
 		MT5Account:  mt5Account,
-		Broker:      "Exness",
-		BrokerURL:   "https://www.exness.com",
+		Broker:      brokerName,
+		BrokerURL:   brokerURL,
 		Currency:    trade.RebateCurrency,
 		Status:      tradeStatus,
 		ClosedAt:    trade.CloseTime,
-		StatementAt: trade.CloseTime.Add(17 * time.Hour),
+		StatementAt: trade.CloseTime,
 		Clawback:    clawbackDTO,
 	}
 
@@ -367,35 +377,73 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	}
 
 	actualProfit := availableBal
-	accumulatedCommission := availableBal.Add(decimal.NewFromInt(8500))
+	accumulatedCommission, _ := s.commRepo.GetAccumulatedCommission(ctx, tenantID, viewer.ID)
+	if accumulatedCommission.IsZero() {
+		accumulatedCommission = availableBal
+	}
+
+	// 30-day period volume & profit comparisons
+	now := time.Now().UTC()
+	since30 := now.AddDate(0, 0, -30)
+	prevSince30 := now.AddDate(0, 0, -60)
+
+	curVol, _ := s.txRepo.GetPeriodVolumeSum(ctx, tenantID, since30, now)
+	prevVol, _ := s.txRepo.GetPeriodVolumeSum(ctx, tenantID, prevSince30, since30)
+	volChangePct := decimal.Zero
+	if prevVol.IsPositive() {
+		volChangePct = curVol.Sub(prevVol).Div(prevVol).Mul(decimal.NewFromInt(100)).Round(1)
+	} else if curVol.IsPositive() {
+		volChangePct = decimal.NewFromInt(100)
+	}
+
+	curProfit, _ := s.commRepo.GetPeriodCommissionSum(ctx, tenantID, viewer.ID, since30, now)
+	prevProfit, _ := s.commRepo.GetPeriodCommissionSum(ctx, tenantID, viewer.ID, prevSince30, since30)
+	profitChangePct := decimal.Zero
+	if prevProfit.IsPositive() {
+		profitChangePct = curProfit.Sub(prevProfit).Div(prevProfit).Mul(decimal.NewFromInt(100)).Round(1)
+	} else if curProfit.IsPositive() {
+		profitChangePct = decimal.NewFromInt(100)
+	}
 
 	metrics := dto.OverviewMetricsDTO{
 		TotalVolume:           totalVol,
-		TotalVolumeChangePct:  decimal.NewFromFloat(18.4),
+		TotalVolumeChangePct:  volChangePct,
 		ActualProfit:          actualProfit,
-		ActualProfitChangePct: decimal.NewFromFloat(12.1),
+		ActualProfitChangePct: profitChangePct,
 		AccumulatedCommission: accumulatedCommission,
 		F1MembersCount:        f1Count,
 		F2MembersCount:        f2Count,
 		AvailableBalance:      availableBal,
 	}
 
+	brokerName := os.Getenv("BROKER_NAME")
+	if brokerName == "" {
+		brokerName = "Zentrix Exchange"
+	}
+	brokerCode := strings.ToLower(os.Getenv("BROKER_CODE"))
+	if brokerCode == "" {
+		brokerCode = "sim"
+	}
+	fillColor := fmt.Sprintf("var(--color-%s, var(--color-primary, #00FF7F))", brokerCode)
+
 	profitByExchange := []dto.ExchangeMetricItem{
-		{Name: "Exness", Value: decimal.NewFromInt(85), Fill: "var(--color-exness)"},
-		{Name: "Binance", Value: decimal.NewFromInt(15), Fill: "var(--color-binance)"},
+		{Name: brokerName, Value: decimal.NewFromInt(100), Fill: fillColor},
 	}
 
 	volumeByExchange := []dto.ExchangeMetricItem{
-		{Exchange: "Exness", Volume: totalVol, Fill: "var(--color-exness)"},
+		{Exchange: brokerName, Volume: totalVol, Fill: fillColor},
 	}
 
 	// 8-day time-series for chart
-	now := time.Now().UTC()
 	since := now.AddDate(0, 0, -7).Truncate(24 * time.Hour)
 	dailySums, _ := s.commRepo.GetDailyCommissionSums(ctx, tenantID, viewer.ID, since)
 
+	sincePrev := since.AddDate(0, -1, 0)
+	prevDailySums, _ := s.commRepo.GetDailyCommissionSums(ctx, tenantID, viewer.ID, sincePrev)
+
 	points := make([]dto.CommissionPointDTO, 8)
 	commTotal := decimal.Zero
+	prevPointsTotal := decimal.Zero
 	todayTotal := decimal.Zero
 	for i := 0; i < 8; i++ {
 		d := since.AddDate(0, 0, i)
@@ -409,7 +457,9 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 		dateFmt := d.Format("02/01")
 		prevD := d.AddDate(0, -1, 0)
 		prevDateFmt := prevD.Format("02/01")
-		prevVal := val.Mul(decimal.NewFromFloat(0.88)).Round(2)
+		prevDayKey := prevD.Format("2006-01-02")
+		prevVal := prevDailySums[prevDayKey]
+		prevPointsTotal = prevPointsTotal.Add(prevVal)
 
 		points[i] = dto.CommissionPointDTO{
 			Date:          dateFmt,
@@ -421,6 +471,13 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 		}
 	}
 
+	changePct := decimal.Zero
+	if prevPointsTotal.IsPositive() {
+		changePct = commTotal.Sub(prevPointsTotal).Div(prevPointsTotal).Mul(decimal.NewFromInt(100)).Round(1)
+	} else if commTotal.IsPositive() {
+		changePct = decimal.NewFromInt(100)
+	}
+
 	avgPerDay := commTotal.Div(decimal.NewFromInt(8)).Round(2)
 	chartMax := decimal.NewFromInt(800)
 	if commTotal.GreaterThan(decimal.NewFromInt(2000)) {
@@ -430,7 +487,7 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	commSummary := &dto.CommissionSummaryDTO{
 		Total:     commTotal,
 		Currency:  "USD",
-		ChangePct: decimal.NewFromFloat(12.4),
+		ChangePct: changePct,
 		Today:     todayTotal,
 		AvgPerDay: avgPerDay,
 		Points:    points,

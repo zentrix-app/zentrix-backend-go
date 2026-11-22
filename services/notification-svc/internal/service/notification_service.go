@@ -8,9 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/idempotency"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/sender"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/template"
 )
@@ -24,12 +27,17 @@ const releaseTimeout = 2 * time.Second
 type NotificationService interface {
 	ProcessNotification(ctx context.Context, event *contracts.NotificationEvent) error
 	RenderPreview(templateID contracts.TemplateID, data map[string]interface{}) (*template.RenderedEmail, error)
+	ListNotifications(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.UserNotification, error)
+	MarkAsRead(ctx context.Context, tenantID, tenantUserID, id uuid.UUID) error
+	MarkAllAsRead(ctx context.Context, tenantID, tenantUserID uuid.UUID) error
+	SetRepository(repo repository.NotificationRepository)
 }
 
 type notificationService struct {
 	emailSender    sender.EmailSender
 	telegramSender sender.TelegramSender
 	deduplicator   idempotency.Deduplicator
+	repo           repository.NotificationRepository
 	adminChatID    string
 	logger         logger.Logger
 }
@@ -49,6 +57,31 @@ func NewNotificationService(
 		adminChatID:    strings.TrimSpace(adminChatID),
 		logger:         log,
 	}
+}
+
+func (s *notificationService) SetRepository(repo repository.NotificationRepository) {
+	s.repo = repo
+}
+
+func (s *notificationService) ListNotifications(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.UserNotification, error) {
+	if s.repo == nil {
+		return []*entity.UserNotification{}, nil
+	}
+	return s.repo.ListByUser(ctx, tenantID, tenantUserID, limit, offset)
+}
+
+func (s *notificationService) MarkAsRead(ctx context.Context, tenantID, tenantUserID, id uuid.UUID) error {
+	if s.repo == nil {
+		return nil
+	}
+	return s.repo.MarkAsRead(ctx, tenantID, tenantUserID, id)
+}
+
+func (s *notificationService) MarkAllAsRead(ctx context.Context, tenantID, tenantUserID uuid.UUID) error {
+	if s.repo == nil {
+		return nil
+	}
+	return s.repo.MarkAllAsRead(ctx, tenantID, tenantUserID)
 }
 
 // ProcessNotification processes an incoming notification event with idempotency checking and multi-channel routing.
@@ -111,6 +144,58 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 			}
 		}
 		return dispatchErr
+	}
+
+	if s.repo != nil {
+		var tenantID, tenantUserID uuid.UUID
+		if event.Data != nil {
+			if rawT, ok := event.Data["tenant_id"].(string); ok {
+				tenantID, _ = uuid.Parse(rawT)
+			}
+			if rawU, ok := event.Data["tenant_user_id"].(string); ok {
+				tenantUserID, _ = uuid.Parse(rawU)
+			}
+		}
+		if tenantID == uuid.Nil {
+			tenantID, _ = uuid.Parse("00000000-0000-0000-0000-000000005101")
+		}
+		if tenantUserID == uuid.Nil {
+			tenantUserID, _ = uuid.Parse("10000000-0000-0000-0000-000000000001")
+		}
+
+		title := event.Subject
+		if title == "" {
+			switch event.Template {
+			case contracts.TemplateWalletOtp:
+				title = "Mã xác thực ví rút tiền (OTP)"
+			case contracts.TemplatePayoutReceipt:
+				title = "Giải ngân hoa hồng thành công"
+			case contracts.TemplateAdminAlert:
+				title = "Cảnh báo hệ thống"
+			default:
+				title = "Thông báo hệ thống"
+			}
+		}
+
+		msg := title
+		if event.Data != nil {
+			if m, ok := event.Data["message"].(string); ok && m != "" {
+				msg = m
+			}
+		}
+
+		_ = s.repo.Create(ctx, &entity.UserNotification{
+			ID:           uuid.New(),
+			TenantID:     tenantID,
+			TenantUserID: tenantUserID,
+			Topic:        string(event.Template),
+			Title:        title,
+			Message:      msg,
+			Channel:      string(event.Channel),
+			Metadata:     event.Data,
+			Status:       "UNREAD",
+			CreatedAt:    time.Now().UTC(),
+		})
 	}
 
 	return nil
