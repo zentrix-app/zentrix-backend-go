@@ -57,6 +57,7 @@ func NewServer(cfg Config) *echo.Echo {
 		middleware.ErrorLogger(cfg.Logger),
 		middleware.Recover(cfg.Logger),
 		middleware.Context(),
+		middleware.SwaggerBasicAuth(),
 	)
 	e.Use(chain...)
 	return e

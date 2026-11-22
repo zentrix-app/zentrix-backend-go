@@ -1,6 +1,8 @@
 package http
 
 import (
+	"net/http"
+
 	"github.com/labstack/echo/v4"
 	echoSwagger "github.com/swaggo/echo-swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -20,6 +22,9 @@ type Handlers struct {
 // - Admin-only: GET /api/v1/payouts/hot-wallet/balance (NEEDS_REVIEW is settled in wallet-svc)
 func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string, appLogger logger.Logger, jwtManager *security.JWTManager) {
 	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("payout")))
+	e.GET("/swagger/payout", func(c echo.Context) error {
+		return c.Redirect(http.StatusMovedPermanently, "/swagger/payout/index.html")
+	})
 	e.GET("/swagger/payout/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("payout")))
 
 	handler := NewPayoutHandler(payoutSvc, chainMode, appLogger)

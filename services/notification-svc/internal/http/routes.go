@@ -1,6 +1,8 @@
 package http
 
 import (
+	"net/http"
+
 	"github.com/labstack/echo/v4"
 	echoSwagger "github.com/swaggo/echo-swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -19,6 +21,9 @@ type Handlers struct {
 // and preview allows administrative inspection of rendered templates.
 func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvider string, log logger.Logger, jwtManager *security.JWTManager) {
 	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("notification")))
+	e.GET("/swagger/notification", func(c echo.Context) error {
+		return c.Redirect(http.StatusMovedPermanently, "/swagger/notification/index.html")
+	})
 	e.GET("/swagger/notification/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("notification")))
 
 	handler := NewNotificationHandler(notifSvc, emailProvider, log)

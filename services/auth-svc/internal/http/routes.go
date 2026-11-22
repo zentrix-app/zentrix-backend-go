@@ -24,6 +24,9 @@ func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jw
 		return c.Redirect(http.StatusMovedPermanently, "/swagger/index.html")
 	})
 	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("auth")))
+	e.GET("/swagger/auth", func(c echo.Context) error {
+		return c.Redirect(http.StatusMovedPermanently, "/swagger/auth/index.html")
+	})
 	e.GET("/swagger/auth/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("auth")))
 	e.GET("/health", healthCheck)
 	if metrics != nil {

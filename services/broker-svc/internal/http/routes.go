@@ -1,6 +1,7 @@
 package http
 
 import (
+	"net/http"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -20,6 +21,9 @@ type Handlers struct {
 // with an HMAC signature (see webhook_auth.go); everything else is admin-only.
 func SetupRoutes(e *echo.Echo, handler *BrokerHandler, appLogger logger.Logger, jwtManager *security.JWTManager, webhooks map[string]config.WebhookSource) {
 	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("broker")))
+	e.GET("/swagger/broker", func(c echo.Context) error {
+		return c.Redirect(http.StatusMovedPermanently, "/swagger/broker/index.html")
+	})
 	e.GET("/swagger/broker/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("broker")))
 
 	e.GET("/health", handler.HealthCheck)

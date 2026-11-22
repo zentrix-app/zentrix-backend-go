@@ -168,7 +168,8 @@ sequenceDiagram
 | Dịch vụ | Container Name / Runner | Port Host | Port Nội bộ | Mục đích & Ghi chú |
 |---|---|---|---|---|
 | **Nginx Ingress** | `zentrix-ingress` | `8000` | `8000` | Điểm tiếp nhận API duy nhất từ bên ngoài (Reverse Proxy & Rate Limit) |
-| **Zentrix Monoservice** | `cmd/server` (host) | `8080` | `8080` | Hợp nhất 5 module: Auth, Wallet, Broker, Payout, Notification |
+| **Zentrix Monoservice** | `zentrix-server` (Docker) / `cmd/server` (host) | `8080` | `8080` | Hợp nhất 5 module: Auth, Wallet, Broker, Payout, Notification |
+| **Database Migration** | `zentrix-migrate` (Docker init) | - | - | Tự động áp dụng baseline migration 17 bảng khi start Compose |
 | **PostgreSQL 16** | `zentrix-postgres` | `5433` | `5432` | Cơ sở dữ liệu chính (DB: `zentrix`, User: `admin`) |
 | **Redis 7** | `zentrix-redis` | `6379` | `6379` | Session, Cache và Token Blacklist |
 | **Prometheus** | `zentrix-prometheus`| `9090` | `9090` | Thu thập metrics từ `:8080/metrics` của Monoservice |
@@ -186,48 +187,92 @@ Hạ tầng tích hợp sẵn bộ quy tắc cảnh báo tại `monitoring/prome
 - **Rò rỉ tài nguyên (`GoroutineLeakSuspected` & `ServiceMemoryHigh`)**: Cảnh báo khi goroutines > 5,000 hoặc RSS memory > 1 GiB.
 - **Bảo toàn dữ liệu (`NegativeWalletBalanceDetected`)**: Cảnh báo critical ngay lập tức nếu phát hiện tài khoản có số dư âm trái quy tắc.
 
-### 4.3. Hướng dẫn khởi chạy từng bước (Step-by-Step Runbook)
+### 4.3. Hướng dẫn khởi chạy & Vận hành (Runbook)
 
-#### Bước 1: Khởi động cụm hạ tầng qua Docker Compose
-Khởi chạy cụm hạ tầng cơ sở (Postgres, Redis, Nginx Ingress, Cloudflared, Prometheus, Alertmanager - Zero Kafka, Zero Kong):
+#### 🚀 Cách 1: Khởi chạy trọn gói bằng Docker Compose (Khuyến nghị cho Staging / Deployment)
+Toàn bộ hệ thống (Postgres, Redis, Migrate init-container, Monoservice, Nginx Ingress, Prometheus, Alertmanager) được đóng gói và khởi chạy chỉ bằng **1 lệnh duy nhất**:
+
 ```bash
-docker compose up -d
-```
-Kiểm tra các container đã sẵn sàng và healthy:
-```bash
-docker compose ps
+# Tạo RSA keys cho JWT nếu chưa có
+make jwt-keys
+
+# Build & khởi chạy toàn bộ cụm container
+make compose-up
+# (Hoặc: docker compose up -d --build)
 ```
 
-#### Bước 2: Chạy Database Migration
-Thực thi CLI `cmd/migrate` để áp dụng baseline 17 bảng dữ liệu và indexes:
+Các lệnh quản trị tiện ích đi kèm:
+```bash
+make compose-ps            # Xem trạng thái các container
+make compose-logs          # Xem log realtime của toàn bộ hệ thống
+make compose-logs-server   # Xem riêng log của zentrix-server
+make test-e2e              # Chạy kịch bản kiểm thử nghiệm thu E2E tự động
+make compose-down          # Dừng và giải phóng toàn bộ container
+```
+
+---
+
+#### 💻 Cách 2: Khởi chạy Hybrid / Local Development (Chạy server trên máy host)
+
+##### Bước 1: Khởi động các dịch vụ phụ trợ
+Khởi chạy Postgres, Redis và Nginx Ingress trong Docker:
+```bash
+make run-infra
+# Kiểm tra: docker compose ps
+```
+
+##### Bước 2: Chạy Database Migration
+Thực thi migration áp dụng baseline 17 bảng:
 ```bash
 make migrate
-# Hoặc tự build và chạy CLI
-make migrate-build
 ```
 
-#### Bước 3: Khởi tạo cặp khóa JWT (RS256)
+##### Bước 3: Khởi tạo cặp khóa JWT (RS256)
 ```bash
 make jwt-keys
 ```
-Lệnh này sinh cặp khóa RSA 2048-bit tại `.keys/jwt_private.pem` (dùng ký token) và `.keys/jwt_public.pem` (dùng xác thực token).
+Sinh cặp khóa RSA 2048-bit tại `.keys/jwt_private.pem` và `.keys/jwt_public.pem`.
 
-#### Bước 4: Khởi chạy Zentrix Monoservice
+##### Bước 4: Khởi chạy Zentrix Monoservice trên Host
 Khởi động toàn bộ 5 modules nghiệp vụ trên cổng `:8080`:
 ```bash
 make run-server
-# Hoặc chạy trực tiếp:
-go run ./cmd/server
+# Hoặc: go run ./cmd/server
 ```
 
-#### Bước 5: Chạy kiểm thử toàn bộ hệ thống
+---
+
+#### 🔨 Hướng dẫn Biên dịch & Tối ưu dung lượng (Build & Compilation)
+
+Mọi lệnh build đều đã được cấu hình mặc định cờ tối ưu hóa kích thước (`-trimpath -ldflags="-s -w -buildid="` và `CGO_ENABLED=0`), giảm tới 25% kích thước file:
+
 ```bash
-make test
-```
-*Tất cả unit test, integration test và contract test trên toàn bộ 10 modules trong Go Workspace phải vượt qua (PASS) trước khi merge.*
+# 1. Biên dịch local bằng Go toolchain của máy host (kết quả xuất ra thư mục bin/)
+make build-server          # Chỉ build zentrix-server (monoservice)
+make build                 # Build toàn bộ 8 binaries (services, migrate, simulator)
 
-#### Bước 6: Kiểm tra chất lượng mã nguồn & Phân tích tĩnh (Static Analysis & Gohawk)
-Hệ thống sử dụng kết hợp `go vet` cho toàn bộ workspace và `gohawk` (symbolic heap concurrency & resource leak analyzer) cho `pkg/core` cùng các modules nghiệp vụ:
+# 2. Biên dịch qua Docker-as-a-Compiler (BuildKit Output - Không cần cài Go trên máy host)
+make docker-compile        # Build & xuất các binary cốt lõi (server, migrate, broker-sim) ra bin/
+make docker-compile-all    # Build & xuất toàn bộ 8 binaries ra bin/
+```
+
+---
+
+#### 🧪 Hướng dẫn Kiểm thử & Chất lượng mã nguồn (Testing & Quality Gates)
+
+##### 1. Chạy Unit & Integration Tests:
+```bash
+# Chạy toàn bộ test suite của cả 10 modules trong workspace
+make test
+
+# Hoặc chỉ chạy riêng test suite của Zentrix Monoservice
+make test-server
+
+# Chạy kiểm thử tích hợp E2E live (yêu cầu server đang chạy trên :8000 hoặc :8080)
+make test-e2e
+```
+
+##### 2. Kiểm tra chất lượng mã nguồn & Phân tích tĩnh:
 ```bash
 # Kiểm tra go vet cho toàn bộ workspace
 make lint
