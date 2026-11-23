@@ -48,7 +48,10 @@ func NewServer(cfg Config) *echo.Echo {
 	if cfg.ReadBufferSize > 0 {
 		e.Server.MaxHeaderBytes = cfg.ReadBufferSize
 	}
-	chain := []echo.MiddlewareFunc{middleware.RequestID()}
+	chain := []echo.MiddlewareFunc{
+		middleware.RequestID(),
+		middleware.CORS(),
+	}
 	if cfg.RequestMetrics != nil {
 		chain = append(chain, cfg.RequestMetrics)
 	}
