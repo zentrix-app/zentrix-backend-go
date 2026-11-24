@@ -2,33 +2,63 @@ package middleware
 
 import (
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/labstack/echo/v4"
 	echoMw "github.com/labstack/echo/v4/middleware"
 )
 
-// DefaultAllowedOrigins defines standard trusted origins for Zentrix frontends.
-var DefaultAllowedOrigins = []string{
-	"https://app.zentrix.cash",
-	"https://staging-app.zentrix.cash",
-	"https://zentrix.cash",
-	"https://staging.zentrix.cash",
-	"http://localhost:3000",
-	"http://localhost:3001",
-	"http://127.0.0.1:3000",
-	"http://127.0.0.1:3001",
+// CORSConfig defines configuration options for the CORS middleware.
+type CORSConfig struct {
+	// AllowedOrigins is the list of exact origins permitted to make cross-origin requests.
+	// Empty list means no cross-origin requests are allowed.
+	AllowedOrigins []string
+
+	// AllowCredentials indicates whether the request can include user credentials like cookies, HTTP auth.
+	AllowCredentials bool
+
+	// AllowMethods is a list of methods allowed for CORS requests.
+	AllowMethods []string
+
+	// AllowHeaders is a list of headers allowed for CORS requests.
+	AllowHeaders []string
+
+	// ExposeHeaders is a list of headers safe to expose to the client.
+	ExposeHeaders []string
+
+	// MaxAge indicates how long (in seconds) the results of a preflight request can be cached.
+	MaxAge int
 }
 
 // CORS returns an Echo middleware configuring Cross-Origin Resource Sharing.
-// It supports production/staging domains, localhost development on any port,
-// Cloudflare Pages/Workers preview domains (*.pages.dev, *.workers.dev),
-// and custom origins supplied via the CORS_ALLOWED_ORIGINS environment variable (comma-separated or wildcard).
-func CORS() echo.MiddlewareFunc {
-	return echoMw.CORSWithConfig(echoMw.CORSConfig{
+// It accepts allowed origins as variadic strings and enforces strict exact match.
+func CORS(allowedOrigins ...string) echo.MiddlewareFunc {
+	return CORSWithOrigins(allowedOrigins)
+}
+
+// CORSWithOrigins returns an Echo middleware with standard defaults and the provided allowed origins.
+func CORSWithOrigins(allowedOrigins []string) echo.MiddlewareFunc {
+	return CORSWithConfig(CORSConfig{
+		AllowedOrigins:   allowedOrigins,
 		AllowCredentials: true,
-		AllowMethods: []string{
+	})
+}
+
+// CORSWithConfig returns an Echo middleware configuring CORS based on the provided CORSConfig.
+// It normalizes all allowed origins (lowercase, trailing slash stripped, trimmed) and builds
+// a lookup set for O(1) matching with zero runtime allocations per request.
+func CORSWithConfig(cfg CORSConfig) echo.MiddlewareFunc {
+	allowedMap := make(map[string]struct{}, len(cfg.AllowedOrigins))
+	for _, origin := range cfg.AllowedOrigins {
+		cleaned := strings.ToLower(strings.TrimRight(strings.TrimSpace(origin), "/"))
+		if cleaned != "" {
+			allowedMap[cleaned] = struct{}{}
+		}
+	}
+
+	allowMethods := cfg.AllowMethods
+	if len(allowMethods) == 0 {
+		allowMethods = []string{
 			http.MethodGet,
 			http.MethodPost,
 			http.MethodPut,
@@ -36,8 +66,12 @@ func CORS() echo.MiddlewareFunc {
 			http.MethodDelete,
 			http.MethodHead,
 			http.MethodOptions,
-		},
-		AllowHeaders: []string{
+		}
+	}
+
+	allowHeaders := cfg.AllowHeaders
+	if len(allowHeaders) == 0 {
+		allowHeaders = []string{
 			echo.HeaderOrigin,
 			echo.HeaderContentType,
 			echo.HeaderAccept,
@@ -54,70 +88,36 @@ func CORS() echo.MiddlewareFunc {
 			"X-Payout-Service-API-Key",
 			"X-Notification-Service-API-Key",
 			"X-Analytics-Service-API-Key",
-		},
-		ExposeHeaders: []string{
+		}
+	}
+
+	exposeHeaders := cfg.ExposeHeaders
+	if len(exposeHeaders) == 0 {
+		exposeHeaders = []string{
 			echo.HeaderXRequestID,
 			echo.HeaderContentLength,
 			"Content-Disposition",
-		},
-		MaxAge:          86400, // 24 hours
-		AllowOriginFunc: isOriginAllowed,
-	})
-}
-
-// isOriginAllowed validates whether an origin is permitted by Zentrix policy.
-func isOriginAllowed(origin string) (bool, error) {
-	if origin == "" {
-		return false, nil
+		}
 	}
 
-	// 1. Check custom origins from environment (comma-separated or wildcard)
-	if envOrigins := os.Getenv("CORS_ALLOWED_ORIGINS"); envOrigins != "" {
-		if envOrigins == "*" {
-			return true, nil
-		}
-		for _, o := range strings.Split(envOrigins, ",") {
-			if strings.TrimSpace(o) == origin {
-				return true, nil
+	maxAge := cfg.MaxAge
+	if maxAge <= 0 {
+		maxAge = 86400 // 24 hours
+	}
+
+	return echoMw.CORSWithConfig(echoMw.CORSConfig{
+		AllowCredentials: cfg.AllowCredentials,
+		AllowMethods:     allowMethods,
+		AllowHeaders:     allowHeaders,
+		ExposeHeaders:    exposeHeaders,
+		MaxAge:           maxAge,
+		AllowOriginFunc: func(origin string) (bool, error) {
+			if origin == "" || len(allowedMap) == 0 {
+				return false, nil
 			}
-		}
-	}
-
-	// 2. Predefined production & development origins
-	for _, allowed := range DefaultAllowedOrigins {
-		if origin == allowed {
-			return true, nil
-		}
-	}
-
-	// 3. Match Cloudflare Pages, Workers, Zentrix subdomains, and localhost with arbitrary ports
-	lower := strings.ToLower(origin)
-	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
-		host := lower
-		if strings.HasPrefix(lower, "https://") {
-			host = strings.TrimPrefix(lower, "https://")
-		} else {
-			host = strings.TrimPrefix(lower, "http://")
-		}
-
-		// Strip port if present
-		if idx := strings.Index(host, ":"); idx != -1 {
-			host = host[:idx]
-		}
-
-		// Allow localhost / 127.0.0.1 on any port for dev
-		if host == "localhost" || host == "127.0.0.1" {
-			return true, nil
-		}
-
-		// Allow any *.pages.dev, *.workers.dev, *.zentrix.cash or zentrix.cash
-		if strings.HasSuffix(host, ".pages.dev") ||
-			strings.HasSuffix(host, ".workers.dev") ||
-			strings.HasSuffix(host, ".zentrix.cash") ||
-			host == "zentrix.cash" {
-			return true, nil
-		}
-	}
-
-	return false, nil
+			cleaned := strings.ToLower(strings.TrimRight(strings.TrimSpace(origin), "/"))
+			_, ok := allowedMap[cleaned]
+			return ok, nil
+		},
+	})
 }

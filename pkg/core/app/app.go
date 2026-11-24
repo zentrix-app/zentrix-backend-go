@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/config"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 )
@@ -33,6 +34,9 @@ type Config struct {
 	Logger          logger.Logger
 	// RequestMetrics, when set, records every request; it runs outside Recover so panics count as 500.
 	RequestMetrics echo.MiddlewareFunc
+	// AllowedOrigins defines the exact origins permitted to make cross-origin requests.
+	// If nil, it falls back to parsing CORS_ALLOWED_ORIGINS from the environment.
+	AllowedOrigins []string
 }
 
 const defaultShutdownTimeout = 5 * time.Second
@@ -48,9 +52,18 @@ func NewServer(cfg Config) *echo.Echo {
 	if cfg.ReadBufferSize > 0 {
 		e.Server.MaxHeaderBytes = cfg.ReadBufferSize
 	}
+
+	allowedOrigins := cfg.AllowedOrigins
+	if allowedOrigins == nil {
+		allowedOrigins = config.GetArray("CORS_ALLOWED_ORIGINS", nil)
+	}
+	if len(allowedOrigins) == 0 {
+		cfg.Logger.Warn("CORS allowed origins is empty, all cross-origin browser requests will be rejected")
+	}
+
 	chain := []echo.MiddlewareFunc{
 		middleware.RequestID(),
-		middleware.CORS(),
+		middleware.CORS(allowedOrigins...),
 	}
 	if cfg.RequestMetrics != nil {
 		chain = append(chain, cfg.RequestMetrics)
