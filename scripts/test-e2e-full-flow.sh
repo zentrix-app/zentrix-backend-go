@@ -7,6 +7,13 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+if [ -f .env ]; then
+    set -a
+    # shellcheck disable=SC1091
+    source .env
+    set +a
+fi
+
 GREEN='\033[0;32m'
 RED='\033[0;31m'
 YELLOW='\033[1;33m'
@@ -19,16 +26,16 @@ FAIL_COUNT=0
 
 BE_URL="${BE_URL:-http://127.0.0.1:8080}"
 FE_URL="${FE_URL:-http://127.0.0.1:3000}"
-RPC_URL="${RPC_URL:-http://127.0.0.1:8545}"
-DB_HOST="127.0.0.1"
-DB_PORT="5433"
-DB_USER="admin"
-DB_PASS="admin123"
-DB_NAME="zentrix"
+RPC_URL="${RPC_URL:-${BSC_RPC_URL:-http://127.0.0.1:8545}}"
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-5433}"
+DB_USER="${DB_USER:-admin}"
+DB_PASS="${DB_PASSWORD:-admin123}"
+DB_NAME="${DB_NAME:-zentrix}"
 
 CAST="${HOME}/.foundry/bin/cast"
-TOKEN_ADDR="${USDT_CONTRACT_ADDRESS:-0xe7f1725e7734ce288f8367e1bb143e90bb3f0512}"
-VAULT_ADDR="${VAULT_CONTRACT_ADDRESS:-0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0}"
+TOKEN_ADDR="${USDT_CONTRACT_ADDRESS:-0x6b3b0b8177b402ef4ddd9a550c061a21171b66a5}"
+VAULT_ADDR="${VAULT_CONTRACT_ADDRESS:-0x6d0822197409864f2e6b386c8059f6fb8a9d3354}"
 RECIPIENT_ADDR="0x70997970c51812dc3a010c7d01b50e0d17dc79c8" # Anvil Account 1
 BROKER_SECRET="d6f2817cae47f0aeb8ce7ae83fec43ba10767c4ce7c054db395a117430cf7f85"
 

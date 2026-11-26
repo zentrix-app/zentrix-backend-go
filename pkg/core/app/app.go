@@ -13,6 +13,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/config"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 )
 
 // Module is one bounded context. Other modules reach it only through events and HTTP, never its internals.
@@ -49,6 +50,7 @@ func NewServer(cfg Config) *echo.Echo {
 	e := echo.New()
 	e.HideBanner = true
 	e.HidePort = true
+	e.HTTPErrorHandler = response.CustomHTTPErrorHandler
 	if cfg.ReadBufferSize > 0 {
 		e.Server.MaxHeaderBytes = cfg.ReadBufferSize
 	}

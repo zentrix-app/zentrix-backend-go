@@ -394,6 +394,20 @@ func (m *MockTenantUserRepository) FindByID(ctx context.Context, id uuid.UUID) (
 	return nil, repository.ErrTenantUserNotFound
 }
 
+func (m *MockTenantUserRepository) FindProfileByID(ctx context.Context, id uuid.UUID) (*entity.TenantUserProfile, error) {
+	tu, err := m.FindByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &entity.TenantUserProfile{
+		ID:               tu.ID,
+		TenantID:         tu.TenantID,
+		UserID:           tu.UserID,
+		ExternalUserUUID: tu.ExternalUserUUID,
+		Role:             tu.Role,
+	}, nil
+}
+
 func (m *MockTenantUserRepository) FindByExternalUUID(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error) {
 	if m.FindByExternalUUIDFn != nil {
 		return m.FindByExternalUUIDFn(ctx, tenantID, externalUUID)

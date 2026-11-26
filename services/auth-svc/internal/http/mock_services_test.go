@@ -91,7 +91,7 @@ func (m *mockAuthService) Login(ctx context.Context, req *dto.LoginRequest) (*dt
 	}, nil
 }
 
-func (m *mockAuthService) GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error) {
+func (m *mockAuthService) GetProfile(ctx context.Context, userID uint, tenantUserID ...*uuid.UUID) (*dto.GetProfileResponse, error) {
 	if m.getProfileFn != nil {
 		return m.getProfileFn(ctx, userID)
 	}

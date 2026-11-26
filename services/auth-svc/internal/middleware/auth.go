@@ -16,14 +16,16 @@ func AuthMiddleware(jwtManager *security.JWTManager) echo.MiddlewareFunc {
 				return response.Unauthorized(c, "Authorization header required")
 			}
 
-			userID, err := jwtManager.ExtractUserID(authHeader)
+			caller, err := jwtManager.ExtractCaller(authHeader)
 			if err != nil {
 				return response.Unauthorized(c, "Invalid token: "+err.Error())
 			}
 
-			c.Set(middleware.LocalsUserID, userID)
-			c.Set("userID", userID)
-			ctx := middleware.WithUserID(c.Request().Context(), userID)
+			c.Set(middleware.LocalsUserID, caller.UserID)
+			c.Set("userID", caller.UserID)
+			c.Set(middleware.LocalsCaller, caller)
+			ctx := middleware.WithUserID(c.Request().Context(), caller.UserID)
+			ctx = middleware.WithCaller(ctx, caller)
 			c.SetRequest(c.Request().WithContext(ctx))
 
 			return next(c)
