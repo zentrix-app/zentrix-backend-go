@@ -149,11 +149,21 @@ func main() {
 		serverPort = ":" + serverPort
 	}
 
+	allowedOrigins := config.GetArray("CORS_ALLOWED_ORIGINS", nil)
+	if len(allowedOrigins) > 0 {
+		appLogger.Info("configured CORS allowed origins",
+			logger.Any("origins", allowedOrigins),
+		)
+	} else {
+		appLogger.Warn("CORS_ALLOWED_ORIGINS is empty, cross-origin browser requests will be rejected")
+	}
+
 	cfg := app.Config{
 		Addr:            serverPort,
 		ReadBufferSize:  16384,
 		ShutdownTimeout: 10 * time.Second,
 		Logger:          appLogger,
+		AllowedOrigins:  allowedOrigins,
 	}
 
 	monolithHealthWrapper := &healthModuleWrapper{

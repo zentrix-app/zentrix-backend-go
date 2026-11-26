@@ -37,4 +37,28 @@ func TestEnv(t *testing.T) {
 		assert.Equal(t, 1*time.Second, GetDuration("INVALID_DUR", 1*time.Second))
 		assert.Equal(t, 1*time.Second, GetDuration("UNSET_DUR", 1*time.Second))
 	})
+
+	t.Run("GetArray", func(t *testing.T) {
+		// 1. JSON Array format
+		t.Setenv("TEST_JSON_ARR", `["http://localhost:3000", "https://app.zentrix.cash/"]`)
+		assert.Equal(t, []string{"http://localhost:3000", "https://app.zentrix.cash"}, GetArray("TEST_JSON_ARR", nil))
+
+		// 2. Relaxed Bracket format
+		t.Setenv("TEST_BRACKET_ARR", `[http://localhost:3000, http://127.0.0.1:3000/]`)
+		assert.Equal(t, []string{"http://localhost:3000", "http://127.0.0.1:3000"}, GetArray("TEST_BRACKET_ARR", nil))
+
+		// 3. Comma-separated format
+		t.Setenv("TEST_COMMA_ARR", "http://localhost:3000, https://zentrix.cash/")
+		assert.Equal(t, []string{"http://localhost:3000", "https://zentrix.cash"}, GetArray("TEST_COMMA_ARR", nil))
+
+		// 4. Empty/Unset handling with defaultVal
+		defaultVal := []string{"http://localhost:3000"}
+		assert.Equal(t, defaultVal, GetArray("UNSET_ARR", defaultVal))
+
+		t.Setenv("EMPTY_ARR", "[]")
+		assert.Equal(t, defaultVal, GetArray("EMPTY_ARR", defaultVal))
+
+		t.Setenv("BLANK_ARR", "   ")
+		assert.Equal(t, defaultVal, GetArray("BLANK_ARR", defaultVal))
+	})
 }

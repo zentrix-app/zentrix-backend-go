@@ -6,10 +6,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
 )
@@ -220,21 +222,34 @@ func (h *AuthHandler) Logout(ctx echo.Context) error {
 // @Failure 401 {object} response.ResponseModel "Unauthorized"
 // @Router /auth/me [get]
 func (h *AuthHandler) GetProfile(ctx echo.Context) error {
-	userID, ok := middleware.GetUserID(ctx.Request().Context())
-	if !ok {
-		if id, exists := ctx.Get(middleware.LocalsUserID).(uint); exists {
-			userID = id
-			ok = true
-		} else if id, exists := ctx.Get("userID").(uint); exists {
-			userID = id
-			ok = true
+	caller, _ := middleware.GetCaller(ctx.Request().Context())
+	if caller == nil {
+		if c, exists := ctx.Get(middleware.LocalsCaller).(*security.CallerClaims); exists && c != nil {
+			caller = c
 		}
 	}
-	if !ok || userID == 0 {
+
+	var userID uint
+	if caller != nil && caller.UserID != 0 {
+		userID = caller.UserID
+	} else if id, ok := middleware.GetUserID(ctx.Request().Context()); ok {
+		userID = id
+	} else if id, exists := ctx.Get(middleware.LocalsUserID).(uint); exists {
+		userID = id
+	} else if id, exists := ctx.Get("userID").(uint); exists {
+		userID = id
+	}
+
+	if userID == 0 {
 		return response.Unauthorized(ctx, service.ErrUnauthorized.Error())
 	}
 
-	profile, err := h.authService.GetProfile(ctx.Request().Context(), userID)
+	var tenantUserID *uuid.UUID
+	if caller != nil && caller.TenantUserID != uuid.Nil {
+		tenantUserID = &caller.TenantUserID
+	}
+
+	profile, err := h.authService.GetProfile(ctx.Request().Context(), userID, tenantUserID)
 	if err != nil {
 		h.logger.Warn("get profile failed", logger.Error(err), logger.UserID(strconv.FormatUint(uint64(userID), 10)))
 		return mapAuthError(ctx, err)

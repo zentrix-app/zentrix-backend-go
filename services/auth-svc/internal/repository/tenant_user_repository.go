@@ -23,6 +23,15 @@ const (
 		FROM tenant_users
 		WHERE tenant_id = $1 AND external_user_uuid = $2
 	`
+	queryTenantUserFindProfileByID = `
+		SELECT 
+			tu.id, tu.tenant_id, tu.user_id, tu.external_user_uuid, tu.role, 
+			tu.referral_code, tu.parent_tenant_user_id, tu.linked_at,
+			p.referral_code AS parent_referral_code
+		FROM tenant_users tu
+		LEFT JOIN tenant_users p ON tu.parent_tenant_user_id = p.id
+		WHERE tu.id = $1
+	`
 	queryTenantUserCreate = `
 		INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role, tree_path, status, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -34,6 +43,7 @@ const (
 type TenantUserRepository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error)
 	FindByExternalUUID(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error)
+	FindProfileByID(ctx context.Context, id uuid.UUID) (*entity.TenantUserProfile, error)
 	// CreateMembership inserts the user (when user.ID == 0) and the tenant membership in one transaction.
 	CreateMembership(ctx context.Context, user *entity.User, membership *entity.TenantUser) error
 }
@@ -61,6 +71,28 @@ func (r *tenantUserRepository) FindByID(ctx context.Context, id uuid.UUID) (*ent
 
 func (r *tenantUserRepository) FindByExternalUUID(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error) {
 	return r.find(ctx, queryTenantUserFindByExternalUUID, tenantID, externalUUID)
+}
+
+func (r *tenantUserRepository) FindProfileByID(ctx context.Context, id uuid.UUID) (*entity.TenantUserProfile, error) {
+	row := database.ResolveExecutor(ctx, r.pool, nil).QueryRow(ctx, queryTenantUserFindProfileByID, id)
+	var p entity.TenantUserProfile
+	if err := row.Scan(
+		&p.ID,
+		&p.TenantID,
+		&p.UserID,
+		&p.ExternalUserUUID,
+		&p.Role,
+		&p.ReferralCode,
+		&p.ParentTenantUserID,
+		&p.LinkedAt,
+		&p.ParentReferralCode,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTenantUserNotFound
+		}
+		return nil, err
+	}
+	return &p, nil
 }
 
 func (r *tenantUserRepository) CreateMembership(ctx context.Context, user *entity.User, membership *entity.TenantUser) error {

@@ -10,6 +10,9 @@ fi
 
 # 1. Prevent accidentally committing secret keys, certificates, and local environment files
 for file in $STAGED_FILES; do
+    if [ "$file" = ".env.example" ] || [ "${file##*.}" = "example" ]; then
+        continue
+    fi
     case "$file" in
         *.pem|*.key|*.env|*.env.*|.sim.env|.sim-seed.sql|.sim-state.json)
             echo "❌ [PRE-COMMIT ERROR] Sensitive file detected: $file"
