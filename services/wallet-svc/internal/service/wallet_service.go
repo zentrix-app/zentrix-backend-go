@@ -20,9 +20,17 @@ import (
 
 var (
 	ErrInvalidWithdrawalAmount = errors.New("withdrawal amount must be at least 10 USDT")
+	ErrWithdrawalPrecision     = errors.New("withdrawal amount must have at most 6 decimal places")
+	ErrWithdrawalAboveMax      = errors.New("withdrawal amount exceeds the per-withdrawal limit")
 	ErrIdempotencyKeyConflict  = errors.New("idempotency key already used by another request")
 	ErrPayoutWalletNotActive   = errors.New("payout wallet not found, not owned by user, or not verified")
 )
+
+// DefaultMaxWithdrawal matches the deployed vault's maxPayoutAmount (zentrix-contract/docs/testnet.md).
+var DefaultMaxWithdrawal = decimal.NewFromInt(1000)
+
+// withdrawalAmountDecimalPlaces is the ledger precision (NUMERIC(_,6)).
+const withdrawalAmountDecimalPlaces int32 = 6
 
 var (
 	// NEEDS_REVIEW is settled by an admin after a manual on-chain check (user-spec §6).
@@ -54,7 +62,20 @@ type WalletService interface {
 	AdminFailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string, adminID uuid.UUID) (*entity.Withdrawal, error)
 }
 
+// WalletOption configures optional wallet service behaviour.
+type WalletOption func(*walletService)
+
+// WithMaxWithdrawal sets the per-withdrawal cap; it must not exceed the vault's maxPayoutAmount.
+func WithMaxWithdrawal(max decimal.Decimal) WalletOption {
+	return func(s *walletService) {
+		if max.IsPositive() {
+			s.maxWithdrawal = max
+		}
+	}
+}
+
 type walletService struct {
+	maxWithdrawal  decimal.Decimal
 	txManager      repository.TransactionManager
 	walletRepo     repository.WalletRepository
 	withdrawalRepo repository.WithdrawalRepository
@@ -74,8 +95,10 @@ func NewWalletService(
 	userRepo repository.UserRepository,
 	publisher messaging.Publisher,
 	outboxRepo database.OutboxRepository,
+	opts ...WalletOption,
 ) WalletService {
-	return &walletService{
+	s := &walletService{
+		maxWithdrawal:  DefaultMaxWithdrawal,
 		txManager:      txManager,
 		walletRepo:     walletRepo,
 		withdrawalRepo: withdrawalRepo,
@@ -85,6 +108,10 @@ func NewWalletService(
 		publisher:      publisher,
 		outboxRepo:     outboxRepo,
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 func (s *walletService) GetWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error) {
@@ -98,6 +125,14 @@ func (s *walletService) ListWithdrawals(ctx context.Context, tenantID, tenantUse
 func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error) {
 	if cmd.Amount.LessThan(entity.DefaultMinWithdrawal) {
 		return nil, ErrInvalidWithdrawalAmount
+	}
+	// The ledger stores 6 dp; more precision would make the chain pay a different amount than debited.
+	if !cmd.Amount.Equal(cmd.Amount.Truncate(withdrawalAmountDecimalPlaces)) {
+		return nil, ErrWithdrawalPrecision
+	}
+	// The vault reverts any payout above its maxPayoutAmount, so refuse it before holding funds.
+	if cmd.Amount.GreaterThan(s.maxWithdrawal) {
+		return nil, fmt.Errorf("%w of %s USDT", ErrWithdrawalAboveMax, s.maxWithdrawal.String())
 	}
 	if cmd.IdempotencyKey == "" {
 		return nil, errors.New("idempotency key is required")

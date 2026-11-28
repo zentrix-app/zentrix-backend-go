@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/repository"
 )
@@ -15,8 +16,11 @@ var _ repository.PayoutRepository = (*MockPayoutRepository)(nil)
 
 // MockPayoutRepository implements repository.PayoutRepository in memory with thread safety.
 type MockPayoutRepository struct {
-	mu      sync.RWMutex
-	payouts map[uuid.UUID]*entity.TrackedPayout
+	mu       sync.RWMutex
+	signerMu sync.Mutex
+	payouts  map[uuid.UUID]*entity.TrackedPayout
+	// SignerLockCalls counts WithSignerLock entries.
+	SignerLockCalls int
 
 	FailClaim         error
 	FailLock          error
@@ -26,6 +30,7 @@ type MockPayoutRepository struct {
 	FailTouch         error
 	FailFindByID      error
 	FailCountActive   error
+	FailSumSigned     error
 	FailTx            error
 }
 
@@ -66,6 +71,7 @@ func (m *MockPayoutRepository) Claim(ctx context.Context, p *entity.TrackedPayou
 		ReceiveAmount:  p.ReceiveAmount,
 		TxHash:         "",
 		Status:         entity.StatusSigning,
+		BroadcastAt:    p.UpdatedAt,
 		UpdatedAt:      p.UpdatedAt,
 	}
 	m.payouts[p.WithdrawalID] = created
@@ -224,6 +230,29 @@ func (m *MockPayoutRepository) CountActive(ctx context.Context) (int, error) {
 		}
 	}
 	return count, nil
+}
+
+func (m *MockPayoutRepository) SumSignedSince(ctx context.Context, since time.Time) (decimal.Decimal, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	if m.FailSumSigned != nil {
+		return decimal.Zero, m.FailSumSigned
+	}
+	total := decimal.Zero
+	for _, p := range m.payouts {
+		if p.TxHash != "" && p.Status != "FAILED" && !p.BroadcastAt.Before(since) {
+			total = total.Add(p.Amount)
+		}
+	}
+	return total, nil
+}
+
+func (m *MockPayoutRepository) WithSignerLock(ctx context.Context, fn func(ctx context.Context) error) error {
+	m.signerMu.Lock()
+	defer m.signerMu.Unlock()
+	m.SignerLockCalls++
+	return fn(ctx)
 }
 
 // SetPayout manually seeds a payout for testing.

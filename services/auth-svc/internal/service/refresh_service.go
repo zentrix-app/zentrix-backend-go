@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -21,8 +22,13 @@ func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenReq
 	if req == nil || req.RefreshToken == "" {
 		return nil, ErrUnauthorized
 	}
+	claims, err := s.jwtManager.ParseRefreshToken(req.RefreshToken)
+	if err != nil {
+		return nil, ErrUnauthorized
+	}
 
-	isRevoked, err := s.getTokenStore().IsRevoked(ctx, req.RefreshToken)
+	store := s.getTokenStore()
+	isRevoked, err := store.IsRevoked(ctx, claims.ID)
 	if err != nil {
 		s.logger.Error("check token revocation failed", logger.Error(err))
 		return nil, ErrInternal
@@ -32,17 +38,12 @@ func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenReq
 		return nil, ErrUnauthorized
 	}
 
-	tokenType, err := s.jwtManager.TokenType(req.RefreshToken)
-	if err != nil {
-		return nil, ErrUnauthorized
-	}
-
 	var resp *dto.RefreshTokenResponse
-	switch tokenType {
+	switch claims.TokenType {
 	case security.TokenTypeRefresh:
-		resp, err = s.refreshUser(ctx, req.RefreshToken)
+		resp, err = s.refreshUser(ctx, claims.User)
 	case security.TokenTypeAdminRefresh:
-		resp, err = s.refreshAdmin(ctx, req.RefreshToken)
+		resp, err = s.refreshAdmin(ctx, claims.AdminID)
 	default:
 		return nil, ErrUnauthorized
 	}
@@ -50,19 +51,32 @@ func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenReq
 		return nil, err
 	}
 
-	if rerr := s.getTokenStore().Revoke(ctx, req.RefreshToken, DefaultTokenRevocationTTL); rerr != nil {
-		s.logger.Warn("failed to revoke old refresh token during rotation", logger.Error(rerr))
+	// Only the caller that wins the claim on the jti may hand out the new pair.
+	claimed, err := store.Claim(ctx, claims.ID, revocationTTL(claims.ExpiresAt))
+	if err != nil {
+		s.logger.Error("revoke old refresh token during rotation failed", logger.Error(err))
+		return nil, ErrInternal
 	}
-
+	if !claimed {
+		s.logger.Warn("concurrent reuse of a refresh token rejected")
+		return nil, ErrUnauthorized
+	}
 	return resp, nil
 }
 
-func (s *authService) refreshUser(ctx context.Context, token string) (*dto.RefreshTokenResponse, error) {
-	claims, err := s.jwtManager.ExtractRefreshUser(token)
-	if err != nil {
+// revocationTTL keeps a revoked jti until the token would have expired anyway.
+func revocationTTL(expiresAt time.Time) time.Duration {
+	ttl := time.Until(expiresAt) + time.Minute
+	if ttl < time.Minute {
+		return time.Minute
+	}
+	return ttl
+}
+
+func (s *authService) refreshUser(ctx context.Context, claims *security.UserTokenClaims) (*dto.RefreshTokenResponse, error) {
+	if claims == nil {
 		return nil, ErrUnauthorized
 	}
-
 	user, err := s.userRepo.FindByIDAnyStatus(ctx, uint64(claims.UserID))
 	if errors.Is(err, repository.ErrUserNotFound) {
 		return nil, ErrUnauthorized
@@ -106,11 +120,7 @@ func (s *authService) refreshUser(ctx context.Context, token string) (*dto.Refre
 	return s.issueUserPair(fresh)
 }
 
-func (s *authService) refreshAdmin(ctx context.Context, token string) (*dto.RefreshTokenResponse, error) {
-	adminID, _, err := s.jwtManager.ExtractAdminRefreshClaims(token)
-	if err != nil {
-		return nil, ErrUnauthorized
-	}
+func (s *authService) refreshAdmin(ctx context.Context, adminID string) (*dto.RefreshTokenResponse, error) {
 	id, err := uuid.Parse(adminID)
 	if err != nil {
 		return nil, ErrUnauthorized

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -134,14 +136,19 @@ func ValidateTenantUserBody(repo repository.TenantUserRepository, fieldName stri
 			if err := json.Unmarshal(bodyBytes, &payload); err != nil {
 				return response.BadRequest(c, "invalid request body")
 			}
+			// Handlers bind with encoding/json, which matches keys case-insensitively (last wins).
+			folded, ok := foldKeys(payload)
+			if !ok {
+				return response.BadRequest(c, "duplicate keys in request body")
+			}
 
-			if raw, exists := payload["tenant_id"]; exists {
+			if raw, exists := folded[foldKey("tenant_id")]; exists {
 				if d := checkOwnTenant(caller, raw); d != nil {
 					return d.send(c)
 				}
 			}
 
-			raw, exists := payload[fieldName]
+			raw, exists := folded[foldKey(fieldName)]
 			if !exists {
 				return response.BadRequest(c, fieldName+" is required")
 			}
@@ -209,6 +216,37 @@ func ValidateRegisterTrader(repo repository.TenantUserRepository) echo.Middlewar
 			return next(c)
 		}
 	}
+}
+
+// foldKeys re-keys payload by folded name; ok is false when two keys fold to the same name.
+func foldKeys(payload map[string]any) (map[string]any, bool) {
+	folded := make(map[string]any, len(payload))
+	for k, v := range payload {
+		fk := foldKey(k)
+		if _, dup := folded[fk]; dup {
+			return nil, false
+		}
+		folded[fk] = v
+	}
+	return folded, true
+}
+
+// foldKey mirrors encoding/json's field-name folding (equivalent to strings.EqualFold).
+func foldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				r = next
+				break
+			}
+			r = next
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // denial is a rejected ownership check. Helpers return it instead of writing

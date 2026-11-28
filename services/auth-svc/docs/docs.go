@@ -38,7 +38,7 @@ const docTemplate = `{
         },
         "/auth/admin/login": {
             "post": {
-                "description": "Authenticates system administrators and operators.",
+                "description": "Authenticates system administrators and operators with email, password and a TOTP code (totp_code).",
                 "consumes": [
                     "application/json"
                 ],
@@ -84,7 +84,7 @@ const docTemplate = `{
         },
         "/auth/login": {
             "post": {
-                "description": "Deprecated login endpoint. Admins will be authenticated; normal users must use SSO.",
+                "description": "Deprecated: always returns 410. Admins use /auth/admin/login with totp_code; users use broker SSO.",
                 "consumes": [
                     "application/json"
                 ],
@@ -94,7 +94,7 @@ const docTemplate = `{
                 "tags": [
                     "Auth"
                 ],
-                "summary": "Legacy Login (User/Admin)",
+                "summary": "Legacy Login (disabled)",
                 "parameters": [
                     {
                         "description": "Login Credentials",
@@ -107,8 +107,48 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "410": {
+                        "description": "Legacy login disabled",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/logout": {
+            "post": {
+                "description": "Invalidates a refresh token so it cannot be used again to issue new tokens.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Revoke Refresh Token",
+                "parameters": [
+                    {
+                        "description": "Refresh Token to Revoke",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.LogoutRequest"
+                        }
+                    }
+                ],
+                "responses": {
                     "200": {
-                        "description": "Login success",
+                        "description": "Logout success",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -118,18 +158,17 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
                     }
                 }
             }
         },
         "/auth/me": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieves profile information of the authenticated user from JWT token.",
                 "produces": [
                     "application/json"
@@ -151,12 +190,7 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/sso/authorize": {
@@ -371,6 +405,17 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.LogoutRequest": {
+            "type": "object",
+            "required": [
+                "refresh_token"
+            ],
+            "properties": {
+                "refresh_token": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.RefreshTokenRequest": {
             "type": "object",
             "required": [
@@ -446,8 +491,8 @@ const docTemplate = `{
     }
 }`
 
-// SwaggerInfo holds exported Swagger Info so clients can modify it
-var SwaggerInfo = &swag.Spec{
+// SwaggerInfoauth holds exported Swagger Info so clients can modify it
+var SwaggerInfoauth = &swag.Spec{
 	Version:          "1.0",
 	Host:             "",
 	BasePath:         "/api/v1",
@@ -461,5 +506,5 @@ var SwaggerInfo = &swag.Spec{
 }
 
 func init() {
-	swag.Register(SwaggerInfo.InstanceName(), SwaggerInfo)
+	swag.Register(SwaggerInfoauth.InstanceName(), SwaggerInfoauth)
 }

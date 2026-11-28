@@ -2,7 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -53,6 +57,7 @@ func newRefreshFixture(t *testing.T) *refreshFixture {
 		tenantRepo:     tenantRepo,
 		tenantUserRepo: tenantUserRepo,
 		jwtManager:     keys.Signer,
+		tokenStore:     NewInMemoryTokenStore(),
 		logger:         logger.NewZapLogger(zap.NewNop()),
 	}
 	return &refreshFixture{
@@ -216,4 +221,87 @@ func TestAuthService_Logout(t *testing.T) {
 
 	err = f.svc.Logout(context.Background(), &dto.LogoutRequest{RefreshToken: ""})
 	wantErr(t, err, ErrBadRequest)
+}
+
+func TestRefreshToken_PrefixVariantsCannotBypassRevocation(t *testing.T) {
+	f := newRefreshFixture(t)
+	token := f.userRefresh(t)
+
+	if _, err := f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: token}); err != nil {
+		t.Fatalf("first refresh failed: %v", err)
+	}
+	for _, variant := range []string{token, "Bearer " + token, "Bearer  " + token, "Bearer   " + token} {
+		_, err := f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: variant})
+		wantErr(t, err, ErrUnauthorized)
+	}
+}
+
+func TestRefreshToken_ConcurrentReuseIssuesOnePair(t *testing.T) {
+	f := newRefreshFixture(t)
+	token := f.userRefresh(t)
+
+	const n = 16
+	var wg sync.WaitGroup
+	var wins atomic.Int32
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: token}); err == nil {
+				wins.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := wins.Load(); got != 1 {
+		t.Fatalf("expected exactly one successful rotation, got %d", got)
+	}
+}
+
+func TestRefreshToken_StoreErrorsFailClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		store *failingStore
+	}{
+		{"is_revoked error", &failingStore{isRevokedErr: errors.New("redis down")}},
+		{"claim error", &failingStore{claimErr: errors.New("redis down")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRefreshFixture(t)
+			f.svc.tokenStore = tc.store
+			_, err := f.svc.RefreshToken(context.Background(), &dto.RefreshTokenRequest{RefreshToken: f.userRefresh(t)})
+			wantErr(t, err, ErrInternal)
+		})
+	}
+}
+
+func TestLogout_RevokesByJTI(t *testing.T) {
+	f := newRefreshFixture(t)
+	token := f.userRefresh(t)
+
+	// A prefixed variant is not a refresh token, so it cannot fake a logout.
+	err := f.svc.Logout(context.Background(), &dto.LogoutRequest{RefreshToken: "Bearer " + token})
+	wantErr(t, err, ErrUnauthorized)
+
+	if err := f.svc.Logout(context.Background(), &dto.LogoutRequest{RefreshToken: token}); err != nil {
+		t.Fatalf("logout failed: %v", err)
+	}
+	claims, _ := f.keys.Verifier.ParseRefreshToken(token)
+	if revoked, _ := f.svc.getTokenStore().IsRevoked(context.Background(), claims.ID); !revoked {
+		t.Fatal("expected jti to be revoked")
+	}
+
+	f.svc.tokenStore = &failingStore{revokeErr: errors.New("redis down")}
+	err = f.svc.Logout(context.Background(), &dto.LogoutRequest{RefreshToken: f.userRefresh(t)})
+	wantErr(t, err, ErrInternal)
+}
+
+type failingStore struct {
+	revokeErr, isRevokedErr, claimErr error
+}
+
+func (s *failingStore) Revoke(context.Context, string, time.Duration) error { return s.revokeErr }
+func (s *failingStore) IsRevoked(context.Context, string) (bool, error)     { return false, s.isRevokedErr }
+func (s *failingStore) Claim(context.Context, string, time.Duration) (bool, error) {
+	return s.claimErr == nil, s.claimErr
 }

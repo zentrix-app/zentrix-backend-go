@@ -50,6 +50,9 @@ func (h *AgreementHandler) SetR1(ctx echo.Context) error {
 	if err != nil {
 		return response.BadRequest(ctx, "invalid f0_tenant_user_id")
 	}
+	if denied, err := denyForeignBody(ctx, tID, f0ID); denied {
+		return err
+	}
 	f1ID, err := uuid.Parse(body.F1TenantUserID)
 	if err != nil {
 		return response.BadRequest(ctx, "invalid f1_tenant_user_id")
@@ -91,6 +94,9 @@ func (h *AgreementHandler) SetR2(ctx echo.Context) error {
 	f1ID, err := uuid.Parse(body.F1TenantUserID)
 	if err != nil {
 		return response.BadRequest(ctx, "invalid f1_tenant_user_id")
+	}
+	if denied, err := denyForeignBody(ctx, tID, f1ID); denied {
+		return err
 	}
 	rate, err := decimal.NewFromString(body.Rate)
 	if err != nil {

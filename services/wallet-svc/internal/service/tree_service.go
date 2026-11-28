@@ -23,6 +23,7 @@ var (
 	ErrTenantHasF0            = errors.New("this tenant already has an F0")
 	ErrPromoteLinkedUser      = errors.New("cannot make F0: user already has an upline or downline in the tree")
 	ErrIdentityMismatch       = errors.New("user_id and external_uuid belong to different memberships in this tenant")
+	ErrMembershipNotFound     = errors.New("tenant membership not found")
 )
 
 type TreeService interface {
@@ -31,6 +32,7 @@ type TreeService interface {
 	GetDownline(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error)
 	GetUnlinked(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
 	RegisterTrader(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error)
+	GetMembership(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.TenantUser, error)
 }
 
 type treeService struct {
@@ -319,6 +321,21 @@ func (s *treeService) GetDownline(
 	}
 
 	return viewer, result, nil
+}
+
+// GetMembership returns the caller's own tenant_user row; a row of another tenant counts as missing.
+func (s *treeService) GetMembership(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.TenantUser, error) {
+	tu, err := s.tenantUserRepo.FindByID(ctx, tenantUserID)
+	if errors.Is(err, repository.ErrTenantUserNotFound) {
+		return nil, ErrMembershipNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if tu.TenantID != tenantID {
+		return nil, ErrMembershipNotFound
+	}
+	return tu, nil
 }
 
 func (s *treeService) GetUnlinked(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error) {

@@ -33,6 +33,9 @@ var evmAddressRegex = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 
 const NotificationTopic = contracts.TopicNotificationEvents
 
+// NotificationOutboxService keeps OTP emails out of the withdrawal outbox queue so failing sends cannot stall it.
+const NotificationOutboxService = contracts.ServiceWallet + "-notifications"
+
 type PayoutWalletService interface {
 	RegisterWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID, walletAddress string) (*entity.UserWallet, string, error)
 	VerifyWalletOtp(ctx context.Context, tenantID, tenantUserID, userWalletID uuid.UUID, otpCode string) (*entity.UserWallet, error)
@@ -179,7 +182,7 @@ func (s *payoutWalletService) RegisterWallet(
 
 			outboxMsg := &database.OutboxMessage{
 				ID:        uuid.New(),
-				Service:   contracts.ServiceWallet,
+				Service:   NotificationOutboxService,
 				Topic:     NotificationTopic,
 				Key:       userWallet.ID.String(),
 				Payload:   eventPayload,

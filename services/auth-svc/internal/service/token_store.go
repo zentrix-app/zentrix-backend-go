@@ -20,12 +20,14 @@ const (
 	DefaultTokenRevokePrefix = "auth:revoked:"
 )
 
-// TokenStore manages revoked refresh tokens to enforce token rotation and allow explicit user logout.
+// TokenStore records used or revoked one-time keys: refresh token jti values and TOTP steps.
 type TokenStore interface {
-	// Revoke marks a refresh token as revoked for the given TTL.
-	Revoke(ctx context.Context, token string, ttl time.Duration) error
-	// IsRevoked checks if a refresh token has been revoked.
-	IsRevoked(ctx context.Context, token string) (bool, error)
+	// Revoke marks a key as revoked for the given TTL.
+	Revoke(ctx context.Context, key string, ttl time.Duration) error
+	// IsRevoked checks if a key has been revoked.
+	IsRevoked(ctx context.Context, key string) (bool, error)
+	// Claim atomically revokes key and reports whether this call was the first to do so.
+	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 }
 
 // HashToken calculates the SHA-256 hex digest of a token string to avoid storing raw JWTs.
@@ -86,6 +88,25 @@ func (s *InMemoryTokenStore) IsRevoked(ctx context.Context, token string) (bool,
 	return true, nil
 }
 
+// Claim revokes the token unless it is already revoked, under one lock.
+func (s *InMemoryTokenStore) Claim(ctx context.Context, token string, ttl time.Duration) (bool, error) {
+	if token == "" {
+		return false, nil
+	}
+	if ttl <= 0 {
+		ttl = DefaultTokenRevocationTTL
+	}
+	hash := HashToken(token)
+	now := time.Now().UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if expiry, exists := s.tokens[hash]; exists && now.Before(expiry) {
+		return false, nil
+	}
+	s.tokens[hash] = now.Add(ttl)
+	return true, nil
+}
+
 // RedisTokenStore implements TokenStore backed by a Redis key-value store.
 type RedisTokenStore struct {
 	client redis.Cmdable
@@ -135,14 +156,29 @@ func (s *RedisTokenStore) IsRevoked(ctx context.Context, token string) (bool, er
 	return exists > 0, nil
 }
 
-// FallbackTokenStore tries Redis first and falls back to InMemory if Redis fails.
+// Claim uses SET NX so only one caller can win the key.
+func (s *RedisTokenStore) Claim(ctx context.Context, token string, ttl time.Duration) (bool, error) {
+	if token == "" {
+		return false, nil
+	}
+	if s.client == nil {
+		return false, fmt.Errorf("redis client is nil")
+	}
+	if ttl <= 0 {
+		ttl = DefaultTokenRevocationTTL
+	}
+	key := s.prefix + HashToken(token)
+	return s.client.SetNX(ctx, key, "1", ttl).Result()
+}
+
+// FallbackTokenStore treats Redis as the source of truth and fails closed on Redis errors.
 type FallbackTokenStore struct {
 	redis  *RedisTokenStore
 	mem    *InMemoryTokenStore
 	logger logger.Logger
 }
 
-// NewFallbackTokenStore constructs a resilient token store with primary Redis and in-memory fallback.
+// NewFallbackTokenStore constructs a Redis-backed token store with an in-memory cache.
 func NewFallbackTokenStore(redisStore *RedisTokenStore, memStore *InMemoryTokenStore, log logger.Logger) *FallbackTokenStore {
 	if memStore == nil {
 		memStore = NewInMemoryTokenStore()
@@ -154,35 +190,56 @@ func NewFallbackTokenStore(redisStore *RedisTokenStore, memStore *InMemoryTokenS
 	}
 }
 
-// Revoke writes to Redis and memory.
+// Revoke writes to memory and Redis and returns the Redis error, if any.
 func (s *FallbackTokenStore) Revoke(ctx context.Context, token string, ttl time.Duration) error {
 	_ = s.mem.Revoke(ctx, token, ttl)
-	if s.redis != nil {
-		if err := s.redis.Revoke(ctx, token, ttl); err != nil {
-			if s.logger != nil {
-				s.logger.Warn("redis token revoke failed, falling back to memory", logger.Error(err))
-			}
-			return nil
-		}
+	if s.redis == nil {
+		return nil
+	}
+	if err := s.redis.Revoke(ctx, token, ttl); err != nil {
+		s.warn("redis token revoke failed", err)
+		return err
 	}
 	return nil
 }
 
-// IsRevoked checks Redis and memory.
+// IsRevoked trusts a local hit, otherwise asks Redis and returns its error.
 func (s *FallbackTokenStore) IsRevoked(ctx context.Context, token string) (bool, error) {
-	if s.redis != nil {
-		revoked, err := s.redis.IsRevoked(ctx, token)
-		if err == nil {
-			if revoked {
-				return true, nil
-			}
-			return s.mem.IsRevoked(ctx, token)
-		}
-		if s.logger != nil {
-			s.logger.Warn("redis is_revoked check failed, checking memory fallback", logger.Error(err))
-		}
+	if revoked, _ := s.mem.IsRevoked(ctx, token); revoked {
+		return true, nil
 	}
-	return s.mem.IsRevoked(ctx, token)
+	if s.redis == nil {
+		return false, nil
+	}
+	revoked, err := s.redis.IsRevoked(ctx, token)
+	if err != nil {
+		s.warn("redis is_revoked check failed", err)
+		return false, err
+	}
+	return revoked, nil
+}
+
+// Claim is decided by Redis; memory only caches the outcome.
+func (s *FallbackTokenStore) Claim(ctx context.Context, token string, ttl time.Duration) (bool, error) {
+	if s.redis == nil {
+		return s.mem.Claim(ctx, token, ttl)
+	}
+	if revoked, _ := s.mem.IsRevoked(ctx, token); revoked {
+		return false, nil
+	}
+	claimed, err := s.redis.Claim(ctx, token, ttl)
+	if err != nil {
+		s.warn("redis token claim failed", err)
+		return false, err
+	}
+	_ = s.mem.Revoke(ctx, token, ttl)
+	return claimed, nil
+}
+
+func (s *FallbackTokenStore) warn(msg string, err error) {
+	if s.logger != nil {
+		s.logger.Warn(msg, logger.Error(err))
+	}
 }
 
 // NewTokenStore is a convenience factory returning FallbackTokenStore when client is available,

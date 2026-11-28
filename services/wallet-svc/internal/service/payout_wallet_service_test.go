@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/testutil"
 )
@@ -49,8 +48,8 @@ func TestPayoutWalletService_RegisterWallet_WithOutbox(t *testing.T) {
 		t.Fatalf("expected 1 outbox message saved, got %d", len(outbox.saved))
 	}
 	msg := outbox.saved[0]
-	if msg.Service != contracts.ServiceWallet {
-		t.Errorf("expected service %s, got %s", contracts.ServiceWallet, msg.Service)
+	if msg.Service != NotificationOutboxService {
+		t.Errorf("expected service %s, got %s", NotificationOutboxService, msg.Service)
 	}
 	if msg.Topic != NotificationTopic {
 		t.Errorf("expected topic %s, got %s", NotificationTopic, msg.Topic)

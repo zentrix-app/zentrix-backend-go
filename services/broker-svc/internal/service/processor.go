@@ -41,6 +41,8 @@ type Store interface {
 	// broker client id, or nil, nil.
 	FindMembershipByClient(ctx context.Context, tenantID uuid.UUID, clientID string) (*uuid.UUID, error)
 	RecordStatement(ctx context.Context, rec *entity.StatementRecord) error
+	// StatementHistory returns the tenant's earliest statement_date ("" if none) and PROCESSED/PARTIAL dates since from.
+	StatementHistory(ctx context.Context, tenantID uuid.UUID, from string) (string, map[string]bool, error)
 	ListPartners(ctx context.Context, tenantID uuid.UUID) ([]entity.PartnerView, error)
 }
 

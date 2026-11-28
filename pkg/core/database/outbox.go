@@ -44,6 +44,9 @@ type OutboxMessage struct {
 // PublishFunc publishes a single outbox message.
 type PublishFunc func(ctx context.Context, msg *OutboxMessage) error
 
+// ErrPublishDeferred skips a message this cycle without counting an attempt; its key stays blocked.
+var ErrPublishDeferred = errors.New("outbox: publish deferred")
+
 // OutboxRepository abstracts database operations on the outbox table.
 type OutboxRepository interface {
 	// Save inserts msg. Pass the business transaction as tx so the message is
@@ -162,13 +165,21 @@ func (r *outboxRepository) PublishPending(ctx context.Context, service string, l
 		_ = tx.Rollback(ctx)
 	}()
 
+	// A key whose head already failed contributes only that head, so it cannot starve other keys.
 	selectQuery := `
-		SELECT id, service, topic, key, payload, status, retry_count, last_error, created_at, published_at
-		FROM outbox_messages
-		WHERE service = $1 AND status = $2
-		ORDER BY created_at ASC
+		SELECT m.id, m.service, m.topic, m.key, m.payload, m.status, m.retry_count, m.last_error, m.created_at, m.published_at
+		FROM outbox_messages m
+		WHERE m.service = $1 AND m.status = $2
+		  AND NOT EXISTS (
+			SELECT 1 FROM outbox_messages b
+			WHERE b.service = m.service AND b.status = $2
+			  AND b.topic = m.topic AND b.key = m.key
+			  AND b.retry_count > 0
+			  AND (b.created_at, b.id) < (m.created_at, m.id)
+		  )
+		ORDER BY m.created_at ASC, m.id ASC
 		LIMIT $3
-		FOR UPDATE SKIP LOCKED`
+		FOR UPDATE OF m SKIP LOCKED`
 
 	rows, err := tx.Query(ctx, selectQuery, service, OutboxStatusPending, limit)
 	if err != nil {
@@ -275,6 +286,10 @@ func publishInOrder(ctx context.Context, items []*OutboxMessage, publish Publish
 		err := publish(ctx, item)
 		if err != nil {
 			blocked[blockKey] = struct{}{}
+		}
+		if errors.Is(err, ErrPublishDeferred) {
+			outcomes = append(outcomes, publishOutcome{msg: item, deferred: true})
+			continue
 		}
 		outcomes = append(outcomes, publishOutcome{msg: item, err: err})
 	}

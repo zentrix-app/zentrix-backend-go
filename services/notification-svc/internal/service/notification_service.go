@@ -146,59 +146,61 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 		return dispatchErr
 	}
 
-	if s.repo != nil {
-		var tenantID, tenantUserID uuid.UUID
-		if event.Data != nil {
-			if rawT, ok := event.Data["tenant_id"].(string); ok {
-				tenantID, _ = uuid.Parse(rawT)
-			}
-			if rawU, ok := event.Data["tenant_user_id"].(string); ok {
-				tenantUserID, _ = uuid.Parse(rawU)
-			}
-		}
-		if tenantID == uuid.Nil {
-			tenantID, _ = uuid.Parse("00000000-0000-0000-0000-000000005101")
-		}
-		if tenantUserID == uuid.Nil {
-			tenantUserID, _ = uuid.Parse("10000000-0000-0000-0000-000000000001")
-		}
+	s.saveToInbox(ctx, event)
+	return nil
+}
 
-		title := event.Subject
-		if title == "" {
-			switch event.Template {
-			case contracts.TemplateWalletOtp:
-				title = "Mã xác thực ví rút tiền (OTP)"
-			case contracts.TemplatePayoutReceipt:
-				title = "Giải ngân hoa hồng thành công"
-			case contracts.TemplateAdminAlert:
-				title = "Cảnh báo hệ thống"
-			default:
-				title = "Thông báo hệ thống"
-			}
+// saveToInbox stores a delivered notification; failures are logged since delivery already succeeded.
+func (s *notificationService) saveToInbox(ctx context.Context, event *contracts.NotificationEvent) {
+	if s.repo == nil {
+		return
+	}
+	if _, skip := inboxExcludedTemplates[event.Template]; skip {
+		return
+	}
+	tenantID, tenantUserID, ok := inboxRecipient(event.Data)
+	if !ok {
+		if s.logger != nil {
+			s.logger.Debug("notification has no tenant recipient, not saved to inbox",
+				logger.String("event_id", event.ID),
+				logger.String("template", string(event.Template)),
+			)
 		}
-
-		msg := title
-		if event.Data != nil {
-			if m, ok := event.Data["message"].(string); ok && m != "" {
-				msg = m
-			}
-		}
-
-		_ = s.repo.Create(ctx, &entity.UserNotification{
-			ID:           uuid.New(),
-			TenantID:     tenantID,
-			TenantUserID: tenantUserID,
-			Topic:        string(event.Template),
-			Title:        title,
-			Message:      msg,
-			Channel:      string(event.Channel),
-			Metadata:     event.Data,
-			Status:       "UNREAD",
-			CreatedAt:    time.Now().UTC(),
-		})
+		return
 	}
 
-	return nil
+	title := event.Subject
+	if title == "" {
+		switch event.Template {
+		case contracts.TemplatePayoutReceipt:
+			title = "Giải ngân hoa hồng thành công"
+		default:
+			title = "Thông báo hệ thống"
+		}
+	}
+	msg := title
+	if m, ok := event.Data["message"].(string); ok && m != "" {
+		msg = m
+	}
+
+	if err := s.repo.Create(ctx, &entity.UserNotification{
+		ID:           uuid.New(),
+		TenantID:     tenantID,
+		TenantUserID: tenantUserID,
+		Topic:        string(event.Template),
+		Title:        title,
+		Message:      msg,
+		Channel:      string(event.Channel),
+		Metadata:     inboxMetadata(event.Data),
+		Status:       "UNREAD",
+		CreatedAt:    time.Now().UTC(),
+	}); err != nil && s.logger != nil {
+		s.logger.Error("failed to save notification to inbox",
+			logger.String("event_id", event.ID),
+			logger.String("template", string(event.Template)),
+			logger.Error(err),
+		)
+	}
 }
 
 // RenderPreview renders an email preview for admin inspection.

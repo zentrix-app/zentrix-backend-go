@@ -579,17 +579,25 @@ func (m *MockWithdrawalRepository) RecordBroadcast(ctx context.Context, id uuid.
 
 // MockTransactionRepository is a mock implementation of repository.TransactionRepository.
 type MockTransactionRepository struct {
-	FindByIDFn                 func(ctx context.Context, id uuid.UUID) (*entity.Transaction, error)
-	FindByExternalIDFn         func(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
-	FindClawbackByOriginalIDFn func(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) (*entity.Transaction, error)
-	ListByTenantFn             func(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
-	ListByDownlinesFn          func(ctx context.Context, tenantID uuid.UUID, downlineUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
-	ListByTenantUserFn         func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
-	GetTradingAccountNumberFn  func(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
-	CreateFn                   func(ctx context.Context, tx *entity.Transaction) error
-	SumClawbackUsdFn           func(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
-	UpdateStatusFn             func(ctx context.Context, id uuid.UUID, status string) error
-	GetPeriodVolumeSumFn       func(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
+	FindByIDFn                  func(ctx context.Context, id uuid.UUID) (*entity.Transaction, error)
+	FindByExternalIDFn          func(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
+	FindClawbackByOriginalIDFn  func(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) (*entity.Transaction, error)
+	ListByTenantFn              func(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	ListByDownlinesFn           func(ctx context.Context, tenantID uuid.UUID, downlineUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	ListByTenantUserFn          func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	GetTradingAccountNumberFn   func(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
+	CreateFn                    func(ctx context.Context, tx *entity.Transaction) error
+	SumClawbackUsdFn            func(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
+	UpdateStatusFn              func(ctx context.Context, id uuid.UUID, status string) error
+	GetPeriodVolumeSumFn        func(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
+	GetPeriodVolumeSumByUsersFn func(ctx context.Context, tenantID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error)
+}
+
+func (m *MockTransactionRepository) GetPeriodVolumeSumByUsers(ctx context.Context, tenantID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error) {
+	if m.GetPeriodVolumeSumByUsersFn != nil {
+		return m.GetPeriodVolumeSumByUsersFn(ctx, tenantID, tenantUserIDs, from, to)
+	}
+	return decimal.Zero, nil
 }
 
 func (m *MockTransactionRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Transaction, error) {

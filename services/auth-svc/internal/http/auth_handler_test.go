@@ -92,18 +92,18 @@ func TestAuthHandler_Login(t *testing.T) {
 		}
 	})
 
-	t.Run("service_wrong_password", func(t *testing.T) {
+	t.Run("legacy_login_disabled", func(t *testing.T) {
 		mockSvc := &mockAuthService{
 			loginFn: func(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error) {
-				return nil, service.ErrWrongPassword
+				return nil, service.ErrLegacyLoginDisabled
 			},
 		}
 		h := NewAuthHandler(log, mockSvc)
-		body := `{"email":"admin@example.com","password":"wrong"}`
+		body := `{"email":"admin@example.com","password":"secret"}`
 		c, rec := newTestContext(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
 		_ = h.Login(c)
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("expected 401, got %d", rec.Code)
+		if rec.Code != http.StatusGone {
+			t.Fatalf("expected 410, got %d", rec.Code)
 		}
 	})
 
@@ -547,7 +547,7 @@ func TestMapAuthError_Exhaustive(t *testing.T) {
 		err          error
 		expectedCode int
 	}{
-		{service.ErrWrongPassword, http.StatusUnauthorized},
+		{service.ErrInvalidCredentials, http.StatusUnauthorized},
 		{service.ErrUserNotFound, http.StatusUnauthorized},
 		{service.ErrUnauthorized, http.StatusUnauthorized},
 		{service.ErrSSOFailed, http.StatusUnauthorized},
@@ -558,6 +558,8 @@ func TestMapAuthError_Exhaustive(t *testing.T) {
 		{service.ErrSSOEmailNotVerified, http.StatusForbidden},
 
 		{service.ErrSSOConflict, http.StatusConflict},
+
+		{service.ErrLegacyLoginDisabled, http.StatusGone},
 
 		{service.ErrSSOProviderError, http.StatusBadGateway},
 

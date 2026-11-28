@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +17,9 @@ import (
 
 // maxStatementBytes bounds a pulled statement (~200k lines).
 const maxStatementBytes = 64 << 20
+
+// StatementBackfillDays bounds how far back a missed daily statement is re-pulled automatically.
+const StatementBackfillDays = 7
 
 // StatementSource is a broker endpoint Zentrix pulls daily statements from:
 // GET {URL}?date=YYYY-MM-DD with "Authorization: Bearer {Token}", answering a
@@ -80,9 +82,7 @@ func (f HTTPFetcher) Fetch(ctx context.Context, src StatementSource, date string
 	return &st, nil
 }
 
-// StatementPuller pulls yesterday's statement of every source once a day at
-// PullHourUTC, and on demand. Pulling the same day twice is harmless (lines are
-// idempotent), so several replicas or a manual re-pull need no coordination.
+// StatementPuller pulls each recent day still missing a processed statement after PullHourUTC; re-pulls are idempotent.
 type StatementPuller struct {
 	Sources     map[string]StatementSource
 	Fetcher     Fetcher
@@ -90,9 +90,6 @@ type StatementPuller struct {
 	PullHourUTC int
 	Logger      logger.Logger
 	now         func() time.Time
-
-	mu         sync.Mutex
-	lastPulled map[string]string // code -> statement date
 }
 
 var ErrUnknownSource = errors.New("no statement source configured for this broker")
@@ -135,40 +132,56 @@ func (p *StatementPuller) Run(ctx context.Context, tick time.Duration) {
 	}
 }
 
-// RunOnce pulls every source whose yesterday's statement is still missing.
+// RunOnce pulls, oldest first, each recent day lacking a PROCESSED/PARTIAL statement.
 func (p *StatementPuller) RunOnce(ctx context.Context) {
 	now := p.clock().UTC()
 	if now.Hour() < p.PullHourUTC {
 		return
 	}
-	date := now.AddDate(0, 0, -1).Format(time.DateOnly)
+	yesterday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
 
-	for code := range p.Sources {
-		p.mu.Lock()
-		if p.lastPulled == nil {
-			p.lastPulled = map[string]string{}
-		}
-		done := p.lastPulled[code] == date
-		p.mu.Unlock()
-		if done {
-			continue
-		}
-
-		res, err := p.PullNow(ctx, code, date)
-		if err != nil {
-			if p.Logger != nil {
-				p.Logger.Error("statement pull failed, will retry", logger.String("broker", code), logger.String("date", date), logger.Error(err))
+	for code, src := range p.Sources {
+		for _, date := range p.missingDates(ctx, code, src, yesterday) {
+			res, err := p.PullNow(ctx, code, date)
+			if err != nil {
+				if p.Logger != nil {
+					p.Logger.Error("statement pull failed, will retry", logger.String("broker", code), logger.String("date", date), logger.Error(err))
+				}
+				continue
 			}
-			continue
-		}
-		p.mu.Lock()
-		p.lastPulled[code] = date
-		p.mu.Unlock()
-		if p.Logger != nil {
-			p.Logger.Info("statement pulled", logger.String("broker", code), logger.String("date", date),
-				logger.Int("accepted", res.Accepted), logger.Int("rejected", res.Rejected))
+			if p.Logger != nil {
+				p.Logger.Info("statement pulled", logger.String("broker", code), logger.String("date", date),
+					logger.Int("accepted", res.Accepted), logger.Int("rejected", res.Rejected))
+			}
 		}
 	}
+}
+
+// missingDates skips days before the tenant's first recorded statement, so a new tenant starts at yesterday.
+func (p *StatementPuller) missingDates(ctx context.Context, code string, src StatementSource, yesterday time.Time) []string {
+	last := yesterday.Format(time.DateOnly)
+	from := yesterday.AddDate(0, 0, -(StatementBackfillDays - 1))
+	earliest, done, err := p.Processor.store.StatementHistory(ctx, src.TenantID, from.Format(time.DateOnly))
+	if err != nil {
+		if p.Logger != nil {
+			p.Logger.Error("statement history unavailable, pulling yesterday only", logger.String("broker", code), logger.Error(err))
+		}
+		return []string{last}
+	}
+
+	var dates []string
+	for d := from; !d.After(yesterday); d = d.AddDate(0, 0, 1) {
+		date := d.Format(time.DateOnly)
+		if done[date] || (date != last && (earliest == "" || date < earliest)) {
+			continue
+		}
+		if d.Equal(from) && date != last && p.Logger != nil {
+			p.Logger.Error("statement still missing on the last automatic pull day; pull it manually if this attempt fails",
+				logger.String("broker", code), logger.String("date", date))
+		}
+		dates = append(dates, date)
+	}
+	return dates
 }
 
 func (p *StatementPuller) clock() time.Time {

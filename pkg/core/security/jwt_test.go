@@ -248,3 +248,39 @@ func TestLoadPEM(t *testing.T) {
 		t.Fatal("missing file must fail")
 	}
 }
+
+func TestParseRefreshToken(t *testing.T) {
+	m := newTestManager(t)
+	refresh, _ := m.GenerateRefreshToken(testUser)
+
+	rc, err := m.ParseRefreshToken(refresh)
+	if err != nil || rc.TokenType != TokenTypeRefresh || rc.ID == "" || rc.User == nil || rc.User.UserID != 42 {
+		t.Fatalf("ParseRefreshToken(user) = %+v, %v", rc, err)
+	}
+	if time.Until(rc.ExpiresAt) <= 0 {
+		t.Fatalf("expiry not in the future: %v", rc.ExpiresAt)
+	}
+
+	adminRefresh, _ := m.GenerateAdminRefreshToken("adm-1", "OPERATOR")
+	ac, err := m.ParseRefreshToken(adminRefresh)
+	if err != nil || ac.TokenType != TokenTypeAdminRefresh || ac.AdminID != "adm-1" || ac.AdminRole != "OPERATOR" || ac.ID == rc.ID {
+		t.Fatalf("ParseRefreshToken(admin) = %+v, %v", ac, err)
+	}
+
+	// Variants that ParseClaims would normalize must not parse as refresh tokens.
+	for _, variant := range []string{"Bearer " + refresh, "Bearer  " + refresh, " " + refresh, refresh + "\n"} {
+		if _, err := m.ParseRefreshToken(variant); err == nil {
+			t.Errorf("variant %q accepted", variant[:10])
+		}
+	}
+
+	access, _ := m.GenerateAccessToken(testUser)
+	if _, err := m.ParseRefreshToken(access); !errors.Is(err, ErrWrongTokenType) {
+		t.Fatalf("access token err = %v, want ErrWrongTokenType", err)
+	}
+
+	noJTI := signRaw(t, jwt.SigningMethodRS256, testKey, validUserClaims(jwt.MapClaims{"token_type": TokenTypeRefresh}))
+	if _, err := m.ParseRefreshToken(noJTI); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("token without jti err = %v, want ErrInvalidToken", err)
+	}
+}

@@ -84,6 +84,9 @@ func (h *WalletHandler) RegisterPayoutWallet(ctx echo.Context) error {
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenant_user_id")
 	}
+	if denied, err := denyForeignBody(ctx, tID, tuID); denied {
+		return err
+	}
 
 	wallet, otpCode, err := h.payoutWalletSvc.RegisterWallet(ctx.Request().Context(), tID, tuID, body.WalletAddress)
 	if err != nil {
@@ -124,6 +127,9 @@ func (h *WalletHandler) VerifyPayoutWalletOtp(ctx echo.Context) error {
 	tuID, err := uuid.Parse(body.TenantUserID)
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenant_user_id")
+	}
+	if denied, err := denyForeignBody(ctx, tID, tuID); denied {
+		return err
 	}
 	uwID, err := uuid.Parse(body.UserWalletID)
 	if err != nil {

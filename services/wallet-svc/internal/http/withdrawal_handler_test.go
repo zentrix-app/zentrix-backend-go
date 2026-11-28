@@ -27,6 +27,7 @@ func TestWithdrawalHandler_RequestWithdrawal(t *testing.T) {
 	t.Run("invalid json body", func(t *testing.T) {
 		h := NewWithdrawalHandler(log, &mockWalletService{})
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RequestWithdrawal(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -40,6 +41,7 @@ func TestWithdrawalHandler_RequestWithdrawal(t *testing.T) {
 		h := NewWithdrawalHandler(log, &mockWalletService{})
 		body := `{"tenant_id":"bad","tenant_user_id":"` + validUserID + `","user_wallet_id":"` + validWalletID + `","amount":"50.00"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RequestWithdrawal(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -53,6 +55,7 @@ func TestWithdrawalHandler_RequestWithdrawal(t *testing.T) {
 		h := NewWithdrawalHandler(log, &mockWalletService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"bad","user_wallet_id":"` + validWalletID + `","amount":"50.00"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RequestWithdrawal(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -66,6 +69,7 @@ func TestWithdrawalHandler_RequestWithdrawal(t *testing.T) {
 		h := NewWithdrawalHandler(log, &mockWalletService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","user_wallet_id":"bad","amount":"50.00"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RequestWithdrawal(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -79,6 +83,7 @@ func TestWithdrawalHandler_RequestWithdrawal(t *testing.T) {
 		h := NewWithdrawalHandler(log, &mockWalletService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","user_wallet_id":"` + validWalletID + `","amount":"not-a-decimal"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RequestWithdrawal(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -97,6 +102,7 @@ func TestWithdrawalHandler_RequestWithdrawal(t *testing.T) {
 		h := NewWithdrawalHandler(log, walletSvc)
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","user_wallet_id":"` + validWalletID + `","amount":"1000.00","wallet_address":"` + validAddr + `"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RequestWithdrawal(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -123,6 +129,7 @@ func TestWithdrawalHandler_RequestWithdrawal(t *testing.T) {
 		h := NewWithdrawalHandler(log, walletSvc)
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","user_wallet_id":"` + validWalletID + `","amount":"100.00","wallet_address":"` + validAddr + `"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RequestWithdrawal(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)

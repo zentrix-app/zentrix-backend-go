@@ -15,17 +15,25 @@ import (
 
 // In-memory repositories for the affiliate flow.
 
+// memAgreements holds at most one R1 and one R2; nil means none was ever set.
 type memAgreements struct {
 	repository.AgreementRepository
 	r1, r2 *entity.CommissionAgreement
 }
 
-func (m *memAgreements) FindEffectiveR1(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, time.Time) (*entity.CommissionAgreement, error) {
-	return m.r1, nil
+func effectiveAt(ag *entity.CommissionAgreement, closeTime time.Time) (*entity.CommissionAgreement, error) {
+	if ag == nil || closeTime.Before(ag.EffectiveFrom) {
+		return nil, repository.ErrAgreementNotFound
+	}
+	return ag, nil
 }
 
-func (m *memAgreements) FindEffectiveR2(context.Context, uuid.UUID, uuid.UUID, time.Time) (*entity.CommissionAgreement, error) {
-	return m.r2, nil
+func (m *memAgreements) FindEffectiveR1(_ context.Context, _, _, _ uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error) {
+	return effectiveAt(m.r1, closeTime)
+}
+
+func (m *memAgreements) FindEffectiveR2(_ context.Context, _, _ uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error) {
+	return effectiveAt(m.r2, closeTime)
 }
 
 type memTxs struct {

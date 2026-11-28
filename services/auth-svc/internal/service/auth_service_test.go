@@ -2,12 +2,14 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
@@ -31,6 +33,19 @@ func newTestAuthService(
 	tenantRepo *testutil.MockTenantRepository,
 	tenantUserRepo *testutil.MockTenantUserRepository,
 	keys *jwttest.Pair,
+	opts ...Option,
+) AuthService {
+	return newTestAuthServiceWithCipher(userRepo, adminRepo, tenantRepo, tenantUserRepo, nil, keys.Signer, opts...)
+}
+
+func newTestAuthServiceWithCipher(
+	userRepo *testutil.MockUserRepository,
+	adminRepo *testutil.MockAdminRepository,
+	tenantRepo *testutil.MockTenantRepository,
+	tenantUserRepo *testutil.MockTenantUserRepository,
+	cipher *security.Cipher,
+	signer *security.JWTManager,
+	opts ...Option,
 ) AuthService {
 	if userRepo == nil {
 		userRepo = testutil.NewMockUserRepository()
@@ -45,50 +60,87 @@ func newTestAuthService(
 		tenantUserRepo = testutil.NewMockTenantUserRepository()
 		tenantUserRepo.UserRepo = userRepo
 	}
-	signer := keys.Signer
 	return NewAuthService(
 		userRepo,
 		adminRepo,
 		tenantRepo,
 		tenantUserRepo,
 		nil,
-		nil,
+		cipher,
 		signer,
 		logger.NewZapLogger(zap.NewNop()),
+		opts...,
 	)
+}
+
+// totpAdmin is an admin enrolled in 2FA, with the cipher that can open its secret.
+type totpAdmin struct {
+	admin    *entity.Admin
+	password string
+	key      []byte
+	cipher   *security.Cipher
+}
+
+func newTOTPAdmin(t *testing.T, status string) *totpAdmin {
+	t.Helper()
+	raw := make([]byte, security.KeySize)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	c, err := security.NewCipher(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := security.GenerateTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := c.EncryptWithAAD([]byte(secret), AdminTOTPSecretAAD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := security.DecodeTOTPSecret(secret)
+	password := "ValidPass123!"
+	return &totpAdmin{
+		admin: &entity.Admin{
+			ID:            uuid.New(),
+			Email:         "admin@zentrix.com",
+			PasswordHash:  hashPassword(t, password),
+			TotpSecretEnc: enc,
+			Role:          entity.AdminRoleSuperAdmin,
+			Status:        status,
+		},
+		password: password,
+		key:      key,
+		cipher:   c,
+	}
+}
+
+func (a *totpAdmin) code() string {
+	return security.TOTPCode(a.key, security.TOTPStep(time.Now()))
+}
+
+func (a *totpAdmin) service(t *testing.T, keys *jwttest.Pair, opts ...Option) (AuthService, *testutil.MockAdminRepository) {
+	t.Helper()
+	repo := testutil.NewMockAdminRepository(a.admin)
+	return newTestAuthServiceWithCipher(nil, repo, nil, nil, a.cipher, keys.Signer, opts...), repo
 }
 
 func TestAdminLogin_Success(t *testing.T) {
 	keys := jwttest.NewPair(t)
-	password := "ValidPass123!"
-	admin := &entity.Admin{
-		ID:           uuid.New(),
-		Email:        "admin@zentrix.com",
-		PasswordHash: hashPassword(t, password),
-		Role:         entity.AdminRoleSuperAdmin,
-		Status:       entity.AdminStatusActive,
-	}
-	adminRepo := testutil.NewMockAdminRepository(admin)
-	svc := newTestAuthService(nil, adminRepo, nil, nil, keys)
+	a := newTOTPAdmin(t, entity.AdminStatusActive)
+	svc, adminRepo := a.service(t, keys)
 
 	res, err := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{
 		Email:    "admin@zentrix.com",
-		Password: password,
+		Password: a.password,
+		TotpCode: a.code(),
 	})
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
-	if res == nil {
-		t.Fatal("expected non-nil response")
-	}
-	if !res.Status {
-		t.Fatalf("expected res.Status to be true, got %v", res.Status)
-	}
-	if res.AdminID != admin.ID {
-		t.Fatalf("expected admin ID %s, got %s", admin.ID, res.AdminID)
-	}
-	if res.Role != entity.AdminRoleSuperAdmin {
-		t.Fatalf("expected role %s, got %s", entity.AdminRoleSuperAdmin, res.Role)
+	if !res.Status || res.AdminID != a.admin.ID || res.Role != entity.AdminRoleSuperAdmin {
+		t.Fatalf("unexpected response %+v", res)
 	}
 	if res.AccessToken == "" || res.RefreshToken == "" {
 		t.Fatal("expected access and refresh tokens to be non-empty")
@@ -107,17 +159,83 @@ func TestAdminLogin_Success(t *testing.T) {
 	}
 }
 
-func TestAdminLogin_NotFound(t *testing.T) {
-	keys := jwttest.NewPair(t)
-	adminRepo := testutil.NewMockAdminRepository()
-	svc := newTestAuthService(nil, adminRepo, nil, nil, keys)
+func TestAdminLogin_TOTPRejections(t *testing.T) {
+	cases := []struct {
+		name  string
+		code  func(a *totpAdmin) string
+		setup func(a *totpAdmin)
+		want  error
+	}{
+		{"missing code", func(*totpAdmin) string { return "" }, nil, ErrInvalidCredentials},
+		{"wrong code", func(a *totpAdmin) string {
+			return security.TOTPCode(a.key, security.TOTPStep(time.Now())+5)
+		}, nil, ErrInvalidCredentials},
+		{"tampered secret", (*totpAdmin).code, func(a *totpAdmin) { a.admin.TotpSecretEnc += "x" }, ErrInvalidCredentials},
+		{"no cipher configured", (*totpAdmin).code, func(a *totpAdmin) { a.cipher = nil }, ErrInvalidCredentials},
+		{"secret not enrolled outside local env", (*totpAdmin).code, func(a *totpAdmin) { a.admin.TotpSecretEnc = "" }, ErrInvalidCredentials},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			keys := jwttest.NewPair(t)
+			a := newTOTPAdmin(t, entity.AdminStatusActive)
+			if tc.setup != nil {
+				tc.setup(a)
+			}
+			svc, _ := a.service(t, keys)
+			res, err := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{
+				Email: a.admin.Email, Password: a.password, TotpCode: tc.code(a),
+			})
+			if !errors.Is(err, tc.want) || res != nil {
+				t.Fatalf("got %+v, %v; want %v", res, err, tc.want)
+			}
+		})
+	}
+}
 
-	_, err := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{
-		Email:    "nonexistent@zentrix.com",
-		Password: "password",
-	})
-	if !errors.Is(err, ErrUserNotFound) {
-		t.Fatalf("expected ErrUserNotFound, got %v", err)
+func TestAdminLogin_TOTPReplayRejected(t *testing.T) {
+	keys := jwttest.NewPair(t)
+	a := newTOTPAdmin(t, entity.AdminStatusActive)
+	svc, _ := a.service(t, keys)
+	req := &dto.AdminLoginRequest{Email: a.admin.Email, Password: a.password, TotpCode: a.code()}
+
+	if _, err := svc.AdminLogin(context.Background(), req); err != nil {
+		t.Fatalf("first login: %v", err)
+	}
+	if _, err := svc.AdminLogin(context.Background(), req); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("replayed code: got %v, want ErrInvalidCredentials", err)
+	}
+}
+
+func TestAdminLogin_MissingSecretAllowedOnlyLocally(t *testing.T) {
+	keys := jwttest.NewPair(t)
+	a := newTOTPAdmin(t, entity.AdminStatusActive)
+	a.admin.TotpSecretEnc = ""
+	svc, _ := a.service(t, keys, WithAllowMissingAdminTOTP(true))
+
+	if _, err := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{Email: a.admin.Email, Password: a.password}); err != nil {
+		t.Fatalf("local login without enrolled secret: %v", err)
+	}
+
+	// An enrolled admin still needs a code, even locally.
+	b := newTOTPAdmin(t, entity.AdminStatusActive)
+	svcB, _ := b.service(t, keys, WithAllowMissingAdminTOTP(true))
+	if _, err := svcB.AdminLogin(context.Background(), &dto.AdminLoginRequest{Email: b.admin.Email, Password: b.password}); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("enrolled admin without code: got %v", err)
+	}
+}
+
+func TestAdminLogin_UniformCredentialErrors(t *testing.T) {
+	keys := jwttest.NewPair(t)
+	a := newTOTPAdmin(t, entity.AdminStatusActive)
+	svc, _ := a.service(t, keys)
+
+	_, unknown := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{Email: "nonexistent@zentrix.com", Password: "password"})
+	_, wrongPass := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{Email: a.admin.Email, Password: "WrongPassword!", TotpCode: a.code()})
+	_, wrongCode := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{Email: a.admin.Email, Password: a.password, TotpCode: "000000x"})
+	for name, err := range map[string]error{"unknown email": unknown, "wrong password": wrongPass, "wrong code": wrongCode} {
+		if !errors.Is(err, ErrInvalidCredentials) || err.Error() != ErrInvalidCredentials.Error() {
+			t.Errorf("%s: got %v, want ErrInvalidCredentials", name, err)
+		}
 	}
 }
 
@@ -140,147 +258,62 @@ func TestAdminLogin_DBError(t *testing.T) {
 
 func TestAdminLogin_AccountLocked(t *testing.T) {
 	keys := jwttest.NewPair(t)
-	password := "SecretPass123!"
-	admin := &entity.Admin{
-		ID:           uuid.New(),
-		Email:        "locked@zentrix.com",
-		PasswordHash: hashPassword(t, password),
-		Role:         entity.AdminRoleOperator,
-		Status:       entity.AdminStatusDisabled,
-	}
-	adminRepo := testutil.NewMockAdminRepository(admin)
+	a := newTOTPAdmin(t, entity.AdminStatusDisabled)
+	svc, adminRepo := a.service(t, keys)
 	adminRepo.FindByEmailFn = func(ctx context.Context, email string) (*entity.Admin, error) {
-		return admin, nil
+		return a.admin, nil
 	}
-	svc := newTestAuthService(nil, adminRepo, nil, nil, keys)
 
 	_, err := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{
-		Email:    "locked@zentrix.com",
-		Password: password,
+		Email: a.admin.Email, Password: a.password, TotpCode: a.code(),
 	})
 	if !errors.Is(err, ErrAccountLocked) {
 		t.Fatalf("expected ErrAccountLocked, got %v", err)
 	}
-}
 
-func TestAdminLogin_WrongPassword(t *testing.T) {
-	keys := jwttest.NewPair(t)
-	admin := &entity.Admin{
-		ID:           uuid.New(),
-		Email:        "admin@zentrix.com",
-		PasswordHash: hashPassword(t, "CorrectPassword123!"),
-		Role:         entity.AdminRoleOperator,
-		Status:       entity.AdminStatusActive,
-	}
-	adminRepo := testutil.NewMockAdminRepository(admin)
-	svc := newTestAuthService(nil, adminRepo, nil, nil, keys)
-
-	_, err := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{
-		Email:    "admin@zentrix.com",
-		Password: "WrongPassword!",
-	})
-	if !errors.Is(err, ErrWrongPassword) {
-		t.Fatalf("expected ErrWrongPassword, got %v", err)
+	// Without valid credentials the locked state is not revealed.
+	_, err = svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{Email: a.admin.Email, Password: "nope"})
+	if !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("expected ErrInvalidCredentials, got %v", err)
 	}
 }
 
 func TestAdminLogin_JWTFailure(t *testing.T) {
 	keys := jwttest.NewPair(t)
-	password := "CorrectPassword123!"
-	admin := &entity.Admin{
-		ID:           uuid.New(),
-		Email:        "admin@zentrix.com",
-		PasswordHash: hashPassword(t, password),
-		Role:         entity.AdminRoleOperator,
-		Status:       entity.AdminStatusActive,
-	}
-	adminRepo := testutil.NewMockAdminRepository(admin)
-	// Pass Verifier as JWTManager: it lacks private key so signing returns ErrCannotSign
-	svc := NewAuthService(
-		testutil.NewMockUserRepository(),
-		adminRepo,
-		testutil.NewMockTenantRepository(),
-		testutil.NewMockTenantUserRepository(),
-		nil,
-		nil,
-		keys.Verifier,
-		logger.NewZapLogger(zap.NewNop()),
-	)
+	a := newTOTPAdmin(t, entity.AdminStatusActive)
+	// Verifier lacks the private key, so signing returns ErrCannotSign.
+	svc := newTestAuthServiceWithCipher(nil, testutil.NewMockAdminRepository(a.admin), nil, nil, a.cipher, keys.Verifier)
 
 	_, err := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{
-		Email:    "admin@zentrix.com",
-		Password: password,
+		Email: a.admin.Email, Password: a.password, TotpCode: a.code(),
 	})
 	if !errors.Is(err, ErrInternal) {
 		t.Fatalf("expected ErrInternal, got %v", err)
 	}
 }
 
-func TestLogin_AsAdmin(t *testing.T) {
+func TestLogin_LegacyNeverIssuesTokens(t *testing.T) {
 	keys := jwttest.NewPair(t)
-	password := "AdminPassword123!"
 	admin := &entity.Admin{
 		ID:           uuid.New(),
 		Email:        "admin@zentrix.com",
-		PasswordHash: hashPassword(t, password),
+		PasswordHash: hashPassword(t, "AdminPassword123!"),
 		Role:         entity.AdminRoleSuperAdmin,
 		Status:       entity.AdminStatusActive,
 	}
-	adminRepo := testutil.NewMockAdminRepository(admin)
-	svc := newTestAuthService(nil, adminRepo, nil, nil, keys)
+	user := &entity.User{ID: 1, Email: "trader@zentrix.com", Status: entity.UserStatusActive}
+	svc := newTestAuthService(testutil.NewMockUserRepository(user), testutil.NewMockAdminRepository(admin), nil, nil, keys,
+		WithAllowMissingAdminTOTP(true))
 
-	res, err := svc.Login(context.Background(), &dto.LoginRequest{
-		Email:    "admin@zentrix.com",
-		Password: password,
-	})
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
-	if res == nil {
-		t.Fatal("expected non-nil response")
-	}
-	if !res.Status {
-		t.Fatalf("expected res.Status to be true, got %v", res.Status)
-	}
-	if res.AccessToken == "" || res.RefreshToken == "" {
-		t.Fatal("expected access and refresh tokens to be non-empty")
-	}
-}
-
-func TestLogin_AsUser_Rejection(t *testing.T) {
-	keys := jwttest.NewPair(t)
-	user := &entity.User{
-		ID:     1,
-		Email:  "trader@zentrix.com",
-		Status: entity.UserStatusActive,
-	}
-	userRepo := testutil.NewMockUserRepository(user)
-	adminRepo := testutil.NewMockAdminRepository()
-	svc := newTestAuthService(userRepo, adminRepo, nil, nil, keys)
-
-	_, err := svc.Login(context.Background(), &dto.LoginRequest{
-		Email:    "trader@zentrix.com",
-		Password: "anypassword",
-	})
-	if err == nil {
-		t.Fatal("expected user password login to be rejected")
-	}
-	expectedMsg := "users must authenticate via broker SSO per user-spec.md Section 2 (users do not have passwords)"
-	if !strings.Contains(err.Error(), expectedMsg) {
-		t.Fatalf("expected error message to contain %q, got %q", expectedMsg, err.Error())
-	}
-}
-
-func TestLogin_NotFound(t *testing.T) {
-	keys := jwttest.NewPair(t)
-	svc := newTestAuthService(nil, nil, nil, nil, keys)
-
-	_, err := svc.Login(context.Background(), &dto.LoginRequest{
-		Email:    "ghost@zentrix.com",
-		Password: "anypassword",
-	})
-	if !errors.Is(err, ErrUserNotFound) {
-		t.Fatalf("expected ErrUserNotFound, got %v", err)
+	for _, req := range []*dto.LoginRequest{
+		{Email: "admin@zentrix.com", Password: "AdminPassword123!"},
+		{Email: "trader@zentrix.com", Password: "anypassword"},
+		{Email: "ghost@zentrix.com", Password: "anypassword"},
+	} {
+		res, err := svc.Login(context.Background(), req)
+		if !errors.Is(err, ErrLegacyLoginDisabled) || res != nil {
+			t.Errorf("%s: got %+v, %v; want ErrLegacyLoginDisabled", req.Email, res, err)
+		}
 	}
 }
 

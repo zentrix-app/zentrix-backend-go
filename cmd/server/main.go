@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -43,11 +44,15 @@ func main() {
 	appLogger := logger.NewZapLogger(logger.InitLogger(logCfg))
 	appLogger.Info("initializing Zentrix Modular Monoservice...")
 
+	dbPassword, err := resolveDBPassword(getEnv("APP_ENV", "development"), getEnv("DB_PASSWORD", ""))
+	if err != nil {
+		log.Fatal(err)
+	}
 	dbConfig := database.DatabaseConfig{
 		Host:            getEnv("DB_HOST", "127.0.0.1"),
 		Port:            getEnv("DB_PORT", "5433"),
 		User:            getEnv("DB_USER", "admin"),
-		Password:        getEnv("DB_PASSWORD", "admin123"),
+		Password:        dbPassword,
 		DBName:          getEnv("DB_NAME", "zentrix"),
 		SSLMode:         getEnv("DB_SSLMODE", "disable"),
 		MaxOpenConns:    getIntEnv("DB_MAX_OPEN_CONNS", 150),
@@ -333,6 +338,23 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
 
 func (s *swaggerPortalModuleWrapper) Start(context.Context) error { return nil }
 func (s *swaggerPortalModuleWrapper) Stop(context.Context) error  { return nil }
+
+// devDBPassword is the local docker-compose password; production must never use it.
+const devDBPassword = "admin123"
+
+// resolveDBPassword applies the dev default outside production and refuses it in production.
+func resolveDBPassword(env, password string) (string, error) {
+	if !strings.EqualFold(env, "production") {
+		if password == "" {
+			return devDBPassword, nil
+		}
+		return password, nil
+	}
+	if password == "" || password == devDBPassword {
+		return "", errors.New("production requires a non-default DB_PASSWORD")
+	}
+	return password, nil
+}
 
 // Forwarding helpers to shared pkg/core/config
 func getEnv(key, defaultVal string) string {

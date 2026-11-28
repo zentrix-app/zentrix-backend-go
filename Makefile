@@ -114,6 +114,8 @@ test-pg:
 	@for svc in auth-svc broker-svc payout-svc; do \
 		(cd services/$$svc && AUTH_PG_TEST_DSN="$(PG_TEST_DSN)" BROKER_PG_TEST_DSN="$(PG_TEST_DSN)" PAYOUT_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/service/) || exit 1; \
 	done
+	@cd pkg/core && OUTBOX_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./database/
+	@cd services/notification-svc && NOTIFICATION_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/repository/
 
 lint:
 	@for mod in $(TEST_MODULES); do \

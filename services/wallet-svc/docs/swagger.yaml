@@ -165,6 +165,31 @@ definitions:
         example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
         type: string
     type: object
+  dto.TreeMeResponse:
+    properties:
+      linked_at:
+        example: "2026-10-24T09:30:00Z"
+        type: string
+      parent_tenant_user_id:
+        example: a1b2c3d4-e5f6-a7b8-c9d0-e1f2a3b4c5d6
+        type: string
+      referral_code:
+        example: REF-C2D3E4F5
+        type: string
+      role:
+        enum:
+        - F0
+        - F1
+        - F2
+        example: F1
+        type: string
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+      tenant_user_id:
+        example: c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2
+        type: string
+    type: object
   dto.VerifyPayoutWalletOtpRequest:
     properties:
       otp_code:
@@ -219,6 +244,14 @@ paths:
         name: parentTenantUserId
         required: true
         type: string
+      - description: Page limit (default 50, max 100)
+        in: query
+        name: limit
+        type: integer
+      - description: Page offset (default 0)
+        in: query
+        name: offset
+        type: integer
       produces:
       - application/json
       responses:
@@ -634,6 +667,40 @@ paths:
       summary: Link User to Referral Code
       tags:
       - Tree & Referrals
+  /tree/me:
+    get:
+      description: Returns the caller's own role, referral code and upline link in
+        the tenant tree. Identity comes only from the token (tenant_id, tenant_user_id);
+        tokens without tenant claims are rejected.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Tree node retrieved
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.TreeMeResponse'
+              type: object
+        "400":
+          description: Token has no tenant membership
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Membership not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get My Tree Node
+      tags:
+      - Tree & Referrals
   /tree/register-trader:
     post:
       consumes:
@@ -662,6 +729,39 @@ paths:
       summary: Register Trader in Tenant
       tags:
       - Tree & Referrals
+  /withdrawals:
+    get:
+      description: Returns paginated withdrawal history for the authenticated user
+        or specified tenant user.
+      parameters:
+      - description: Tenant UUID (Admin or own tenant)
+        in: query
+        name: tenantId
+        type: string
+      - description: Tenant User UUID (Admin or own tenant user)
+        in: query
+        name: tenantUserId
+        type: string
+      - description: Pagination limit (default 20, max 100)
+        in: query
+        name: limit
+        type: integer
+      - description: Pagination offset (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Withdrawals retrieved
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List User Withdrawals
+      tags:
+      - Withdrawals
   /withdrawals/{id}/confirm:
     post:
       consumes:
