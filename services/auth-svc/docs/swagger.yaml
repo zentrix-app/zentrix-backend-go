@@ -31,6 +31,13 @@ definitions:
     - email
     - password
     type: object
+  dto.LogoutRequest:
+    properties:
+      refresh_token:
+        type: string
+    required:
+    - refresh_token
+    type: object
   dto.RefreshTokenRequest:
     properties:
       refresh_token:
@@ -99,7 +106,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Authenticates system administrators and operators.
+      description: Authenticates system administrators and operators with email, password
+        and a TOTP code (totp_code).
       parameters:
       - description: Admin Credentials
         in: body
@@ -129,8 +137,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Deprecated login endpoint. Admins will be authenticated; normal
-        users must use SSO.
+      description: 'Deprecated: always returns 410. Admins use /auth/admin/login with
+        totp_code; users use broker SSO.'
       parameters:
       - description: Login Credentials
         in: body
@@ -141,19 +149,42 @@ paths:
       produces:
       - application/json
       responses:
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "410":
+          description: Legacy login disabled
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Legacy Login (disabled)
+      tags:
+      - Auth
+  /auth/logout:
+    post:
+      consumes:
+      - application/json
+      description: Invalidates a refresh token so it cannot be used again to issue
+        new tokens.
+      parameters:
+      - description: Refresh Token to Revoke
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.LogoutRequest'
+      produces:
+      - application/json
+      responses:
         "200":
-          description: Login success
+          description: Logout success
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "400":
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/response.ResponseModel'
-      summary: Legacy Login (User/Admin)
+      summary: Revoke Refresh Token
       tags:
       - Auth
   /auth/me:

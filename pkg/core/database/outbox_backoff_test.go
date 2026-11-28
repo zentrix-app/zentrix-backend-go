@@ -1,0 +1,162 @@
+package database
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func TestPublishInOrder_DeferredSentinelBlocksKeyWithoutAttempt(t *testing.T) {
+	items := []*OutboxMessage{
+		{Topic: "w", Key: "A", Payload: []byte("1")},
+		{Topic: "w", Key: "A", Payload: []byte("2")},
+		{Topic: "w", Key: "B", Payload: []byte("3")},
+	}
+	var published []string
+	out := publishInOrder(context.Background(), items, func(_ context.Context, m *OutboxMessage) error {
+		if string(m.Payload) == "1" {
+			return ErrPublishDeferred
+		}
+		published = append(published, string(m.Payload))
+		return nil
+	})
+	if len(published) != 1 || published[0] != "3" {
+		t.Fatalf("published = %v, want [3]", published)
+	}
+	if !out[0].deferred || out[0].err != nil || !out[1].deferred || out[2].deferred || out[2].err != nil {
+		t.Fatalf("unexpected outcomes: %+v", out)
+	}
+}
+
+// fakeOutboxRepo replays a fixed set of pending messages through publishInOrder.
+type fakeOutboxRepo struct {
+	OutboxRepository
+	pending []*OutboxMessage
+	last    BatchResult
+}
+
+func (r *fakeOutboxRepo) PublishPending(ctx context.Context, _ string, _ int, publish PublishFunc) (BatchResult, error) {
+	var res BatchResult
+	var still []*OutboxMessage
+	for _, o := range publishInOrder(ctx, r.pending, publish) {
+		switch {
+		case o.deferred:
+			res.Deferred++
+			still = append(still, o.msg)
+		case o.err == nil:
+			res.Published++
+		default:
+			res.Failed++
+			o.msg.RetryCount++
+			still = append(still, o.msg)
+		}
+	}
+	r.pending = still
+	r.last = res
+	return res, nil
+}
+
+type flakyPublisher struct {
+	fail  map[string]bool
+	calls map[string]int
+}
+
+func (p *flakyPublisher) Publish(_ context.Context, _ string, _ string, payload []byte) error {
+	p.calls[string(payload)]++
+	if p.fail[string(payload)] {
+		return errors.New("handler failed")
+	}
+	return nil
+}
+
+func (p *flakyPublisher) Close() error { return nil }
+
+func TestOutboxWorker_BackoffSpacesRetriesOfFailingMessage(t *testing.T) {
+	poisoned := &OutboxMessage{ID: uuid.New(), Topic: "t", Key: "A", Payload: []byte("bad")}
+	repo := &fakeOutboxRepo{pending: []*OutboxMessage{poisoned}}
+	pub := &flakyPublisher{fail: map[string]bool{"bad": true}, calls: map[string]int{}}
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	w := NewOutboxWorker("svc", repo, pub, nil, nil, time.Second).WithBackoff(time.Second, 8*time.Second)
+	w.now = func() time.Time { return clock }
+
+	w.ProcessOnce(context.Background()) // attempt 1 fails, next retry in 1s
+	w.ProcessOnce(context.Background()) // still inside backoff: deferred
+	if pub.calls["bad"] != 1 || repo.last.Deferred != 1 {
+		t.Fatalf("calls=%d last=%+v, want 1 call and a deferred retry", pub.calls["bad"], repo.last)
+	}
+	if poisoned.RetryCount != 1 {
+		t.Fatalf("a deferred cycle must not count an attempt, retry_count=%d", poisoned.RetryCount)
+	}
+
+	clock = clock.Add(time.Second)
+	w.ProcessOnce(context.Background()) // attempt 2 fails, next retry in 2s
+	clock = clock.Add(time.Second)
+	w.ProcessOnce(context.Background()) // 1s later: deferred
+	if pub.calls["bad"] != 2 {
+		t.Fatalf("calls=%d, want 2 (second delay is 2s)", pub.calls["bad"])
+	}
+
+	pub.fail["bad"] = false
+	clock = clock.Add(time.Second)
+	w.ProcessOnce(context.Background())
+	if pub.calls["bad"] != 3 || len(repo.pending) != 0 {
+		t.Fatalf("calls=%d pending=%d, want success on the third attempt", pub.calls["bad"], len(repo.pending))
+	}
+	if len(w.retryAt) != 0 {
+		t.Fatal("backoff entry must be cleared after success")
+	}
+}
+
+func TestOutboxWorker_PoisonedKeyDoesNotBlockOtherKeys(t *testing.T) {
+	var pending []*OutboxMessage
+	pending = append(pending, &OutboxMessage{ID: uuid.New(), Topic: "t", Key: "A", Payload: []byte("bad")})
+	for i := 0; i < 3; i++ {
+		pending = append(pending, &OutboxMessage{ID: uuid.New(), Topic: "t", Key: "A", Payload: []byte{'a', byte('0' + i)}})
+	}
+	pending = append(pending, &OutboxMessage{ID: uuid.New(), Topic: "t", Key: "B", Payload: []byte("b")})
+	repo := &fakeOutboxRepo{pending: pending}
+	pub := &flakyPublisher{fail: map[string]bool{"bad": true}, calls: map[string]int{}}
+
+	w := NewOutboxWorker("svc", repo, pub, nil, nil, time.Second)
+	w.ProcessOnce(context.Background())
+	if pub.calls["b"] != 1 {
+		t.Fatal("other keys must still be published")
+	}
+	for i := 0; i < 3; i++ {
+		if pub.calls[string([]byte{'a', byte('0' + i)})] != 0 {
+			t.Fatal("later messages of the failing key must wait (ordering)")
+		}
+	}
+	if len(repo.pending) != 4 {
+		t.Fatalf("pending = %d, want the poisoned head plus its 3 followers", len(repo.pending))
+	}
+}
+
+func TestOutboxWorker_BackoffDelayCaps(t *testing.T) {
+	w := NewOutboxWorker("svc", nil, nil, nil, nil, time.Second).WithBackoff(time.Second, 10*time.Second)
+	for attempt, want := range map[int]time.Duration{1: time.Second, 2: 2 * time.Second, 3: 4 * time.Second, 4: 8 * time.Second, 5: 10 * time.Second, 1000: 10 * time.Second} {
+		if got := w.backoffDelay(attempt); got != want {
+			t.Errorf("backoffDelay(%d) = %s, want %s", attempt, got, want)
+		}
+	}
+}
+
+func TestOutboxWorker_PruneBackoffDropsStaleEntries(t *testing.T) {
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	w := NewOutboxWorker("svc", nil, nil, nil, nil, time.Second).WithBackoff(time.Second, time.Minute)
+	w.now = func() time.Time { return clock }
+	stale, fresh := uuid.New(), uuid.New()
+	w.retryAt[stale] = clock.Add(-2 * time.Minute)
+	w.retryAt[fresh] = clock.Add(time.Second)
+	w.pruneBackoff()
+	if _, ok := w.retryAt[stale]; ok {
+		t.Fatal("stale entry must be pruned")
+	}
+	if _, ok := w.retryAt[fresh]; !ok {
+		t.Fatal("active entry must be kept")
+	}
+}

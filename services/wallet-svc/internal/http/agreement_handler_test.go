@@ -21,6 +21,7 @@ func TestAgreementHandler_SetR1(t *testing.T) {
 	t.Run("invalid json body", func(t *testing.T) {
 		h := NewAgreementHandler(log, &mockAgreementService{})
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
+		asMember(c, validTenantID, validF0ID)
 
 		if err := h.SetR1(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -34,6 +35,7 @@ func TestAgreementHandler_SetR1(t *testing.T) {
 		h := NewAgreementHandler(log, &mockAgreementService{})
 		body := `{"tenant_id":"bad","f0_tenant_user_id":"` + validF0ID + `","f1_tenant_user_id":"` + validF1ID + `","rate":"0.5"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validF0ID)
 
 		if err := h.SetR1(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -47,6 +49,7 @@ func TestAgreementHandler_SetR1(t *testing.T) {
 		h := NewAgreementHandler(log, &mockAgreementService{})
 		body := `{"tenant_id":"` + validTenantID + `","f0_tenant_user_id":"bad","f1_tenant_user_id":"` + validF1ID + `","rate":"0.5"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validF0ID)
 
 		if err := h.SetR1(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -60,6 +63,7 @@ func TestAgreementHandler_SetR1(t *testing.T) {
 		h := NewAgreementHandler(log, &mockAgreementService{})
 		body := `{"tenant_id":"` + validTenantID + `","f0_tenant_user_id":"` + validF0ID + `","f1_tenant_user_id":"bad","rate":"0.5"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validF0ID)
 
 		if err := h.SetR1(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -73,6 +77,7 @@ func TestAgreementHandler_SetR1(t *testing.T) {
 		h := NewAgreementHandler(log, &mockAgreementService{})
 		body := `{"tenant_id":"` + validTenantID + `","f0_tenant_user_id":"` + validF0ID + `","f1_tenant_user_id":"` + validF1ID + `","rate":"not-a-number"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validF0ID)
 
 		if err := h.SetR1(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -91,6 +96,7 @@ func TestAgreementHandler_SetR1(t *testing.T) {
 		h := NewAgreementHandler(log, agreementSvc)
 		body := `{"tenant_id":"` + validTenantID + `","f0_tenant_user_id":"` + validF0ID + `","f1_tenant_user_id":"` + validF1ID + `","rate":"1.5"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validF0ID)
 
 		if err := h.SetR1(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -104,6 +110,7 @@ func TestAgreementHandler_SetR1(t *testing.T) {
 		h := NewAgreementHandler(log, &mockAgreementService{})
 		body := `{"tenant_id":"` + validTenantID + `","f0_tenant_user_id":"` + validF0ID + `","f1_tenant_user_id":"` + validF1ID + `","rate":"0.5"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validF0ID)
 
 		if err := h.SetR1(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -122,6 +129,7 @@ func TestAgreementHandler_SetR2(t *testing.T) {
 	t.Run("invalid json body", func(t *testing.T) {
 		h := NewAgreementHandler(log, &mockAgreementService{})
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
+		asMember(c, validTenantID, validF1ID)
 
 		if err := h.SetR2(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -135,6 +143,7 @@ func TestAgreementHandler_SetR2(t *testing.T) {
 		h := NewAgreementHandler(log, &mockAgreementService{})
 		body := `{"tenant_id":"bad","f1_tenant_user_id":"` + validF1ID + `","rate":"0.2"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validF1ID)
 
 		if err := h.SetR2(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -148,6 +157,7 @@ func TestAgreementHandler_SetR2(t *testing.T) {
 		h := NewAgreementHandler(log, &mockAgreementService{})
 		body := `{"tenant_id":"` + validTenantID + `","f1_tenant_user_id":"bad","rate":"0.2"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validF1ID)
 
 		if err := h.SetR2(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -161,6 +171,7 @@ func TestAgreementHandler_SetR2(t *testing.T) {
 		h := NewAgreementHandler(log, &mockAgreementService{})
 		body := `{"tenant_id":"` + validTenantID + `","f1_tenant_user_id":"` + validF1ID + `","rate":"not-a-number"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validF1ID)
 
 		if err := h.SetR2(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -179,6 +190,7 @@ func TestAgreementHandler_SetR2(t *testing.T) {
 		h := NewAgreementHandler(log, agreementSvc)
 		body := `{"tenant_id":"` + validTenantID + `","f1_tenant_user_id":"` + validF1ID + `","rate":"0.3"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validF1ID)
 
 		if err := h.SetR2(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -192,6 +204,7 @@ func TestAgreementHandler_SetR2(t *testing.T) {
 		h := NewAgreementHandler(log, &mockAgreementService{})
 		body := `{"tenant_id":"` + validTenantID + `","f1_tenant_user_id":"` + validF1ID + `","rate":"0.2"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validF1ID)
 
 		if err := h.SetR2(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)

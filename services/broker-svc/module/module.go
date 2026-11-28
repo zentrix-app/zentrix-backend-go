@@ -27,8 +27,6 @@ type Module struct {
 	log          logger.Logger
 	pool         *pgxpool.Pool
 	poolOwned    bool
-	pub          messaging.Publisher
-	pubOwned     bool
 	jwtManager   *security.JWTManager
 	handler      *http.BrokerHandler
 	puller       *service.StatementPuller
@@ -112,13 +110,10 @@ func New(opts ...Option) (*Module, error) {
 		appLogger.Info("database connected successfully")
 	}
 
-	var pub messaging.Publisher
-	var pubOwned bool
-	if opt.pub != nil {
-		pub = opt.pub
-	} else {
-		pub = messaging.NewMemoryBus(appLogger)
-		pubOwned = true
+	// A private bus has no subscribers here and would lose events; without a shared bus they stay PENDING.
+	pub := opt.pub
+	if pub == nil {
+		appLogger.Warn("no cross-process event bus configured: rebate events stay PENDING in outbox_messages until the combined server (cmd/server) publishes them")
 	}
 
 	var outboxWorker *database.OutboxWorker
@@ -153,8 +148,6 @@ func New(opts ...Option) (*Module, error) {
 		log:          appLogger,
 		pool:         pool,
 		poolOwned:    poolOwned,
-		pub:          pub,
-		pubOwned:     pubOwned,
 		jwtManager:   jwtManager,
 		handler:      http.NewBrokerHandler(processor, puller, cfg.Tenants, appLogger),
 		puller:       puller,
@@ -204,9 +197,6 @@ func (m *Module) Stop(ctx context.Context) error {
 		case <-ctx.Done():
 			errs = append(errs, fmt.Errorf("statement pull did not stop: %w", ctx.Err()))
 		}
-	}
-	if m.pubOwned && m.pub != nil {
-		errs = append(errs, m.pub.Close())
 	}
 	if m.poolOwned && m.pool != nil {
 		errs = append(errs, database.CloseDatabase(m.pool))

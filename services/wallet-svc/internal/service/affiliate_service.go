@@ -106,15 +106,17 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 		return nil, nil, ErrInvalidTradeInput
 	}
 
+	// broker-data-contract 4.3: rebate_amount >= 0; recalls arrive as clawbacks.
+	if cmd.RebateAmount.IsNegative() {
+		return nil, nil, fmt.Errorf("%w: rebate amount must not be negative", ErrInvalidTradeInput)
+	}
+
 	// Normalize USC (cent account) to USD: 100 USC = 1 USD
 	rebateUsd := cmd.RebateAmount
 	if cmd.RebateCurrency == "USC" {
 		rebateUsd = cmd.RebateAmount.Div(decimal.NewFromInt(100))
 	}
 	rebateUsd = entity.Truncate6(rebateUsd)
-	if !rebateUsd.IsPositive() {
-		return nil, nil, fmt.Errorf("%w: rebate amount must be positive", ErrInvalidTradeInput)
-	}
 
 	var transaction *entity.Transaction
 	var commTxs []*entity.CommissionTransaction
@@ -139,9 +141,13 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 			}
 		}
 
-		split, err := s.calculateTradeSplit(txCtx, trader, cmd.TenantID, rebateUsd, cmd.CloseTime)
-		if err != nil {
-			return err
+		// A zero-rebate trade is still recorded for volume/history, with nothing to split.
+		split := &CommissionSplitResult{}
+		if rebateUsd.IsPositive() {
+			split, err = s.calculateTradeSplit(txCtx, trader, cmd.TenantID, rebateUsd, cmd.CloseTime)
+			if err != nil {
+				return err
+			}
 		}
 
 		transaction = &entity.Transaction{
@@ -266,23 +272,29 @@ func (s *affiliateService) calculateTradeSplit(
 			return nil, ErrParentNotFound
 		}
 		f0ID := *trader.ParentTenantUserID
-		r1Ag, err := s.agreementRepo.FindEffectiveR1(ctx, tenantID, f0ID, trader.ID, closeTime)
+		// Section 2: a trade closed before the user joined the tree is not split.
+		if trader.LinkedAt != nil && closeTime.Before(trader.LinkedAt.Truncate(time.Second)) {
+			return &CommissionSplitResult{F0UserID: f0ID, F0Amount: p}, nil
+		}
+		r1Ag, err := s.effectiveR1(ctx, tenantID, f0ID, trader.ID, closeTime)
 		if err != nil {
 			return nil, fmt.Errorf("lookup R1 for F1 self-trade: %w", err)
 		}
 
 		// Step 1 calculation
-		f1Amount := entity.Truncate6(p.Mul(r1Ag.Rate).Div(entity.Hundred))
+		f1Amount := entity.Truncate6(p.Mul(agreementRate(r1Ag)).Div(entity.Hundred))
 		f0Amount := p.Sub(f1Amount)
 
-		return &CommissionSplitResult{
-			F0UserID:      f0ID,
-			F0Amount:      f0Amount,
-			F1UserID:      &trader.ID,
-			F1Amount:      f1Amount,
-			R1AgreementID: &r1Ag.ID,
-			R1Rate:        &r1Ag.Rate,
-		}, nil
+		res := &CommissionSplitResult{
+			F0UserID: f0ID,
+			F0Amount: f0Amount,
+			F1UserID: &trader.ID,
+			F1Amount: f1Amount,
+		}
+		if r1Ag != nil {
+			res.R1AgreementID, res.R1Rate = &r1Ag.ID, &r1Ag.Rate
+		}
+		return res, nil
 	}
 
 	// Case 3: Trader is F2 (Standard 3-tier)
@@ -304,37 +316,66 @@ func (s *affiliateService) calculateTradeSplit(
 	f0ID := *f1.ParentTenantUserID
 
 	// Lookup effective rates at CloseTime
-	r1Ag, err := s.agreementRepo.FindEffectiveR1(ctx, tenantID, f0ID, f1ID, closeTime)
+	r1Ag, err := s.effectiveR1(ctx, tenantID, f0ID, f1ID, closeTime)
 	if err != nil {
 		return nil, fmt.Errorf("lookup R1 agreement at %s: %w", closeTime, err)
 	}
 
-	r2Ag, err := s.agreementRepo.FindEffectiveR2(ctx, tenantID, f1ID, closeTime)
+	r2Ag, err := s.effectiveR2(ctx, tenantID, f1ID, closeTime)
 	if err != nil {
 		return nil, fmt.Errorf("lookup R2 agreement at %s: %w", closeTime, err)
 	}
 
 	// 2-Step division per Section 4.1 & 4.4:
 	// Step 1: F1 part = Truncate6(P * R1 / 100), F0 keeps remainder
-	f1Part := entity.Truncate6(p.Mul(r1Ag.Rate).Div(entity.Hundred))
+	f1Part := entity.Truncate6(p.Mul(agreementRate(r1Ag)).Div(entity.Hundred))
 	f0Part := p.Sub(f1Part)
 
 	// Step 2: F2 part = Truncate6(f1Part * R2 / 100), F1 keeps remainder
-	f2Part := entity.Truncate6(f1Part.Mul(r2Ag.Rate).Div(entity.Hundred))
+	f2Part := entity.Truncate6(f1Part.Mul(agreementRate(r2Ag)).Div(entity.Hundred))
 	f1PartFinal := f1Part.Sub(f2Part)
 
-	return &CommissionSplitResult{
-		F0UserID:      f0ID,
-		F0Amount:      f0Part,
-		F1UserID:      &f1ID,
-		F1Amount:      f1PartFinal,
-		F2UserID:      &trader.ID,
-		F2Amount:      f2Part,
-		R1AgreementID: &r1Ag.ID,
-		R2AgreementID: &r2Ag.ID,
-		R1Rate:        &r1Ag.Rate,
-		R2Rate:        &r2Ag.Rate,
-	}, nil
+	res := &CommissionSplitResult{
+		F0UserID: f0ID,
+		F0Amount: f0Part,
+		F1UserID: &f1ID,
+		F1Amount: f1PartFinal,
+		F2UserID: &trader.ID,
+		F2Amount: f2Part,
+	}
+	if r1Ag != nil {
+		res.R1AgreementID, res.R1Rate = &r1Ag.ID, &r1Ag.Rate
+	}
+	if r2Ag != nil {
+		res.R2AgreementID, res.R2Rate = &r2Ag.ID, &r2Ag.Rate
+	}
+	return res, nil
+}
+
+// effectiveR1 returns the R1 in force at closeTime, or nil when none was set yet.
+func (s *affiliateService) effectiveR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error) {
+	ag, err := s.agreementRepo.FindEffectiveR1(ctx, tenantID, f0ID, f1ID, closeTime)
+	if errors.Is(err, repository.ErrAgreementNotFound) {
+		return nil, nil
+	}
+	return ag, err
+}
+
+// effectiveR2 returns the R2 in force at closeTime, or nil when none was set yet.
+func (s *affiliateService) effectiveR2(ctx context.Context, tenantID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error) {
+	ag, err := s.agreementRepo.FindEffectiveR2(ctx, tenantID, f1ID, closeTime)
+	if errors.Is(err, repository.ErrAgreementNotFound) {
+		return nil, nil
+	}
+	return ag, err
+}
+
+// agreementRate treats "no agreement at close time" as 0%: the upline keeps the share (Section 3).
+func agreementRate(ag *entity.CommissionAgreement) decimal.Decimal {
+	if ag == nil {
+		return decimal.Zero
+	}
+	return ag.Rate
 }
 
 // tenantF0Keeps gives the whole rebate to the tenant's single F0.
@@ -447,137 +488,98 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 			return err
 		}
 
-		// Per Section 4.5:
-		// Reverse proportionally using original rates (R1Used, R2Used)
+		// Section 4.5: reverse with the original rates; every slice of a trade carries the same rates.
 		var r1Used, r2Used *decimal.Decimal
-		var f0Comm, f1Comm, f2Comm *entity.CommissionTransaction
-
+		slices := make(map[string]*entity.CommissionTransaction, len(origComms))
 		for _, c := range origComms {
-			switch c.Role {
-			case entity.RoleF0:
-				f0Comm = c
+			slices[c.Role] = c
+			if c.R1Used != nil {
 				r1Used = c.R1Used
-			case entity.RoleF1:
-				f1Comm = c
-				if r1Used == nil {
-					r1Used = c.R1Used
-				}
+			}
+			if c.R2Used != nil {
 				r2Used = c.R2Used
-			case entity.RoleF2:
-				f2Comm = c
-				if r2Used == nil {
-					r2Used = c.R2Used
-				}
 			}
 		}
 
 		commTxs = make([]*entity.CommissionTransaction, 0, len(origComms))
 
-		// If rates were used, calculate clawback slices identically to original formula
-		if r1Used != nil {
-			// Step 1: F1 clawback = Truncate6(recallAmount * R1 / 100), F0 gets remainder
-			f1Claw := entity.Truncate6(recallAmount.Mul(*r1Used).Div(entity.Hundred))
-			f0Claw := recallAmount.Sub(f1Claw)
-
-			var f2Claw decimal.Decimal
-			var f1ClawFinal decimal.Decimal = f1Claw
-
-			if r2Used != nil && f2Comm != nil {
-				f2Claw = entity.Truncate6(f1Claw.Mul(*r2Used).Div(entity.Hundred))
-				f1ClawFinal = f1Claw.Sub(f2Claw)
-			}
-
-			f0Rev := &entity.CommissionTransaction{
-				ID:                      uuid.New(),
-				TenantID:                cmd.TenantID,
-				TransactionID:           clawbackTx.ID,
-				BeneficiaryTenantUserID: f0Comm.BeneficiaryTenantUserID,
-				Role:                    entity.RoleF0,
-				R1AgreementID:           f0Comm.R1AgreementID,
-				R2AgreementID:           f0Comm.R2AgreementID,
-				R1Used:                  r1Used,
-				R2Used:                  r2Used,
-				BaseAmount:              negativeRebate,
-				CommissionAmount:        f0Claw.Neg(),
-				Currency:                contracts.CurrencyUSD,
-				Status:                  entity.CommissionStatusPosted,
-				ReversalOfID:            &f0Comm.ID,
-			}
-			commTxs = append(commTxs, f0Rev)
-			if err := s.postClawbackToWallet(txCtx, cmd.TenantID, f0Comm.BeneficiaryTenantUserID, f0Claw, f0Rev.ID); err != nil {
+		if r1Used == nil {
+			// Single beneficiary (F0 kept 100%)
+			rev, err := s.reverseSlice(txCtx, clawbackTx, origComms[0], recallAmount, nil, nil)
+			if err != nil {
 				return err
-			}
-
-			if f1Comm != nil {
-				f1Rev := &entity.CommissionTransaction{
-					ID:                      uuid.New(),
-					TenantID:                cmd.TenantID,
-					TransactionID:           clawbackTx.ID,
-					BeneficiaryTenantUserID: f1Comm.BeneficiaryTenantUserID,
-					Role:                    entity.RoleF1,
-					R1AgreementID:           f1Comm.R1AgreementID,
-					R2AgreementID:           f1Comm.R2AgreementID,
-					R1Used:                  r1Used,
-					R2Used:                  r2Used,
-					BaseAmount:              negativeRebate,
-					CommissionAmount:        f1ClawFinal.Neg(),
-					Currency:                contracts.CurrencyUSD,
-					Status:                  entity.CommissionStatusPosted,
-					ReversalOfID:            &f1Comm.ID,
-				}
-				commTxs = append(commTxs, f1Rev)
-				if err := s.postClawbackToWallet(txCtx, cmd.TenantID, f1Comm.BeneficiaryTenantUserID, f1ClawFinal, f1Rev.ID); err != nil {
-					return err
-				}
-			}
-
-			if f2Comm != nil {
-				f2Rev := &entity.CommissionTransaction{
-					ID:                      uuid.New(),
-					TenantID:                cmd.TenantID,
-					TransactionID:           clawbackTx.ID,
-					BeneficiaryTenantUserID: f2Comm.BeneficiaryTenantUserID,
-					Role:                    entity.RoleF2,
-					R1AgreementID:           f2Comm.R1AgreementID,
-					R2AgreementID:           f2Comm.R2AgreementID,
-					R1Used:                  r1Used,
-					R2Used:                  r2Used,
-					BaseAmount:              negativeRebate,
-					CommissionAmount:        f2Claw.Neg(),
-					Currency:                contracts.CurrencyUSD,
-					Status:                  entity.CommissionStatusPosted,
-					ReversalOfID:            &f2Comm.ID,
-				}
-				commTxs = append(commTxs, f2Rev)
-				if err := s.postClawbackToWallet(txCtx, cmd.TenantID, f2Comm.BeneficiaryTenantUserID, f2Claw, f2Rev.ID); err != nil {
-					return err
-				}
-			}
-		} else {
-			// Single beneficiary (F0 only)
-			single := origComms[0]
-			rev := &entity.CommissionTransaction{
-				ID:                      uuid.New(),
-				TenantID:                cmd.TenantID,
-				TransactionID:           clawbackTx.ID,
-				BeneficiaryTenantUserID: single.BeneficiaryTenantUserID,
-				Role:                    single.Role,
-				BaseAmount:              negativeRebate,
-				CommissionAmount:        recallAmount.Neg(),
-				Currency:                contracts.CurrencyUSD,
-				Status:                  entity.CommissionStatusPosted,
-				ReversalOfID:            &single.ID,
 			}
 			commTxs = append(commTxs, rev)
-			if err := s.postClawbackToWallet(txCtx, cmd.TenantID, single.BeneficiaryTenantUserID, recallAmount, rev.ID); err != nil {
+			return s.commRepo.CreateCommissionTransactions(txCtx, commTxs)
+		}
+
+		for _, share := range clawbackShares(recallAmount, *r1Used, r2Used) {
+			if !share.amount.IsPositive() {
+				continue
+			}
+			orig := slices[share.role]
+			if orig == nil {
+				return fmt.Errorf("clawback share %s for role %s has no original commission slice", share.amount, share.role)
+			}
+			rev, err := s.reverseSlice(txCtx, clawbackTx, orig, share.amount, r1Used, r2Used)
+			if err != nil {
 				return err
 			}
+			commTxs = append(commTxs, rev)
 		}
 
 		return s.commRepo.CreateCommissionTransactions(txCtx, commTxs)
 	})
 
 	return clawbackTx, commTxs, err
+}
+
+type clawbackShare struct {
+	role   string
+	amount decimal.Decimal
+}
+
+// clawbackShares splits a recall exactly like the original trade (Sections 4.4, 4.5).
+func clawbackShares(recall, r1 decimal.Decimal, r2 *decimal.Decimal) []clawbackShare {
+	f1Claw := entity.Truncate6(recall.Mul(r1).Div(entity.Hundred))
+	f2Claw := decimal.Zero
+	if r2 != nil {
+		f2Claw = entity.Truncate6(f1Claw.Mul(*r2).Div(entity.Hundred))
+	}
+	return []clawbackShare{
+		{entity.RoleF0, recall.Sub(f1Claw)},
+		{entity.RoleF1, f1Claw.Sub(f2Claw)},
+		{entity.RoleF2, f2Claw},
+	}
+}
+
+func (s *affiliateService) reverseSlice(
+	ctx context.Context,
+	clawbackTx *entity.Transaction,
+	orig *entity.CommissionTransaction,
+	amount decimal.Decimal,
+	r1Used, r2Used *decimal.Decimal,
+) (*entity.CommissionTransaction, error) {
+	rev := &entity.CommissionTransaction{
+		ID:                      uuid.New(),
+		TenantID:                clawbackTx.TenantID,
+		TransactionID:           clawbackTx.ID,
+		BeneficiaryTenantUserID: orig.BeneficiaryTenantUserID,
+		Role:                    orig.Role,
+		R1AgreementID:           orig.R1AgreementID,
+		R2AgreementID:           orig.R2AgreementID,
+		R1Used:                  r1Used,
+		R2Used:                  r2Used,
+		BaseAmount:              clawbackTx.RebateUsd,
+		CommissionAmount:        amount.Neg(),
+		Currency:                contracts.CurrencyUSD,
+		Status:                  entity.CommissionStatusPosted,
+		ReversalOfID:            &orig.ID,
+	}
+	if err := s.postClawbackToWallet(ctx, clawbackTx.TenantID, orig.BeneficiaryTenantUserID, amount, rev.ID); err != nil {
+		return nil, err
+	}
+	return rev, nil
 }
 
 func (s *affiliateService) postClawbackToWallet(

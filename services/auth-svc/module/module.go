@@ -131,18 +131,24 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		HTTPTimeout:         time.Duration(cfg.Auth.SSO.HTTPTimeoutSecond) * time.Second,
 	})
 
-	var tokenStore service.TokenStore
-	if opt.tokenStore != nil {
-		tokenStore = opt.tokenStore
-	} else {
-		tokenStore = initTokenStore(cfg, appLogger)
+	tokenStore := opt.tokenStore
+	if tokenStore == nil {
+		if tokenStore, err = initTokenStore(cfg, appLogger); err != nil {
+			if dbOwned {
+				_ = database.CloseDatabase(db)
+			}
+			return nil, err
+		}
 	}
 
 	userRepo := repository.NewUserRepository(db)
 	adminRepo := repository.NewAdminRepository(db)
 	tenantRepo := repository.NewTenantRepository(db)
 	tenantUserRepo := repository.NewTenantUserRepository(db)
-	authService := service.NewAuthService(userRepo, adminRepo, tenantRepo, tenantUserRepo, ssoClient, secretCipher, jwtManager, appLogger, tokenStore)
+	authService := service.NewAuthService(userRepo, adminRepo, tenantRepo, tenantUserRepo, ssoClient, secretCipher, jwtManager, appLogger,
+		service.WithTokenStore(tokenStore),
+		service.WithAllowMissingAdminTOTP(cfg.IsLocal()),
+	)
 
 	return &Module{
 		cfg:        cfg,
@@ -155,11 +161,15 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 	}, nil
 }
 
-func initTokenStore(cfg *config.Config, log logger.Logger) service.TokenStore {
+// initTokenStore fails closed outside local envs, where a process-local store is never safe.
+func initTokenStore(cfg *config.Config, log logger.Logger) (service.TokenStore, error) {
 	redisAddr := cfg.Redis.Default.Address
 	if redisAddr == "" {
-		log.Info("redis address not configured for auth-svc: using in-memory token store")
-		return service.NewInMemoryTokenStore()
+		if !cfg.IsLocal() {
+			return nil, fmt.Errorf("auth token store: REDIS_ADDRESS is required in %s", cfg.Environment)
+		}
+		log.Warn("redis address not configured for auth-svc: using in-memory token store (local only)")
+		return service.NewInMemoryTokenStore(), nil
 	}
 	redisClient := redis.NewClient(&redis.Options{
 		Addr:     redisAddr,
@@ -169,14 +179,19 @@ func initTokenStore(cfg *config.Config, log logger.Logger) service.TokenStore {
 	pingCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := redisClient.Ping(pingCtx).Err(); err != nil {
-		log.Warn("failed to connect to redis for auth token revocation, falling back to in-memory store",
+		if !cfg.IsLocal() {
+			_ = redisClient.Close()
+			return nil, fmt.Errorf("auth token store: redis %s unreachable: %w", redisAddr, err)
+		}
+		log.Warn("failed to connect to redis for auth token revocation, using in-memory store (local only)",
 			logger.String("redis_addr", redisAddr),
 			logger.Error(err),
 		)
-		return service.NewInMemoryTokenStore()
+		_ = redisClient.Close()
+		return service.NewInMemoryTokenStore(), nil
 	}
 	log.Info("connected to redis for auth token revocation", logger.String("redis_addr", redisAddr))
-	return service.NewTokenStore(redisClient, log)
+	return service.NewTokenStore(redisClient, log), nil
 }
 
 func (m *Module) Name() string { return "auth" }

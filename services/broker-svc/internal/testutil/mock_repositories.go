@@ -164,6 +164,29 @@ func (s *MockStore) RecordStatement(_ context.Context, rec *entity.StatementReco
 	return nil
 }
 
+func (s *MockStore) StatementHistory(_ context.Context, tenantID uuid.UUID, from string) (string, map[string]bool, error) {
+	if s.FailWith != nil {
+		return "", nil, s.FailWith
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	earliest := ""
+	done := map[string]bool{}
+	for _, rec := range s.statements {
+		if rec.TenantID != tenantID {
+			continue
+		}
+		if earliest == "" || rec.StatementDate < earliest {
+			earliest = rec.StatementDate
+		}
+		ok := rec.Status == entity.StatementProcessed || rec.Status == entity.StatementPartial
+		if ok && rec.StatementDate >= from {
+			done[rec.StatementDate] = true
+		}
+	}
+	return earliest, done, nil
+}
+
 func (s *MockStore) ListPartners(context.Context, uuid.UUID) ([]entity.PartnerView, error) {
 	if s.FailWith != nil {
 		return nil, s.FailWith

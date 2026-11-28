@@ -122,3 +122,23 @@ func TestSwaggerPortalModuleWrapper(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveDBPassword(t *testing.T) {
+	cases := []struct {
+		env, password, want string
+		wantErr             bool
+	}{
+		{"development", "", devDBPassword, false},
+		{"local", "s3cret", "s3cret", false},
+		{"staging", "", devDBPassword, false},
+		{"production", "", "", true},
+		{"PRODUCTION", devDBPassword, "", true},
+		{"production", "s3cret", "s3cret", false},
+	}
+	for _, tc := range cases {
+		got, err := resolveDBPassword(tc.env, tc.password)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("resolveDBPassword(%q, %q) = %q, %v; want %q, err=%v", tc.env, tc.password, got, err, tc.want, tc.wantErr)
+		}
+	}
+}

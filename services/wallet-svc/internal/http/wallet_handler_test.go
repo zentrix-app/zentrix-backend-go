@@ -101,6 +101,7 @@ func TestWalletHandler_RegisterPayoutWallet(t *testing.T) {
 	t.Run("invalid json body", func(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, &mockPayoutWalletService{})
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{invalid-json"))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RegisterPayoutWallet(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -114,6 +115,7 @@ func TestWalletHandler_RegisterPayoutWallet(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, &mockPayoutWalletService{})
 		body := `{"tenant_id":"bad","tenant_user_id":"` + validUserID + `","wallet_address":"` + validAddr + `"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RegisterPayoutWallet(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -127,6 +129,7 @@ func TestWalletHandler_RegisterPayoutWallet(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, &mockPayoutWalletService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"bad","wallet_address":"` + validAddr + `"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RegisterPayoutWallet(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -145,6 +148,7 @@ func TestWalletHandler_RegisterPayoutWallet(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, payoutSvc)
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","wallet_address":"` + validAddr + `"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RegisterPayoutWallet(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -161,6 +165,7 @@ func TestWalletHandler_RegisterPayoutWallet(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, &mockPayoutWalletService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","wallet_address":"` + validAddr + `"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RegisterPayoutWallet(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -180,6 +185,7 @@ func TestWalletHandler_RegisterPayoutWallet(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, &mockPayoutWalletService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","wallet_address":"` + validAddr + `"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.RegisterPayoutWallet(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -202,6 +208,7 @@ func TestWalletHandler_VerifyPayoutWalletOtp(t *testing.T) {
 	t.Run("invalid json body", func(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, &mockPayoutWalletService{})
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.VerifyPayoutWalletOtp(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -215,6 +222,7 @@ func TestWalletHandler_VerifyPayoutWalletOtp(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, &mockPayoutWalletService{})
 		body := `{"tenant_id":"bad","tenant_user_id":"` + validUserID + `","user_wallet_id":"` + validWalletID + `","otp_code":"123456"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.VerifyPayoutWalletOtp(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -228,6 +236,7 @@ func TestWalletHandler_VerifyPayoutWalletOtp(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, &mockPayoutWalletService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"bad","user_wallet_id":"` + validWalletID + `","otp_code":"123456"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.VerifyPayoutWalletOtp(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -241,6 +250,7 @@ func TestWalletHandler_VerifyPayoutWalletOtp(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, &mockPayoutWalletService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","user_wallet_id":"bad","otp_code":"123456"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.VerifyPayoutWalletOtp(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -259,6 +269,7 @@ func TestWalletHandler_VerifyPayoutWalletOtp(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, payoutSvc)
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","user_wallet_id":"` + validWalletID + `","otp_code":"000000"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.VerifyPayoutWalletOtp(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -272,6 +283,7 @@ func TestWalletHandler_VerifyPayoutWalletOtp(t *testing.T) {
 		h := NewWalletHandler(log, &mockWalletService{}, &mockPayoutWalletService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","user_wallet_id":"` + validWalletID + `","otp_code":"123456"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.VerifyPayoutWalletOtp(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)

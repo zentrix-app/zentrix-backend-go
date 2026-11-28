@@ -183,3 +183,32 @@ func TestPG_AccountLockAllowsFKInserts(t *testing.T) {
 		t.Fatalf("account lock blocks FK inserts: %v", err)
 	}
 }
+
+func TestPG_StatementHistory(t *testing.T) {
+	_, pool, tenant, _ := pgSetup(t)
+	ctx := context.Background()
+	store := repository.NewStore(pool)
+
+	earliest, done, err := store.StatementHistory(ctx, tenant, "2026-10-01")
+	if err != nil || earliest != "" || len(done) != 0 {
+		t.Fatalf("empty history: %q %v %v", earliest, done, err)
+	}
+	for _, rec := range []entity.StatementRecord{
+		{StatementDate: "2026-09-20", Status: entity.StatementFailed},
+		{StatementDate: "2026-10-02", Status: entity.StatementProcessed},
+		{StatementDate: "2026-10-03", Status: entity.StatementPartial},
+		{StatementDate: "2026-10-04", Status: entity.StatementFailed},
+	} {
+		rec.TenantID, rec.Source = tenant, entity.StatementSourcePull
+		if err := store.RecordStatement(ctx, &rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	earliest, done, err = store.StatementHistory(ctx, tenant, "2026-10-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if earliest != "2026-09-20" || len(done) != 2 || !done["2026-10-02"] || !done["2026-10-03"] {
+		t.Fatalf("earliest %q done %v", earliest, done)
+	}
+}

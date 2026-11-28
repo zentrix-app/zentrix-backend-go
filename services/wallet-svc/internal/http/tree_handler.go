@@ -1,12 +1,16 @@
 package http
 
 import (
+	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	coremw "github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
@@ -114,6 +118,9 @@ func (h *TreeHandler) LinkReferral(ctx echo.Context) error {
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenant_user_id")
 	}
+	if denied, err := denyForeignBody(ctx, tID, tuID); denied {
+		return err
+	}
 
 	linkedUser, err := h.treeService.LinkReferral(ctx.Request().Context(), tID, tuID, body.ReferralCode)
 	if err != nil {
@@ -121,6 +128,60 @@ func (h *TreeHandler) LinkReferral(ctx echo.Context) error {
 	}
 
 	return response.Success(ctx, http.StatusOK, "referral link successful", linkedUser)
+}
+
+// GetMyNode godoc
+// @Summary Get My Tree Node
+// @Description Returns the caller's own role, referral code and upline link in the tenant tree. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.
+// @Tags Tree & Referrals
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.ResponseModel{data=dto.TreeMeResponse} "Tree node retrieved"
+// @Failure 400 {object} response.ResponseModel "Token has no tenant membership"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 404 {object} response.ResponseModel "Membership not found"
+// @Router /tree/me [get]
+func (h *TreeHandler) GetMyNode(ctx echo.Context) error {
+	caller, _ := ctx.Get(coremw.LocalsCaller).(*security.CallerClaims)
+	if caller == nil {
+		return response.Unauthorized(ctx, "Authentication required")
+	}
+	if caller.TenantID == uuid.Nil || caller.TenantUserID == uuid.Nil {
+		return response.BadRequest(ctx, "token has no tenant membership")
+	}
+
+	tu, err := h.treeService.GetMembership(ctx.Request().Context(), caller.TenantID, caller.TenantUserID)
+	if errors.Is(err, service.ErrMembershipNotFound) {
+		return response.NotFound(ctx, "tenant membership not found")
+	}
+	if err != nil {
+		h.logger.Error("failed to get tree node", logger.Error(err))
+		return response.InternalError(ctx, "failed to get tree node", err)
+	}
+
+	return response.Success(ctx, http.StatusOK, "tree node retrieved", toTreeMeResponse(tu))
+}
+
+// toTreeMeResponse maps a membership to the /tree/me contract; F2 never exposes a referral code.
+func toTreeMeResponse(tu *entity.TenantUser) dto.TreeMeResponse {
+	resp := dto.TreeMeResponse{
+		TenantID:     tu.TenantID.String(),
+		TenantUserID: tu.ID.String(),
+		Role:         tu.Role,
+	}
+	if tu.Role != entity.RoleF2 && tu.ReferralCode != nil {
+		code := *tu.ReferralCode
+		resp.ReferralCode = &code
+	}
+	if tu.ParentTenantUserID != nil {
+		parent := tu.ParentTenantUserID.String()
+		resp.ParentTenantUserID = &parent
+	}
+	if tu.LinkedAt != nil {
+		linked := tu.LinkedAt.UTC().Format(time.RFC3339)
+		resp.LinkedAt = &linked
+	}
+	return resp
 }
 
 // GetDownline godoc

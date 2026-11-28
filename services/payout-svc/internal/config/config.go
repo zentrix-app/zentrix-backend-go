@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
 	"gopkg.in/yaml.v3"
@@ -63,7 +64,38 @@ type BlockchainConfig struct {
 	USDTDecimals          int32  `yaml:"usdt_decimals"`
 	RequiredConfirmations int64  `yaml:"required_confirmations"`
 	TimeoutMinutes        int    `yaml:"timeout_minute"`
-	ChainID               int64  `yaml:"chain_id"`
+	// ChainID 0 means use whatever the RPC reports; a non-zero value must match it.
+	ChainID int64 `yaml:"chain_id"`
+	// MaxPayoutAmount and DailyPayoutLimit mirror the vault's maxPayoutAmount / dailyPayoutLimit (gross USDT).
+	MaxPayoutAmount  string `yaml:"max_payout_amount"`
+	DailyPayoutLimit string `yaml:"daily_payout_limit"`
+}
+
+// Defaults match the deployed testnet vault (zentrix-contract/docs/testnet.md).
+const (
+	defaultMaxPayoutAmount  = "1000"
+	defaultDailyPayoutLimit = "5000"
+)
+
+// MaxPayout returns the per-payout gross cap.
+func (c *BlockchainConfig) MaxPayout() decimal.Decimal {
+	return mustPositiveDecimal(c.MaxPayoutAmount, defaultMaxPayoutAmount)
+}
+
+// DailyLimit returns the per-UTC-day gross cap across all payouts.
+func (c *BlockchainConfig) DailyLimit() decimal.Decimal {
+	return mustPositiveDecimal(c.DailyPayoutLimit, defaultDailyPayoutLimit)
+}
+
+func mustPositiveDecimal(raw, fallback string) decimal.Decimal {
+	if raw == "" {
+		raw = fallback
+	}
+	d, err := decimal.NewFromString(raw)
+	if err != nil || !d.IsPositive() {
+		return decimal.RequireFromString(fallback)
+	}
+	return d
 }
 
 func (c *BlockchainConfig) TimeoutDuration() time.Duration {
@@ -162,8 +194,16 @@ func LoadConfig() *Config {
 			config.Blockchain.ChainID = val
 		}
 	}
-	if config.Blockchain.ChainID <= 0 {
-		config.Blockchain.ChainID = 56 // Default BSC Mainnet
+	if config.Blockchain.ChainID < 0 {
+		config.Blockchain.ChainID = 0
+	}
+
+	config.Blockchain.MaxPayoutAmount = getEnv("PAYOUT_MAX_AMOUNT", defaultString(config.Blockchain.MaxPayoutAmount, defaultMaxPayoutAmount))
+	config.Blockchain.DailyPayoutLimit = getEnv("PAYOUT_DAILY_LIMIT", defaultString(config.Blockchain.DailyPayoutLimit, defaultDailyPayoutLimit))
+	for name, raw := range map[string]string{"PAYOUT_MAX_AMOUNT": config.Blockchain.MaxPayoutAmount, "PAYOUT_DAILY_LIMIT": config.Blockchain.DailyPayoutLimit} {
+		if d, err := decimal.NewFromString(raw); err != nil || !d.IsPositive() {
+			log.Fatalf("payout-svc: %s must be a positive decimal, got %q", name, raw)
+		}
 	}
 
 	if rc := os.Getenv("REQUIRED_CONFIRMATIONS"); rc != "" {

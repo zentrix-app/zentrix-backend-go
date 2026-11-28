@@ -49,9 +49,9 @@ func NewTradeQueryService(
 }
 
 func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID, ticket string) (*dto.TradeDetailResponse, error) {
-	viewer, err := s.tenantUserRepo.FindByID(ctx, viewerTenantUserID)
+	viewer, err := s.findViewer(ctx, tenantID, viewerTenantUserID)
 	if err != nil {
-		return nil, ErrViewerNotFound
+		return nil, err
 	}
 
 	trade, err := s.txRepo.FindByExternalID(ctx, tenantID, ticket)
@@ -289,9 +289,9 @@ func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTena
 	if limit <= 0 {
 		limit = 20
 	}
-	viewer, err := s.tenantUserRepo.FindByID(ctx, viewerTenantUserID)
+	viewer, err := s.findViewer(ctx, tenantID, viewerTenantUserID)
 	if err != nil {
-		return nil, ErrViewerNotFound
+		return nil, err
 	}
 
 	var txList []*entity.Transaction
@@ -337,9 +337,13 @@ func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTena
 }
 
 func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID) (*dto.OverviewAnalyticsResponse, error) {
-	viewer, err := s.tenantUserRepo.FindByID(ctx, viewerTenantUserID)
+	viewer, err := s.findViewer(ctx, tenantID, viewerTenantUserID)
 	if err != nil {
-		return nil, ErrViewerNotFound
+		return nil, err
+	}
+	scope, err := s.resolveTradeScope(ctx, viewer)
+	if err != nil {
+		return nil, err
 	}
 
 	// Available balance
@@ -349,8 +353,8 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 		availableBal = walletAcc.AvailableBalance
 	}
 
-	// Aggregated commissions
-	recentTrades, _ := s.txRepo.ListByTenant(ctx, tenantID, 100, 0)
+	// Volume and clawbacks only from the viewer's own scope (user-spec §1)
+	recentTrades, _ := s.listScopedTrades(ctx, tenantID, scope, 100)
 	totalVol := decimal.Zero
 	for _, t := range recentTrades {
 		if t.Type == entity.TransactionTypeTrade {
@@ -372,8 +376,7 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 			f2Count = len(f2Children)
 		}
 	} else if viewer.Role == entity.RoleF1 {
-		f2Children, _ := s.tenantUserRepo.FindChildren(ctx, viewer.ID)
-		f2Count = len(f2Children)
+		f2Count = len(scope.userIDs) - 1
 	}
 
 	actualProfit := availableBal
@@ -387,8 +390,8 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	since30 := now.AddDate(0, 0, -30)
 	prevSince30 := now.AddDate(0, 0, -60)
 
-	curVol, _ := s.txRepo.GetPeriodVolumeSum(ctx, tenantID, since30, now)
-	prevVol, _ := s.txRepo.GetPeriodVolumeSum(ctx, tenantID, prevSince30, since30)
+	curVol, _ := s.scopedVolumeSum(ctx, tenantID, scope, since30, now)
+	prevVol, _ := s.scopedVolumeSum(ctx, tenantID, scope, prevSince30, since30)
 	volChangePct := decimal.Zero
 	if prevVol.IsPositive() {
 		volChangePct = curVol.Sub(prevVol).Div(prevVol).Mul(decimal.NewFromInt(100)).Round(1)
@@ -530,6 +533,9 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	for _, t := range recentTrades {
 		if t.Type == entity.TransactionTypeClawback {
 			amt := t.RebateUsd
+			if !scope.tenantWide {
+				amt = s.scopedClawbackAmount(ctx, t.ID, viewer)
+			}
 			actions = append(actions, dto.ActionItemDTO{
 				ID:       "clawback-" + t.ExternalTransactionID,
 				Kind:     "clawback",
@@ -552,6 +558,82 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 		Split:            split,
 		Actions:          actions,
 	}, nil
+}
+
+// findViewer loads the viewer and rejects a membership outside the requested tenant.
+func (s *tradeQueryService) findViewer(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, error) {
+	viewer, err := s.tenantUserRepo.FindByID(ctx, viewerTenantUserID)
+	if err != nil {
+		return nil, ErrViewerNotFound
+	}
+	if viewer.TenantID != tenantID {
+		return nil, ErrTradeAccessDenied
+	}
+	return viewer, nil
+}
+
+// tradeScope is whose trades a viewer may aggregate: the whole tenant (F0) or the listed users.
+type tradeScope struct {
+	tenantWide bool
+	userIDs    []uuid.UUID
+}
+
+// resolveTradeScope applies user-spec §1: F0 whole tree, F1 self + own F2s, F2 own trades.
+func (s *tradeQueryService) resolveTradeScope(ctx context.Context, viewer *entity.TenantUser) (tradeScope, error) {
+	switch viewer.Role {
+	case entity.RoleF0:
+		return tradeScope{tenantWide: true}, nil
+	case entity.RoleF1:
+		ids := []uuid.UUID{viewer.ID}
+		children, err := s.tenantUserRepo.FindChildren(ctx, viewer.ID)
+		if err != nil {
+			return tradeScope{}, fmt.Errorf("find F1 children: %w", err)
+		}
+		for _, c := range children {
+			ids = append(ids, c.ID)
+		}
+		return tradeScope{userIDs: ids}, nil
+	case entity.RoleF2:
+		return tradeScope{userIDs: []uuid.UUID{viewer.ID}}, nil
+	}
+	return tradeScope{}, ErrTradeAccessDenied
+}
+
+func (s *tradeQueryService) listScopedTrades(ctx context.Context, tenantID uuid.UUID, scope tradeScope, limit int) ([]*entity.Transaction, error) {
+	switch {
+	case scope.tenantWide:
+		return s.txRepo.ListByTenant(ctx, tenantID, limit, 0)
+	case len(scope.userIDs) == 1:
+		return s.txRepo.ListByTenantUser(ctx, tenantID, scope.userIDs[0], limit, 0)
+	case len(scope.userIDs) > 1:
+		return s.txRepo.ListByDownlines(ctx, tenantID, scope.userIDs, limit, 0)
+	}
+	return nil, nil
+}
+
+func (s *tradeQueryService) scopedVolumeSum(ctx context.Context, tenantID uuid.UUID, scope tradeScope, from, to time.Time) (decimal.Decimal, error) {
+	if scope.tenantWide {
+		return s.txRepo.GetPeriodVolumeSum(ctx, tenantID, from, to)
+	}
+	return s.txRepo.GetPeriodVolumeSumByUsers(ctx, tenantID, scope.userIDs, from, to)
+}
+
+// scopedClawbackAmount is the viewer's share of a clawback: F1 the branch slices, F2 its own slice.
+func (s *tradeQueryService) scopedClawbackAmount(ctx context.Context, clawbackTxID uuid.UUID, viewer *entity.TenantUser) decimal.Decimal {
+	slices, err := s.commRepo.FindByTransactionID(ctx, clawbackTxID)
+	if err != nil {
+		return decimal.Zero
+	}
+	total := decimal.Zero
+	for _, c := range slices {
+		switch {
+		case viewer.Role == entity.RoleF1 && c.Role != entity.RoleF0:
+			total = total.Add(c.CommissionAmount)
+		case viewer.Role == entity.RoleF2 && c.BeneficiaryTenantUserID == viewer.ID:
+			total = total.Add(c.CommissionAmount)
+		}
+	}
+	return total
 }
 
 func formatNameHelper(fullName string) (shortName string, initials string) {

@@ -237,7 +237,14 @@ func (m *JWTManager) ParseClaims(tokenString string) (jwt.MapClaims, error) {
 	if m == nil || m.publicKey == nil {
 		return nil, ErrMissingKey
 	}
-	tokenString = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(tokenString), "Bearer "))
+	return m.parseCompact(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(tokenString), "Bearer ")))
+}
+
+// parseCompact verifies a compact JWT exactly as given, without any normalization.
+func (m *JWTManager) parseCompact(tokenString string) (jwt.MapClaims, error) {
+	if m == nil || m.publicKey == nil {
+		return nil, ErrMissingKey
+	}
 	if tokenString == "" {
 		return nil, ErrEmptyToken
 	}
@@ -303,6 +310,51 @@ func (m *JWTManager) ExtractAdminRefreshClaims(tokenString string) (adminID stri
 		return "", "", err
 	}
 	return adminFromClaims(claims)
+}
+
+// RefreshClaims is the verified content of a user or admin refresh token.
+type RefreshClaims struct {
+	TokenType string
+	// ID is the jti claim; revocation must key on it, never on the raw token string.
+	ID        string
+	ExpiresAt time.Time
+	User      *UserTokenClaims // set for TokenTypeRefresh
+	AdminID   string           // set for TokenTypeAdminRefresh
+	AdminRole string
+}
+
+// ParseRefreshToken strictly verifies a raw refresh token: no "Bearer " prefix or whitespace, jti required.
+func (m *JWTManager) ParseRefreshToken(tokenString string) (*RefreshClaims, error) {
+	if tokenString != strings.TrimSpace(tokenString) || strings.HasPrefix(tokenString, "Bearer ") {
+		return nil, ErrInvalidToken
+	}
+	claims, err := m.parseCompact(tokenString)
+	if err != nil {
+		return nil, err
+	}
+	jti, _ := claims[claimJWTID].(string)
+	if jti == "" {
+		return nil, fmt.Errorf("%w: missing jti", ErrInvalidToken)
+	}
+	exp, err := claims.GetExpirationTime()
+	if err != nil || exp == nil {
+		return nil, fmt.Errorf("%w: missing exp", ErrInvalidToken)
+	}
+	tokenType, _ := claims[claimTokenType].(string)
+	out := &RefreshClaims{TokenType: tokenType, ID: jti, ExpiresAt: exp.Time}
+	switch tokenType {
+	case TokenTypeRefresh:
+		if out.User, err = userFromClaims(claims); err != nil {
+			return nil, err
+		}
+	case TokenTypeAdminRefresh:
+		if out.AdminID, out.AdminRole, err = adminFromClaims(claims); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrWrongTokenType, tokenType)
+	}
+	return out, nil
 }
 
 // TokenType returns the verified token_type of a token (for routing a refresh

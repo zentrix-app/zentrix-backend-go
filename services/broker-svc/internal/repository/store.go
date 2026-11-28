@@ -66,6 +66,10 @@ func (s *Store) RecordStatement(ctx context.Context, rec *entity.StatementRecord
 	return s.BrokerStatements.RecordStatement(ctx, rec)
 }
 
+func (s *Store) StatementHistory(ctx context.Context, tenantID uuid.UUID, from string) (string, map[string]bool, error) {
+	return s.BrokerStatements.StatementHistory(ctx, tenantID, from)
+}
+
 func (s *Store) ListPartners(ctx context.Context, tenantID uuid.UUID) ([]entity.PartnerView, error) {
 	return s.BrokerClients.ListPartners(ctx, tenantID)
 }

@@ -9,6 +9,8 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	coremw "github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
@@ -170,6 +172,14 @@ type mockTreeService struct {
 	getDownlineFn    func(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error)
 	getUnlinkedFn    func(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
 	registerTraderFn func(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error)
+	getMembershipFn  func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.TenantUser, error)
+}
+
+func (m *mockTreeService) GetMembership(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.TenantUser, error) {
+	if m.getMembershipFn != nil {
+		return m.getMembershipFn(ctx, tenantID, tenantUserID)
+	}
+	return &entity.TenantUser{ID: tenantUserID, TenantID: tenantID, Role: entity.RoleF2}, nil
 }
 
 func (m *mockTreeService) CreateF0(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string) (*entity.TenantUser, error) {
@@ -218,4 +228,11 @@ func newTestContext(method, path string, body io.Reader) (echo.Context, *httptes
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 	return c, rec
+}
+
+// asMember sets a non-admin caller whose token names the given membership.
+func asMember(c echo.Context, tenantID, tenantUserID string) {
+	c.Set(coremw.LocalsCaller, &security.CallerClaims{
+		UserID: 1, TenantID: uuid.MustParse(tenantID), TenantUserID: uuid.MustParse(tenantUserID),
+	})
 }

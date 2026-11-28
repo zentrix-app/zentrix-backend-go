@@ -5,17 +5,47 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"gopkg.in/yaml.v3"
 )
 
 // Config holds all wallet-svc configuration.
 type Config struct {
-	Environment string         `yaml:"environment"`
-	Server      ServerConfig   `yaml:"server"`
-	Logger      LoggerConfig   `yaml:"logger"`
-	Database    DatabaseConfig `yaml:"database"`
-	Auth        AuthConfig     `yaml:"auth"`
+	Environment string           `yaml:"environment"`
+	Server      ServerConfig     `yaml:"server"`
+	Logger      LoggerConfig     `yaml:"logger"`
+	Database    DatabaseConfig   `yaml:"database"`
+	Auth        AuthConfig       `yaml:"auth"`
+	Withdrawal  WithdrawalConfig `yaml:"withdrawal"`
+}
+
+// defaultMaxWithdrawal matches the deployed vault's maxPayoutAmount (zentrix-contract/docs/testnet.md).
+const defaultMaxWithdrawal = "1000"
+
+type WithdrawalConfig struct {
+	// MaxAmount caps one withdrawal (gross USDT); it must not exceed the vault's maxPayoutAmount.
+	MaxAmount string `yaml:"max_amount"`
+}
+
+// Max returns the parsed per-withdrawal cap, falling back to the default when unset or invalid.
+func (c WithdrawalConfig) Max() decimal.Decimal {
+	d, err := parsePositiveDecimal(c.MaxAmount)
+	if err != nil {
+		return decimal.RequireFromString(defaultMaxWithdrawal)
+	}
+	return d
+}
+
+func parsePositiveDecimal(raw string) (decimal.Decimal, error) {
+	d, err := decimal.NewFromString(raw)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	if !d.IsPositive() {
+		return decimal.Zero, strconv.ErrRange
+	}
+	return d, nil
 }
 
 type ServerConfig struct {
@@ -94,6 +124,11 @@ func LoadConfig() *Config {
 	}
 	if config.Database.ConnMaxLifetimeMinutes <= 0 {
 		config.Database.ConnMaxLifetimeMinutes = 5
+	}
+
+	config.Withdrawal.MaxAmount = getEnv("WITHDRAWAL_MAX_AMOUNT", defaultString(config.Withdrawal.MaxAmount, defaultMaxWithdrawal))
+	if _, err := parsePositiveDecimal(config.Withdrawal.MaxAmount); err != nil {
+		log.Fatalf("WITHDRAWAL_MAX_AMOUNT must be a positive decimal, got %q", config.Withdrawal.MaxAmount)
 	}
 
 	publicKey, err := security.LoadPEM(os.Getenv("AUTH_JWT_PUBLIC_KEY"), os.Getenv("AUTH_JWT_PUBLIC_KEY_FILE"))

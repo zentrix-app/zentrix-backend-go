@@ -1,6 +1,7 @@
 package blockchain
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,8 @@ type mockEVMClient struct {
 	balanceAtFn    func(ctx context.Context, account common.Address, blockNumber *big.Int) (*big.Int, error)
 	callContractFn func(ctx context.Context, msg ethereum.CallMsg, blockNumber *big.Int) ([]byte, error)
 	chainIDFn      func(ctx context.Context) (*big.Int, error)
+	decimals       uint8          // token decimals() answer, 18 when zero
+	vaultToken     common.Address // vault token() answer
 }
 
 func (m *mockEVMClient) TransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error) {
@@ -78,6 +81,16 @@ func (m *mockEVMClient) BalanceAt(ctx context.Context, account common.Address, b
 func (m *mockEVMClient) CallContract(ctx context.Context, msg ethereum.CallMsg, blockNumber *big.Int) ([]byte, error) {
 	if m.callContractFn != nil {
 		return m.callContractFn(ctx, msg, blockNumber)
+	}
+	switch {
+	case bytes.Equal(msg.Data, decimalsMethodID):
+		d := m.decimals
+		if d == 0 {
+			d = 18
+		}
+		return common.LeftPadBytes([]byte{d}, 32), nil
+	case bytes.Equal(msg.Data, tokenMethodID):
+		return common.LeftPadBytes(m.vaultToken.Bytes(), 32), nil
 	}
 	// 50,000 USDT = 50,000 * 10^18 wei
 	b, _ := new(big.Int).SetString("50000000000000000000000", 10)
@@ -326,7 +339,11 @@ func TestBscChainClient_SignPayout_Vault(t *testing.T) {
 	privHex, _ := testKeyAndAddress(t)
 	usdtAddr := "0x5FbDB2315678afecb367f032d93F642f64180aa3"
 	vaultAddr := "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512"
-	evm := &mockEVMClient{}
+	evm := &mockEVMClient{
+		decimals:   6,
+		vaultToken: common.HexToAddress(usdtAddr),
+		chainIDFn:  func(context.Context) (*big.Int, error) { return big.NewInt(97), nil },
+	}
 
 	client, err := NewBscChainClientWithEVM(evm, BscConfig{
 		HotWalletPrivateKey:  privHex,

@@ -27,15 +27,14 @@ func NewAuthHandler(log logger.Logger, authService service.AuthService) *AuthHan
 }
 
 // Login godoc
-// @Summary Legacy Login (User/Admin)
-// @Description Deprecated login endpoint. Admins will be authenticated; normal users must use SSO.
+// @Summary Legacy Login (disabled)
+// @Description Deprecated: always returns 410. Admins use /auth/admin/login with totp_code; users use broker SSO.
 // @Tags Auth
 // @Accept json
 // @Produce json
 // @Param request body dto.LoginRequest true "Login Credentials"
-// @Success 200 {object} response.ResponseModel "Login success"
 // @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 410 {object} response.ResponseModel "Legacy login disabled"
 // @Router /auth/login [post]
 func (h *AuthHandler) Login(ctx echo.Context) error {
 	var req dto.LoginRequest
@@ -62,7 +61,7 @@ func (h *AuthHandler) Login(ctx echo.Context) error {
 
 // AdminLogin godoc
 // @Summary Internal Admin Login with 2FA
-// @Description Authenticates system administrators and operators.
+// @Description Authenticates system administrators and operators with email, password and a TOTP code (totp_code).
 // @Tags Auth
 // @Accept json
 // @Produce json
@@ -245,7 +244,7 @@ func (h *AuthHandler) GetProfile(ctx echo.Context) error {
 
 func mapAuthError(ctx echo.Context, err error) error {
 	switch {
-	case errors.Is(err, service.ErrWrongPassword),
+	case errors.Is(err, service.ErrInvalidCredentials),
 		errors.Is(err, service.ErrUserNotFound),
 		errors.Is(err, service.ErrUnauthorized),
 		errors.Is(err, service.ErrSSOFailed):
@@ -255,6 +254,8 @@ func mapAuthError(ctx echo.Context, err error) error {
 		errors.Is(err, service.ErrSSOEmailRequired),
 		errors.Is(err, service.ErrSSOEmailNotVerified):
 		return response.Error(ctx, http.StatusForbidden, err.Error(), err)
+	case errors.Is(err, service.ErrLegacyLoginDisabled):
+		return response.Error(ctx, http.StatusGone, err.Error(), err)
 	case errors.Is(err, service.ErrSSOConflict):
 		return response.Error(ctx, http.StatusConflict, err.Error(), err)
 	case errors.Is(err, service.ErrSSOProviderError):

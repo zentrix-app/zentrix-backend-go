@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 )
@@ -57,7 +58,20 @@ const (
 	`
 	sqlTouch       = `UPDATE payout_transactions SET updated_at = $2 WHERE withdrawal_id = $1`
 	sqlCountActive = `SELECT count(*) FROM payout_transactions WHERE status IN ('SIGNING', 'BROADCAST')`
+	// Every signed payout that may still consume the vault's daily limit; a FAILED one never moved funds.
+	sqlSumSignedSince = `
+		SELECT COALESCE(SUM(amount), 0) FROM payout_transactions
+		WHERE broadcast_at >= $1 AND tx_hash <> '' AND status <> 'FAILED'
+	`
+	sqlSignerLock   = `SELECT pg_advisory_lock($1)`
+	sqlSignerUnlock = `SELECT pg_advisory_unlock($1)`
 )
+
+// signerLockKey is the cluster-wide advisory lock that serializes nonce allocation for the hot wallet.
+const signerLockKey int64 = 0x7a6e7478_70617931
+
+// signerUnlockTimeout bounds the unlock, which must run even if the caller's ctx expired.
+const signerUnlockTimeout = 5 * time.Second
 
 // Transition moves a payout to Status if it is still in one of From.
 type Transition struct {
@@ -84,14 +98,20 @@ type PayoutRepository interface {
 	Touch(ctx context.Context, withdrawalID uuid.UUID, at time.Time) error
 	FindByID(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error)
 	CountActive(ctx context.Context) (int, error)
+	// SumSignedSince totals the gross amount of signed, not FAILED payouts broadcast at or after since.
+	SumSignedSince(ctx context.Context, since time.Time) (decimal.Decimal, error)
+	// WithSignerLock runs fn under the cluster-wide signer lock so signing never interleaves across replicas.
+	WithSignerLock(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
 type payoutRepository struct {
 	pool *pgxpool.Pool
+	// signerSlot keeps at most one goroutine per process holding a pool connection while waiting for the lock.
+	signerSlot chan struct{}
 }
 
 func NewPayoutRepository(pool *pgxpool.Pool) PayoutRepository {
-	return &payoutRepository{pool: pool}
+	return &payoutRepository{pool: pool, signerSlot: make(chan struct{}, 1)}
 }
 
 func (r *payoutRepository) WithinTransaction(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -167,6 +187,40 @@ func (r *payoutRepository) CountActive(ctx context.Context) (int, error) {
 	var n int
 	err := r.exec(ctx).QueryRow(ctx, sqlCountActive).Scan(&n)
 	return n, err
+}
+
+func (r *payoutRepository) SumSignedSince(ctx context.Context, since time.Time) (decimal.Decimal, error) {
+	var total decimal.Decimal
+	err := r.exec(ctx).QueryRow(ctx, sqlSumSignedSince, since).Scan(&total)
+	return total, err
+}
+
+func (r *payoutRepository) WithSignerLock(ctx context.Context, fn func(ctx context.Context) error) error {
+	select {
+	case r.signerSlot <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-r.signerSlot }()
+
+	conn, err := r.pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, sqlSignerLock, signerLockKey); err != nil {
+		// The lock may have been granted before the error; closing the session releases it.
+		_ = conn.Conn().Close(context.WithoutCancel(ctx))
+		return err
+	}
+	defer func() {
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), signerUnlockTimeout)
+		defer cancel()
+		if _, err := conn.Exec(uctx, sqlSignerUnlock, signerLockKey); err != nil {
+			_ = conn.Conn().Close(uctx)
+		}
+	}()
+	return fn(ctx)
 }
 
 func (r *payoutRepository) mustAffect(tag pgconn.CommandTag, err error) error {
