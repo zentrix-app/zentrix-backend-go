@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
@@ -24,7 +25,7 @@ type AuthService interface {
 	RefreshToken(ctx context.Context, req *dto.RefreshTokenRequest) (*dto.RefreshTokenResponse, error)
 	Logout(ctx context.Context, req *dto.LogoutRequest) error
 	Login(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error)
-	GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error)
+	GetProfile(ctx context.Context, userID uint, tenantUserID ...*uuid.UUID) (*dto.GetProfileResponse, error)
 }
 
 type authService struct {
@@ -175,7 +176,7 @@ func (s *authService) Login(ctx context.Context, req *dto.LoginRequest) (*dto.Lo
 	return nil, ErrLegacyLoginDisabled
 }
 
-func (s *authService) GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error) {
+func (s *authService) GetProfile(ctx context.Context, userID uint, tenantUserID ...*uuid.UUID) (*dto.GetProfileResponse, error) {
 	user, err := s.userRepo.FindByID(ctx, uint64(userID))
 	if err != nil {
 		if errors.Is(err, repository.ErrUserNotFound) {
@@ -185,11 +186,30 @@ func (s *authService) GetProfile(ctx context.Context, userID uint) (*dto.GetProf
 		return nil, ErrDBError
 	}
 
-	return &dto.GetProfileResponse{
+	res := &dto.GetProfileResponse{
 		ID:            user.ID,
 		Email:         user.Email,
 		Name:          user.Name,
 		EmailVerified: user.EmailVerified,
 		Status:        user.Status,
-	}, nil
+	}
+
+	if len(tenantUserID) > 0 && tenantUserID[0] != nil && *tenantUserID[0] != uuid.Nil {
+		profile, err := s.tenantUserRepo.FindProfileByID(ctx, *tenantUserID[0])
+		if err == nil && profile != nil {
+			res.Role = profile.Role
+			res.TenantID = &profile.TenantID
+			res.TenantUserID = &profile.ID
+			if profile.ReferralCode != nil {
+				res.ReferralCode = *profile.ReferralCode
+			}
+			if profile.ParentReferralCode != nil {
+				res.ParentReferralCode = *profile.ParentReferralCode
+			}
+			res.LinkedAt = profile.LinkedAt
+			res.IsLinked = profile.Role == entity.RoleF0 || profile.ParentTenantUserID != nil || profile.LinkedAt != nil
+		}
+	}
+
+	return res, nil
 }

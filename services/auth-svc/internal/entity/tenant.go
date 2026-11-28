@@ -51,3 +51,16 @@ type TenantUser struct {
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
 }
+
+// TenantUserProfile contains detailed membership and upline referral information.
+type TenantUserProfile struct {
+	ID                 uuid.UUID  `json:"id"`
+	TenantID           uuid.UUID  `json:"tenant_id"`
+	UserID             uint64     `json:"user_id"`
+	ExternalUserUUID   string     `json:"external_user_uuid"`
+	Role               string     `json:"role"`
+	ReferralCode       *string    `json:"referral_code,omitempty"`
+	ParentTenantUserID *uuid.UUID `json:"parent_tenant_user_id,omitempty"`
+	ParentReferralCode *string    `json:"parent_referral_code,omitempty"`
+	LinkedAt           *time.Time `json:"linked_at,omitempty"`
+}
