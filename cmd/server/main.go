@@ -22,6 +22,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	authModule "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/module"
 	notifModule "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/module"
 	payoutModule "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/module"
@@ -302,14 +303,18 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
 
 	e.GET("/", func(c echo.Context) error {
 		accept := c.Request().Header.Get("Accept")
-		if strings.Contains(accept, "application/json") {
-			return c.JSON(http.StatusOK, map[string]any{
+		swaggerEnabled := middleware.IsSwaggerEnabled()
+		if strings.Contains(accept, "application/json") || !swaggerEnabled {
+			resp := map[string]any{
 				"name":    "Zentrix Modular Monolith API Gateway",
 				"status":  "UP",
-				"docs":    "/swagger/index.html",
 				"health":  "/health",
 				"version": "v1",
-			})
+			}
+			if swaggerEnabled {
+				resp["docs"] = "/swagger/index.html"
+			}
+			return c.JSON(http.StatusOK, resp)
 		}
 		return c.Redirect(http.StatusFound, "/swagger/index.html")
 	})

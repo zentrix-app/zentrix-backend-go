@@ -20,7 +20,6 @@ type Handlers struct {
 // test-send dispatches emails/alerts to arbitrary addresses/chats (anti-spam protection),
 // and preview allows administrative inspection of rendered templates.
 func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvider string, log logger.Logger, jwtManager *security.JWTManager) {
-	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("notification")))
 	e.GET("/swagger/notification", func(c echo.Context) error {
 		return c.Redirect(http.StatusMovedPermanently, "/swagger/notification/index.html")
 	})

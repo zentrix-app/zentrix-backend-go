@@ -30,7 +30,6 @@ func SetupRoutes(
 	jwtManager *security.JWTManager,
 	tenantUserRepo repository.TenantUserRepository,
 ) {
-	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("wallet")))
 	e.GET("/swagger/wallet", func(c echo.Context) error {
 		return c.Redirect(http.StatusMovedPermanently, "/swagger/wallet/index.html")
 	})

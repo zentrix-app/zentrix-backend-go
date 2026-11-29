@@ -30,8 +30,8 @@ func TestSwaggerRoutes(t *testing.T) {
 	e := echo.New()
 	SetupRoutes(e, Handlers{}, nil, nil)
 
-	t.Run("redirects /swagger to /swagger/index.html", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/swagger", nil)
+	t.Run("redirects /swagger/auth to /swagger/auth/index.html", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/swagger/auth", nil)
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 
@@ -39,13 +39,13 @@ func TestSwaggerRoutes(t *testing.T) {
 			t.Fatalf("expected status 301, got %d", rec.Code)
 		}
 		location := rec.Header().Get("Location")
-		if location != "/swagger/index.html" {
-			t.Fatalf("expected redirect to /swagger/index.html, got %q", location)
+		if location != "/swagger/auth/index.html" {
+			t.Fatalf("expected redirect to /swagger/auth/index.html, got %q", location)
 		}
 	})
 
-	t.Run("serves /swagger/index.html", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/swagger/index.html", nil)
+	t.Run("serves /swagger/auth/index.html", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/swagger/auth/index.html", nil)
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 
@@ -54,8 +54,8 @@ func TestSwaggerRoutes(t *testing.T) {
 		}
 	})
 
-	t.Run("serves /swagger/doc.json", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/swagger/doc.json", nil)
+	t.Run("serves /swagger/auth/doc.json", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/swagger/auth/doc.json", nil)
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 

@@ -90,6 +90,7 @@ func TestSwaggerPortalModuleWrapper(t *testing.T) {
 
 	// Test root GET / redirects to Swagger portal by default
 	{
+		t.Setenv("SWAGGER_ENABLED", "true")
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
@@ -98,6 +99,17 @@ func TestSwaggerPortalModuleWrapper(t *testing.T) {
 		}
 		if loc := rec.Header().Get("Location"); loc != "/swagger/index.html" {
 			t.Errorf("expected Location /swagger/index.html, got %s", loc)
+		}
+	}
+
+	// Test root GET / when Swagger is disabled returns JSON without redirect
+	{
+		t.Setenv("SWAGGER_ENABLED", "false")
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected 200 OK for root / when swagger disabled, got %d", rec.Code)
 		}
 	}
 

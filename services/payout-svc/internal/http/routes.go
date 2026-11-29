@@ -21,7 +21,6 @@ type Handlers struct {
 // - Authenticated: GET /api/v1/payouts/:withdrawal_id (User or Admin token, IDOR-protected)
 // - Admin-only: GET /api/v1/payouts/hot-wallet/balance (NEEDS_REVIEW is settled in wallet-svc)
 func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string, appLogger logger.Logger, jwtManager *security.JWTManager) {
-	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("payout")))
 	e.GET("/swagger/payout", func(c echo.Context) error {
 		return c.Redirect(http.StatusMovedPermanently, "/swagger/payout/index.html")
 	})
