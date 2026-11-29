@@ -90,27 +90,27 @@
 ---
 
 ### Phase 3: Dọn Dẹp Triệt Để "Tàn Dư" Trên `zentrix-backend-go` (Cleanup)
-- [ ] **3.1. Gỡ bỏ khỏi `go.work`:**
+- [x] **3.1. Gỡ bỏ khỏi `go.work`:**
   - Xóa dòng `./services/broker-svc`.
   - Xóa dòng `./tools/broker-sim`.
-- [ ] **3.2. Xóa các thư mục nguồn:**
+- [x] **3.2. Xóa các thư mục nguồn:**
   - `rm -rf services/broker-svc`
   - `rm -rf tools/broker-sim`
   - `rm -rf bin/broker-svc bin/broker-sim`
-- [ ] **3.3. Dọn `cmd/server` (Monoservice):**
+- [x] **3.3. Dọn `cmd/server` (Monoservice):**
   - Gỡ bỏ import `brokerModule "github.com/zentrix-app/zentrix-backend-go/services/broker-svc/module"`.
   - Xóa `brokerMod` khởi tạo trong `cmd/server/main.go`.
   - Xóa cấu hình routes `/swagger/broker/*` và tenant seed cho simulator trong `cmd/server/main.go`.
   - Xóa `replace github.com/zentrix-app/zentrix-backend-go/services/broker-svc` khỏi `cmd/server/go.mod`.
   - Dọn các e2e test liên quan đến webhook broker trực tiếp trong `cmd/server/e2e_integration_test.go`.
-- [ ] **3.4. Dọn `Makefile`:**
+- [x] **3.4. Dọn `Makefile`:**
   - Bỏ `broker-svc` khỏi biến `SERVICES`.
   - Bỏ `tools/broker-sim` khỏi biến `TEST_MODULES`.
   - Xóa các task: `run-broker-sim`, `sim-login`, build `bin/broker-sim`, seed simulator.
   - Cập nhật task `swag` (bỏ generate docs cho `broker-svc`).
-- [ ] **3.5. Dọn Nginx Ingress & Environment:**
-  - Điều chỉnh proxy route `/api/v1/brokers/*` trong Nginx Ingress trỏ sang container/host của `zentrix-broker-svc` mới (thay vì trỏ vào `zentrix-server:8080`).
-  - Gỡ bỏ các biến môi trường không dùng trong `.env` (`BROKER_CODE`, `BROKER_NAME`, `.sim.env`).
+- [x] **3.5. Dọn Nginx Ingress & Environment:**
+  - Gỡ bỏ zone `broker_webhook_zone` và routing proxy webhook thừa khỏi Nginx Ingress [infra/nginx/nginx.conf](infra/nginx/nginx.conf).
+  - Dọn dẹp biến môi trường `BROKER_WEBHOOK_SECRETS` trong `docker-compose.yml` và `.env.example`.
 
 ---
 
