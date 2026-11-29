@@ -23,7 +23,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	authModule "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/module"
-	brokerModule "github.com/zentrix-app/zentrix-backend-go/services/broker-svc/module"
 	notifModule "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/module"
 	payoutModule "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/module"
 	walletModule "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/module"
@@ -125,14 +124,6 @@ func main() {
 		log.Fatalf("failed to initialize wallet module: %v", err)
 	}
 
-	brokerMod, err := brokerModule.New(
-		brokerModule.WithDatabase(sharedPool),
-		brokerModule.WithPublisher(sharedBus),
-	)
-	if err != nil {
-		log.Fatalf("failed to initialize broker module: %v", err)
-	}
-
 	payoutMod, err := payoutModule.New(
 		payoutModule.WithDatabase(sharedPool),
 		payoutModule.WithBus(sharedBus, sharedBus),
@@ -186,7 +177,6 @@ func main() {
 	if err := app.Run(ctx, cfg,
 		authMod,
 		walletMod,
-		brokerMod,
 		payoutMod,
 		notifMod,
 		monolithHealthWrapper,
@@ -231,7 +221,7 @@ func (h *healthModuleWrapper) Mount(e *echo.Echo) {
 			"status":   "UP",
 			"database": dbStatus,
 			"mode":     "monoservice",
-			"modules":  []string{"auth", "wallet", "broker", "payout", "notification"},
+			"modules":  []string{"auth", "wallet", "payout", "notification"},
 			"time":     time.Now().UTC().Format(time.RFC3339),
 		})
 	})
@@ -286,13 +276,6 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
                 <div>
                     <h2>Wallet Service API</h2>
                     <p>Balance, Financial Ledger (6-decimal floor), Outbox Withdrawals, Payout Wallets.</p>
-                </div>
-                <span class="badge">Open Swagger UI &rarr;</span>
-            </a>
-            <a class="card" href="/swagger/broker/index.html">
-                <div>
-                    <h2>Broker Service API</h2>
-                    <p>Tenant Management, HMAC Push Webhook Ingestion, MT5/cTrader Trade Reports.</p>
                 </div>
                 <span class="badge">Open Swagger UI &rarr;</span>
             </a>
