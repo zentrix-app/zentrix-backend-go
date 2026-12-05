@@ -24,6 +24,7 @@ permissions:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: zentrix-app/zentrix-server
+  MIGRATE_IMAGE_NAME: zentrix-app/zentrix-migrate
 
 jobs:
   # ----------------------------------------------------------------------------
@@ -31,7 +32,7 @@ jobs:
   # ----------------------------------------------------------------------------
   build-and-push:
     name: Build & Push Staging Image
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     outputs:
       deploy_tag: ${{ steps.version_calc.outputs.deploy_tag }}
@@ -85,6 +86,27 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Extract Staging Migrate Docker metadata
+        id: meta_migrate
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.MIGRATE_IMAGE_NAME }}
+          tags: |
+            type=raw,value=${{ steps.version_calc.outputs.deploy_tag }}
+            type=raw,value=stag-latest
+
+      - name: Build and Push Staging Migrate Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          target: runner-migrate
+          push: true
+          tags: ${{ steps.meta_migrate.outputs.tags }}
+          labels: ${{ steps.meta_migrate.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   # ----------------------------------------------------------------------------
   # Job 2: Deploy to Staging VPS via SSH
   # ----------------------------------------------------------------------------
@@ -92,14 +114,31 @@ jobs:
     name: Deploy to Staging VPS
     needs: build-and-push
     runs-on: ubuntu-latest
+    env:
+      DEPLOY_PATH: ${{ secrets.STAG_VPS_DEPLOY_PATH || '/opt/zentrix-backend-go/staging' }}
     steps:
+      - name: Checkout Deployment Files
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Sync Staging Runtime Files to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.STAG_VPS_SSH_HOST || secrets.VPS_SSH_HOST }}
+          port: ${{ secrets.STAG_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
+          username: ${{ secrets.STAG_VPS_SSH_USER || secrets.VPS_SSH_USER || 'dev' }}
+          key: ${{ secrets.STAG_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
+          source: "docker-compose.staging.yml,scripts/deploy-staging.sh,scripts/postgres/init-databases.sh,infra/nginx/nginx.staging.conf"
+          target: ${{ env.DEPLOY_PATH }}
+
       - name: Execute Staging Deployment on VPS via SSH
         uses: appleboy/ssh-action@v1.2.0
         env:
           TAG: ${{ needs.build-and-push.outputs.deploy_tag }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_ACTOR: ${{ github.actor }}
-          DEPLOY_PATH: ${{ secrets.STAG_VPS_DEPLOY_PATH || secrets.VPS_DEPLOY_PATH || '/home/dev/orca/workspaces/zentrix-backend-go/dev' }}
+          GH_TOKEN: ${{ secrets.GHCR_READ_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ secrets.GHCR_READ_USER || github.actor }}
+          DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
         with:
           host: ${{ secrets.STAG_VPS_SSH_HOST || secrets.VPS_SSH_HOST }}
           port: ${{ secrets.STAG_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
@@ -107,9 +146,12 @@ jobs:
           key: ${{ secrets.STAG_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
           envs: TAG,GH_TOKEN,GH_ACTOR,DEPLOY_PATH
           script: |
+            set -euo pipefail
             TARGET_DIR="${DEPLOY_PATH}"
             echo "==> Navigating to Staging deploy directory: ${TARGET_DIR}"
+            test -d "${TARGET_DIR}"
             cd "${TARGET_DIR}"
+            chmod +x scripts/deploy-staging.sh scripts/postgres/init-databases.sh
 
             echo "==> Authenticating Docker to GitHub Container Registry..."
             echo "${GH_TOKEN}" | docker login ghcr.io -u "${GH_ACTOR}" --password-stdin
