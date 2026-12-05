@@ -54,6 +54,9 @@ func (h *WithdrawalHandler) RequestWithdrawal(ctx echo.Context) error {
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenant_user_id")
 	}
+	if denied, err := denyForeignBody(ctx, tID, tuID); denied {
+		return err
+	}
 	uwID, err := uuid.Parse(body.UserWalletID)
 	if err != nil {
 		return response.BadRequest(ctx, "invalid user_wallet_id")

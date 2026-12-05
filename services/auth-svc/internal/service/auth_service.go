@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
@@ -22,7 +25,7 @@ type AuthService interface {
 	RefreshToken(ctx context.Context, req *dto.RefreshTokenRequest) (*dto.RefreshTokenResponse, error)
 	Logout(ctx context.Context, req *dto.LogoutRequest) error
 	Login(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error)
-	GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error)
+	GetProfile(ctx context.Context, userID uint, tenantUserID ...*uuid.UUID) (*dto.GetProfileResponse, error)
 }
 
 type authService struct {
@@ -35,6 +38,25 @@ type authService struct {
 	jwtManager     *security.JWTManager
 	tokenStore     TokenStore
 	logger         logger.Logger
+	// allowMissingAdminTOTP lets admins without an enrolled secret log in (local/development only).
+	allowMissingAdminTOTP bool
+}
+
+// Option configures optional AuthService behaviour.
+type Option func(*authService)
+
+// WithTokenStore sets the store used for refresh rotation, logout and TOTP replay.
+func WithTokenStore(ts TokenStore) Option {
+	return func(s *authService) {
+		if ts != nil {
+			s.tokenStore = ts
+		}
+	}
+}
+
+// WithAllowMissingAdminTOTP skips 2FA for admins without a TOTP secret; never enable outside local envs.
+func WithAllowMissingAdminTOTP(allow bool) Option {
+	return func(s *authService) { s.allowMissingAdminTOTP = allow }
 }
 
 func (s *authService) getTokenStore() TokenStore {
@@ -54,15 +76,9 @@ func NewAuthService(
 	secretCipher *security.Cipher,
 	jwtManager *security.JWTManager,
 	log logger.Logger,
-	tokenStores ...TokenStore,
+	opts ...Option,
 ) AuthService {
-	var ts TokenStore
-	if len(tokenStores) > 0 && tokenStores[0] != nil {
-		ts = tokenStores[0]
-	} else {
-		ts = NewInMemoryTokenStore()
-	}
-	return &authService{
+	s := &authService{
 		userRepo:       userRepo,
 		adminRepo:      adminRepo,
 		tenantRepo:     tenantRepo,
@@ -70,34 +86,65 @@ func NewAuthService(
 		ssoClient:      ssoClient,
 		secretCipher:   secretCipher,
 		jwtManager:     jwtManager,
-		tokenStore:     ts,
 		logger:         log,
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	if s.tokenStore == nil {
+		s.tokenStore = NewInMemoryTokenStore()
+	}
+	return s
 }
 
+// Logout revokes the refresh token by its jti, so any re-encoding of it is revoked too.
 func (s *authService) Logout(ctx context.Context, req *dto.LogoutRequest) error {
 	if req == nil || req.RefreshToken == "" {
 		return ErrBadRequest
 	}
-	return s.getTokenStore().Revoke(ctx, req.RefreshToken, DefaultTokenRevocationTTL)
+	claims, err := s.jwtManager.ParseRefreshToken(req.RefreshToken)
+	if err != nil {
+		if errors.Is(err, jwt.ErrTokenExpired) {
+			return nil
+		}
+		return ErrUnauthorized
+	}
+	if err := s.getTokenStore().Revoke(ctx, claims.ID, revocationTTL(claims.ExpiresAt)); err != nil {
+		s.logger.Error("logout: revoke refresh token failed", logger.Error(err))
+		return ErrInternal
+	}
+	return nil
 }
 
+// dummyPasswordHash lets unknown emails cost one bcrypt compare, like known ones.
+var dummyPasswordHash = sync.OnceValue(func() []byte {
+	h, _ := bcrypt.GenerateFromPassword([]byte("zentrix-unknown-admin"), bcrypt.DefaultCost)
+	return h
+})
+
+// AdminLogin requires email + password + TOTP; every credential failure is ErrInvalidCredentials.
 func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest) (*dto.AdminLoginResponse, error) {
+	if req == nil {
+		return nil, ErrBadRequest
+	}
 	admin, err := s.adminRepo.FindByEmail(ctx, req.Email)
 	if err != nil {
 		if errors.Is(err, repository.ErrAdminNotFound) {
-			return nil, ErrUserNotFound
+			_ = bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(req.Password))
+			return nil, ErrInvalidCredentials
 		}
 		s.logger.Error("find admin by email failed", logger.Error(err))
 		return nil, ErrDBError
 	}
 
+	if err := bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)); err != nil {
+		return nil, ErrInvalidCredentials
+	}
+	if err := s.verifyAdminTOTP(ctx, admin, req.TotpCode); err != nil {
+		return nil, err
+	}
 	if admin.Status != entity.AdminStatusActive {
 		return nil, ErrAccountLocked
-	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)); err != nil {
-		return nil, ErrWrongPassword
 	}
 
 	now := time.Now().UTC()
@@ -124,30 +171,12 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 	}, nil
 }
 
-// Login handles legacy logins: routes admins to AdminLogin, and explicitly rejects passwordless bypass for users.
+// Login is the deprecated password endpoint and never issues tokens (admins: /auth/admin/login, users: SSO).
 func (s *authService) Login(ctx context.Context, req *dto.LoginRequest) (*dto.LoginResponse, error) {
-	adminRes, err := s.AdminLogin(ctx, &dto.AdminLoginRequest{
-		Email:     req.Email,
-		Password:  req.Password,
-		IPAddress: req.IPAddress,
-		UserAgent: req.UserAgent,
-	})
-	if err == nil && adminRes != nil {
-		return &dto.LoginResponse{
-			Status:       true,
-			AccessToken:  adminRes.AccessToken,
-			RefreshToken: adminRes.RefreshToken,
-		}, nil
-	}
-
-	user, uErr := s.userRepo.FindByEmail(ctx, req.Email)
-	if uErr == nil && user != nil {
-		return nil, errors.New("users must authenticate via broker SSO per user-spec.md Section 2 (users do not have passwords)")
-	}
-
-	return nil, ErrUserNotFound
+	return nil, ErrLegacyLoginDisabled
 }
-func (s *authService) GetProfile(ctx context.Context, userID uint) (*dto.GetProfileResponse, error) {
+
+func (s *authService) GetProfile(ctx context.Context, userID uint, tenantUserID ...*uuid.UUID) (*dto.GetProfileResponse, error) {
 	user, err := s.userRepo.FindByID(ctx, uint64(userID))
 	if err != nil {
 		if errors.Is(err, repository.ErrUserNotFound) {
@@ -157,11 +186,30 @@ func (s *authService) GetProfile(ctx context.Context, userID uint) (*dto.GetProf
 		return nil, ErrDBError
 	}
 
-	return &dto.GetProfileResponse{
+	res := &dto.GetProfileResponse{
 		ID:            user.ID,
 		Email:         user.Email,
 		Name:          user.Name,
 		EmailVerified: user.EmailVerified,
 		Status:        user.Status,
-	}, nil
+	}
+
+	if len(tenantUserID) > 0 && tenantUserID[0] != nil && *tenantUserID[0] != uuid.Nil {
+		profile, err := s.tenantUserRepo.FindProfileByID(ctx, *tenantUserID[0])
+		if err == nil && profile != nil {
+			res.Role = profile.Role
+			res.TenantID = &profile.TenantID
+			res.TenantUserID = &profile.ID
+			if profile.ReferralCode != nil {
+				res.ReferralCode = *profile.ReferralCode
+			}
+			if profile.ParentReferralCode != nil {
+				res.ParentReferralCode = *profile.ParentReferralCode
+			}
+			res.LinkedAt = profile.LinkedAt
+			res.IsLinked = profile.Role == entity.RoleF0 || profile.ParentTenantUserID != nil || profile.LinkedAt != nil
+		}
+	}
+
+	return res, nil
 }

@@ -389,7 +389,7 @@ func TestPreviewTemplate_ValidationErrors(t *testing.T) {
 func TestSwaggerEndpoint(t *testing.T) {
 	e, _, _, _ := setupTestApp(t)
 
-	req := httptest.NewRequest(http.MethodGet, "/swagger/index.html", nil)
+	req := httptest.NewRequest(http.MethodGet, "/swagger/notification/index.html", nil)
 	resp := testRequest(e, req)
 
 	if resp.StatusCode != http.StatusOK {

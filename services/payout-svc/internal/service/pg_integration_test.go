@@ -119,7 +119,7 @@ func newEnv(t *testing.T) *env {
 	// The poller scans every row, so start each test from an empty payout state.
 	for _, q := range []string{
 		`DELETE FROM payout_transactions`,
-		`DELETE FROM outbox_messages WHERE service = '` + contracts.ServicePayout + `'`,
+		`DELETE FROM outbox_messages WHERE service IN ('` + contracts.ServicePayout + `', '` + NotificationOutboxService + `')`,
 	} {
 		if _, err := pool.Exec(context.Background(), q); err != nil {
 			t.Fatal(err)
@@ -158,7 +158,8 @@ func (e *env) payout(id uuid.UUID) *entity.TrackedPayout {
 func (e *env) events(id uuid.UUID) []string {
 	e.t.Helper()
 	rows, err := e.pool.Query(context.Background(),
-		`SELECT topic, payload FROM outbox_messages WHERE service = $1 AND key = $2`, contracts.ServicePayout, id.String())
+		`SELECT topic, payload FROM outbox_messages WHERE service = ANY($1) AND key = $2`,
+		[]string{contracts.ServicePayout, NotificationOutboxService}, id.String())
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -469,5 +470,77 @@ func TestPG_ClockStepBackDoesNotSpin(t *testing.T) {
 	e.svc.CheckPendingConfirmations(context.Background())
 	if c := e.chain.receiptCalls; c != 1 {
 		t.Fatalf("receipt calls = %d, want 1", c)
+	}
+}
+
+func TestPG_NotificationsUseSeparateOutbox(t *testing.T) {
+	e := newEnv(t)
+	p := e.broadcast("trader@example.com")
+	e.chain.mine(p.TxHash, true)
+	e.ageBroadcast(p.WithdrawalID, time.Minute)
+	e.svc.CheckPendingConfirmations(context.Background())
+	var notif int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM outbox_messages WHERE service = $1 AND key = $2`, NotificationOutboxService, p.WithdrawalID.String()).Scan(&notif); err != nil {
+		t.Fatal(err)
+	}
+	if notif != 1 {
+		t.Fatalf("notification rows in own outbox = %d, want 1", notif)
+	}
+}
+
+func TestPG_SignerLockSerializesReplicas(t *testing.T) {
+	e := newEnv(t)
+	// Two repositories stand in for two replicas: only the advisory lock is shared.
+	replicas := []repository.PayoutRepository{repository.NewPayoutRepository(e.pool), repository.NewPayoutRepository(e.pool)}
+	var mu sync.Mutex
+	inside, maxInside := 0, 0
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(r repository.PayoutRepository) {
+			defer wg.Done()
+			err := r.WithSignerLock(context.Background(), func(context.Context) error {
+				mu.Lock()
+				inside++
+				if inside > maxInside {
+					maxInside = inside
+				}
+				mu.Unlock()
+				time.Sleep(10 * time.Millisecond)
+				mu.Lock()
+				inside--
+				mu.Unlock()
+				return nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}(replicas[i%2])
+	}
+	wg.Wait()
+	if maxInside != 1 {
+		t.Fatalf("max concurrent signers = %d, want 1", maxInside)
+	}
+}
+
+func TestPG_DailyLimitCountsSignedPayouts(t *testing.T) {
+	e := newEnv(t)
+	e.svc.limits = Limits{MaxPerPayout: decimal.NewFromInt(1000), Daily: decimal.NewFromInt(1000)}
+	first := e.broadcast("")  // 400
+	second := e.broadcast("") // 800 total
+	if first.Status != contracts.WithdrawalStatusBroadcast || second.Status != contracts.WithdrawalStatusBroadcast {
+		t.Fatalf("statuses = %s, %s", first.Status, second.Status)
+	}
+	third := newRequest("")
+	if err := e.svc.ProcessWithdrawalRequest(context.Background(), third); err != nil {
+		t.Fatal(err)
+	}
+	p := e.payout(third.WithdrawalID)
+	if p.Status != contracts.WithdrawalStatusFailed || p.FailureReason == nil || *p.FailureReason != reasonDailyLimit {
+		t.Fatalf("third payout = %s %v, want FAILED daily limit", p.Status, p.FailureReason)
+	}
+	if signs, _ := e.chain.counts(); signs != 2 {
+		t.Fatalf("signed %d txs, want 2", signs)
 	}
 }

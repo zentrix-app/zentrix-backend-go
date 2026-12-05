@@ -4,13 +4,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 	"github.com/labstack/echo/v4"
@@ -19,8 +22,8 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	authModule "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/module"
-	brokerModule "github.com/zentrix-app/zentrix-backend-go/services/broker-svc/module"
 	notifModule "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/module"
 	payoutModule "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/module"
 	walletModule "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/module"
@@ -41,11 +44,15 @@ func main() {
 	appLogger := logger.NewZapLogger(logger.InitLogger(logCfg))
 	appLogger.Info("initializing Zentrix Modular Monoservice...")
 
+	dbPassword, err := resolveDBPassword(getEnv("APP_ENV", "development"), getEnv("DB_PASSWORD", ""))
+	if err != nil {
+		log.Fatal(err)
+	}
 	dbConfig := database.DatabaseConfig{
 		Host:            getEnv("DB_HOST", "127.0.0.1"),
 		Port:            getEnv("DB_PORT", "5433"),
 		User:            getEnv("DB_USER", "admin"),
-		Password:        getEnv("DB_PASSWORD", "admin123"),
+		Password:        dbPassword,
 		DBName:          getEnv("DB_NAME", "zentrix"),
 		SSLMode:         getEnv("DB_SSLMODE", "disable"),
 		MaxOpenConns:    getIntEnv("DB_MAX_OPEN_CONNS", 150),
@@ -69,6 +76,33 @@ func main() {
 		logger.String("dbname", dbConfig.DBName),
 	)
 
+	// Ensure active tenant from ENV exists in database (Single-Broker white-label model)
+	tenantIDStr := getEnv("TENANT_ID", "00000000-0000-0000-0000-000000005101")
+	brokerCode := strings.ToLower(getEnv("BROKER_CODE", "sim"))
+	brokerName := getEnv("BROKER_NAME", "Zentrix Exchange")
+	if tenantID, err := uuid.Parse(tenantIDStr); err == nil {
+		var existingID uuid.UUID
+		err := sharedPool.QueryRow(initCtx, "SELECT id FROM tenants WHERE LOWER(code) = LOWER($1)", brokerCode).Scan(&existingID)
+		if err == nil && existingID != tenantID {
+			_, _ = sharedPool.Exec(initCtx, "UPDATE tenants SET code = code || '-archived-' || SUBSTRING(id::text, 1, 8) WHERE id = $1", existingID)
+		}
+		_, err = sharedPool.Exec(initCtx, `
+			INSERT INTO tenants (id, code, name, status, created_at, updated_at)
+			VALUES ($1, $2, $3, 'ACTIVE', NOW(), NOW())
+			ON CONFLICT (id) DO UPDATE
+			SET code = EXCLUDED.code, name = EXCLUDED.name, updated_at = NOW();
+		`, tenantID, brokerCode, brokerName)
+		if err != nil {
+			appLogger.Warn("failed to bootstrap tenant from ENV", logger.Error(err))
+		} else {
+			appLogger.Info("bootstrapped active tenant from ENV",
+				logger.String("tenant_id", tenantIDStr),
+				logger.String("broker_code", brokerCode),
+				logger.String("broker_name", brokerName),
+			)
+		}
+	}
+
 	sharedBus := messaging.NewMemoryBus(appLogger).WithOptions(
 		messaging.WithSyncDispatch(true),
 		messaging.WithHandlerTimeout(5*time.Second),
@@ -91,14 +125,6 @@ func main() {
 		log.Fatalf("failed to initialize wallet module: %v", err)
 	}
 
-	brokerMod, err := brokerModule.New(
-		brokerModule.WithDatabase(sharedPool),
-		brokerModule.WithPublisher(sharedBus),
-	)
-	if err != nil {
-		log.Fatalf("failed to initialize broker module: %v", err)
-	}
-
 	payoutMod, err := payoutModule.New(
 		payoutModule.WithDatabase(sharedPool),
 		payoutModule.WithBus(sharedBus, sharedBus),
@@ -109,6 +135,7 @@ func main() {
 
 	notifMod, err := notifModule.New(
 		notifModule.WithSubscriber(sharedBus),
+		notifModule.WithDatabase(sharedPool),
 	)
 	if err != nil {
 		log.Fatalf("failed to initialize notification module: %v", err)
@@ -119,11 +146,21 @@ func main() {
 		serverPort = ":" + serverPort
 	}
 
+	allowedOrigins := config.GetArray("CORS_ALLOWED_ORIGINS", nil)
+	if len(allowedOrigins) > 0 {
+		appLogger.Info("configured CORS allowed origins",
+			logger.Any("origins", allowedOrigins),
+		)
+	} else {
+		appLogger.Warn("CORS_ALLOWED_ORIGINS is empty, cross-origin browser requests will be rejected")
+	}
+
 	cfg := app.Config{
 		Addr:            serverPort,
 		ReadBufferSize:  16384,
 		ShutdownTimeout: 10 * time.Second,
 		Logger:          appLogger,
+		AllowedOrigins:  allowedOrigins,
 	}
 
 	monolithHealthWrapper := &healthModuleWrapper{
@@ -141,7 +178,6 @@ func main() {
 	if err := app.Run(ctx, cfg,
 		authMod,
 		walletMod,
-		brokerMod,
 		payoutMod,
 		notifMod,
 		monolithHealthWrapper,
@@ -186,7 +222,7 @@ func (h *healthModuleWrapper) Mount(e *echo.Echo) {
 			"status":   "UP",
 			"database": dbStatus,
 			"mode":     "monoservice",
-			"modules":  []string{"auth", "wallet", "broker", "payout", "notification"},
+			"modules":  []string{"auth", "wallet", "payout", "notification"},
 			"time":     time.Now().UTC().Format(time.RFC3339),
 		})
 	})
@@ -244,13 +280,6 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
                 </div>
                 <span class="badge">Open Swagger UI &rarr;</span>
             </a>
-            <a class="card" href="/swagger/broker/index.html">
-                <div>
-                    <h2>Broker Service API</h2>
-                    <p>Tenant Management, HMAC Push Webhook Ingestion, MT5/cTrader Trade Reports.</p>
-                </div>
-                <span class="badge">Open Swagger UI &rarr;</span>
-            </a>
             <a class="card" href="/swagger/payout/index.html">
                 <div>
                     <h2>Payout Service API</h2>
@@ -272,6 +301,24 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
 		return c.HTML(http.StatusOK, html)
 	}
 
+	e.GET("/", func(c echo.Context) error {
+		accept := c.Request().Header.Get("Accept")
+		swaggerEnabled := middleware.IsSwaggerEnabled()
+		if strings.Contains(accept, "application/json") || !swaggerEnabled {
+			resp := map[string]any{
+				"name":    "Zentrix Modular Monolith API Gateway",
+				"status":  "UP",
+				"health":  "/health",
+				"version": "v1",
+			}
+			if swaggerEnabled {
+				resp["docs"] = "/swagger/index.html"
+			}
+			return c.JSON(http.StatusOK, resp)
+		}
+		return c.Redirect(http.StatusFound, "/swagger/index.html")
+	})
+
 	e.GET("/swagger", renderPortal)
 	e.GET("/swagger/", renderPortal)
 	e.GET("/swagger/index.html", renderPortal)
@@ -279,6 +326,23 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
 
 func (s *swaggerPortalModuleWrapper) Start(context.Context) error { return nil }
 func (s *swaggerPortalModuleWrapper) Stop(context.Context) error  { return nil }
+
+// devDBPassword is the local docker-compose password; production must never use it.
+const devDBPassword = "admin123"
+
+// resolveDBPassword applies the dev default outside production and refuses it in production.
+func resolveDBPassword(env, password string) (string, error) {
+	if !strings.EqualFold(env, "production") {
+		if password == "" {
+			return devDBPassword, nil
+		}
+		return password, nil
+	}
+	if password == "" || password == devDBPassword {
+		return "", errors.New("production requires a non-default DB_PASSWORD")
+	}
+	return password, nil
+}
 
 // Forwarding helpers to shared pkg/core/config
 func getEnv(key, defaultVal string) string {

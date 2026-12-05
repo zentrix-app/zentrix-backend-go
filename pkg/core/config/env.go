@@ -1,8 +1,10 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -46,4 +48,52 @@ func GetDuration(key string, defaultVal time.Duration) time.Duration {
 		}
 	}
 	return defaultVal
+}
+
+// GetArray returns the slice of strings parsed from an environment variable.
+// It supports JSON array format (e.g. `["http://localhost:3000", "https://app.zentrix.cash"]`),
+// bracketed lists (e.g. `[http://localhost:3000, http://127.0.0.1:3000]`),
+// and comma-separated lists (e.g. `http://localhost:3000,http://127.0.0.1:3000`).
+// Each element is trimmed of whitespace, surrounding quotes, and trailing slashes,
+// and converted to lowercase. Empty elements are discarded.
+// If the variable is not present, empty, or parses to an empty slice, defaultVal is returned.
+func GetArray(key string, defaultVal []string) []string {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return defaultVal
+	}
+
+	var rawItems []string
+
+	// Check if formatted as bracketed array
+	if strings.HasPrefix(val, "[") && strings.HasSuffix(val, "]") {
+		var jsonArr []string
+		if err := json.Unmarshal([]byte(val), &jsonArr); err == nil {
+			rawItems = jsonArr
+		} else {
+			// Fallback: bracketed but not strict JSON (e.g. [a, b, c])
+			trimmed := strings.TrimPrefix(val, "[")
+			trimmed = strings.TrimSuffix(trimmed, "]")
+			rawItems = strings.Split(trimmed, ",")
+		}
+	} else {
+		// Comma-separated list fallback
+		rawItems = strings.Split(val, ",")
+	}
+
+	result := make([]string, 0, len(rawItems))
+	for _, item := range rawItems {
+		cleaned := strings.TrimSpace(item)
+		cleaned = strings.Trim(cleaned, `"'`)
+		cleaned = strings.TrimRight(cleaned, "/")
+		cleaned = strings.ToLower(cleaned)
+		if cleaned != "" {
+			result = append(result, cleaned)
+		}
+	}
+
+	if len(result) == 0 {
+		return defaultVal
+	}
+	return result
 }

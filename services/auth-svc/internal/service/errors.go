@@ -13,7 +13,8 @@ const (
 var (
 	ErrBadRequest            = errors.New("Bad request")
 	ErrUnauthorized          = errors.New("Unauthorized")
-	ErrWrongPassword         = errors.New("Wrong password")
+	ErrInvalidCredentials    = errors.New("Invalid credentials")
+	ErrLegacyLoginDisabled   = errors.New("Password login is disabled: admins use /auth/admin/login, users use broker SSO")
 	ErrUserNotFound          = errors.New("User not found")
 	ErrUserNotActivated      = errors.New("User is not activated")
 	ErrAccountLocked         = errors.New("Account is locked")

@@ -39,6 +39,7 @@ type Module struct {
 	handlers         *http.Handlers
 	tenantUserRepo   repository.TenantUserRepository
 	outboxWorker     *database.OutboxWorker
+	notifyWorker     *database.OutboxWorker
 	tradeWorker      *worker.TradeIngestionWorker
 	withdrawalWorker *worker.WithdrawalStatusWorker
 }
@@ -131,7 +132,8 @@ func New(opts ...Option) (*Module, error) {
 		appLogger.Info("using in-memory message bus")
 	}
 
-	m := wire(db, appLogger, telemetry.NewMetrics("wallet_svc"), jwtManager, pub, sub)
+	m := wire(db, appLogger, telemetry.NewMetrics("wallet_svc"), jwtManager, pub, sub,
+		service.WithMaxWithdrawal(cfg.Withdrawal.Max()))
 	m.cfg = cfg
 	m.dbOwned = dbOwned
 	m.busOwned = busOwned
@@ -146,6 +148,7 @@ func wire(
 	jwtManager *security.JWTManager,
 	pub messaging.Publisher,
 	sub messaging.Subscriber,
+	walletOpts ...service.WalletOption,
 ) *Module {
 	m := &Module{log: appLogger, metrics: metrics, db: db, jwtManager: jwtManager, pub: pub, sub: sub}
 	if db == nil {
@@ -165,7 +168,7 @@ func wire(
 	outboxRepo := database.NewOutboxRepository(db)
 
 	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo)
-	walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, userWalletRepo, tenantUserRepo, userRepo, pub, outboxRepo)
+	walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, userWalletRepo, tenantUserRepo, userRepo, pub, outboxRepo, walletOpts...)
 	treeSvc := service.NewTreeService(txManager, tenantUserRepo)
 	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
 	payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo)
@@ -182,6 +185,7 @@ func wire(
 	m.tenantUserRepo = tenantUserRepo
 
 	m.outboxWorker = database.NewOutboxWorker(contracts.ServiceWallet, outboxRepo, pub, metrics, appLogger, 1*time.Second)
+	m.notifyWorker = database.NewOutboxWorker(service.NotificationOutboxService, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
 	return m
@@ -211,6 +215,7 @@ func (m *Module) Start(ctx context.Context) error {
 		return nil
 	}
 	m.outboxWorker.Start(ctx)
+	m.notifyWorker.Start(ctx)
 	if err := m.tradeWorker.Start(ctx); err != nil {
 		return fmt.Errorf("start trade worker: %w", err)
 	}
@@ -224,6 +229,9 @@ func (m *Module) Start(ctx context.Context) error {
 func (m *Module) Stop(context.Context) error {
 	if m.outboxWorker != nil {
 		m.outboxWorker.Stop()
+	}
+	if m.notifyWorker != nil {
+		m.notifyWorker.Stop()
 	}
 	if m.withdrawalWorker != nil {
 		m.withdrawalWorker.Stop()

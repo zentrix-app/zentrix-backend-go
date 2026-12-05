@@ -88,6 +88,42 @@ func TestSwaggerPortalModuleWrapper(t *testing.T) {
 
 	wrapper.Mount(e)
 
+	// Test root GET / redirects to Swagger portal by default
+	{
+		t.Setenv("SWAGGER_ENABLED", "true")
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusFound {
+			t.Errorf("expected 302 Found for root /, got %d", rec.Code)
+		}
+		if loc := rec.Header().Get("Location"); loc != "/swagger/index.html" {
+			t.Errorf("expected Location /swagger/index.html, got %s", loc)
+		}
+	}
+
+	// Test root GET / when Swagger is disabled returns JSON without redirect
+	{
+		t.Setenv("SWAGGER_ENABLED", "false")
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected 200 OK for root / when swagger disabled, got %d", rec.Code)
+		}
+	}
+
+	// Test root GET / with Accept: application/json returns JSON summary
+	{
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Accept", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected 200 OK for root / with JSON accept, got %d", rec.Code)
+		}
+	}
+
 	for _, path := range []string{"/swagger", "/swagger/", "/swagger/index.html"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
@@ -95,6 +131,26 @@ func TestSwaggerPortalModuleWrapper(t *testing.T) {
 
 		if rec.Code != http.StatusOK {
 			t.Errorf("expected 200 OK for %s, got %d", path, rec.Code)
+		}
+	}
+}
+
+func TestResolveDBPassword(t *testing.T) {
+	cases := []struct {
+		env, password, want string
+		wantErr             bool
+	}{
+		{"development", "", devDBPassword, false},
+		{"local", "s3cret", "s3cret", false},
+		{"staging", "", devDBPassword, false},
+		{"production", "", "", true},
+		{"PRODUCTION", devDBPassword, "", true},
+		{"production", "s3cret", "s3cret", false},
+	}
+	for _, tc := range cases {
+		got, err := resolveDBPassword(tc.env, tc.password)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("resolveDBPassword(%q, %q) = %q, %v; want %q, err=%v", tc.env, tc.password, got, err, tc.want, tc.wantErr)
 		}
 	}
 }

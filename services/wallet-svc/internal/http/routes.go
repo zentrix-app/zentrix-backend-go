@@ -30,7 +30,6 @@ func SetupRoutes(
 	jwtManager *security.JWTManager,
 	tenantUserRepo repository.TenantUserRepository,
 ) {
-	e.GET("/swagger/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("wallet")))
 	e.GET("/swagger/wallet", func(c echo.Context) error {
 		return c.Redirect(http.StatusMovedPermanently, "/swagger/wallet/index.html")
 	})
@@ -50,6 +49,7 @@ func SetupRoutes(
 	wallet.POST("/tree/f0", h.TreeHandler.CreateF0, mw.RequireAdmin())
 	wallet.POST("/tree/register-trader", h.TreeHandler.RegisterTrader, mw.ValidateRegisterTrader(tenantUserRepo))
 	wallet.POST("/tree/link", h.TreeHandler.LinkReferral, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
+	wallet.GET("/tree/me", h.TreeHandler.GetMyNode)
 	wallet.GET("/tree/:tenantId/:tenantUserId", h.TreeHandler.GetDownline, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 
 	wallet.POST("/agreements/r1", h.AgreementHandler.SetR1, mw.ValidateTenantUserBody(tenantUserRepo, "f0_tenant_user_id"))
@@ -70,7 +70,7 @@ func SetupRoutes(
 	wallet.POST("/withdrawals/:id/fail", h.WithdrawalHandler.FailWithdrawal, mw.RequireAdmin())
 
 	if h.TradeQueryHandler != nil {
-		wallet.GET("/trades", h.TradeQueryHandler.ListTrades)
+		wallet.GET("/trades", h.TradeQueryHandler.ListTradesDefault)
 		wallet.GET("/trades/:ticket", h.TradeQueryHandler.GetTradeDetailByTicket)
 		wallet.GET("/trades/:tenantId/:tenantUserId", h.TradeQueryHandler.ListTrades, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 		wallet.GET("/trades/:tenantId/:tenantUserId/:ticket", h.TradeQueryHandler.GetTradeDetail, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))

@@ -167,6 +167,7 @@ func TestTreeHandler_LinkReferral(t *testing.T) {
 	t.Run("invalid json body", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.LinkReferral(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -180,6 +181,7 @@ func TestTreeHandler_LinkReferral(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"bad","tenant_user_id":"` + validUserID + `","referral_code":"REF123"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.LinkReferral(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -193,6 +195,7 @@ func TestTreeHandler_LinkReferral(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"bad","referral_code":"REF123"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.LinkReferral(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -211,6 +214,7 @@ func TestTreeHandler_LinkReferral(t *testing.T) {
 		h := NewTreeHandler(log, treeSvc)
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","referral_code":"REF123"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.LinkReferral(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -224,6 +228,7 @@ func TestTreeHandler_LinkReferral(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","referral_code":"REF123"}`
 		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		asMember(c, validTenantID, validUserID)
 
 		if err := h.LinkReferral(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)

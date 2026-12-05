@@ -142,3 +142,20 @@ func TestGetDownlineBatchF2(t *testing.T) {
 		t.Fatalf("expected 4 downlines, got %d", len(downlines))
 	}
 }
+
+func TestGetMembership(t *testing.T) {
+	minh := unlinked(1001, "exn-minh")
+	svc, _ := newTree(minh)
+	ctx := context.Background()
+
+	got, err := svc.GetMembership(ctx, exnessID, minh.ID)
+	if err != nil || got.ID != minh.ID {
+		t.Fatalf("own membership: got %+v, %v", got, err)
+	}
+	if _, err := svc.GetMembership(ctx, uuid.New(), minh.ID); !errors.Is(err, ErrMembershipNotFound) {
+		t.Fatalf("other tenant: got %v, want ErrMembershipNotFound", err)
+	}
+	if _, err := svc.GetMembership(ctx, exnessID, uuid.New()); !errors.Is(err, ErrMembershipNotFound) {
+		t.Fatalf("missing row: got %v, want ErrMembershipNotFound", err)
+	}
+}

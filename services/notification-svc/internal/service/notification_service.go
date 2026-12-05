@@ -8,9 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/idempotency"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/sender"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/template"
 )
@@ -24,12 +27,17 @@ const releaseTimeout = 2 * time.Second
 type NotificationService interface {
 	ProcessNotification(ctx context.Context, event *contracts.NotificationEvent) error
 	RenderPreview(templateID contracts.TemplateID, data map[string]interface{}) (*template.RenderedEmail, error)
+	ListNotifications(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.UserNotification, error)
+	MarkAsRead(ctx context.Context, tenantID, tenantUserID, id uuid.UUID) error
+	MarkAllAsRead(ctx context.Context, tenantID, tenantUserID uuid.UUID) error
+	SetRepository(repo repository.NotificationRepository)
 }
 
 type notificationService struct {
 	emailSender    sender.EmailSender
 	telegramSender sender.TelegramSender
 	deduplicator   idempotency.Deduplicator
+	repo           repository.NotificationRepository
 	adminChatID    string
 	logger         logger.Logger
 }
@@ -49,6 +57,31 @@ func NewNotificationService(
 		adminChatID:    strings.TrimSpace(adminChatID),
 		logger:         log,
 	}
+}
+
+func (s *notificationService) SetRepository(repo repository.NotificationRepository) {
+	s.repo = repo
+}
+
+func (s *notificationService) ListNotifications(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.UserNotification, error) {
+	if s.repo == nil {
+		return []*entity.UserNotification{}, nil
+	}
+	return s.repo.ListByUser(ctx, tenantID, tenantUserID, limit, offset)
+}
+
+func (s *notificationService) MarkAsRead(ctx context.Context, tenantID, tenantUserID, id uuid.UUID) error {
+	if s.repo == nil {
+		return nil
+	}
+	return s.repo.MarkAsRead(ctx, tenantID, tenantUserID, id)
+}
+
+func (s *notificationService) MarkAllAsRead(ctx context.Context, tenantID, tenantUserID uuid.UUID) error {
+	if s.repo == nil {
+		return nil
+	}
+	return s.repo.MarkAllAsRead(ctx, tenantID, tenantUserID)
 }
 
 // ProcessNotification processes an incoming notification event with idempotency checking and multi-channel routing.
@@ -113,7 +146,61 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 		return dispatchErr
 	}
 
+	s.saveToInbox(ctx, event)
 	return nil
+}
+
+// saveToInbox stores a delivered notification; failures are logged since delivery already succeeded.
+func (s *notificationService) saveToInbox(ctx context.Context, event *contracts.NotificationEvent) {
+	if s.repo == nil {
+		return
+	}
+	if _, skip := inboxExcludedTemplates[event.Template]; skip {
+		return
+	}
+	tenantID, tenantUserID, ok := inboxRecipient(event.Data)
+	if !ok {
+		if s.logger != nil {
+			s.logger.Debug("notification has no tenant recipient, not saved to inbox",
+				logger.String("event_id", event.ID),
+				logger.String("template", string(event.Template)),
+			)
+		}
+		return
+	}
+
+	title := event.Subject
+	if title == "" {
+		switch event.Template {
+		case contracts.TemplatePayoutReceipt:
+			title = "Giải ngân hoa hồng thành công"
+		default:
+			title = "Thông báo hệ thống"
+		}
+	}
+	msg := title
+	if m, ok := event.Data["message"].(string); ok && m != "" {
+		msg = m
+	}
+
+	if err := s.repo.Create(ctx, &entity.UserNotification{
+		ID:           uuid.New(),
+		TenantID:     tenantID,
+		TenantUserID: tenantUserID,
+		Topic:        string(event.Template),
+		Title:        title,
+		Message:      msg,
+		Channel:      string(event.Channel),
+		Metadata:     inboxMetadata(event.Data),
+		Status:       "UNREAD",
+		CreatedAt:    time.Now().UTC(),
+	}); err != nil && s.logger != nil {
+		s.logger.Error("failed to save notification to inbox",
+			logger.String("event_id", event.ID),
+			logger.String("template", string(event.Template)),
+			logger.Error(err),
+		)
+	}
 }
 
 // RenderPreview renders an email preview for admin inspection.

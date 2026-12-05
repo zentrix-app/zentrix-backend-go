@@ -23,3 +23,7 @@ database:
 auth:
   # JWT keys are never set here: auth-svc uses AUTH_JWT_PRIVATE_KEY_FILE, wallet-svc AUTH_JWT_PUBLIC_KEY_FILE (make jwt-keys).
   jwtKeyId: "zentrix-key"
+
+withdrawal:
+  # Gross USDT cap per withdrawal; must not exceed the vault's maxPayoutAmount (env WITHDRAWAL_MAX_AMOUNT).
+  max_amount: "1000"

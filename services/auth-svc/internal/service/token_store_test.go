@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,6 +95,66 @@ func (m *mockRedisClient) Exists(ctx context.Context, keys ...string) *redis.Int
 	return cmd
 }
 
+func (m *mockRedisClient) SetNX(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.BoolCmd {
+	cmd := redis.NewBoolCmd(ctx)
+	if m.failErr != nil {
+		cmd.SetErr(m.failErr)
+		return cmd
+	}
+	if _, ok := m.data[key]; ok {
+		cmd.SetVal(false)
+		return cmd
+	}
+	m.data[key] = "1"
+	cmd.SetVal(true)
+	return cmd
+}
+
+func TestTokenStoreClaim(t *testing.T) {
+	ctx := context.Background()
+	stores := map[string]TokenStore{
+		"memory":   NewInMemoryTokenStore(),
+		"redis":    NewRedisTokenStore(newMockRedis()),
+		"fallback": NewFallbackTokenStore(NewRedisTokenStore(newMockRedis()), nil, logger.NewNopLogger()),
+	}
+	for name, store := range stores {
+		t.Run(name, func(t *testing.T) {
+			if ok, err := store.Claim(ctx, "jti-1", time.Hour); err != nil || !ok {
+				t.Fatalf("first claim = %v, %v", ok, err)
+			}
+			if ok, err := store.Claim(ctx, "jti-1", time.Hour); err != nil || ok {
+				t.Fatalf("second claim = %v, %v", ok, err)
+			}
+			if revoked, err := store.IsRevoked(ctx, "jti-1"); err != nil || !revoked {
+				t.Fatalf("claimed key must read as revoked, got %v, %v", revoked, err)
+			}
+			_ = store.Revoke(ctx, "jti-2", time.Hour)
+			if ok, _ := store.Claim(ctx, "jti-2", time.Hour); ok {
+				t.Fatal("revoked key must not be claimable")
+			}
+		})
+	}
+}
+
+func TestInMemoryTokenStore_ConcurrentClaim(t *testing.T) {
+	store := NewInMemoryTokenStore()
+	var wg sync.WaitGroup
+	var wins atomic.Int32
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ok, _ := store.Claim(context.Background(), "jti", time.Hour); ok {
+				wins.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if wins.Load() != 1 {
+		t.Fatalf("expected one winner, got %d", wins.Load())
+	}
+}
+
 func TestRedisTokenStore(t *testing.T) {
 	ctx := context.Background()
 	mock := newMockRedis()
@@ -128,37 +190,32 @@ func TestRedisTokenStore(t *testing.T) {
 	}
 }
 
-func TestFallbackTokenStore(t *testing.T) {
+func TestFallbackTokenStore_FailsClosed(t *testing.T) {
 	ctx := context.Background()
 	mock := newMockRedis()
-	mem := NewInMemoryTokenStore()
-	log := logger.NewNopLogger()
-	store := NewFallbackTokenStore(NewRedisTokenStore(mock), mem, log)
+	store := NewFallbackTokenStore(NewRedisTokenStore(mock), NewInMemoryTokenStore(), logger.NewNopLogger())
 
 	tok := "token-fallback"
-
-	if err := store.Revoke(ctx, tok, 1*time.Hour); err != nil {
+	if err := store.Revoke(ctx, tok, time.Hour); err != nil {
 		t.Fatalf("revoke failed: %v", err)
 	}
-
-	revoked, err := store.IsRevoked(ctx, tok)
-	if err != nil || !revoked {
-		t.Fatalf("expected revoked, got %v", revoked)
+	if revoked, err := store.IsRevoked(ctx, tok); err != nil || !revoked {
+		t.Fatalf("expected revoked, got %v, %v", revoked, err)
 	}
 
 	mock.failErr = errors.New("redis connection reset")
-	revoked, err = store.IsRevoked(ctx, tok)
-	if err != nil || !revoked {
-		t.Fatalf("expected in-memory fallback to report revoked during redis outage, got %v, err=%v", revoked, err)
+	// A local hit is still trusted during an outage.
+	if revoked, err := store.IsRevoked(ctx, tok); err != nil || !revoked {
+		t.Fatalf("expected cached revocation, got %v, %v", revoked, err)
 	}
-
-	tok2 := "token-during-outage"
-	if err := store.Revoke(ctx, tok2, 1*time.Hour); err != nil {
-		t.Fatalf("expected successful revoke via memory, got %v", err)
+	if _, err := store.IsRevoked(ctx, "unknown-token"); err == nil {
+		t.Fatal("expected redis error for an unknown key during outage")
 	}
-	revoked, err = store.IsRevoked(ctx, tok2)
-	if err != nil || !revoked {
-		t.Fatalf("expected tok2 to be revoked via memory fallback")
+	if err := store.Revoke(ctx, "token-during-outage", time.Hour); err == nil {
+		t.Fatal("expected revoke to report the redis failure")
+	}
+	if ok, err := store.Claim(ctx, "jti-during-outage", time.Hour); err == nil || ok {
+		t.Fatalf("expected claim to fail closed, got %v, %v", ok, err)
 	}
 }
 

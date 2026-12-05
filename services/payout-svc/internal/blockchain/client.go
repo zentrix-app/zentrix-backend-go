@@ -45,7 +45,7 @@ type PayoutRequest struct {
 }
 
 type ChainClient interface {
-	// SignTransfer must allocate nonces atomically across replicas (standard BEP-20 transfer).
+	// SignTransfer signs a standard BEP-20 transfer; callers serialize signing across replicas (PayoutRepository.WithSignerLock).
 	SignTransfer(ctx context.Context, toAddress string, amount decimal.Decimal) (*SignedTx, error)
 	// SignPayout signs a payout via Vault contract allocateAndClaim, or falls back to SignTransfer.
 	SignPayout(ctx context.Context, req PayoutRequest) (*SignedTx, error)

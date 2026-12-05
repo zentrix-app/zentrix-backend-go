@@ -6,9 +6,7 @@ use (
 	./migrations
 	./pkg/core
 	./services/auth-svc
-	./services/broker-svc
 	./services/notification-svc
 	./services/payout-svc
 	./services/wallet-svc
-	./tools/broker-sim
 )

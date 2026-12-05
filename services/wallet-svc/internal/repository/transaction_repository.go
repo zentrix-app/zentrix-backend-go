@@ -93,6 +93,15 @@ const (
 		LIMIT $3 OFFSET $4
 	`
 
+	queryTransactionPeriodVolumeSumByUsers = `
+		SELECT COALESCE(SUM(lots), 0)
+		FROM transactions
+		WHERE tenant_id = $1 AND type = 'TRADE' AND close_time >= $3 AND close_time < $4
+		  AND (tenant_user_id = ANY($2) OR trading_account_id IN (
+			SELECT id FROM trading_accounts WHERE tenant_user_id = ANY($2)
+		  ))
+	`
+
 	queryGetTradingAccountNumber = `
 		SELECT COALESCE((SELECT account_number FROM trading_accounts WHERE id = $1 LIMIT 1), '')
 	`
@@ -110,6 +119,9 @@ type TransactionRepository interface {
 	// SumClawbackUsd returns the USD already recalled from an original trade (positive).
 	SumClawbackUsd(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, status string) error
+	GetPeriodVolumeSum(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
+	// GetPeriodVolumeSumByUsers sums trade lots of the given tenant users (same ownership rule as ListByTenantUser).
+	GetPeriodVolumeSumByUsers(ctx context.Context, tenantID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 }
 
 type transactionRepository struct {
@@ -283,4 +295,26 @@ func (r *transactionRepository) UpdateStatus(ctx context.Context, id uuid.UUID, 
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	_, err := executor.Exec(ctx, queryTransactionUpdateStatus, status, time.Now().UTC(), id)
 	return err
+}
+
+func (r *transactionRepository) GetPeriodVolumeSum(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	query := `
+		SELECT COALESCE(SUM(lots), 0)
+		FROM transactions
+		WHERE tenant_id = $1 AND type = 'TRADE' AND close_time >= $2 AND close_time < $3;
+	`
+	var sum decimal.Decimal
+	err := executor.QueryRow(ctx, query, tenantID, from, to).Scan(&sum)
+	return sum, err
+}
+
+func (r *transactionRepository) GetPeriodVolumeSumByUsers(ctx context.Context, tenantID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error) {
+	if len(tenantUserIDs) == 0 {
+		return decimal.Zero, nil
+	}
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	var sum decimal.Decimal
+	err := executor.QueryRow(ctx, queryTransactionPeriodVolumeSumByUsers, tenantID, tenantUserIDs, from, to).Scan(&sum)
+	return sum, err
 }

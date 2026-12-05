@@ -35,6 +35,10 @@ var (
 	// decimalsMethodID is the first 4 bytes of Keccak256("decimals()")
 	decimalsMethodID = []byte{0x31, 0x3c, 0xe5, 0x67}
 
+	tokenMethodID            = methodID("token()")
+	maxPayoutAmountMethodID  = methodID("maxPayoutAmount()")
+	dailyPayoutLimitMethodID = methodID("dailyPayoutLimit()")
+
 	// minBscGasPrice is 3 gwei (standard minimum gas price on BSC)
 	minBscGasPrice = big.NewInt(3000000000)
 
@@ -43,10 +47,14 @@ var (
 
 	// defaultVaultGasLimit is 300,000 for allocateAndClaim execution on ZentrixRebateVault
 	defaultVaultGasLimit uint64 = 300000
-
-	// defaultUsdtDecimals is 18 for BEP-20 USDT on BSC
-	defaultUsdtDecimals int32 = 18
 )
+
+// startupRPCTimeout bounds the chain checks done once at startup.
+const startupRPCTimeout = 10 * time.Second
+
+func methodID(signature string) []byte {
+	return crypto.Keccak256([]byte(signature))[:4]
+}
 
 // EVMClient abstracts the underlying ethclient JSON-RPC calls for testability and DI.
 type EVMClient interface {
@@ -133,22 +141,30 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		vaultAddr = common.HexToAddress(cfg.VaultContractAddress)
 	}
 
-	chainID := cfg.ChainID
-	if chainID == nil || chainID.Sign() <= 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		detected, err := client.ChainID(ctx)
-		cancel()
-		if err != nil {
-			log.Warn("could not auto-detect chain ID from RPC, using default BSC Mainnet 56", logger.Error(err))
-			chainID = big.NewInt(56)
-		} else {
-			chainID = detected
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), startupRPCTimeout)
+	defer cancel()
+
+	chainID, err := resolveChainID(ctx, client, cfg.ChainID)
+	if err != nil {
+		return nil, err
 	}
 
-	decimals := cfg.USDTDecimals
-	if decimals <= 0 {
-		decimals = defaultUsdtDecimals
+	tokenAddr := usdtAddr
+	if vaultAddr != (common.Address{}) {
+		vaultToken, err := callAddress(ctx, client, vaultAddr, tokenMethodID)
+		if err != nil {
+			return nil, fmt.Errorf("read vault token(): %w", err)
+		}
+		if vaultToken != usdtAddr {
+			log.Warn("configured usdt contract differs from the vault token, using the vault token",
+				logger.String("configured", usdtAddr.Hex()), logger.String("vault_token", vaultToken.Hex()))
+		}
+		tokenAddr = vaultToken
+	}
+
+	decimals, err := resolveDecimals(ctx, client, tokenAddr, cfg.USDTDecimals)
+	if err != nil {
+		return nil, err
 	}
 
 	gasLimit := cfg.GasLimit
@@ -162,7 +178,7 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 
 	log.Info("initialized BSC Chain Client",
 		logger.String("from_address", fromAddr.Hex()),
-		logger.String("usdt_contract", usdtAddr.Hex()),
+		logger.String("usdt_contract", tokenAddr.Hex()),
 		logger.String("vault_contract", vaultAddr.Hex()),
 		logger.String("chain_id", chainID.String()),
 		logger.Int("decimals", int(decimals)),
@@ -172,13 +188,82 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		client:     client,
 		privateKey: privKey,
 		fromAddr:   fromAddr,
-		usdtAddr:   usdtAddr,
+		usdtAddr:   tokenAddr,
 		vaultAddr:  vaultAddr,
 		chainID:    chainID,
 		decimals:   decimals,
 		gasLimit:   gasLimit,
 		logger:     log,
 	}, nil
+}
+
+// resolveChainID reads eth_chainId and fails when it differs from a configured (non-zero) chain ID.
+func resolveChainID(ctx context.Context, client EVMClient, configured *big.Int) (*big.Int, error) {
+	detected, err := client.ChainID(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read chain id from rpc: %w", err)
+	}
+	if detected == nil || detected.Sign() <= 0 {
+		return nil, fmt.Errorf("rpc returned invalid chain id %v", detected)
+	}
+	if configured != nil && configured.Sign() > 0 && configured.Cmp(detected) != 0 {
+		return nil, fmt.Errorf("chain id mismatch: configured %s, rpc reports %s", configured, detected)
+	}
+	return detected, nil
+}
+
+// resolveDecimals reads the token's decimals() and fails when it differs from a configured (non-zero) value.
+func resolveDecimals(ctx context.Context, client EVMClient, token common.Address, configured int32) (int32, error) {
+	raw, err := callUint(ctx, client, token, decimalsMethodID)
+	if err != nil {
+		return 0, fmt.Errorf("read token decimals(): %w", err)
+	}
+	if !raw.IsInt64() || raw.Int64() <= 0 || raw.Int64() > 36 {
+		return 0, fmt.Errorf("token %s returned invalid decimals %s", token.Hex(), raw)
+	}
+	detected := int32(raw.Int64())
+	if configured > 0 && configured != detected {
+		return 0, fmt.Errorf("token decimals mismatch: configured %d, token %s reports %d", configured, token.Hex(), detected)
+	}
+	return detected, nil
+}
+
+func callUint(ctx context.Context, client EVMClient, to common.Address, selector []byte) (*big.Int, error) {
+	out, err := client.CallContract(ctx, ethereum.CallMsg{To: &to, Data: selector}, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) < 32 {
+		return nil, fmt.Errorf("short return data (%d bytes) from %s", len(out), to.Hex())
+	}
+	return new(big.Int).SetBytes(out[:32]), nil
+}
+
+func callAddress(ctx context.Context, client EVMClient, to common.Address, selector []byte) (common.Address, error) {
+	v, err := callUint(ctx, client, to, selector)
+	if err != nil {
+		return common.Address{}, err
+	}
+	if v.BitLen() > 160 || v.Sign() == 0 {
+		return common.Address{}, fmt.Errorf("invalid address returned by %s", to.Hex())
+	}
+	return common.BigToAddress(v), nil
+}
+
+// VaultLimits reads the vault's maxPayoutAmount and dailyPayoutLimit in token units.
+func (c *BscChainClient) VaultLimits(ctx context.Context) (maxPayout, daily decimal.Decimal, err error) {
+	if c.vaultAddr == (common.Address{}) {
+		return decimal.Zero, decimal.Zero, errors.New("vault contract is not configured")
+	}
+	maxRaw, err := callUint(ctx, c.client, c.vaultAddr, maxPayoutAmountMethodID)
+	if err != nil {
+		return decimal.Zero, decimal.Zero, fmt.Errorf("read vault maxPayoutAmount(): %w", err)
+	}
+	dailyRaw, err := callUint(ctx, c.client, c.vaultAddr, dailyPayoutLimitMethodID)
+	if err != nil {
+		return decimal.Zero, decimal.Zero, fmt.Errorf("read vault dailyPayoutLimit(): %w", err)
+	}
+	return BigIntToDecimal(maxRaw, c.decimals), BigIntToDecimal(dailyRaw, c.decimals), nil
 }
 
 // HotWalletAddress returns the derived public address of the configured private key.

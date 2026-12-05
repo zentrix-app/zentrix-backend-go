@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"log"
 	"os"
 	"strconv"
@@ -149,11 +150,18 @@ func LoadConfig() *Config {
 	config.Database.Host = getEnv("DB_HOST", defaultString(config.Database.Host, "127.0.0.1"))
 	config.Database.Port = getEnv("DB_PORT", defaultString(config.Database.Port, "5433"))
 	config.Database.User = getEnv("DB_USER", defaultString(config.Database.User, "admin"))
-	config.Database.Password = getEnv("DB_PASSWORD", defaultString(config.Database.Password, "admin123"))
+	config.Database.Password = getEnv("DB_PASSWORD", config.Database.Password)
 	config.Database.DBName = getEnv("DB_NAME", defaultString(config.Database.DBName, "zentrix"))
 	config.Database.SSLMode = getEnv("DB_SSLMODE", defaultString(config.Database.SSLMode, "disable"))
 	config.Redis.Default.Address = getEnv("REDIS_ADDRESS", defaultString(config.Redis.Default.Address, "127.0.0.1:6379"))
-	config.Redis.Default.Password = getEnv("REDIS_PASSWORD", defaultString(config.Redis.Default.Password, "redispass"))
+	config.Redis.Default.Password = getEnv("REDIS_PASSWORD", config.Redis.Default.Password)
+	if v, err := strconv.Atoi(os.Getenv("REDIS_DB")); err == nil && v >= 0 {
+		config.Redis.Default.DB = v
+	}
+	if !config.IsProduction() {
+		config.Database.Password = defaultString(config.Database.Password, DevDBPassword)
+		config.Redis.Default.Password = defaultString(config.Redis.Default.Password, DevRedisPassword)
+	}
 
 	privateKey, err := security.LoadPEM(os.Getenv("AUTH_JWT_PRIVATE_KEY"), os.Getenv("AUTH_JWT_PRIVATE_KEY_FILE"))
 	if err != nil {
@@ -165,14 +173,18 @@ func LoadConfig() *Config {
 	if uris := os.Getenv("AUTH_SSO_REDIRECT_URIS"); uris != "" {
 		config.Auth.SSO.AllowedRedirectURIs = splitNonEmpty(uris)
 	}
+	if len(config.Auth.SSO.AllowedRedirectURIs) == 0 {
+		config.Auth.SSO.AllowedRedirectURIs = []string{
+			"http://localhost:3000/auth/sso/callback",
+			"http://127.0.0.1:3000/auth/sso/callback",
+		}
+	}
 
 	if config.Auth.JwtPrivateKeyPEM == "" {
 		log.Fatal("AUTH_JWT_PRIVATE_KEY_FILE (or AUTH_JWT_PRIVATE_KEY) is required, see `make jwt-keys`")
 	}
-	if strings.EqualFold(config.Environment, "production") {
-		if config.Database.Password == "" || config.Auth.DataEncryptionKey == "" {
-			log.Fatal("production requires DB_PASSWORD and DATA_ENCRYPTION_KEY")
-		}
+	if err := config.validateProductionSecrets(); err != nil {
+		log.Fatal(err)
 	}
 
 	globalConfig = &config
@@ -180,6 +192,38 @@ func LoadConfig() *Config {
 }
 
 var globalConfig *Config
+
+// Development-only credentials; production refuses to start with them.
+const (
+	DevDBPassword    = "admin123"
+	DevRedisPassword = "redispass"
+)
+
+// IsProduction reports whether APP_ENV is production.
+func (c *Config) IsProduction() bool {
+	return strings.EqualFold(c.Environment, "production")
+}
+
+// IsLocal reports whether APP_ENV is a developer machine (local or development).
+func (c *Config) IsLocal() bool {
+	return strings.EqualFold(c.Environment, "local") || strings.EqualFold(c.Environment, "development")
+}
+
+func (c *Config) validateProductionSecrets() error {
+	if !c.IsProduction() {
+		return nil
+	}
+	if c.Database.Password == "" || c.Database.Password == DevDBPassword {
+		return errors.New("production requires a non-default DB_PASSWORD")
+	}
+	if c.Redis.Default.Password == DevRedisPassword {
+		return errors.New("production requires a non-default REDIS_PASSWORD")
+	}
+	if c.Auth.DataEncryptionKey == "" {
+		return errors.New("production requires DATA_ENCRYPTION_KEY")
+	}
+	return nil
+}
 
 func getEnv(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {

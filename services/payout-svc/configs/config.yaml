@@ -33,3 +33,6 @@ blockchain:
   usdt_contract_address: "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd"
   required_confirmations: 15
   timeout_minute: 120
+  chain_id: 0 # 0 = auto-detect from RPC; a non-zero value must match eth_chainId
+  max_payout_amount: "1000" # must not exceed vault maxPayoutAmount
+  daily_payout_limit: "5000" # must not exceed vault dailyPayoutLimit

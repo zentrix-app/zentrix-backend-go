@@ -10,11 +10,15 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/template"
 )
+
+const inboxPageSize = 20
 
 type NotificationHandler struct {
 	notifSvc      service.NotificationService
@@ -257,4 +261,73 @@ func (h *NotificationHandler) PreviewTemplate(c echo.Context) error {
 	}
 
 	return response.Success(c, http.StatusOK, "template preview rendered", preview)
+}
+
+// ListNotifications handles GET /api/v1/notifications; only admins may pick the inbox via query params.
+func (h *NotificationHandler) ListNotifications(c echo.Context) error {
+	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
+	var tenantID, tenantUserID uuid.UUID
+	if caller != nil && caller.IsAdmin {
+		var errT, errU error
+		tenantID, errT = uuid.Parse(c.QueryParam("tenantId"))
+		tenantUserID, errU = uuid.Parse(c.QueryParam("tenantUserId"))
+		if errT != nil || errU != nil || tenantID == uuid.Nil || tenantUserID == uuid.Nil {
+			return response.BadRequest(c, "tenantId and tenantUserId are required for admin callers")
+		}
+	} else {
+		var ok bool
+		if tenantID, tenantUserID, ok = callerInbox(caller); !ok {
+			return response.Forbidden(c, "token has no tenant membership")
+		}
+	}
+
+	list, err := h.notifSvc.ListNotifications(c.Request().Context(), tenantID, tenantUserID, inboxPageSize, 0)
+	if err != nil {
+		return response.InternalError(c, "failed to list notifications", err)
+	}
+
+	return response.Success(c, http.StatusOK, "notifications retrieved", list)
+}
+
+// MarkAsRead handles PATCH /api/v1/notifications/:id/read
+func (h *NotificationHandler) MarkAsRead(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.BadRequest(c, "invalid notification id")
+	}
+
+	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
+	tenantID, tenantUserID, ok := callerInbox(caller)
+	if !ok {
+		return response.Forbidden(c, "token has no tenant membership")
+	}
+
+	if err := h.notifSvc.MarkAsRead(c.Request().Context(), tenantID, tenantUserID, id); err != nil {
+		return response.InternalError(c, "failed to mark notification as read", err)
+	}
+
+	return response.Success(c, http.StatusOK, "notification marked as read", echo.Map{"id": id, "status": "READ"})
+}
+
+// MarkAllAsRead handles POST /api/v1/notifications/read-all
+func (h *NotificationHandler) MarkAllAsRead(c echo.Context) error {
+	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
+	tenantID, tenantUserID, ok := callerInbox(caller)
+	if !ok {
+		return response.Forbidden(c, "token has no tenant membership")
+	}
+
+	if err := h.notifSvc.MarkAllAsRead(c.Request().Context(), tenantID, tenantUserID); err != nil {
+		return response.InternalError(c, "failed to mark all notifications as read", err)
+	}
+
+	return response.Success(c, http.StatusOK, "all notifications marked as read", echo.Map{"status": "READ"})
+}
+
+// callerInbox returns the membership a user token owns; admin tokens own no inbox.
+func callerInbox(caller *security.CallerClaims) (uuid.UUID, uuid.UUID, bool) {
+	if caller == nil || caller.IsAdmin || caller.TenantID == uuid.Nil || caller.TenantUserID == uuid.Nil {
+		return uuid.Nil, uuid.Nil, false
+	}
+	return caller.TenantID, caller.TenantUserID, true
 }

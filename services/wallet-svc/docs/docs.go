@@ -17,6 +17,11 @@ const docTemplate = `{
     "paths": {
         "/agreements/history/{tenantId}/{parentTenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -38,6 +43,18 @@ const docTemplate = `{
                         "name": "parentTenantUserId",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page limit (default 50, max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page offset (default 0)",
+                        "name": "offset",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -53,16 +70,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/agreements/r1": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "F0 sets custom commission percentage for an assigned F1 partner.",
                 "consumes": [
                     "application/json"
@@ -98,16 +115,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/agreements/r1/{tenantId}/{f0Id}/{f1Id}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -151,16 +168,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/agreements/r2": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "F1 sets common commission percentage for all downline F2s.",
                 "consumes": [
                     "application/json"
@@ -196,16 +213,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/agreements/r2/{tenantId}/{f1Id}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -242,16 +259,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/balances/{tenantId}/{tenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieves Available, Pending, and Withdrawn balances.",
                 "produces": [
                     "application/json"
@@ -289,12 +306,7 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/health": {
@@ -331,6 +343,11 @@ const docTemplate = `{
         },
         "/payout-wallets": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Registers a new EVM wallet address and sends 15-minute OTP.",
                 "consumes": [
                     "application/json"
@@ -366,16 +383,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/payout-wallets/verify-otp": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Activates a registered payout wallet after OTP verification.",
                 "consumes": [
                     "application/json"
@@ -411,16 +428,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/payout-wallets/{tenantId}/{tenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -457,16 +474,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/trades/clawback": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Recalls commission previously distributed for an aborted/cancelled trade.",
                 "consumes": [
                     "application/json"
@@ -502,16 +519,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/trades/ingest": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Ingests a closed trade to calculate and distribute multi-tier affiliate rebates.",
                 "consumes": [
                     "application/json"
@@ -547,16 +564,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/tree/f0": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Admin endpoint to make a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.",
                 "consumes": [
                     "application/json"
@@ -592,16 +609,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/tree/link": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Binds a trader or IB to an upline using a referral code.",
                 "consumes": [
                     "application/json"
@@ -637,16 +654,71 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
+                }
+            }
+        },
+        "/tree/me": {
+            "get": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ]
+                ],
+                "description": "Returns the caller's own role, referral code and upline link in the tenant tree. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Tree \u0026 Referrals"
+                ],
+                "summary": "Get My Tree Node",
+                "responses": {
+                    "200": {
+                        "description": "Tree node retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.TreeMeResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Token has no tenant membership",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Membership not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
             }
         },
         "/tree/register-trader": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Registers a trader under a broker tenant.",
                 "consumes": [
                     "application/json"
@@ -682,16 +754,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/tree/{tenantId}/{tenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieves downline tree hierarchy (transparent downwards, hiding upline).",
                 "produces": [
                     "application/json"
@@ -729,16 +801,67 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
+                }
+            }
+        },
+        "/withdrawals": {
+            "get": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ]
+                ],
+                "description": "Returns paginated withdrawal history for the authenticated user or specified tenant user.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Withdrawals"
+                ],
+                "summary": "List User Withdrawals",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID (Admin or own tenant)",
+                        "name": "tenantId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID (Admin or own tenant user)",
+                        "name": "tenantUserId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination limit (default 20, max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination offset (default 0)",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Withdrawals retrieved",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
             }
         },
         "/withdrawals/request": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee 0.2 USDT).",
                 "consumes": [
                     "application/json"
@@ -774,16 +897,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/withdrawals/{id}/confirm": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -831,16 +954,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/withdrawals/{id}/fail": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -888,12 +1011,7 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         }
     },
@@ -1129,6 +1247,40 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.TreeMeResponse": {
+            "type": "object",
+            "properties": {
+                "linked_at": {
+                    "type": "string",
+                    "example": "2026-10-24T09:30:00Z"
+                },
+                "parent_tenant_user_id": {
+                    "type": "string",
+                    "example": "a1b2c3d4-e5f6-a7b8-c9d0-e1f2a3b4c5d6"
+                },
+                "referral_code": {
+                    "type": "string",
+                    "example": "REF-C2D3E4F5"
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "F0",
+                        "F1",
+                        "F2"
+                    ],
+                    "example": "F1"
+                },
+                "tenant_id": {
+                    "type": "string",
+                    "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+                },
+                "tenant_user_id": {
+                    "type": "string",
+                    "example": "c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2"
+                }
+            }
+        },
         "dto.VerifyPayoutWalletOtpRequest": {
             "type": "object",
             "properties": {
@@ -1197,7 +1349,7 @@ var SwaggerInfo = &swag.Spec{
 	Schemes:          []string{},
 	Title:            "Zentrix Wallet & Affiliate Service API",
 	Description:      "Microservice Quản lý Sổ cái, Cây Affiliate F0/F1/F2, Giao kèo hoa hồng R1/R2 và Rút tiền BEP-20.",
-	InfoInstanceName: "wallet",
+	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",
 	RightDelim:       "}}",

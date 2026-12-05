@@ -72,6 +72,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runner
     image: ${SERVER_IMAGE_BLUE:-zentrix/server:latest}
     container_name: zentrix-server-blue
     restart: unless-stopped
@@ -83,6 +84,7 @@ services:
       migrate:
         condition: service_completed_successfully
     environment:
+      - APP_ENV=${APP_ENV:-local}
       - PORT=8080
       - DB_HOST=postgres
       - DB_PORT=5432
@@ -91,13 +93,24 @@ services:
       - DB_NAME=zentrix
       - DB_SSLMODE=disable
       - REDIS_HOST=redis
+      - REDIS_ADDRESS=redis:6379
       - REDIS_PORT=6379
       - REDIS_PASSWORD=redispass
       - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
       - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
+      - AUTH_SSO_REDIRECT_URIS=${AUTH_SSO_REDIRECT_URIS:-http://localhost:3000/auth/sso/callback}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
       - SWAGGER_USER=${SWAGGER_USER:-}
       - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
       - LOG_LEVEL=info
+      - CHAIN_MODE=${CHAIN_MODE:-bsc}
+      - BSC_RPC_URL=${BSC_RPC_URL:-http://anvil:8545}
+      - HOT_WALLET_PRIVATE_KEY=${HOT_WALLET_PRIVATE_KEY:-ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80}
+      - USDT_CONTRACT_ADDRESS=${USDT_CONTRACT_ADDRESS:-0xe7f1725e7734ce288f8367e1bb143e90bb3f0512}
+      - VAULT_CONTRACT_ADDRESS=${VAULT_CONTRACT_ADDRESS:-0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0}
+      - USDT_DECIMALS=6
+      - CHAIN_ID=97
+      - REQUIRED_CONFIRMATIONS=15
     volumes:
       - ./.keys:/app/.keys:ro
     ports:
@@ -110,6 +123,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runner
     image: ${SERVER_IMAGE_GREEN:-zentrix/server:latest}
     container_name: zentrix-server-green
     restart: unless-stopped
@@ -121,6 +135,7 @@ services:
       migrate:
         condition: service_completed_successfully
     environment:
+      - APP_ENV=${APP_ENV:-local}
       - PORT=8080
       - DB_HOST=postgres
       - DB_PORT=5432
@@ -129,13 +144,24 @@ services:
       - DB_NAME=zentrix
       - DB_SSLMODE=disable
       - REDIS_HOST=redis
+      - REDIS_ADDRESS=redis:6379
       - REDIS_PORT=6379
       - REDIS_PASSWORD=redispass
       - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
       - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
+      - AUTH_SSO_REDIRECT_URIS=${AUTH_SSO_REDIRECT_URIS:-http://localhost:3000/auth/sso/callback}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
       - SWAGGER_USER=${SWAGGER_USER:-}
       - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
       - LOG_LEVEL=info
+      - CHAIN_MODE=${CHAIN_MODE:-bsc}
+      - BSC_RPC_URL=${BSC_RPC_URL:-http://anvil:8545}
+      - HOT_WALLET_PRIVATE_KEY=${HOT_WALLET_PRIVATE_KEY:-ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80}
+      - USDT_CONTRACT_ADDRESS=${USDT_CONTRACT_ADDRESS:-0xe7f1725e7734ce288f8367e1bb143e90bb3f0512}
+      - VAULT_CONTRACT_ADDRESS=${VAULT_CONTRACT_ADDRESS:-0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0}
+      - USDT_DECIMALS=6
+      - CHAIN_ID=97
+      - REQUIRED_CONFIRMATIONS=15
     volumes:
       - ./.keys:/app/.keys:ro
     ports:
@@ -148,6 +174,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runner
     image: ${SERVER_IMAGE_STAGING:-ghcr.io/zentrix-app/zentrix-server:stag-latest}
     container_name: zentrix-server-staging
     restart: unless-stopped
@@ -157,6 +184,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      - APP_ENV=${APP_ENV:-local}
       - PORT=8080
       - DB_HOST=postgres
       - DB_PORT=5432
@@ -165,11 +193,14 @@ services:
       - DB_NAME=zentrix_staging
       - DB_SSLMODE=disable
       - REDIS_HOST=redis
+      - REDIS_ADDRESS=redis:6379
       - REDIS_PORT=6379
       - REDIS_DB=1
       - REDIS_PASSWORD=redispass
       - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
       - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
+      - AUTH_SSO_REDIRECT_URIS=${AUTH_SSO_REDIRECT_URIS:-http://localhost:3000/auth/sso/callback}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
       - SWAGGER_USER=${SWAGGER_USER:-}
       - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
       - LOG_LEVEL=debug
@@ -236,6 +267,7 @@ services:
       - zentrix-net
 
   cloudflared:
+    profiles: ["tunnel"]
     logging: *default-logging
     image: cloudflare/cloudflared:latest
     container_name: zentrix-cloudflared

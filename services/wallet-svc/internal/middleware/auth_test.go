@@ -43,8 +43,9 @@ var (
 )
 
 type harness struct {
-	app    *echo.Echo
-	signer *security.JWTManager
+	app      *echo.Echo
+	signer   *security.JWTManager
+	verifier *security.JWTManager
 }
 
 func newHarness(t *testing.T) *harness {
@@ -79,7 +80,7 @@ func newHarness(t *testing.T) *harness {
 	api.POST("/register-trader", ok, ValidateRegisterTrader(repo))
 	api.GET("/agreements/r1/:tenantId/:f0Id/:f1Id", ok, ValidateAgreementViewer(repo))
 	api.GET("/agreements/r2/:tenantId/:f1Id", ok, ValidateAgreementViewer(repo))
-	return &harness{app: app, signer: signer}
+	return &harness{app: app, signer: signer, verifier: verifier}
 }
 
 func (h *harness) userToken(t *testing.T, tu *entity.TenantUser) string {
@@ -144,6 +145,22 @@ func TestOwnershipChecks(t *testing.T) {
 		{"request withdrawal with mismatched tenant_id", "POST", "/api/withdrawals", hungTok, `{"tenant_id":"` + xm.String() + `","tenant_user_id":"` + hung.ID.String() + `"}`, 403},
 		{"admin can trigger withdrawal for any user", "POST", "/api/withdrawals", adminTok, `{"tenant_user_id":"` + hung.ID.String() + `"}`, 200},
 
+		// Case-variant keys: encoding/json binds them case-insensitively, last one wins
+		{"case-variant duplicate tenant_user_id rejected", "POST", "/api/withdrawals", hungTok,
+			`{"tenant_user_id":"` + hung.ID.String() + `","TENANT_USER_ID":"` + lan.ID.String() + `"}`, 400},
+		{"case-variant duplicate tenant_id rejected", "POST", "/api/withdrawals", hungTok,
+			`{"tenant_id":"` + exness.String() + `","Tenant_Id":"` + xm.String() + `","tenant_user_id":"` + hung.ID.String() + `"}`, 400},
+		{"unicode-fold duplicate key rejected", "POST", "/api/withdrawals", hungTok,
+			`{"tenant_user_id":"` + hung.ID.String() + `","tenant_uſer_id":"` + lan.ID.String() + `"}`, 400},
+		{"uppercase-only foreign tenant_id checked", "POST", "/api/withdrawals", hungTok,
+			`{"TENANT_ID":"` + xm.String() + `","tenant_user_id":"` + hung.ID.String() + `"}`, 403},
+		{"uppercase-only foreign tenant_user_id checked", "POST", "/api/withdrawals", hungTok,
+			`{"TENANT_USER_ID":"` + lan.ID.String() + `"}`, 403},
+		{"uppercase-only own tenant_user_id accepted", "POST", "/api/withdrawals", hungTok,
+			`{"TENANT_USER_ID":"` + hung.ID.String() + `"}`, 200},
+		{"admin body is not inspected", "POST", "/api/withdrawals", adminTok,
+			`{"tenant_user_id":"` + hung.ID.String() + `","TENANT_USER_ID":"` + lan.ID.String() + `"}`, 200},
+
 		// Register trader: must be own user_id + own external_uuid
 		{"register own broker identity", "POST", "/api/register-trader", hungTok,
 			`{"tenant_id":"` + exness.String() + `","user_id":1003,"external_uuid":"exn-hung"}`, 200},
@@ -175,5 +192,36 @@ func TestOwnershipChecks(t *testing.T) {
 				t.Fatalf("%s %s (%s): got status %d, want %d", tc.method, tc.path, tc.name, got, tc.want)
 			}
 		})
+	}
+}
+
+// The middleware must see the same tenant user the handler binds, whatever the key casing.
+func TestValidateTenantUserBodyMatchesHandlerBind(t *testing.T) {
+	h := newHarness(t)
+	var bound struct {
+		TenantUserID string `json:"tenant_user_id"`
+	}
+	repo := &fakeTenantUsers{byID: map[uuid.UUID]*entity.TenantUser{hung.ID: hung, lan.ID: lan}}
+	h.app.POST("/bind", func(c echo.Context) error {
+		if err := c.Bind(&bound); err != nil {
+			return err
+		}
+		return c.NoContent(http.StatusOK)
+	}, AuthMiddleware(h.verifier), ValidateTenantUserBody(repo, "tenant_user_id"))
+
+	tok := h.userToken(t, hung)
+	for _, body := range []string{
+		`{"tenant_user_id":"` + hung.ID.String() + `","TENANT_USER_ID":"` + lan.ID.String() + `"}`,
+		`{"TENANT_USER_ID":"` + hung.ID.String() + `","tenant_user_id":"` + lan.ID.String() + `"}`,
+		`{"Tenant_User_Id":"` + lan.ID.String() + `"}`,
+	} {
+		bound.TenantUserID = ""
+		code := h.do(t, "POST", "/bind", tok, body)
+		if code == http.StatusOK && bound.TenantUserID != hung.ID.String() {
+			t.Fatalf("handler bound %s while middleware allowed body %s", bound.TenantUserID, body)
+		}
+		if bound.TenantUserID == lan.ID.String() {
+			t.Fatalf("victim id reached the handler for body %s", body)
+		}
 	}
 }

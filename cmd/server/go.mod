@@ -6,19 +6,18 @@ replace (
 	github.com/zentrix-app/zentrix-backend-go/migrations => ../../migrations
 	github.com/zentrix-app/zentrix-backend-go/pkg/core => ../../pkg/core
 	github.com/zentrix-app/zentrix-backend-go/services/auth-svc => ../../services/auth-svc
-	github.com/zentrix-app/zentrix-backend-go/services/broker-svc => ../../services/broker-svc
 	github.com/zentrix-app/zentrix-backend-go/services/notification-svc => ../../services/notification-svc
 	github.com/zentrix-app/zentrix-backend-go/services/payout-svc => ../../services/payout-svc
 	github.com/zentrix-app/zentrix-backend-go/services/wallet-svc => ../../services/wallet-svc
 )
 
 require (
+	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/joho/godotenv v1.5.1
 	github.com/labstack/echo/v4 v4.16.3
 	github.com/zentrix-app/zentrix-backend-go/pkg/core v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/auth-svc v0.0.0
-	github.com/zentrix-app/zentrix-backend-go/services/broker-svc v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/notification-svc v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/payout-svc v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/wallet-svc v0.0.0
@@ -54,7 +53,6 @@ require (
 	github.com/go-openapi/swag/typeutils v0.29.2 // indirect
 	github.com/go-openapi/swag/yamlutils v0.29.2 // indirect
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/websocket v1.4.2 // indirect
 	github.com/holiman/uint256 v1.3.1 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
@@ -95,6 +93,7 @@ require (
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/time v0.15.0 // indirect
 	golang.org/x/tools v0.52.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect

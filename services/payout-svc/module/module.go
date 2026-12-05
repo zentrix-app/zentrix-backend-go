@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
@@ -41,6 +42,7 @@ type Module struct {
 
 	payoutWorker *worker.PayoutWorker
 	outboxWorker *database.OutboxWorker
+	notifyWorker *database.OutboxWorker
 	confWorker   *worker.ConfirmationWorker
 	stopConsume  context.CancelFunc
 }
@@ -98,13 +100,13 @@ func New(opts ...Option) (*Module, error) {
 		logger.String("env", cfg.Environment),
 	)
 
+	limits := service.Limits{MaxPerPayout: cfg.Blockchain.MaxPayout(), Daily: cfg.Blockchain.DailyLimit()}
 	var chainClient blockchain.ChainClient
 	if opt.chainClient != nil {
 		chainClient = opt.chainClient
 		appLogger.Info("using injected ChainClient")
 	} else if strings.EqualFold(cfg.Blockchain.Mode, "bsc") {
-		var err error
-		chainClient, err = blockchain.NewBscChainClient(blockchain.BscConfig{
+		bsc, err := blockchain.NewBscChainClient(blockchain.BscConfig{
 			RPCURL:               cfg.Blockchain.BSCRPCURL,
 			HotWalletPrivateKey:  cfg.Blockchain.HotWalletPrivateKey,
 			USDTContractAddress:  cfg.Blockchain.USDTContractAddress,
@@ -115,6 +117,12 @@ func New(opts ...Option) (*Module, error) {
 		if err != nil {
 			return nil, fmt.Errorf("init bsc chain client: %w", err)
 		}
+		if bsc.VaultAddress() != (common.Address{}) {
+			if limits, err = clampToVault(bsc, limits, appLogger); err != nil {
+				return nil, err
+			}
+		}
+		chainClient = bsc
 		appLogger.Info("using real BSC Chain Client",
 			logger.String("rpc_url", cfg.Blockchain.BSCRPCURL),
 			logger.String("contract", cfg.Blockchain.USDTContractAddress),
@@ -181,6 +189,7 @@ func New(opts ...Option) (*Module, error) {
 		cfg.Blockchain.RequiredConfirmations,
 		cfg.Blockchain.TimeoutDuration(),
 		appLogger,
+		service.WithLimits(limits),
 	)
 	metrics := telemetry.NewMetrics("payout_svc")
 
@@ -197,8 +206,33 @@ func New(opts ...Option) (*Module, error) {
 		payoutSvc:    payoutSvc,
 		payoutWorker: worker.NewPayoutWorker(sub, payoutSvc, cfg.Events.Topics.Request, cfg.Events.GroupID, appLogger),
 		outboxWorker: database.NewOutboxWorker(contracts.ServicePayout, outboxRepo, pub, metrics, appLogger, time.Second),
+		notifyWorker: database.NewOutboxWorker(service.NotificationOutboxService, outboxRepo, pub, metrics, appLogger, time.Second),
 		confWorker:   worker.NewConfirmationWorker(payoutSvc, 3*time.Second, appLogger),
 	}, nil
+}
+
+// clampToVault lowers the configured caps to the vault's on-chain limits so no payout is signed to revert.
+func clampToVault(bsc *blockchain.BscChainClient, l service.Limits, log logger.Logger) (service.Limits, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	maxPayout, daily, err := bsc.VaultLimits(ctx)
+	if err != nil {
+		return l, fmt.Errorf("read vault payout limits: %w", err)
+	}
+	if !maxPayout.IsPositive() || !daily.IsPositive() {
+		return l, fmt.Errorf("vault reports non-positive payout limits (max %s, daily %s)", maxPayout, daily)
+	}
+	if maxPayout.LessThan(l.MaxPerPayout) {
+		log.Warn("configured max payout exceeds the vault limit, using the vault value",
+			logger.String("configured", l.MaxPerPayout.String()), logger.String("vault", maxPayout.String()))
+		l.MaxPerPayout = maxPayout
+	}
+	if daily.LessThan(l.Daily) {
+		log.Warn("configured daily payout limit exceeds the vault limit, using the vault value",
+			logger.String("configured", l.Daily.String()), logger.String("vault", daily.String()))
+		l.Daily = daily
+	}
+	return l, nil
 }
 
 func (m *Module) Name() string { return "payout" }
@@ -229,6 +263,7 @@ func (m *Module) Start(ctx context.Context) error {
 		)
 	}
 	m.outboxWorker.Start(ctx)
+	m.notifyWorker.Start(ctx)
 	m.confWorker.Start(ctx)
 	return nil
 }
@@ -240,6 +275,7 @@ func (m *Module) Stop(context.Context) error {
 	}
 	m.confWorker.Stop()
 	m.outboxWorker.Stop()
+	m.notifyWorker.Stop()
 	var errs []error
 	if m.busOwned {
 		if m.sub != nil {

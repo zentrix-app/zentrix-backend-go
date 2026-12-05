@@ -4,6 +4,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 func TestLoadConfig_DefaultsAndFile(t *testing.T) {
@@ -52,5 +54,34 @@ func TestLoadConfig_EnvOverride(t *testing.T) {
 	}
 	if cfg.Blockchain.RequiredConfirmations != 20 {
 		t.Errorf("expected overridden confirmations 20, got %d", cfg.Blockchain.RequiredConfirmations)
+	}
+}
+
+func TestLoadConfig_ChainIDAutoDetectAndLimitDefaults(t *testing.T) {
+	cfg := LoadConfig()
+	if cfg.Blockchain.ChainID != 0 {
+		t.Errorf("expected chain id 0 (auto-detect), got %d", cfg.Blockchain.ChainID)
+	}
+	if !cfg.Blockchain.MaxPayout().Equal(decimal.NewFromInt(1000)) {
+		t.Errorf("expected max payout 1000, got %s", cfg.Blockchain.MaxPayout())
+	}
+	if !cfg.Blockchain.DailyLimit().Equal(decimal.NewFromInt(5000)) {
+		t.Errorf("expected daily limit 5000, got %s", cfg.Blockchain.DailyLimit())
+	}
+}
+
+func TestLoadConfig_LimitEnvOverride(t *testing.T) {
+	t.Setenv("PAYOUT_MAX_AMOUNT", "250.5")
+	t.Setenv("PAYOUT_DAILY_LIMIT", "2000")
+	t.Setenv("CHAIN_ID", "97")
+	cfg := LoadConfig()
+	if !cfg.Blockchain.MaxPayout().Equal(decimal.RequireFromString("250.5")) {
+		t.Errorf("expected max payout 250.5, got %s", cfg.Blockchain.MaxPayout())
+	}
+	if !cfg.Blockchain.DailyLimit().Equal(decimal.NewFromInt(2000)) {
+		t.Errorf("expected daily limit 2000, got %s", cfg.Blockchain.DailyLimit())
+	}
+	if cfg.Blockchain.ChainID != 97 {
+		t.Errorf("expected chain id 97, got %d", cfg.Blockchain.ChainID)
 	}
 }
