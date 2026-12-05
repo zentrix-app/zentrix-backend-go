@@ -12,12 +12,10 @@ COPY pkg/core/go.mod pkg/core/go.sum ./pkg/core/
 COPY migrations/go.mod ./migrations/
 COPY services/auth-svc/go.mod services/auth-svc/go.sum ./services/auth-svc/
 COPY services/wallet-svc/go.mod services/wallet-svc/go.sum ./services/wallet-svc/
-COPY services/broker-svc/go.mod services/broker-svc/go.sum ./services/broker-svc/
 COPY services/payout-svc/go.mod services/payout-svc/go.sum ./services/payout-svc/
 COPY services/notification-svc/go.mod services/notification-svc/go.sum ./services/notification-svc/
 COPY cmd/server/go.mod cmd/server/go.sum ./cmd/server/
 COPY cmd/migrate/go.mod cmd/migrate/go.sum ./cmd/migrate/
-COPY tools/broker-sim/go.mod tools/broker-sim/go.sum ./tools/broker-sim/
 
 WORKDIR /src/cmd/server
 RUN GOWORK=off go mod download
@@ -28,12 +26,10 @@ COPY pkg/core/ ./pkg/core/
 COPY migrations/ ./migrations/
 COPY services/auth-svc/ ./services/auth-svc/
 COPY services/wallet-svc/ ./services/wallet-svc/
-COPY services/broker-svc/ ./services/broker-svc/
 COPY services/payout-svc/ ./services/payout-svc/
 COPY services/notification-svc/ ./services/notification-svc/
 COPY cmd/server/ ./cmd/server/
 COPY cmd/migrate/ ./cmd/migrate/
-COPY tools/broker-sim/ ./tools/broker-sim/
 
 # ------------------------------------------------------------------------------
 # Stage 2: Compilation Targets
@@ -56,16 +52,7 @@ RUN GOWORK=off CGO_ENABLED=0 GOOS=linux go build \
     -o /out/migrate \
     .
 
-# 2.3 Build Broker Simulator CLI
-FROM base-src AS build-sim
-WORKDIR /src/tools/broker-sim
-RUN GOWORK=off CGO_ENABLED=0 GOOS=linux go build \
-    -trimpath \
-    -ldflags="-s -w -buildid=" \
-    -o /out/broker-sim \
-    .
-
-# 2.4 Build Standalone Microservices (Optional compile targets)
+# 2.3 Build Standalone Microservices (Optional compile targets)
 FROM base-src AS build-auth
 WORKDIR /src/services/auth-svc
 RUN GOWORK=off CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -buildid=" -o /out/auth-svc ./cmd
@@ -73,10 +60,6 @@ RUN GOWORK=off CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -buil
 FROM base-src AS build-wallet
 WORKDIR /src/services/wallet-svc
 RUN GOWORK=off CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -buildid=" -o /out/wallet-svc ./cmd
-
-FROM base-src AS build-broker
-WORKDIR /src/services/broker-svc
-RUN GOWORK=off CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -buildid=" -o /out/broker-svc ./cmd
 
 FROM base-src AS build-payout
 WORKDIR /src/services/payout-svc
@@ -94,17 +77,14 @@ RUN GOWORK=off CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -buil
 FROM scratch AS export-bin
 COPY --from=build-server /out/zentrix-server /zentrix-server
 COPY --from=build-migrate /out/migrate /migrate
-COPY --from=build-sim /out/broker-sim /broker-sim
 
-# Usage (All 8 binaries):
+# Usage (All 6 binaries):
 #   DOCKER_BUILDKIT=1 docker build --target export-all-bin --output bin/ .
 FROM scratch AS export-all-bin
 COPY --from=build-server /out/zentrix-server /zentrix-server
 COPY --from=build-migrate /out/migrate /migrate
-COPY --from=build-sim /out/broker-sim /broker-sim
 COPY --from=build-auth /out/auth-svc /auth-svc
 COPY --from=build-wallet /out/wallet-svc /wallet-svc
-COPY --from=build-broker /out/broker-svc /broker-svc
 COPY --from=build-payout /out/payout-svc /payout-svc
 COPY --from=build-notif /out/notification-svc /notification-svc
 
@@ -135,11 +115,6 @@ FROM runner-base AS runner-migrate
 COPY --from=build-migrate --chown=zentrix:zentrix /out/migrate /app/migrate
 ENTRYPOINT ["/app/migrate"]
 
-# Broker simulator CLI runner
-FROM runner-base AS runner-sim
-COPY --from=build-sim --chown=zentrix:zentrix /out/broker-sim /app/broker-sim
-ENTRYPOINT ["/app/broker-sim"]
-
 # Standalone microservice runners
 FROM runner-base AS runner-auth
 COPY --from=build-auth --chown=zentrix:zentrix /out/auth-svc /app/auth-svc
@@ -150,11 +125,6 @@ FROM runner-base AS runner-wallet
 COPY --from=build-wallet --chown=zentrix:zentrix /out/wallet-svc /app/wallet-svc
 EXPOSE 8081
 ENTRYPOINT ["/app/wallet-svc"]
-
-FROM runner-base AS runner-broker
-COPY --from=build-broker --chown=zentrix:zentrix /out/broker-svc /app/broker-svc
-EXPOSE 8082
-ENTRYPOINT ["/app/broker-svc"]
 
 FROM runner-base AS runner-payout
 COPY --from=build-payout --chown=zentrix:zentrix /out/payout-svc /app/payout-svc
