@@ -49,9 +49,9 @@ done
 echo -e "\n${YELLOW}[4/6] Running Database Migrations...${NC}"
 make migrate
 
-# 5. Seed Broker Tenant & Personas (F0, F1, F2)
-echo -e "\n${YELLOW}[5/6] Seeding Broker Tenant & Personas (F0, F1, F2)...${NC}"
-make sim-setup
+# 5. Seed Personas (F0, F1, F2)
+echo -e "\n${YELLOW}[5/6] Seeding Demo Personas (F0, F1, F2)...${NC}"
+make seed-personas
 
 # 6. Deploy Smart Contracts on Anvil (if needed)
 echo -e "\n${YELLOW}[6/6] Checking Smart Contract Vault on Anvil (:8545)...${NC}"
@@ -87,29 +87,9 @@ if [ "$SETUP_ONLY" = true ]; then
 fi
 
 echo -e "\n${CYAN}Starting runtime processes...${NC}"
-echo -e "  - Broker Simulator:  ${GREEN}http://127.0.0.1:9100${NC}"
 echo -e "  - Zentrix Monolith:  ${GREEN}http://127.0.0.1:8080${NC}"
 echo -e "  - Nginx Ingress:     ${GREEN}http://127.0.0.1:8000${NC}"
-echo -e "  - Press ${RED}Ctrl+C${NC} to terminate both gracefully.\n"
-
-# Stop existing running instance on 9100 if any
-pkill -f "tools/broker-sim" 2>/dev/null || true
-
-# Start Broker Simulator in background
-set -a
-# shellcheck disable=SC1091
-[ -f .sim.env ] && source .sim.env
-set +a
-go run ./tools/broker-sim &
-SIM_PID=$!
-
-cleanup() {
-    echo -e "\n${YELLOW}Shutting down runtime services...${NC}"
-    kill "$SIM_PID" 2>/dev/null || true
-    wait "$SIM_PID" 2>/dev/null || true
-    echo -e "${GREEN}All services stopped cleanly.${NC}"
-}
-trap cleanup EXIT INT TERM
+echo -e "  - Press ${RED}Ctrl+C${NC} to terminate gracefully.\n"
 
 # Start Monoservice in foreground
 AUTH_JWT_PRIVATE_KEY_FILE="${ROOT_DIR}/.keys/jwt_private.pem" \

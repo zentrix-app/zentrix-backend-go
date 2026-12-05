@@ -12,11 +12,101 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestIsSwaggerEnabled(t *testing.T) {
+	t.Run("Disabled explicitly by SWAGGER_ENABLED=false", func(t *testing.T) {
+		t.Setenv("SWAGGER_ENABLED", "false")
+		t.Setenv("APP_ENV", "development")
+		assert.False(t, IsSwaggerEnabled())
+	})
+
+	t.Run("Disabled explicitly by SWAGGER_ENABLED=0", func(t *testing.T) {
+		t.Setenv("SWAGGER_ENABLED", "0")
+		t.Setenv("APP_ENV", "development")
+		assert.False(t, IsSwaggerEnabled())
+	})
+
+	t.Run("Enabled explicitly by SWAGGER_ENABLED=true in production", func(t *testing.T) {
+		t.Setenv("SWAGGER_ENABLED", "true")
+		t.Setenv("APP_ENV", "production")
+		assert.True(t, IsSwaggerEnabled())
+	})
+
+	t.Run("Default disabled in production", func(t *testing.T) {
+		os.Unsetenv("SWAGGER_ENABLED")
+		t.Setenv("APP_ENV", "production")
+		assert.False(t, IsSwaggerEnabled())
+	})
+
+	t.Run("Default enabled in development", func(t *testing.T) {
+		os.Unsetenv("SWAGGER_ENABLED")
+		t.Setenv("APP_ENV", "development")
+		assert.True(t, IsSwaggerEnabled())
+	})
+}
+
 func TestSwaggerBasicAuth(t *testing.T) {
 	e := echo.New()
 	dummyHandler := func(c echo.Context) error {
 		return c.String(http.StatusOK, "welcome")
 	}
+
+	t.Run("DisabledSwagger_Returns404", func(t *testing.T) {
+		t.Setenv("SWAGGER_ENABLED", "false")
+
+		req := httptest.NewRequest(http.MethodGet, "/swagger/index.html", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		mw := SwaggerBasicAuth()
+		handler := mw(dummyHandler)
+
+		err := handler(c)
+		require.Error(t, err)
+
+		he, ok := err.(*echo.HTTPError)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusNotFound, he.Code)
+	})
+
+	t.Run("Production_DefaultDisabled_Returns404", func(t *testing.T) {
+		os.Unsetenv("SWAGGER_ENABLED")
+		t.Setenv("APP_ENV", "production")
+
+		req := httptest.NewRequest(http.MethodGet, "/swagger/index.html", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		mw := SwaggerBasicAuth()
+		handler := mw(dummyHandler)
+
+		err := handler(c)
+		require.Error(t, err)
+
+		he, ok := err.(*echo.HTTPError)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusNotFound, he.Code)
+	})
+
+	t.Run("Production_EnabledWithoutCredentials_Returns401", func(t *testing.T) {
+		t.Setenv("SWAGGER_ENABLED", "true")
+		t.Setenv("APP_ENV", "production")
+		os.Unsetenv("SWAGGER_USER")
+		os.Unsetenv("SWAGGER_PASSWORD")
+
+		req := httptest.NewRequest(http.MethodGet, "/swagger/index.html", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		mw := SwaggerBasicAuth()
+		handler := mw(dummyHandler)
+
+		err := handler(c)
+		require.Error(t, err)
+
+		he, ok := err.(*echo.HTTPError)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusUnauthorized, he.Code)
+	})
 
 	t.Run("NonSwaggerPath_BypassesAuthEvenWhenEnvSet", func(t *testing.T) {
 		t.Setenv("SWAGGER_USER", "admin")

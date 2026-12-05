@@ -1,8 +1,8 @@
-.PHONY: all build build-server migrate-build build-sim compile-check docker-compile docker-build-server docker-build \
-        dev dev-setup run-server run-broker-sim sim-login migrate \
+.PHONY: all build build-server migrate-build compile-check docker-compile docker-build-server docker-build \
+        dev dev-setup run-server migrate \
         compose-up compose-down compose-logs compose-logs-server compose-ps run-infra stop-infra \
         test test-server test-e2e test-e2e-full test-pg lint hawk hawk-install lint-all \
-        jwt-keys sim-setup sim-seed-db seed-personas swagger tidy hooks clean
+        jwt-keys seed-personas swagger tidy hooks clean
 
 # ------------------------------------------------------------------------------
 # Config & Variables
@@ -13,8 +13,8 @@ GO_BUILD_FLAGS  ?= -trimpath -ldflags="-s -w -buildid="
 GOHAWK          ?= $(shell which gohawk 2>/dev/null || echo $(shell go env GOPATH)/bin/gohawk)
 HAWK_FLAGS      ?=
 
-SERVICES     := auth-svc wallet-svc broker-svc payout-svc notification-svc
-TEST_MODULES := pkg/core cmd/server cmd/migrate tools/broker-sim $(addprefix services/,$(SERVICES))
+SERVICES     := auth-svc wallet-svc payout-svc notification-svc
+TEST_MODULES := pkg/core cmd/server cmd/migrate $(addprefix services/,$(SERVICES))
 ALL_MODULES  := $(TEST_MODULES) migrations
 
 all: build
@@ -31,11 +31,8 @@ build-server: | bin
 migrate-build: | bin
 	@CGO_ENABLED=$(CGO_ENABLED) go build $(GO_BUILD_FLAGS) -o bin/migrate ./cmd/migrate
 
-build-sim: | bin
-	@CGO_ENABLED=$(CGO_ENABLED) go build $(GO_BUILD_FLAGS) -o bin/broker-sim ./tools/broker-sim
-
-build: build-server migrate-build build-sim
-	@echo "==> Binaries built successfully in bin/ (zentrix-server, migrate, broker-sim)"
+build: build-server migrate-build
+	@echo "==> Binaries built successfully in bin/ (zentrix-server, migrate)"
 
 compile-check:
 	@for mod in $(TEST_MODULES); do \
@@ -65,14 +62,6 @@ run-server: jwt-keys
 	@AUTH_JWT_PRIVATE_KEY_FILE="$$(pwd)/.keys/jwt_private.pem" \
 	 AUTH_JWT_PUBLIC_KEY_FILE="$$(pwd)/.keys/jwt_public.pem" \
 	 go run ./cmd/server
-
-run-broker-sim:
-	@test -f .sim.env || (echo "!! Run make sim-setup first"; exit 1)
-	@set -a && . ./.sim.env && set +a && go run ./tools/broker-sim
-
-sim-login:
-	@test -f .sim.env || (echo "!! Run make sim-setup first"; exit 1)
-	@set -a && . ./.sim.env && set +a && go run ./tools/broker-sim login $(CLIENT)
 
 migrate:
 	@DB_HOST=$${DB_HOST:-localhost} \
@@ -111,8 +100,8 @@ test-e2e-full:
 
 test-pg:
 	@test -n "$(PG_TEST_DSN)" || (echo "PG_TEST_DSN is required" && exit 1)
-	@for svc in auth-svc broker-svc payout-svc; do \
-		(cd services/$$svc && AUTH_PG_TEST_DSN="$(PG_TEST_DSN)" BROKER_PG_TEST_DSN="$(PG_TEST_DSN)" PAYOUT_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/service/) || exit 1; \
+	@for svc in auth-svc payout-svc; do \
+		(cd services/$$svc && AUTH_PG_TEST_DSN="$(PG_TEST_DSN)" PAYOUT_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/service/) || exit 1; \
 	done
 	@cd pkg/core && OUTBOX_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./database/
 	@cd services/notification-svc && NOTIFICATION_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/repository/
@@ -147,16 +136,6 @@ jwt-keys:
 	@openssl rsa -in .keys/jwt_private.pem -pubout -out .keys/jwt_public.pem 2>/dev/null
 	@chmod 644 .keys/jwt_private.pem .keys/jwt_public.pem
 
-sim-setup:
-	@go run ./tools/broker-sim setup -dir .
-	@$(MAKE) --no-print-directory sim-seed-db
-	@$(MAKE) --no-print-directory seed-personas
-
-sim-seed-db:
-	@docker exec -i zentrix-postgres psql -q -U admin -d zentrix -v ON_ERROR_STOP=1 < .sim-seed.sql \
-		&& echo "==> Seeded broker simulator tenant in Postgres" \
-		|| (echo "!! Seeding failed: is Postgres running (make compose-up)?"; exit 1)
-
 seed-personas:
 	@docker exec -i zentrix-postgres psql -q -U admin -d zentrix -v ON_ERROR_STOP=1 < scripts/postgres/seed_personas.sql \
 		&& echo "==> Seeded 3 demo personas (F0, F1, F2) in Postgres and purged redundant data" \
@@ -164,7 +143,7 @@ seed-personas:
 
 swagger:
 	@for svc in $(SERVICES); do \
-		(cd services/$$svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/contracts/brokerv1,../../pkg/core/response) || exit 1; \
+		(cd services/$$svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/response) || exit 1; \
 	done
 	@echo "==> Swagger docs updated!"
 

@@ -22,8 +22,8 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	authModule "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/module"
-	brokerModule "github.com/zentrix-app/zentrix-backend-go/services/broker-svc/module"
 	notifModule "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/module"
 	payoutModule "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/module"
 	walletModule "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/module"
@@ -125,14 +125,6 @@ func main() {
 		log.Fatalf("failed to initialize wallet module: %v", err)
 	}
 
-	brokerMod, err := brokerModule.New(
-		brokerModule.WithDatabase(sharedPool),
-		brokerModule.WithPublisher(sharedBus),
-	)
-	if err != nil {
-		log.Fatalf("failed to initialize broker module: %v", err)
-	}
-
 	payoutMod, err := payoutModule.New(
 		payoutModule.WithDatabase(sharedPool),
 		payoutModule.WithBus(sharedBus, sharedBus),
@@ -186,7 +178,6 @@ func main() {
 	if err := app.Run(ctx, cfg,
 		authMod,
 		walletMod,
-		brokerMod,
 		payoutMod,
 		notifMod,
 		monolithHealthWrapper,
@@ -231,7 +222,7 @@ func (h *healthModuleWrapper) Mount(e *echo.Echo) {
 			"status":   "UP",
 			"database": dbStatus,
 			"mode":     "monoservice",
-			"modules":  []string{"auth", "wallet", "broker", "payout", "notification"},
+			"modules":  []string{"auth", "wallet", "payout", "notification"},
 			"time":     time.Now().UTC().Format(time.RFC3339),
 		})
 	})
@@ -289,13 +280,6 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
                 </div>
                 <span class="badge">Open Swagger UI &rarr;</span>
             </a>
-            <a class="card" href="/swagger/broker/index.html">
-                <div>
-                    <h2>Broker Service API</h2>
-                    <p>Tenant Management, HMAC Push Webhook Ingestion, MT5/cTrader Trade Reports.</p>
-                </div>
-                <span class="badge">Open Swagger UI &rarr;</span>
-            </a>
             <a class="card" href="/swagger/payout/index.html">
                 <div>
                     <h2>Payout Service API</h2>
@@ -319,14 +303,18 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
 
 	e.GET("/", func(c echo.Context) error {
 		accept := c.Request().Header.Get("Accept")
-		if strings.Contains(accept, "application/json") {
-			return c.JSON(http.StatusOK, map[string]any{
+		swaggerEnabled := middleware.IsSwaggerEnabled()
+		if strings.Contains(accept, "application/json") || !swaggerEnabled {
+			resp := map[string]any{
 				"name":    "Zentrix Modular Monolith API Gateway",
 				"status":  "UP",
-				"docs":    "/swagger/index.html",
 				"health":  "/health",
 				"version": "v1",
-			})
+			}
+			if swaggerEnabled {
+				resp["docs"] = "/swagger/index.html"
+			}
+			return c.JSON(http.StatusOK, resp)
 		}
 		return c.Redirect(http.StatusFound, "/swagger/index.html")
 	})
