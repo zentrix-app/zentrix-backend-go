@@ -31,9 +31,9 @@ make jwt-keys
 
 # 2. Infra Containers (Postgres, Redis, Anvil, Ingress)
 echo -e "\n${YELLOW}[2/6] Starting Docker Infra (Postgres, Redis, Anvil, Ingress)...${NC}"
-docker compose up -d postgres redis anvil ingress
+docker compose --profile local up -d postgres redis anvil ingress
 # Ensure containerized monoservice instances are stopped so host server has exclusive port/control
-docker compose stop server-blue server-green server-staging 2>/dev/null || true
+docker compose stop server-blue server-green 2>/dev/null || true
 
 # 3. Wait for Postgres to be healthy
 echo -e "\n${YELLOW}[3/6] Waiting for PostgreSQL to be healthy...${NC}"

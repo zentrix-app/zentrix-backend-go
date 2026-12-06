@@ -102,6 +102,22 @@ cmd_deploy() {
     docker compose -f "${COMPOSE_FILE}" up -d --no-deps ingress-staging
     docker compose -f "${COMPOSE_FILE}" exec -T ingress-staging nginx -s reload
 
+    if ! curl -sf -m 3 "http://127.0.0.1:8001/health" >/dev/null 2>&1; then
+        log_error "Staging ingress healthcheck failed on http://127.0.0.1:8001/health!"
+        exit 1
+    fi
+    local metrics_code
+    metrics_code="$(curl -s -o /dev/null -w "%{http_code}" -m 3 "http://127.0.0.1:8001/metrics" || echo "000")"
+    if [[ "${metrics_code}" != "403" ]]; then
+        log_error "Security check failed: staging /metrics via ingress returned HTTP ${metrics_code} (expected 403)!"
+        exit 1
+    fi
+
+    if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN_STAGING:-}" ]] || grep -qE '^CLOUDFLARE_TUNNEL_TOKEN_STAGING=[^[:space:]#]+' .env 2>/dev/null; then
+        log_info "Ensuring Staging Cloudflare Tunnel (cloudflared-staging) is running..."
+        docker compose -f "${COMPOSE_FILE}" --profile tunnel up -d --no-deps cloudflared-staging
+    fi
+
     # 7. Prune older stag-* images
     cleanup_staging_images "${IMAGE_BASE}" "${tag}"
     cleanup_staging_images "${MIGRATE_IMAGE_BASE}" "${tag}"

@@ -60,3 +60,6 @@ __pycache__/
 
 # Ephemeral teamwork runtime files
 .agents/teamwork/
+
+# Database pre-migrate & scheduled backups
+backups/

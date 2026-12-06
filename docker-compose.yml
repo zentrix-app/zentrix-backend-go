@@ -4,6 +4,35 @@ x-logging: &default-logging
     max-size: "20m"
     max-file: "3"
 
+x-server-env: &server-env
+  APP_ENV: ${APP_ENV:-local}
+  PORT: 8080
+  DB_HOST: postgres
+  DB_PORT: 5432
+  DB_USER: ${DB_USER:-admin}
+  DB_PASSWORD: ${DB_PASSWORD:-admin123}
+  DB_NAME: ${DB_NAME:-zentrix}
+  DB_SSLMODE: ${DB_SSLMODE:-disable}
+  REDIS_HOST: redis
+  REDIS_ADDRESS: redis:6379
+  REDIS_PORT: 6379
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-redispass}
+  AUTH_JWT_PRIVATE_KEY_FILE: /app/.keys/jwt_private.pem
+  AUTH_JWT_PUBLIC_KEY_FILE: /app/.keys/jwt_public.pem
+  AUTH_SSO_REDIRECT_URIS: ${AUTH_SSO_REDIRECT_URIS:-http://localhost:3000/auth/sso/callback}
+  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
+  SWAGGER_USER: ${SWAGGER_USER:-}
+  SWAGGER_PASSWORD: ${SWAGGER_PASSWORD:-}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  CHAIN_MODE: ${CHAIN_MODE:-bsc}
+  BSC_RPC_URL: ${BSC_RPC_URL:-}
+  HOT_WALLET_PRIVATE_KEY: ${HOT_WALLET_PRIVATE_KEY:-}
+  USDT_CONTRACT_ADDRESS: ${USDT_CONTRACT_ADDRESS:-}
+  VAULT_CONTRACT_ADDRESS: ${VAULT_CONTRACT_ADDRESS:-}
+  USDT_DECIMALS: ${USDT_DECIMALS:-6}
+  CHAIN_ID: ${CHAIN_ID:-}
+  REQUIRED_CONFIRMATIONS: ${REQUIRED_CONFIRMATIONS:-15}
+
 services:
   postgres:
     logging: *default-logging
@@ -88,34 +117,7 @@ services:
     env_file:
       - path: .env
         required: false
-    environment:
-      - APP_ENV=${APP_ENV:-local}
-      - PORT=8080
-      - DB_HOST=postgres
-      - DB_PORT=5432
-      - DB_USER=${DB_USER:-admin}
-      - DB_PASSWORD=${DB_PASSWORD:-admin123}
-      - DB_NAME=${DB_NAME:-zentrix}
-      - DB_SSLMODE=${DB_SSLMODE:-disable}
-      - REDIS_HOST=redis
-      - REDIS_ADDRESS=redis:6379
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-redispass}
-      - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
-      - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
-      - AUTH_SSO_REDIRECT_URIS=${AUTH_SSO_REDIRECT_URIS:-http://localhost:3000/auth/sso/callback}
-      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
-      - SWAGGER_USER=${SWAGGER_USER:-}
-      - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-      - CHAIN_MODE=${CHAIN_MODE:-bsc}
-      - BSC_RPC_URL=${BSC_RPC_URL:-http://anvil:8545}
-      - HOT_WALLET_PRIVATE_KEY=${HOT_WALLET_PRIVATE_KEY:-ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80}
-      - USDT_CONTRACT_ADDRESS=${USDT_CONTRACT_ADDRESS:-0xe7f1725e7734ce288f8367e1bb143e90bb3f0512}
-      - VAULT_CONTRACT_ADDRESS=${VAULT_CONTRACT_ADDRESS:-0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0}
-      - USDT_DECIMALS=${USDT_DECIMALS:-6}
-      - CHAIN_ID=${CHAIN_ID:-97}
-      - REQUIRED_CONFIRMATIONS=${REQUIRED_CONFIRMATIONS:-15}
+    environment: *server-env
     volumes:
       - ./.keys:/app/.keys:ro
     ports:
@@ -142,81 +144,11 @@ services:
     env_file:
       - path: .env
         required: false
-    environment:
-      - APP_ENV=${APP_ENV:-local}
-      - PORT=8080
-      - DB_HOST=postgres
-      - DB_PORT=5432
-      - DB_USER=${DB_USER:-admin}
-      - DB_PASSWORD=${DB_PASSWORD:-admin123}
-      - DB_NAME=${DB_NAME:-zentrix}
-      - DB_SSLMODE=${DB_SSLMODE:-disable}
-      - REDIS_HOST=redis
-      - REDIS_ADDRESS=redis:6379
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-redispass}
-      - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
-      - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
-      - AUTH_SSO_REDIRECT_URIS=${AUTH_SSO_REDIRECT_URIS:-http://localhost:3000/auth/sso/callback}
-      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
-      - SWAGGER_USER=${SWAGGER_USER:-}
-      - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-      - CHAIN_MODE=${CHAIN_MODE:-bsc}
-      - BSC_RPC_URL=${BSC_RPC_URL:-http://anvil:8545}
-      - HOT_WALLET_PRIVATE_KEY=${HOT_WALLET_PRIVATE_KEY:-ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80}
-      - USDT_CONTRACT_ADDRESS=${USDT_CONTRACT_ADDRESS:-0xe7f1725e7734ce288f8367e1bb143e90bb3f0512}
-      - VAULT_CONTRACT_ADDRESS=${VAULT_CONTRACT_ADDRESS:-0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0}
-      - USDT_DECIMALS=${USDT_DECIMALS:-6}
-      - CHAIN_ID=${CHAIN_ID:-97}
-      - REQUIRED_CONFIRMATIONS=${REQUIRED_CONFIRMATIONS:-15}
+    environment: *server-env
     volumes:
       - ./.keys:/app/.keys:ro
     ports:
       - "127.0.0.1:8082:8080"
-    networks:
-      - zentrix-net
-
-  server-staging:
-    profiles: ["staging"]
-    logging: *default-logging
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: runner
-    image: ${SERVER_IMAGE_STAGING:-ghcr.io/zentrix-app/zentrix-server:stag-latest}
-    container_name: zentrix-server-staging
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    environment:
-      - APP_ENV=${APP_ENV:-local}
-      - PORT=8080
-      - DB_HOST=postgres
-      - DB_PORT=5432
-      - DB_USER=admin
-      - DB_PASSWORD=admin123
-      - DB_NAME=zentrix_staging
-      - DB_SSLMODE=disable
-      - REDIS_HOST=redis
-      - REDIS_ADDRESS=redis:6379
-      - REDIS_PORT=6379
-      - REDIS_DB=1
-      - REDIS_PASSWORD=redispass
-      - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
-      - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
-      - AUTH_SSO_REDIRECT_URIS=${AUTH_SSO_REDIRECT_URIS:-http://localhost:3000/auth/sso/callback}
-      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
-      - SWAGGER_USER=${SWAGGER_USER:-}
-      - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
-      - LOG_LEVEL=debug
-    volumes:
-      - ./.keys:/app/.keys:ro
-    ports:
-      - "127.0.0.1:8083:8080"
     networks:
       - zentrix-net
 
@@ -235,6 +167,7 @@ services:
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/prometheus/production-alerts.yml:/etc/prometheus/production-alerts.yml:ro
+      - ./monitoring/prometheus/targets:/etc/prometheus/targets:ro
       - prometheus_data:/prometheus
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -246,13 +179,29 @@ services:
     image: prom/alertmanager:v0.27.0
     container_name: zentrix-alertmanager
     restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ADMIN_CHAT_ID: ${TELEGRAM_ADMIN_CHAT_ID:-}
+    entrypoint: ["/bin/sh", "-ec"]
     command:
-      - --config.file=/etc/alertmanager/alertmanager.yml
-      - --storage.path=/alertmanager
+      - |
+        CONFIG=/etc/alertmanager/alertmanager.yml
+        if [ -n "$$TELEGRAM_BOT_TOKEN" ] && [ -n "$$TELEGRAM_ADMIN_CHAT_ID" ]; then
+          sed -e "s|__TELEGRAM_BOT_TOKEN__|$$TELEGRAM_BOT_TOKEN|g" \
+              -e "s|__TELEGRAM_ADMIN_CHAT_ID__|$$TELEGRAM_ADMIN_CHAT_ID|g" \
+              /etc/alertmanager/alertmanager.telegram.yml > /tmp/alertmanager.yml
+          CONFIG=/tmp/alertmanager.yml
+        fi
+        /bin/amtool check-config "$$CONFIG"
+        exec /bin/alertmanager --config.file="$$CONFIG" --storage.path=/alertmanager
     ports:
       - "127.0.0.1:9093:9093"
     volumes:
       - ./monitoring/prometheus/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./monitoring/prometheus/alertmanager.telegram.yml:/etc/alertmanager/alertmanager.telegram.yml:ro
       - alertmanager_data:/alertmanager
     networks:
       - zentrix-net
@@ -280,13 +229,18 @@ services:
     image: cloudflare/cloudflared:latest
     container_name: zentrix-cloudflared
     restart: unless-stopped
+    depends_on:
+      - ingress
     command: tunnel run
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - zentrix-net
 
   anvil:
+    profiles: ["local"]
     logging: *default-logging
     image: ghcr.io/foundry-rs/foundry:latest
     container_name: zentrix-anvil

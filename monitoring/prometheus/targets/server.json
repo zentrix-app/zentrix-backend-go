@@ -1,0 +1,10 @@
+[
+  {
+    "targets": ["server-blue:8080"],
+    "labels": {
+      "service": "zentrix-server",
+      "slot": "blue",
+      "env": "production"
+    }
+  }
+]

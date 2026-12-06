@@ -1,0 +1,25 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ["alertname", "job", "service"]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+  receiver: "telegram-ops"
+
+receivers:
+  - name: "telegram-ops"
+    telegram_configs:
+      - bot_token: "__TELEGRAM_BOT_TOKEN__"
+        chat_id: __TELEGRAM_ADMIN_CHAT_ID__
+        parse_mode: "HTML"
+        send_resolved: true
+        message: |
+          {{ if eq .Status "firing" }}🚨 <b>ALERT FIRING</b>{{ else }}✅ <b>RESOLVED</b>{{ end }}
+          <b>Alert:</b> {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity | default "unknown" }})
+          <b>Service:</b> {{ .CommonLabels.service | default .CommonLabels.job }}
+          {{ range .Alerts }}
+          • <b>{{ .Annotations.summary }}</b>
+            {{ .Annotations.description }}
+          {{ end }}
