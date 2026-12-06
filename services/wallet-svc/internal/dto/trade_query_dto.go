@@ -3,6 +3,7 @@ package dto
 import (
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
@@ -64,6 +65,7 @@ type TradeListItem struct {
 	Status               string          `json:"status"`
 	CloseTime            time.Time       `json:"closeTime"`
 	TradingAccountNumber string          `json:"tradingAccountNumber"`
+	TenantUserID         *uuid.UUID      `json:"tenant_user_id,omitempty"`
 }
 
 type ExchangeMetricItem struct {

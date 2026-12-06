@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/testutil"
 )
@@ -157,5 +158,49 @@ func TestGetMembership(t *testing.T) {
 	}
 	if _, err := svc.GetMembership(ctx, exnessID, uuid.New()); !errors.Is(err, ErrMembershipNotFound) {
 		t.Fatalf("missing row: got %v, want ErrMembershipNotFound", err)
+	}
+}
+
+func TestGetDownlineEnrichesRebateRates(t *testing.T) {
+	f0 := unlinked(1000, "f0")
+	f0.Role = entity.RoleF0
+
+	f1 := unlinked(1001, "f1")
+	f1.Role = entity.RoleF1
+	f1.ParentTenantUserID = &f0.ID
+
+	f2 := unlinked(1002, "f2")
+	f2.Role = entity.RoleF2
+	f2.ParentTenantUserID = &f1.ID
+
+	repo := testutil.NewMockTenantUserRepository(f0, f1, f2)
+	agRepo := &testutil.MockAgreementRepository{
+		FindCurrentR1Fn: func(_ context.Context, _, _, f1ID uuid.UUID) (*entity.CommissionAgreement, error) {
+			if f1ID == f1.ID {
+				return &entity.CommissionAgreement{Rate: decimal.NewFromInt(70)}, nil
+			}
+			return nil, errors.New("not found")
+		},
+		FindCurrentR2Fn: func(_ context.Context, _, f1ID uuid.UUID) (*entity.CommissionAgreement, error) {
+			if f1ID == f1.ID {
+				return &entity.CommissionAgreement{Rate: decimal.NewFromInt(40)}, nil
+			}
+			return nil, errors.New("not found")
+		},
+	}
+
+	svc := NewTreeService(&testutil.MockTransactionManager{}, repo, agRepo)
+	_, downlines, err := svc.GetDownline(context.Background(), exnessID, f0.ID)
+	if err != nil {
+		t.Fatalf("GetDownline failed: %v", err)
+	}
+	if len(downlines) != 2 {
+		t.Fatalf("expected 2 downlines, got %d", len(downlines))
+	}
+	if downlines[0].RebateRate == nil || !downlines[0].RebateRate.Equal(decimal.NewFromInt(70)) {
+		t.Fatalf("expected F1 rebate_rate 70, got %v", downlines[0].RebateRate)
+	}
+	if downlines[1].RebateRate == nil || !downlines[1].RebateRate.Equal(decimal.NewFromInt(40)) {
+		t.Fatalf("expected F2 rebate_rate 40, got %v", downlines[1].RebateRate)
 	}
 }

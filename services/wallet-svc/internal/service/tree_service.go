@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
@@ -38,15 +39,18 @@ type TreeService interface {
 type treeService struct {
 	txManager      repository.TransactionManager
 	tenantUserRepo repository.TenantUserRepository
+	agreementRepo  repository.AgreementRepository
 }
 
 func NewTreeService(
 	txManager repository.TransactionManager,
 	tenantUserRepo repository.TenantUserRepository,
+	agreementRepo repository.AgreementRepository,
 ) TreeService {
 	return &treeService{
 		txManager:      txManager,
 		tenantUserRepo: tenantUserRepo,
+		agreementRepo:  agreementRepo,
 	}
 }
 
@@ -320,7 +324,55 @@ func (s *treeService) GetDownline(
 		result = append(result, f2s...)
 	}
 
+	s.enrichDownlineRates(ctx, tenantID, viewer, result)
+
 	return viewer, result, nil
+}
+
+// enrichDownlineRates populates active R1/R2 agreement rates onto downline nodes when available.
+func (s *treeService) enrichDownlineRates(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	viewer *entity.TenantUser,
+	nodes []*entity.TenantUser,
+) {
+	if s.agreementRepo == nil || viewer == nil {
+		return
+	}
+
+	r2ByF1 := make(map[uuid.UUID]*decimal.Decimal)
+	lookupR2 := func(f1ID uuid.UUID) *decimal.Decimal {
+		if rate, cached := r2ByF1[f1ID]; cached {
+			return rate
+		}
+		var ratePtr *decimal.Decimal
+		if ag, err := s.agreementRepo.FindCurrentR2(ctx, tenantID, f1ID); err == nil && ag != nil {
+			rate := ag.Rate
+			ratePtr = &rate
+		}
+		r2ByF1[f1ID] = ratePtr
+		return ratePtr
+	}
+
+	if viewer.Role == entity.RoleF1 {
+		viewer.RebateRate = lookupR2(viewer.ID)
+	}
+
+	for _, node := range nodes {
+		switch node.Role {
+		case entity.RoleF1:
+			if viewer.Role == entity.RoleF0 {
+				if ag, err := s.agreementRepo.FindCurrentR1(ctx, tenantID, viewer.ID, node.ID); err == nil && ag != nil {
+					rate := ag.Rate
+					node.RebateRate = &rate
+				}
+			}
+		case entity.RoleF2:
+			if node.ParentTenantUserID != nil {
+				node.RebateRate = lookupR2(*node.ParentTenantUserID)
+			}
+		}
+	}
 }
 
 // GetMembership returns the caller's own tenant_user row; a row of another tenant counts as missing.
