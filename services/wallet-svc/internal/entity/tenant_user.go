@@ -35,9 +35,10 @@ type TenantUser struct {
 	UpdatedAt          time.Time  `json:"updated_at"`
 
 	// Enriched display fields
-	UserName        string          `json:"user_name,omitempty"`
-	UserEmail       string          `json:"user_email,omitempty"`
-	AccountNumber   string          `json:"account_number,omitempty"`
-	TotalLots       decimal.Decimal `json:"total_lots"`
-	TotalCommission decimal.Decimal `json:"total_commission"`
+	UserName        string           `json:"user_name,omitempty"`
+	UserEmail       string           `json:"user_email,omitempty"`
+	AccountNumber   string           `json:"account_number,omitempty"`
+	RebateRate      *decimal.Decimal `json:"rebate_rate,omitempty"`
+	TotalLots       decimal.Decimal  `json:"total_lots"`
+	TotalCommission decimal.Decimal  `json:"total_commission"`
 }

@@ -132,6 +132,20 @@ services:
     networks:
       - zentrix-staging-net
 
+  cloudflared-staging:
+    profiles: ["tunnel"]
+    logging: *default-logging
+    image: cloudflare/cloudflared:latest
+    container_name: zentrix-staging-cloudflared
+    restart: unless-stopped
+    depends_on:
+      - ingress-staging
+    command: tunnel run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN_STAGING:-}
+    networks:
+      - zentrix-staging-net
+
 volumes:
   postgres_staging_data:
   redis_staging_data:
