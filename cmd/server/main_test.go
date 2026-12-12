@@ -154,3 +154,74 @@ func TestResolveDBPassword(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveTenantBootstrap(t *testing.T) {
+	clearEnv := func(t *testing.T) {
+		t.Helper()
+		for _, k := range []string{"TENANT_ID", "BROKER_CODE", "BROKER_NAME", "SSO_ISSUER", "SSO_CLIENT_ID", "SSO_CLIENT_SECRET_ENC"} {
+			t.Setenv(k, "")
+		}
+	}
+
+	t.Run("staging sim defaults", func(t *testing.T) {
+		clearEnv(t)
+		cfg := resolveTenantBootstrap("staging")
+		if !cfg.Valid {
+			t.Fatal("expected valid bootstrap config")
+		}
+		if cfg.TenantID.String() != defaultSimTenantID {
+			t.Fatalf("tenantID = %s, want %s", cfg.TenantID, defaultSimTenantID)
+		}
+		if cfg.BrokerCode != "sim" || cfg.SSOIssuer != defaultSimStagIssuer || cfg.SSOClientID != defaultSimClientID {
+			t.Fatalf("unexpected staging defaults: %+v", cfg)
+		}
+	})
+
+	t.Run("local sim defaults", func(t *testing.T) {
+		clearEnv(t)
+		cfg := resolveTenantBootstrap("local")
+		if !cfg.Valid || cfg.SSOIssuer != defaultSimLocalIssuer || cfg.SSOClientID != defaultSimClientID {
+			t.Fatalf("unexpected local defaults: %+v", cfg)
+		}
+	})
+
+	t.Run("production does not apply sim SSO defaults", func(t *testing.T) {
+		clearEnv(t)
+		cfg := resolveTenantBootstrap("production")
+		if !cfg.Valid {
+			t.Fatal("expected valid bootstrap config")
+		}
+		if cfg.SSOIssuer != "" || cfg.SSOClientID != "" {
+			t.Fatalf("production must not implicitly set sim SSO fields, got %+v", cfg)
+		}
+	})
+
+	t.Run("explicit env overrides win", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("BROKER_CODE", "EXNESS")
+		t.Setenv("BROKER_NAME", "Exness")
+		t.Setenv("SSO_ISSUER", "https://sso.exness.com")
+		t.Setenv("SSO_CLIENT_ID", "exness-client")
+		t.Setenv("SSO_CLIENT_SECRET_ENC", "enc-secret")
+
+		cfg := resolveTenantBootstrap("staging")
+		if !cfg.Valid || cfg.BrokerCode != "exness" || cfg.BrokerName != "Exness" ||
+			cfg.SSOIssuer != "https://sso.exness.com" || cfg.SSOClientID != "exness-client" ||
+			cfg.SSOClientSecretEnc != "enc-secret" {
+			t.Fatalf("unexpected override config: %+v", cfg)
+		}
+	})
+
+	t.Run("invalid tenant UUID marks config invalid", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("TENANT_ID", "not-a-uuid")
+		if cfg := resolveTenantBootstrap("staging"); cfg.Valid {
+			t.Fatalf("expected invalid config for bad TENANT_ID, got %+v", cfg)
+		}
+	})
+}
+
+func TestBootstrapTenant_GuardsNilPoolAndInvalidConfig(t *testing.T) {
+	bootstrapTenant(context.Background(), nil, tenantBootstrapConfig{Valid: true}, nil)
+	bootstrapTenant(context.Background(), nil, tenantBootstrapConfig{Valid: false}, nil)
+}
