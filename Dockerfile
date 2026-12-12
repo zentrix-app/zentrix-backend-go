@@ -3,7 +3,7 @@
 # ------------------------------------------------------------------------------
 # Stage 1: Base Source & Cached Go Dependencies
 # ------------------------------------------------------------------------------
-FROM golang:1.27.3-alpine AS base-src
+FROM golang:1.27.5-alpine AS base-src
 
 WORKDIR /src
 
