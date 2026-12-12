@@ -66,30 +66,37 @@ validate_prod_env() {
     if [[ -z "${DATA_ENCRYPTION_KEY:-}" || "${DATA_ENCRYPTION_KEY}" == replace-with-* ]]; then
         errors+=("DATA_ENCRYPTION_KEY must be set to a valid 32-byte base64 key")
     fi
-    if [[ "${CHAIN_MODE:-}" != "bsc" ]]; then
-        errors+=("CHAIN_MODE must be 'bsc' for production (got '${CHAIN_MODE:-unset}')")
-    fi
-    if [[ "${CHAIN_ID:-}" != "56" ]]; then
-        errors+=("CHAIN_ID must be '56' for BSC Mainnet (got '${CHAIN_ID:-unset}')")
-    fi
-    if [[ -z "${BSC_RPC_URL:-}" || "${BSC_RPC_URL}" =~ (anvil|localhost|127\.0\.0\.1) ]]; then
-        errors+=("BSC_RPC_URL must point to a real BSC Mainnet RPC endpoint (got '${BSC_RPC_URL:-unset}')")
-    fi
-    local normalized_pk="${HOT_WALLET_PRIVATE_KEY:-}"
-    normalized_pk="${normalized_pk#0x}"
-    if [[ -z "${normalized_pk}" || "${normalized_pk,,}" == "${foundry_key}" ]]; then
-        errors+=("HOT_WALLET_PRIVATE_KEY must be set to the production hot wallet key (not empty or Foundry test key)")
-    fi
-    if [[ -z "${USDT_CONTRACT_ADDRESS:-}" || -z "${VAULT_CONTRACT_ADDRESS:-}" ]]; then
-        errors+=("USDT_CONTRACT_ADDRESS and VAULT_CONTRACT_ADDRESS must be set")
-    fi
-    if [[ "${EMAIL_PROVIDER:-}" != "smtp" || -z "${SMTP_HOST:-}" || -z "${SMTP_USER:-}" ]]; then
-        errors+=("EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER is required in production")
-    fi
-    if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_ADMIN_CHAT_ID:-}" ]]; then
-        errors+=("TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID are required for production alerts")
-    elif [[ ! "${TELEGRAM_ADMIN_CHAT_ID}" =~ ^-?[0-9]+$ ]]; then
-        errors+=("TELEGRAM_ADMIN_CHAT_ID must be a numeric Telegram chat ID")
+    if [[ "${ALLOW_PREPROD_MOCK:-false}" == "true" ]]; then
+        log_warn "ALLOW_PREPROD_MOCK=true: skipping BSC Mainnet & SMTP strict checks (pre-production mode)."
+        if [[ -n "${TELEGRAM_ADMIN_CHAT_ID:-}" && ! "${TELEGRAM_ADMIN_CHAT_ID}" =~ ^-?[0-9]+$ ]]; then
+            errors+=("TELEGRAM_ADMIN_CHAT_ID must be a numeric Telegram chat ID")
+        fi
+    else
+        if [[ "${CHAIN_MODE:-}" != "bsc" ]]; then
+            errors+=("CHAIN_MODE must be 'bsc' for production (got '${CHAIN_MODE:-unset}')")
+        fi
+        if [[ "${CHAIN_ID:-}" != "56" ]]; then
+            errors+=("CHAIN_ID must be '56' for BSC Mainnet (got '${CHAIN_ID:-unset}')")
+        fi
+        if [[ -z "${BSC_RPC_URL:-}" || "${BSC_RPC_URL}" =~ (anvil|localhost|127\.0\.0\.1) ]]; then
+            errors+=("BSC_RPC_URL must point to a real BSC Mainnet RPC endpoint (got '${BSC_RPC_URL:-unset}')")
+        fi
+        local normalized_pk="${HOT_WALLET_PRIVATE_KEY:-}"
+        normalized_pk="${normalized_pk#0x}"
+        if [[ -z "${normalized_pk}" || "${normalized_pk,,}" == "${foundry_key}" ]]; then
+            errors+=("HOT_WALLET_PRIVATE_KEY must be set to the production hot wallet key (not empty or Foundry test key)")
+        fi
+        if [[ -z "${USDT_CONTRACT_ADDRESS:-}" || -z "${VAULT_CONTRACT_ADDRESS:-}" ]]; then
+            errors+=("USDT_CONTRACT_ADDRESS and VAULT_CONTRACT_ADDRESS must be set")
+        fi
+        if [[ "${EMAIL_PROVIDER:-}" != "smtp" || -z "${SMTP_HOST:-}" || -z "${SMTP_USER:-}" ]]; then
+            errors+=("EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER is required in production")
+        fi
+        if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_ADMIN_CHAT_ID:-}" ]]; then
+            errors+=("TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID are required for production alerts")
+        elif [[ ! "${TELEGRAM_ADMIN_CHAT_ID}" =~ ^-?[0-9]+$ ]]; then
+            errors+=("TELEGRAM_ADMIN_CHAT_ID must be a numeric Telegram chat ID")
+        fi
     fi
     if [[ -z "${TENANT_ID:-}" || -z "${BROKER_CODE:-}" ]]; then
         errors+=("TENANT_ID and BROKER_CODE must be set for production tenant bootstrap")
