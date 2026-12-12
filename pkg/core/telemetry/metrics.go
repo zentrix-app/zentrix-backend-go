@@ -233,6 +233,84 @@ func (m *Metrics) NewHistogramVec(opts prometheus.HistogramOpts, labelNames []st
 	return vec
 }
 
+// Registry returns the underlying Prometheus registry.
+func (m *Metrics) Registry() *prometheus.Registry {
+	return m.registry
+}
+
+// RegisterCollector registers a custom Prometheus collector onto the registry.
+func (m *Metrics) RegisterCollector(c prometheus.Collector) error {
+	if m == nil || c == nil {
+		return nil
+	}
+	return m.registry.Register(c)
+}
+
+// DBPoolStatsProvider returns a point-in-time pool stats snapshot (matches pgxpool.Stat).
+type DBPoolStatsProvider interface {
+	AcquiredConns() int32
+	IdleConns() int32
+	MaxConns() int32
+	EmptyAcquireCount() int64
+}
+
+// DBPoolCollector exposes pgxpool connection pool metrics matching production-alerts.yml:
+// db_pool_connections{service,state}, db_pool_max_connections{service}, db_pool_wait_count_total{service}.
+type DBPoolCollector struct {
+	service  string
+	provider func() DBPoolStatsProvider
+
+	connsDesc *prometheus.Desc
+	maxDesc   *prometheus.Desc
+	waitDesc  *prometheus.Desc
+}
+
+// NewDBPoolCollector creates a Prometheus collector for PostgreSQL pool capacity & wait metrics.
+func NewDBPoolCollector(service string, provider func() DBPoolStatsProvider) *DBPoolCollector {
+	return &DBPoolCollector{
+		service:  service,
+		provider: provider,
+		connsDesc: prometheus.NewDesc(
+			"db_pool_connections",
+			"Current PostgreSQL connection pool connections by state.",
+			[]string{"service", "state"},
+			nil,
+		),
+		maxDesc: prometheus.NewDesc(
+			"db_pool_max_connections",
+			"Configured maximum PostgreSQL pool connections.",
+			[]string{"service"},
+			nil,
+		),
+		waitDesc: prometheus.NewDesc(
+			"db_pool_wait_count_total",
+			"Total number of connection acquires that waited for a pool connection.",
+			[]string{"service"},
+			nil,
+		),
+	}
+}
+
+func (c *DBPoolCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.connsDesc
+	ch <- c.maxDesc
+	ch <- c.waitDesc
+}
+
+func (c *DBPoolCollector) Collect(ch chan<- prometheus.Metric) {
+	if c.provider == nil {
+		return
+	}
+	s := c.provider()
+	if s == nil {
+		return
+	}
+	ch <- prometheus.MustNewConstMetric(c.connsDesc, prometheus.GaugeValue, float64(s.AcquiredConns()), c.service, "in_use")
+	ch <- prometheus.MustNewConstMetric(c.connsDesc, prometheus.GaugeValue, float64(s.IdleConns()), c.service, "idle")
+	ch <- prometheus.MustNewConstMetric(c.maxDesc, prometheus.GaugeValue, float64(s.MaxConns()), c.service)
+	ch <- prometheus.MustNewConstMetric(c.waitDesc, prometheus.CounterValue, float64(s.EmptyAcquireCount()), c.service)
+}
+
 func parseRawMetric(fullName string) (string, []string, prometheus.Labels) {
 	base, rawLabels, found := strings.Cut(fullName, "{")
 	if !found {

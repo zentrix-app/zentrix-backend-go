@@ -176,3 +176,39 @@ func TestMetrics_HTTPHandler(t *testing.T) {
 		t.Fatalf("expected broker_orders_total in output:\n%s", body)
 	}
 }
+
+type fakePoolStats struct {
+	acquired int32
+	idle     int32
+	max      int32
+	waits    int64
+}
+
+func (f fakePoolStats) AcquiredConns() int32     { return f.acquired }
+func (f fakePoolStats) IdleConns() int32         { return f.idle }
+func (f fakePoolStats) MaxConns() int32          { return f.max }
+func (f fakePoolStats) EmptyAcquireCount() int64 { return f.waits }
+
+func TestMetrics_DBPoolCollector(t *testing.T) {
+	m := NewMetrics("zentrix_server")
+	if err := m.RegisterCollector(NewDBPoolCollector("zentrix-server", func() DBPoolStatsProvider {
+		return fakePoolStats{acquired: 12, idle: 8, max: 150, waits: 3}
+	})); err != nil {
+		t.Fatalf("RegisterCollector: %v", err)
+	}
+
+	e := echo.New()
+	e.GET("/metrics", m.Handler)
+	out := scrape(t, e)
+
+	for _, want := range []string{
+		`db_pool_connections{service="zentrix-server",state="in_use"} 12`,
+		`db_pool_connections{service="zentrix-server",state="idle"} 8`,
+		`db_pool_max_connections{service="zentrix-server"} 150`,
+		`db_pool_wait_count_total{service="zentrix-server"} 3`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in metrics output:\n%s", want, out)
+		}
+	}
+}

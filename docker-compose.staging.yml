@@ -72,11 +72,19 @@ services:
     image: ${SERVER_IMAGE_STAGING:-ghcr.io/zentrix-app/zentrix-server:stag-latest}
     container_name: zentrix-server-staging
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 256
     depends_on:
       postgres-staging:
         condition: service_healthy
       redis-staging:
         condition: service_healthy
+      migrate-staging:
+        condition: service_completed_successfully
     env_file:
       - path: .env
         required: false

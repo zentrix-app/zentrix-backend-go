@@ -107,6 +107,12 @@ services:
     image: ${SERVER_IMAGE_BLUE:-zentrix/server:latest}
     container_name: zentrix-server-blue
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 256
     depends_on:
       postgres:
         condition: service_healthy
@@ -134,6 +140,12 @@ services:
     image: ${SERVER_IMAGE_GREEN:-zentrix/server:latest}
     container_name: zentrix-server-green
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 256
     depends_on:
       postgres:
         condition: service_healthy
@@ -157,10 +169,13 @@ services:
     image: prom/prometheus:v2.51.0
     container_name: zentrix-prometheus
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=1d
+      - --storage.tsdb.retention.time=15d
       - --web.enable-lifecycle
     ports:
       - "127.0.0.1:9090:9090"
@@ -171,6 +186,45 @@ services:
       - prometheus_data:/prometheus
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks:
+      - zentrix-net
+
+  postgres-exporter:
+    logging: *default-logging
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: zentrix-postgres-exporter
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 128m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATA_SOURCE_URI: "postgres:5432/${DB_NAME:-zentrix}?sslmode=${DB_SSLMODE:-disable}"
+      DATA_SOURCE_USER: ${DB_USER:-admin}
+      DATA_SOURCE_PASS: ${DB_PASSWORD:-admin123}
+    networks:
+      - zentrix-net
+
+  redis-exporter:
+    logging: *default-logging
+    image: oliver006/redis_exporter:v1.61.0
+    container_name: zentrix-redis-exporter
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 64m
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_ADDR: "redis://redis:6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redispass}
     networks:
       - zentrix-net
 

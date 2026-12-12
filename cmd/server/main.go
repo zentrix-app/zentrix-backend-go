@@ -1,5 +1,5 @@
 // Package main starts the unified Zentrix Monoservice application,
-// hosting auth, wallet, broker, payout, and notification modules in a single process.
+// hosting auth, wallet, payout, and notification modules in a single process.
 package main
 
 import (
@@ -23,6 +23,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	authModule "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/module"
 	notifModule "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/module"
 	payoutModule "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/module"
@@ -30,34 +31,45 @@ import (
 )
 
 func main() {
-	if err := godotenv.Load(); err != nil {
-		if err := godotenv.Load("../.env"); err != nil {
-			_ = godotenv.Load("../../.env")
+	appEnv := getEnv("APP_ENV", "development")
+	if strings.EqualFold(appEnv, "local") || strings.EqualFold(appEnv, "development") {
+		if err := godotenv.Load(); err != nil {
+			if err := godotenv.Load("../.env"); err != nil {
+				_ = godotenv.Load("../../.env")
+			}
 		}
+		appEnv = getEnv("APP_ENV", appEnv)
 	}
 
+	logFormat := "console"
+	if !strings.EqualFold(appEnv, "local") && !strings.EqualFold(appEnv, "development") {
+		logFormat = "json"
+	}
 	logCfg := logger.LoggerConfig{
 		Level:  getEnv("LOG_LEVEL", "info"),
 		Stdout: true,
 		StSkip: 1,
+		Format: logFormat,
 	}
 	appLogger := logger.NewZapLogger(logger.InitLogger(logCfg))
-	appLogger.Info("initializing Zentrix Modular Monoservice...")
+	appLogger.Info("initializing Zentrix Modular Monoservice...", logger.String("env", appEnv))
 
-	dbPassword, err := resolveDBPassword(getEnv("APP_ENV", "development"), getEnv("DB_PASSWORD", ""))
+	dbPassword, err := resolveDBPassword(appEnv, getEnv("DB_PASSWORD", ""))
 	if err != nil {
 		log.Fatal(err)
 	}
 	dbConfig := database.DatabaseConfig{
-		Host:            getEnv("DB_HOST", "127.0.0.1"),
-		Port:            getEnv("DB_PORT", "5433"),
-		User:            getEnv("DB_USER", "admin"),
-		Password:        dbPassword,
-		DBName:          getEnv("DB_NAME", "zentrix"),
-		SSLMode:         getEnv("DB_SSLMODE", "disable"),
-		MaxOpenConns:    getIntEnv("DB_MAX_OPEN_CONNS", 150),
-		MaxIdleConns:    getIntEnv("DB_MAX_IDLE_CONNS", 20),
-		ConnMaxLifetime: 1 * time.Hour,
+		Host:               getEnv("DB_HOST", "127.0.0.1"),
+		Port:               getEnv("DB_PORT", "5433"),
+		User:               getEnv("DB_USER", "admin"),
+		Password:           dbPassword,
+		DBName:             getEnv("DB_NAME", "zentrix"),
+		SSLMode:            getEnv("DB_SSLMODE", "disable"),
+		MaxOpenConns:       getIntEnv("DB_MAX_OPEN_CONNS", 150),
+		MaxIdleConns:       getIntEnv("DB_MAX_IDLE_CONNS", 20),
+		ConnMaxLifetime:    1 * time.Hour,
+		SlowQueryThreshold: time.Duration(getIntEnv("DB_SLOW_QUERY_MS", 200)) * time.Millisecond,
+		Logger:             appLogger,
 	}
 
 	initCtx, cancelInit := context.WithTimeout(context.Background(), 10*time.Second)
@@ -105,14 +117,20 @@ func main() {
 
 	sharedBus := messaging.NewMemoryBus(appLogger).WithOptions(
 		messaging.WithSyncDispatch(true),
-		messaging.WithHandlerTimeout(5*time.Second),
+		messaging.WithHandlerTimeout(35*time.Second),
 	)
 	defer func() {
 		_ = sharedBus.Close()
 	}()
 	appLogger.Info("using shared in-memory event bus with synchronous outbox dispatch for inter-module domain events")
 
-	authMod, err := authModule.New(authModule.WithDatabase(sharedPool))
+	sharedMetrics := telemetry.NewMetrics("zentrix_server")
+
+	authMod, err := authModule.New(
+		authModule.WithDatabase(sharedPool),
+		authModule.WithMetrics(sharedMetrics),
+		authModule.WithLogger(appLogger),
+	)
 	if err != nil {
 		log.Fatalf("failed to initialize auth module: %v", err)
 	}
@@ -120,6 +138,8 @@ func main() {
 	walletMod, err := walletModule.New(
 		walletModule.WithDatabase(sharedPool),
 		walletModule.WithBus(sharedBus, sharedBus),
+		walletModule.WithMetrics(sharedMetrics),
+		walletModule.WithLogger(appLogger),
 	)
 	if err != nil {
 		log.Fatalf("failed to initialize wallet module: %v", err)
@@ -128,6 +148,8 @@ func main() {
 	payoutMod, err := payoutModule.New(
 		payoutModule.WithDatabase(sharedPool),
 		payoutModule.WithBus(sharedBus, sharedBus),
+		payoutModule.WithMetrics(sharedMetrics),
+		payoutModule.WithLogger(appLogger),
 	)
 	if err != nil {
 		log.Fatalf("failed to initialize payout module: %v", err)
@@ -136,6 +158,7 @@ func main() {
 	notifMod, err := notifModule.New(
 		notifModule.WithSubscriber(sharedBus),
 		notifModule.WithDatabase(sharedPool),
+		notifModule.WithLogger(appLogger),
 	)
 	if err != nil {
 		log.Fatalf("failed to initialize notification module: %v", err)
@@ -160,15 +183,18 @@ func main() {
 		ReadBufferSize:  16384,
 		ShutdownTimeout: 10 * time.Second,
 		Logger:          appLogger,
+		RequestMetrics:  sharedMetrics.Middleware(),
 		AllowedOrigins:  allowedOrigins,
 	}
 
 	monolithHealthWrapper := &healthModuleWrapper{
 		pool: sharedPool,
+		log:  appLogger,
 	}
+	monolithMetricsWrapper := newInvariantMetricsModule(sharedPool, sharedMetrics, appLogger)
 	monolithSwaggerPortal := &swaggerPortalModuleWrapper{}
 
-	appLogger.Info("all 5 modules wired successfully, starting server...",
+	appLogger.Info("all 4 modules wired successfully, starting server...",
 		logger.String("addr", cfg.Addr),
 	)
 
@@ -181,6 +207,7 @@ func main() {
 		payoutMod,
 		notifMod,
 		monolithHealthWrapper,
+		monolithMetricsWrapper,
 		monolithSwaggerPortal,
 	); err != nil {
 		log.Fatalf("server stopped with error: %v", err)
@@ -192,6 +219,7 @@ func main() {
 // healthModuleWrapper provides an authoritative health endpoint for the monolith.
 type healthModuleWrapper struct {
 	pool *pgxpool.Pool
+	log  logger.Logger
 }
 
 func (h *healthModuleWrapper) Name() string { return "health-gateway" }
@@ -208,19 +236,20 @@ func (h *healthModuleWrapper) Mount(e *echo.Echo) {
 		}
 		ctx, cancel := context.WithTimeout(c.Request().Context(), 2*time.Second)
 		defer cancel()
-		dbStatus := "UP"
 		if err := h.pool.Ping(ctx); err != nil {
-			dbStatus = "DOWN: " + err.Error()
+			if h.log != nil {
+				h.log.Warn("healthcheck database ping failed", logger.Error(err))
+			}
 			return c.JSON(http.StatusServiceUnavailable, map[string]any{
 				"status":   "DEGRADED",
-				"database": dbStatus,
+				"database": "DOWN",
 				"mode":     "monoservice",
 				"time":     time.Now().UTC().Format(time.RFC3339),
 			})
 		}
 		return c.JSON(http.StatusOK, map[string]any{
 			"status":   "UP",
-			"database": dbStatus,
+			"database": "UP",
 			"mode":     "monoservice",
 			"modules":  []string{"auth", "wallet", "payout", "notification"},
 			"time":     time.Now().UTC().Format(time.RFC3339),

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -50,9 +51,11 @@ var _ app.Module = (*Module)(nil)
 type Option func(*options)
 
 type options struct {
-	db  *pgxpool.Pool
-	pub messaging.Publisher
-	sub messaging.Subscriber
+	db      *pgxpool.Pool
+	pub     messaging.Publisher
+	sub     messaging.Subscriber
+	metrics *telemetry.Metrics
+	logger  logger.Logger
 }
 
 // WithDatabase allows sharing an existing database pool.
@@ -70,6 +73,20 @@ func WithBus(pub messaging.Publisher, sub messaging.Subscriber) Option {
 	}
 }
 
+// WithMetrics allows sharing an existing Prometheus telemetry registry (e.g. in monoservice mode).
+func WithMetrics(m *telemetry.Metrics) Option {
+	return func(o *options) {
+		o.metrics = m
+	}
+}
+
+// WithLogger allows sharing an existing logger (e.g. in monoservice mode).
+func WithLogger(log logger.Logger) Option {
+	return func(o *options) {
+		o.logger = log
+	}
+}
+
 // New loads the wallet config from the environment and wires every dependency.
 // A database outage starts the module in degraded mode instead of failing.
 func New(opts ...Option) (*Module, error) {
@@ -79,11 +96,19 @@ func New(opts ...Option) (*Module, error) {
 	}
 
 	cfg := config.LoadConfig()
-	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
-		Level:  cfg.Logger.Level,
-		Stdout: cfg.Logger.Stdout,
-		StSkip: 1,
-	}))
+	appLogger := opt.logger
+	if appLogger == nil {
+		logFormat := "console"
+		if !strings.EqualFold(cfg.Environment, "local") && !strings.EqualFold(cfg.Environment, "development") {
+			logFormat = "json"
+		}
+		appLogger = logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
+			Level:  cfg.Logger.Level,
+			Stdout: cfg.Logger.Stdout,
+			StSkip: 1,
+			Format: logFormat,
+		}))
+	}
 
 	jwtManager, err := security.NewJWTManager(security.JWTConfig{
 		PublicKeyPEM: cfg.Auth.JwtPublicKeyPEM,
@@ -132,7 +157,12 @@ func New(opts ...Option) (*Module, error) {
 		appLogger.Info("using in-memory message bus")
 	}
 
-	m := wire(db, appLogger, telemetry.NewMetrics("wallet_svc"), jwtManager, pub, sub,
+	metrics := opt.metrics
+	if metrics == nil {
+		metrics = telemetry.NewMetrics("wallet_svc")
+	}
+
+	m := wire(db, appLogger, metrics, jwtManager, pub, sub,
 		service.WithMaxWithdrawal(cfg.Withdrawal.Max()))
 	m.cfg = cfg
 	m.dbOwned = dbOwned

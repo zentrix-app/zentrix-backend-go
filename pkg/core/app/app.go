@@ -32,7 +32,16 @@ type Config struct {
 	Addr            string
 	ReadBufferSize  int
 	ShutdownTimeout time.Duration
-	Logger          logger.Logger
+	// HTTP server timeouts protect against slowloris and hung connections.
+	// Zero values use safe production defaults.
+	ReadHeaderTimeout time.Duration
+	ReadTimeout       time.Duration
+	WriteTimeout      time.Duration
+	IdleTimeout       time.Duration
+	// IPExtractor controls how Echo derives c.RealIP(); defaults to trusting
+	// loopback and private proxies (Nginx ingress / Docker network).
+	IPExtractor echo.IPExtractor
+	Logger      logger.Logger
 	// RequestMetrics, when set, records every request; it runs outside Recover so panics count as 500.
 	RequestMetrics echo.MiddlewareFunc
 	// AllowedOrigins defines the exact origins permitted to make cross-origin requests.
@@ -40,7 +49,13 @@ type Config struct {
 	AllowedOrigins []string
 }
 
-const defaultShutdownTimeout = 5 * time.Second
+const (
+	defaultShutdownTimeout   = 5 * time.Second
+	defaultReadHeaderTimeout = 5 * time.Second
+	defaultReadTimeout       = 15 * time.Second
+	defaultWriteTimeout      = 30 * time.Second
+	defaultIdleTimeout       = 60 * time.Second
+)
 
 // NewServer returns an Echo server with the shared middleware chain.
 func NewServer(cfg Config) *echo.Echo {
@@ -53,6 +68,19 @@ func NewServer(cfg Config) *echo.Echo {
 	e.HTTPErrorHandler = response.CustomHTTPErrorHandler
 	if cfg.ReadBufferSize > 0 {
 		e.Server.MaxHeaderBytes = cfg.ReadBufferSize
+	}
+	e.Server.ReadHeaderTimeout = positiveDurationOr(cfg.ReadHeaderTimeout, defaultReadHeaderTimeout)
+	e.Server.ReadTimeout = positiveDurationOr(cfg.ReadTimeout, defaultReadTimeout)
+	e.Server.WriteTimeout = positiveDurationOr(cfg.WriteTimeout, defaultWriteTimeout)
+	e.Server.IdleTimeout = positiveDurationOr(cfg.IdleTimeout, defaultIdleTimeout)
+
+	if cfg.IPExtractor != nil {
+		e.IPExtractor = cfg.IPExtractor
+	} else {
+		e.IPExtractor = echo.ExtractIPFromXFFHeader(
+			echo.TrustLoopback(true),
+			echo.TrustPrivateNet(true),
+		)
 	}
 
 	allowedOrigins := cfg.AllowedOrigins
@@ -152,4 +180,11 @@ func Run(ctx context.Context, cfg Config, modules ...Module) error {
 	}
 
 	return errors.Join(runErr, stopAll())
+}
+
+func positiveDurationOr(v, fallback time.Duration) time.Duration {
+	if v > 0 {
+		return v
+	}
+	return fallback
 }

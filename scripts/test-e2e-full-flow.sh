@@ -37,12 +37,12 @@ CAST="${HOME}/.foundry/bin/cast"
 TOKEN_ADDR="${USDT_CONTRACT_ADDRESS:-0x6b3b0b8177b402ef4ddd9a550c061a21171b66a5}"
 VAULT_ADDR="${VAULT_CONTRACT_ADDRESS:-0x6d0822197409864f2e6b386c8059f6fb8a9d3354}"
 RECIPIENT_ADDR="0x70997970c51812dc3a010c7d01b50e0d17dc79c8" # Anvil Account 1
-BROKER_SECRET="d6f2817cae47f0aeb8ce7ae83fec43ba10767c4ce7c054db395a117430cf7f85"
 
 TENANT_ID="00000000-0000-0000-0000-000000005101"
 F0_ID="10000000-0000-0000-0000-000000000001"
 F1_ID="10000000-0000-0000-0000-000000000002"
 F2_ID="10000000-0000-0000-0000-000000000003"
+TRADING_ACCOUNT_ID="60000000-0000-0000-0000-000000000001"
 ACCOUNT_NUM="MT5-882190"
 
 psql_cmd() {
@@ -93,11 +93,15 @@ assert_num_ge "Anvil RPC Block Height" "$BLOCK_HEX" 1
 VAULT_ALLOC=$("$CAST" call "$VAULT_ADDR" "availableToAllocate()(uint256)" --rpc-url "$RPC_URL" 2>/dev/null | awk '{print $1}' || echo "0")
 assert_num_ge "Vault USDT Liquidity (wei)" "$VAULT_ALLOC" 1000000000
 
-# --- Step 1: Broker Trade Ingestion (Broker -> BE -> Rebate Engine) ---
-echo -e "\n${YELLOW}Step 1: Broker Trade Ingestion (Broker -> BE)...${NC}"
+# --- Step 1: Trade Ingestion (Admin/Broker API -> Wallet Rebate Engine) ---
+echo -e "\n${YELLOW}Step 1: Trade Ingestion (POST /api/v1/wallet/trades/ingest)...${NC}"
 TICKET="E2E-$(date +%s)"
 NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-NOW_TS=$(date +%s)
+
+# Authenticate as Dev Admin to issue authorized trade & wallet API calls
+ADMIN_TOKEN=$(curl -s -X POST "$BE_URL/api/v1/auth/admin/login" \
+    -H "Content-Type: application/json" \
+    -d '{"email": "admin@sim.local", "password": "cd8669bf313018a7d3c84470"}' | jq -r .data.access_token)
 
 F0_AVAIL_PRE=$(psql_cmd "SELECT available_balance FROM wallet_accounts WHERE tenant_user_id='$F0_ID';")
 F1_AVAIL_PRE=$(psql_cmd "SELECT available_balance FROM wallet_accounts WHERE tenant_user_id='$F1_ID';")
@@ -107,39 +111,25 @@ echo "  Pre-Trade Available: F0=$F0_AVAIL_PRE, F1=$F1_AVAIL_PRE, F2=$F2_AVAIL_PR
 
 PAYLOAD=$(cat <<EOF
 {
-  "schema_version": "1.0",
-  "events": [
-    {
-      "event_id": "$(uuidgen)",
-      "event_type": "TRADE_CLOSED",
-      "occurred_at": "$NOW_ISO",
-      "data": {
-        "ticket": "$TICKET",
-        "account_number": "$ACCOUNT_NUM",
-        "symbol": "EURUSD",
-        "lots": "50.00",
-        "close_time": "$NOW_ISO",
-        "rebate_amount": "400.000000",
-        "rebate_currency": "USD"
-      }
-    }
-  ]
+  "tenant_id": "$TENANT_ID",
+  "tenant_user_id": "$F2_ID",
+  "trading_account_id": "$TRADING_ACCOUNT_ID",
+  "external_transaction_id": "$TICKET",
+  "symbol": "EURUSD",
+  "lots": "50.00",
+  "close_time": "$NOW_ISO",
+  "rebate_amount": "400.000000",
+  "rebate_currency": "USD"
 }
 EOF
 )
 
-# HMAC-SHA256 signature
-SIG_DATA="${NOW_TS}.${PAYLOAD}"
-HMAC_HEX=$(echo -n "$SIG_DATA" | openssl dgst -sha256 -hmac "$BROKER_SECRET" | awk '{print $2}')
-SIG_HEADER="sha256=${HMAC_HEX}"
-
-HTTP_CODE=$(curl -s -o /tmp/webhook_res.json -w "%{http_code}" -X POST "$BE_URL/api/v1/brokers/webhooks/sim" \
+HTTP_CODE=$(curl -s -o /tmp/trade_ingest_res.json -w "%{http_code}" -X POST "$BE_URL/api/v1/wallet/trades/ingest" \
     -H "Content-Type: application/json" \
-    -H "X-Zentrix-Timestamp: $NOW_TS" \
-    -H "X-Zentrix-Signature: $SIG_HEADER" \
+    -H "Authorization: Bearer $ADMIN_TOKEN" \
     -d "$PAYLOAD")
 
-assert_eq "Broker Webhook Ingest Status" "200" "$HTTP_CODE"
+assert_eq "Wallet Trade Ingest Status" "200" "$HTTP_CODE"
 
 sleep 1
 
@@ -164,11 +154,6 @@ echo -e "\n${YELLOW}Step 2: EVM Payout Wallet Registration & OTP Activation...${
 
 # Clean existing wallet for test recipient if any
 psql_cmd "DELETE FROM user_wallets WHERE tenant_user_id='$F2_ID' AND wallet_address='$RECIPIENT_ADDR';" >/dev/null 2>&1 || true
-
-# Authenticate as Dev Admin to issue authorized wallet API calls
-ADMIN_TOKEN=$(curl -s -X POST "$BE_URL/api/v1/auth/admin/login" \
-    -H "Content-Type: application/json" \
-    -d '{"email": "admin@sim.local", "password": "cd8669bf313018a7d3c84470"}' | jq -r .data.access_token)
 
 REG_PAYLOAD=$(cat <<EOF
 {

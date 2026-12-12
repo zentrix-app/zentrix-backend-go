@@ -57,6 +57,8 @@ type options struct {
 	pub         messaging.Publisher
 	sub         messaging.Subscriber
 	chainClient blockchain.ChainClient
+	metrics     *telemetry.Metrics
+	logger      logger.Logger
 }
 
 // WithDatabase allows sharing an existing database pool.
@@ -81,6 +83,20 @@ func WithChainClient(client blockchain.ChainClient) Option {
 	}
 }
 
+// WithMetrics allows sharing an existing Prometheus telemetry registry (e.g. in monoservice mode).
+func WithMetrics(m *telemetry.Metrics) Option {
+	return func(o *options) {
+		o.metrics = m
+	}
+}
+
+// WithLogger allows sharing an existing logger (e.g. in monoservice mode).
+func WithLogger(log logger.Logger) Option {
+	return func(o *options) {
+		o.logger = log
+	}
+}
+
 // New loads the payout config from the environment and wires every dependency.
 func New(opts ...Option) (*Module, error) {
 	var opt options
@@ -89,11 +105,19 @@ func New(opts ...Option) (*Module, error) {
 	}
 
 	cfg := config.LoadConfig()
-	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
-		Level:  cfg.Logger.Level,
-		Stdout: cfg.Logger.Stdout,
-		StSkip: 1,
-	}))
+	appLogger := opt.logger
+	if appLogger == nil {
+		logFormat := "console"
+		if !strings.EqualFold(cfg.Environment, "local") && !strings.EqualFold(cfg.Environment, "development") {
+			logFormat = "json"
+		}
+		appLogger = logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
+			Level:  cfg.Logger.Level,
+			Stdout: cfg.Logger.Stdout,
+			StSkip: 1,
+			Format: logFormat,
+		}))
+	}
 	appLogger.Info("starting blockchain payout service",
 		logger.String("port", cfg.Server.Port),
 		logger.String("chain_mode", cfg.Blockchain.Mode),
@@ -106,6 +130,7 @@ func New(opts ...Option) (*Module, error) {
 		chainClient = opt.chainClient
 		appLogger.Info("using injected ChainClient")
 	} else if strings.EqualFold(cfg.Blockchain.Mode, "bsc") {
+		maxGasWei := new(big.Int).Mul(big.NewInt(cfg.Blockchain.MaxGasPriceGwei), big.NewInt(1_000_000_000))
 		bsc, err := blockchain.NewBscChainClient(blockchain.BscConfig{
 			RPCURL:               cfg.Blockchain.BSCRPCURL,
 			HotWalletPrivateKey:  cfg.Blockchain.HotWalletPrivateKey,
@@ -113,6 +138,7 @@ func New(opts ...Option) (*Module, error) {
 			VaultContractAddress: cfg.Blockchain.VaultContractAddress,
 			USDTDecimals:         cfg.Blockchain.USDTDecimals,
 			ChainID:              big.NewInt(cfg.Blockchain.ChainID),
+			MaxGasPrice:          maxGasWei,
 		}, appLogger)
 		if err != nil {
 			return nil, fmt.Errorf("init bsc chain client: %w", err)
@@ -124,7 +150,7 @@ func New(opts ...Option) (*Module, error) {
 		}
 		chainClient = bsc
 		appLogger.Info("using real BSC Chain Client",
-			logger.String("rpc_url", cfg.Blockchain.BSCRPCURL),
+			logger.String("rpc_url", blockchain.RedactRPCURL(cfg.Blockchain.BSCRPCURL)),
 			logger.String("contract", cfg.Blockchain.USDTContractAddress),
 			logger.String("vault", cfg.Blockchain.VaultContractAddress),
 		)
@@ -191,7 +217,10 @@ func New(opts ...Option) (*Module, error) {
 		appLogger,
 		service.WithLimits(limits),
 	)
-	metrics := telemetry.NewMetrics("payout_svc")
+	metrics := opt.metrics
+	if metrics == nil {
+		metrics = telemetry.NewMetrics("payout_svc")
+	}
 
 	return &Module{
 		cfg:          cfg,

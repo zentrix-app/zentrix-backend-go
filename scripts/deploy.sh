@@ -47,6 +47,12 @@ validate_prod_env() {
     fi
     if [[ ! -s ".keys/jwt_private.pem" || ! -s ".keys/jwt_public.pem" ]]; then
         errors+=("JWT RSA key pair missing or empty in .keys/ (jwt_private.pem, jwt_public.pem)")
+    else
+        local key_perm
+        key_perm="$(stat -c '%a' .keys/jwt_private.pem 2>/dev/null || echo "")"
+        if [[ -n "${key_perm}" && "${key_perm: -1}" =~ [4567] ]]; then
+            errors+=(".keys/jwt_private.pem is world-readable (mode ${key_perm}); restrict to 600 or 640")
+        fi
     fi
     if [[ "${APP_ENV:-}" != "production" ]]; then
         errors+=("APP_ENV must be 'production' (got '${APP_ENV:-unset}')")
@@ -142,7 +148,6 @@ update_nginx_upstream() {
 # Dynamic upstream configuration managed by scripts/deploy.sh
 upstream zentrix_backend {
     server server-${target_slot}:8080 max_fails=3 fail_timeout=10s;
-    server host.docker.internal:8080 backup;
     keepalive 32;
 }
 EOF
@@ -200,7 +205,12 @@ backup_database() {
         log_error "PostgreSQL backup failed; aborting to protect production data."
         exit 1
     fi
-    log_succ "PostgreSQL backup saved: ${dump_file} ($(du -h "${dump_file}" | cut -f1))."
+    if ! docker compose exec -T postgres pg_restore --list < "${dump_file}" >/dev/null 2>&1; then
+        rm -f "${dump_file}"
+        log_error "PostgreSQL backup verification (pg_restore --list) failed; aborting."
+        exit 1
+    fi
+    log_succ "PostgreSQL backup saved & verified: ${dump_file} ($(du -h "${dump_file}" | cut -f1))."
 
     # Retain the 10 most recent dumps
     mapfile -t old_dumps < <(ls -1t "${BACKUP_DIR}"/*.dump 2>/dev/null | tail -n +11)
@@ -344,7 +354,7 @@ cmd_deploy() {
 
     log_succ "Healthcheck PASSED on target slot '${target_slot}' (HTTP 200 OK)."
 
-    # 6. Switch Nginx Upstream & Reload
+    # 6. Switch Nginx Upstream & Reload (with automatic revert on probe failure)
     log_info "Switching Nginx Upstream to 'server-${target_slot}:8080'..."
     update_nginx_upstream "${target_slot}"
 
@@ -352,14 +362,23 @@ cmd_deploy() {
     docker compose up -d --no-deps ingress
     docker compose exec -T ingress nginx -s reload
 
+    revert_upstream() {
+        log_warn "Reverting Nginx upstream back to '${old_slot}'..."
+        update_nginx_upstream "${old_slot}"
+        docker compose exec -T ingress nginx -s reload || true
+        docker compose stop "server-${target_slot}" || true
+    }
+
     if ! curl -sf -m 3 "http://127.0.0.1:${PORT_INGRESS}/health" >/dev/null 2>&1; then
         log_error "Ingress healthcheck failed on http://127.0.0.1:${PORT_INGRESS}/health after reload!"
+        revert_upstream
         exit 1
     fi
     local metrics_code
     metrics_code="$(curl -s -o /dev/null -w "%{http_code}" -m 3 "http://127.0.0.1:${PORT_INGRESS}/metrics" || echo "000")"
     if [[ "${metrics_code}" != "403" ]]; then
         log_error "Security check failed: public /metrics via ingress returned HTTP ${metrics_code} (expected 403)!"
+        revert_upstream
         exit 1
     fi
     log_succ "Ingress verified on :${PORT_INGRESS} (/health=200, /metrics=403)."
@@ -370,8 +389,9 @@ cmd_deploy() {
     fi
 
     # 7. Grace period & Standby old slot
-    log_info "Waiting 5 seconds for existing connections on '${old_slot}' to complete..."
-    sleep 5
+    local drain_seconds="${DEPLOY_DRAIN_SECONDS:-15}"
+    log_info "Waiting ${drain_seconds}s for existing connections on '${old_slot}' to complete..."
+    sleep "${drain_seconds}"
     log_info "Stopping previous slot 'server-${old_slot}'..."
     docker compose stop "server-${old_slot}" || true
 

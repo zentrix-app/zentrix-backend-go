@@ -3,15 +3,15 @@
 # Zentrix Monoservice End-to-End (E2E) Smoke & Integration Test Suite
 # ==============================================================================
 # Usage:
-#   ./scripts/test-e2e-monoservice.sh [BASE_URL]
+#   ./scripts/test-e2e-monoservice.sh [BASE_URL] [DIRECT_URL]
 # Example:
-#   ./scripts/test-e2e-monoservice.sh http://127.0.0.1:8000 # Via Ingress
-#   ./scripts/test-e2e-monoservice.sh http://127.0.0.1:8080 # Direct Monoservice
+#   ./scripts/test-e2e-monoservice.sh http://127.0.0.1:8000 http://127.0.0.1:8081
 # ==============================================================================
 
 set -euo pipefail
 
 BASE_URL="${1:-http://127.0.0.1:8000}"
+DIRECT_URL="${2:-}"
 PASS_COUNT=0
 FAIL_COUNT=0
 
@@ -19,7 +19,7 @@ GREEN='\033[0;32m'
 RED='\033[0;31m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 
 echo -e "${BLUE}==============================================================================${NC}"
 echo -e "${BLUE}  Zentrix Monoservice E2E Verification Suite${NC}"
@@ -49,12 +49,30 @@ BODY=$(echo "$RES" | sed '$d')
 STATUS=$(echo "$RES" | tail -n1)
 assert_status "Monoservice Health Endpoint" 200 "$STATUS" "$BODY"
 
-# --- Step 2: Metrics Endpoint ---
-echo -e "\n${YELLOW}Step 2: Testing Prometheus Metrics (/metrics)...${NC}"
+# --- Step 2: Metrics Access Control via Ingress ---
+echo -e "\n${YELLOW}Step 2: Testing Prometheus Metrics Access Control (/metrics)...${NC}"
 RES=$(curl -s -w "\n%{http_code}" "${BASE_URL}/metrics" || echo -e "\n000")
 BODY=$(echo "$RES" | sed '$d')
 STATUS=$(echo "$RES" | tail -n1)
-assert_status "Prometheus Metrics Endpoint" 200 "$STATUS" "$BODY"
+if [[ "${BASE_URL}" == *":8000"* || "${BASE_URL}" == *":8001"* ]]; then
+    assert_status "Ingress blocks public /metrics with 403" 403 "$STATUS" "$BODY"
+else
+    assert_status "Direct Prometheus Metrics Endpoint" 200 "$STATUS" "$BODY"
+fi
+
+if [[ -n "${DIRECT_URL}" ]]; then
+    RES=$(curl -s -w "\n%{http_code}" "${DIRECT_URL}/metrics" || echo -e "\n000")
+    BODY=$(echo "$RES" | sed '$d')
+    STATUS=$(echo "$RES" | tail -n1)
+    assert_status "Direct /metrics returns 200" 200 "$STATUS" "$BODY"
+    if echo "$BODY" | grep -q "zentrix_server_http_requests_total" && echo "$BODY" | grep -q "db_pool_max_connections"; then
+        echo -e "  [${GREEN}PASS${NC}] Shared monoservice & DB pool metrics present"
+        PASS_COUNT=$((PASS_COUNT + 1))
+    else
+        echo -e "  [${RED}FAIL${NC}] Missing shared monoservice or DB pool metrics"
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+    fi
+fi
 
 # --- Step 3: JWKS Security Endpoint ---
 echo -e "\n${YELLOW}Step 3: Testing Public Key Discovery (/.well-known/jwks.json)...${NC}"
@@ -70,33 +88,28 @@ else
     FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
-# --- Step 4: Webhook HMAC Security Rejection ---
-echo -e "\n${YELLOW}Step 4: Testing Broker Webhook Security (Invalid HMAC)...${NC}"
-PAYLOAD='{"events":[]}'
-RES=$(curl -s -w "\n%{http_code}" -X POST "${BASE_URL}/api/v1/brokers/webhooks/sim" \
-    -H "Content-Type: application/json" \
-    -H "X-Broker-Timestamp: $(date +%s)" \
-    -H "X-Broker-Signature: invalid_signature_hash" \
-    -d "$PAYLOAD" || echo -e "\n000")
-BODY=$(echo "$RES" | sed '$d')
-STATUS=$(echo "$RES" | tail -n1)
-assert_status "Broker Webhook Rejects Invalid Signature" 401 "$STATUS" "$BODY"
+# --- Step 4: Auth Protected Endpoints Guard (Missing JWT) ---
+echo -e "\n${YELLOW}Step 4: Testing Authorization Guard on Protected Routes...${NC}"
+for path in \
+    "/api/v1/auth/me" \
+    "/api/v1/wallet/withdrawals" \
+    "/api/v1/wallet/tree/me" \
+    "/api/v1/payouts/hot-wallet/balance" \
+    "/api/v1/notifications"; do
+    RES=$(curl -s -w "\n%{http_code}" "${BASE_URL}${path}" || echo -e "\n000")
+    BODY=$(echo "$RES" | sed '$d')
+    STATUS=$(echo "$RES" | tail -n1)
+    assert_status "Protected route ${path} rejects unauthenticated request" 401 "$STATUS" "$BODY"
+done
 
-# --- Step 5: Webhook Rejection with Missing Headers ---
-echo -e "\n${YELLOW}Step 5: Testing Broker Webhook Security (Missing Headers)...${NC}"
-RES=$(curl -s -w "\n%{http_code}" -X POST "${BASE_URL}/api/v1/brokers/webhooks/sim" \
+# --- Step 5: Deprecated Legacy Login Guard ---
+echo -e "\n${YELLOW}Step 5: Testing Deprecated Legacy Login (/api/v1/auth/login)...${NC}"
+RES=$(curl -s -w "\n%{http_code}" -X POST "${BASE_URL}/api/v1/auth/login" \
     -H "Content-Type: application/json" \
-    -d "$PAYLOAD" || echo -e "\n000")
+    -d '{"email":"user@example.com","password":"secret"}' || echo -e "\n000")
 BODY=$(echo "$RES" | sed '$d')
 STATUS=$(echo "$RES" | tail -n1)
-assert_status "Broker Webhook Rejects Missing Headers" 401 "$STATUS" "$BODY"
-
-# --- Step 6: Auth Protected Endpoint Access Guard (Missing JWT) ---
-echo -e "\n${YELLOW}Step 6: Testing Authorization Guard on Protected Routes...${NC}"
-RES=$(curl -s -w "\n%{http_code}" "${BASE_URL}/api/v1/wallets/balances" || echo -e "\n000")
-BODY=$(echo "$RES" | sed '$d')
-STATUS=$(echo "$RES" | tail -n1)
-assert_status "Protected Route Rejects Unauthenticated Request" 401 "$STATUS" "$BODY"
+assert_status "Legacy /auth/login returns 410 Gone" 410 "$STATUS" "$BODY"
 
 # --- Summary ---
 echo -e "\n${BLUE}==============================================================================${NC}"

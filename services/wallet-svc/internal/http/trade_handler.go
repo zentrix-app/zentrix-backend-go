@@ -110,7 +110,14 @@ func (h *TradeHandler) IngestClawback(ctx echo.Context) error {
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenant_id")
 	}
-	closeTime, _ := time.Parse(time.RFC3339, body.CloseTime)
+	var closeTime time.Time
+	if body.CloseTime != "" {
+		parsedTime, err := time.Parse(time.RFC3339, body.CloseTime)
+		if err != nil {
+			return response.BadRequest(ctx, "invalid close_time format (RFC3339 required)")
+		}
+		closeTime = parsedTime
+	}
 	recall, err := decimal.NewFromString(body.RecallAmount)
 	if err != nil {
 		return response.BadRequest(ctx, "invalid recall_amount")

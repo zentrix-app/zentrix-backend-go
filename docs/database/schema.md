@@ -390,6 +390,28 @@ Bảng quản lý việc ký và theo dõi phát lệnh rút từ ví nóng (`pa
 
 ---
 
+## 14b. UserNotification – Thông báo người dùng (In-App Inbox)
+
+Bảng `user_notifications` (bổ sung qua `migrations/000002_user_notifications.up.sql`) lưu thông báo in-app do `notification-svc` tạo khi tiêu thụ các sự kiện từ `EventBus` hoặc khởi tạo hệ thống.
+
+| Field        | Kiểu         | Ý nghĩa                                                          | Ví dụ                       |
+| :----------- | :----------- | :--------------------------------------------------------------- | :-------------------------- |
+| Id           | UUID         | Khóa chính (`gen_random_uuid()`)                                 | `un-001`                    |
+| TenantId     | UUID         | Thuộc sàn nào (`REFERENCES tenants(id)`)                         | `t-exness`                  |
+| TenantUserId | UUID         | Người nhận (`REFERENCES tenant_users(id)`)                       | `tu-lan`                    |
+| Topic        | VARCHAR(64)  | Chủ đề sự kiện nguồn (`system`, `broker.rebate-events`, v.v.)   | `withdrawals-status-updated` |
+| Title        | VARCHAR(255) | Tiêu đề hiển thị                                                 | `Giải ngân On-Chain thành công` |
+| Message      | TEXT         | Nội dung chi tiết thông báo                                      | `Giao dịch rút tiền...`     |
+| Channel      | VARCHAR(32)  | Kênh phát hành (mặc định `IN_APP`)                               | `IN_APP`                    |
+| Metadata     | JSONB        | Dữ liệu bổ sung dạng JSON (mặc định `{}`)                        | `{"kind":"withdrawal"}`     |
+| Status       | VARCHAR(16)  | `UNREAD` / `READ` (mặc định `UNREAD`)                            | `UNREAD`                    |
+| CreatedAt    | TIMESTAMPTZ  | Thời điểm tạo (`now()`)                                          | `2026-10-12 09:02`          |
+| ReadAt       | TIMESTAMPTZ  | Thời điểm user đánh dấu đã đọc (`NULL` nếu chưa đọc)             | `null`                      |
+
+- Index `ix_user_notifications_user (tenant_user_id, created_at DESC)` tối ưu truy vấn danh sách inbox theo thời gian mới nhất.
+
+---
+
 ## 15. Ví dụ xuyên suốt
 
 Toàn bộ các ví dụ ở trên ghép lại thành một câu chuyện:

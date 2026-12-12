@@ -377,3 +377,26 @@ func TestGetProfile_DBError(t *testing.T) {
 		t.Fatalf("expected ErrDBError, got %v", err)
 	}
 }
+
+func TestAdminLogin_BruteForceThrottling(t *testing.T) {
+	keys := jwttest.NewPair(t)
+	a := newTOTPAdmin(t, entity.AdminStatusActive)
+	svc, _ := a.service(t, keys)
+
+	for i := 0; i < adminMaxFailedAttempts; i++ {
+		_, err := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{
+			Email: a.admin.Email, Password: "WrongPassword!", TotpCode: a.code(),
+		})
+		if !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("attempt %d: got %v, want ErrInvalidCredentials", i+1, err)
+		}
+	}
+
+	// Even valid credentials must now be blocked until lockout expires.
+	_, err := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{
+		Email: a.admin.Email, Password: a.password, TotpCode: a.code(),
+	})
+	if !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("throttled attempt: got %v, want ErrInvalidCredentials", err)
+	}
+}

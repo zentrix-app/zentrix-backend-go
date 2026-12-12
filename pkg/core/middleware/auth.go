@@ -37,7 +37,13 @@ func RequireAuth(jwtManager *security.JWTManager) echo.MiddlewareFunc {
 				return response.Unauthorized(c, "Invalid token")
 			}
 			c.Set(LocalsCaller, caller)
+			c.Set(LocalsIsAdmin, caller.IsAdmin)
+			c.Set(LocalsUserID, caller.UserID)
+			c.Set("userID", caller.UserID)
 			ctx := WithCaller(c.Request().Context(), caller)
+			if !caller.IsAdmin && caller.UserID != 0 {
+				ctx = WithUserID(ctx, caller.UserID)
+			}
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

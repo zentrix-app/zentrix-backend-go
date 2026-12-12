@@ -41,6 +41,8 @@ type Option func(*options)
 type options struct {
 	db         *pgxpool.Pool
 	tokenStore service.TokenStore
+	metrics    *telemetry.Metrics
+	logger     logger.Logger
 }
 
 // WithDatabase allows sharing an existing database pool.
@@ -57,6 +59,20 @@ func WithTokenStore(ts service.TokenStore) Option {
 	}
 }
 
+// WithMetrics allows sharing an existing Prometheus telemetry registry (e.g. in monoservice mode).
+func WithMetrics(m *telemetry.Metrics) Option {
+	return func(o *options) {
+		o.metrics = m
+	}
+}
+
+// WithLogger allows sharing an existing logger (e.g. in monoservice mode).
+func WithLogger(log logger.Logger) Option {
+	return func(o *options) {
+		o.logger = log
+	}
+}
+
 // New loads the auth config from the environment and wires every dependency.
 func New(opts ...Option) (*Module, error) {
 	var opt options
@@ -67,22 +83,33 @@ func New(opts ...Option) (*Module, error) {
 }
 
 func newModule(cfg *config.Config, opt options) (*Module, error) {
-	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
-		Path:                 cfg.Logger.Path,
-		File:                 cfg.Logger.File,
-		Prefix:               cfg.Logger.Prefix,
-		Level:                cfg.Logger.Level,
-		TimeFormat:           cfg.Logger.TimeFormat,
-		Header:               cfg.Logger.Header,
-		StSkip:               cfg.Logger.StSkip,
-		Stdout:               cfg.Logger.Stdout,
-		RotateSize:           cfg.Logger.RotateSize,
-		RotateExpire:         cfg.Logger.RotateExpire,
-		RotateBackupLimit:    cfg.Logger.RotateBackupLimit,
-		RotateBackupCompress: cfg.Logger.RotateBackupCompress,
-	}))
+	appLogger := opt.logger
+	if appLogger == nil {
+		logFormat := "console"
+		if !cfg.IsLocal() {
+			logFormat = "json"
+		}
+		appLogger = logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
+			Path:                 cfg.Logger.Path,
+			File:                 cfg.Logger.File,
+			Prefix:               cfg.Logger.Prefix,
+			Level:                cfg.Logger.Level,
+			TimeFormat:           cfg.Logger.TimeFormat,
+			Header:               cfg.Logger.Header,
+			StSkip:               cfg.Logger.StSkip,
+			Stdout:               cfg.Logger.Stdout,
+			RotateSize:           cfg.Logger.RotateSize,
+			RotateExpire:         cfg.Logger.RotateExpire,
+			RotateBackupLimit:    cfg.Logger.RotateBackupLimit,
+			RotateBackupCompress: cfg.Logger.RotateBackupCompress,
+			Format:               logFormat,
+		}))
+	}
 
-	metrics := telemetry.NewMetrics("auth_svc")
+	metrics := opt.metrics
+	if metrics == nil {
+		metrics = telemetry.NewMetrics("auth_svc")
+	}
 
 	jwtManager, err := security.NewJWTManager(security.JWTConfig{
 		PrivateKeyPEM: cfg.Auth.JwtPrivateKeyPEM,

@@ -122,6 +122,35 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
+      - name: Verify Staging Deploy Directory Permissions
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
+        with:
+          host: ${{ secrets.STAG_VPS_SSH_HOST || secrets.VPS_SSH_HOST }}
+          port: ${{ secrets.STAG_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
+          username: ${{ secrets.STAG_VPS_SSH_USER || secrets.VPS_SSH_USER || 'dev' }}
+          key: ${{ secrets.STAG_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
+          envs: DEPLOY_PATH
+          script: |
+            set -euo pipefail
+            if [ -z "${DEPLOY_PATH:-}" ]; then
+              echo "::error::DEPLOY_PATH is empty"
+              exit 1
+            fi
+            if [ ! -d "${DEPLOY_PATH}" ]; then
+              mkdir -p "${DEPLOY_PATH}" || {
+                echo "::error::Cannot create ${DEPLOY_PATH} as $(whoami). Create and chown it on the VPS first: sudo mkdir -p '${DEPLOY_PATH}' && sudo chown -R $(whoami):$(id -gn) '${DEPLOY_PATH}'"
+                ls -ld "$(dirname "${DEPLOY_PATH}")" || true
+                exit 1
+              }
+            fi
+            if [ ! -w "${DEPLOY_PATH}" ]; then
+              echo "::error::${DEPLOY_PATH} is not writable by $(whoami). Run on VPS: sudo chown -R $(whoami):$(id -gn) '${DEPLOY_PATH}'"
+              ls -ld "${DEPLOY_PATH}" || true
+              exit 1
+            fi
+
       - name: Sync Staging Runtime Files to VPS
         uses: appleboy/scp-action@v0.1.7
         with:
@@ -154,6 +183,7 @@ jobs:
             chmod +x scripts/deploy-staging.sh scripts/postgres/init-databases.sh
 
             echo "==> Authenticating Docker to GitHub Container Registry..."
+            trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
             echo "${GH_TOKEN}" | docker login ghcr.io -u "${GH_ACTOR}" --password-stdin
 
             echo "==> Executing Staging deployment for tag: ${TAG}..."

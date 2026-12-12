@@ -69,12 +69,15 @@ type BlockchainConfig struct {
 	// MaxPayoutAmount and DailyPayoutLimit mirror the vault's maxPayoutAmount / dailyPayoutLimit (gross USDT).
 	MaxPayoutAmount  string `yaml:"max_payout_amount"`
 	DailyPayoutLimit string `yaml:"daily_payout_limit"`
+	// MaxGasPriceGwei caps suggested gas price to protect the hot wallet from RPC anomalies.
+	MaxGasPriceGwei int64 `yaml:"max_gas_price_gwei"`
 }
 
 // Defaults match the deployed testnet vault (zentrix-contract/docs/testnet.md).
 const (
 	defaultMaxPayoutAmount  = "1000"
 	defaultDailyPayoutLimit = "5000"
+	defaultMaxGasPriceGwei  = int64(50)
 )
 
 // MaxPayout returns the per-payout gross cap.
@@ -222,6 +225,15 @@ func LoadConfig() *Config {
 	}
 	if config.Blockchain.TimeoutMinutes <= 0 {
 		config.Blockchain.TimeoutMinutes = 120
+	}
+
+	if mg := os.Getenv("BSC_MAX_GAS_PRICE_GWEI"); mg != "" {
+		if val, err := strconv.ParseInt(mg, 10, 64); err == nil && val > 0 {
+			config.Blockchain.MaxGasPriceGwei = val
+		}
+	}
+	if config.Blockchain.MaxGasPriceGwei <= 0 {
+		config.Blockchain.MaxGasPriceGwei = defaultMaxGasPriceGwei
 	}
 
 	return &config
