@@ -1,0 +1,116 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "baseBranches": [
+    "dev"
+  ],
+  "timezone": "Asia/Ho_Chi_Minh",
+  "schedule": [
+    "before 08:00 on monday"
+  ],
+  "labels": [
+    "dependencies",
+    "automated"
+  ],
+  "prConcurrentLimit": 4,
+  "prHourlyLimit": 2,
+  "dependencyDashboard": true,
+  "dependencyDashboardTitle": "Dependency & Action Dashboard",
+  "automerge": false,
+  "platformAutomerge": false,
+  "golang": {
+    "fileMatch": [
+      "(^|/)go\\.mod$",
+      "(^|/)go\\.work$"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "Group GitHub Actions updates and digest pins into one weekly PR",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "github-actions",
+      "addLabels": [
+        "ci/cd"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Require explicit dashboard approval for major infrastructure image upgrades",
+      "matchManagers": [
+        "dockerfile",
+        "docker-compose"
+      ],
+      "matchPackageNames": [
+        "postgres",
+        "redis",
+        "nginx",
+        "prom/prometheus",
+        "prom/alertmanager"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true,
+      "addLabels": [
+        "infra",
+        "breaking-risk"
+      ]
+    },
+    {
+      "description": "Group non-major Docker base image updates",
+      "matchManagers": [
+        "dockerfile",
+        "docker-compose"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "docker-images",
+      "addLabels": [
+        "infra"
+      ]
+    },
+    {
+      "description": "Flag money-path critical Go dependencies separately for strict human review",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchPackageNames": [
+        "github.com/jackc/pgx/**",
+        "github.com/shopspring/decimal",
+        "github.com/ethereum/go-ethereum",
+        "github.com/golang-jwt/jwt/**",
+        "golang.org/x/crypto"
+      ],
+      "addLabels": [
+        "money-path-sensitive"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Group non-major, non-sensitive Go module updates to reduce PR noise",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "excludePackageNames": [
+        "github.com/jackc/pgx/**",
+        "github.com/shopspring/decimal",
+        "github.com/ethereum/go-ethereum",
+        "github.com/golang-jwt/jwt/**",
+        "golang.org/x/crypto"
+      ],
+      "groupName": "go-non-major-deps"
+    }
+  ]
+}

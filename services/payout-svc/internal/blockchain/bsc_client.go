@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,9 @@ var (
 	// minBscGasPrice is 3 gwei (standard minimum gas price on BSC)
 	minBscGasPrice = big.NewInt(3000000000)
 
+	// defaultMaxBscGasPrice caps suggested gas price at 50 gwei unless overridden.
+	defaultMaxBscGasPrice = big.NewInt(50000000000)
+
 	// defaultBscGasLimit is 100,000 for standard BEP-20 transfer
 	defaultBscGasLimit uint64 = 100000
 
@@ -77,20 +81,31 @@ type BscConfig struct {
 	VaultContractAddress string
 	USDTDecimals         int32
 	GasLimit             uint64
+	MaxGasPrice          *big.Int
 }
 
 // BscChainClient implements ChainClient against real BSC nodes (EVM-compatible).
 type BscChainClient struct {
-	client     EVMClient
-	privateKey *ecdsa.PrivateKey
-	fromAddr   common.Address
-	usdtAddr   common.Address
-	vaultAddr  common.Address
-	chainID    *big.Int
-	decimals   int32
-	gasLimit   uint64
-	logger     logger.Logger
-	mu         sync.Mutex
+	client      EVMClient
+	privateKey  *ecdsa.PrivateKey
+	fromAddr    common.Address
+	usdtAddr    common.Address
+	vaultAddr   common.Address
+	chainID     *big.Int
+	decimals    int32
+	gasLimit    uint64
+	maxGasPrice *big.Int
+	logger      logger.Logger
+	mu          sync.Mutex
+}
+
+// RedactRPCURL strips credentials, query params, and path tokens so RPC API keys are never logged.
+func RedactRPCURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return "[redacted-rpc-url]"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 var _ ChainClient = (*BscChainClient)(nil)
@@ -176,6 +191,11 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		}
 	}
 
+	maxGasPrice := cfg.MaxGasPrice
+	if maxGasPrice == nil || maxGasPrice.Sign() <= 0 {
+		maxGasPrice = new(big.Int).Set(defaultMaxBscGasPrice)
+	}
+
 	log.Info("initialized BSC Chain Client",
 		logger.String("from_address", fromAddr.Hex()),
 		logger.String("usdt_contract", tokenAddr.Hex()),
@@ -185,15 +205,16 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 	)
 
 	return &BscChainClient{
-		client:     client,
-		privateKey: privKey,
-		fromAddr:   fromAddr,
-		usdtAddr:   tokenAddr,
-		vaultAddr:  vaultAddr,
-		chainID:    chainID,
-		decimals:   decimals,
-		gasLimit:   gasLimit,
-		logger:     log,
+		client:      client,
+		privateKey:  privKey,
+		fromAddr:    fromAddr,
+		usdtAddr:    tokenAddr,
+		vaultAddr:   vaultAddr,
+		chainID:     chainID,
+		decimals:    decimals,
+		gasLimit:    gasLimit,
+		maxGasPrice: maxGasPrice,
+		logger:      log,
 	}, nil
 }
 
@@ -326,12 +347,9 @@ func (c *BscChainClient) SignPayout(ctx context.Context, req PayoutRequest) (*Si
 		return nil, fmt.Errorf("get pending nonce: %w", err)
 	}
 
-	gasPrice, err := c.client.SuggestGasPrice(ctx)
+	gasPrice, err := c.suggestSafeGasPrice(ctx)
 	if err != nil {
-		c.logger.Warn("suggest gas price failed, using min 3 gwei", logger.Error(err))
-		gasPrice = minBscGasPrice
-	} else if gasPrice == nil || gasPrice.Cmp(minBscGasPrice) < 0 {
-		gasPrice = minBscGasPrice
+		return nil, err
 	}
 
 	gasLimit := c.gasLimit
@@ -391,12 +409,9 @@ func (c *BscChainClient) SignTransfer(ctx context.Context, toAddress string, amo
 		return nil, fmt.Errorf("get pending nonce: %w", err)
 	}
 
-	gasPrice, err := c.client.SuggestGasPrice(ctx)
+	gasPrice, err := c.suggestSafeGasPrice(ctx)
 	if err != nil {
-		c.logger.Warn("suggest gas price failed, using min 3 gwei", logger.Error(err))
-		gasPrice = minBscGasPrice
-	} else if gasPrice == nil || gasPrice.Cmp(minBscGasPrice) < 0 {
-		gasPrice = minBscGasPrice
+		return nil, err
 	}
 
 	tx := types.NewTx(&types.LegacyTx{
@@ -423,6 +438,21 @@ func (c *BscChainClient) SignTransfer(ctx context.Context, toAddress string, amo
 		Hash: signedTx.Hash().Hex(),
 		Raw:  raw,
 	}, nil
+}
+
+func (c *BscChainClient) suggestSafeGasPrice(ctx context.Context) (*big.Int, error) {
+	gasPrice, err := c.client.SuggestGasPrice(ctx)
+	if err != nil {
+		c.logger.Warn("suggest gas price failed, using min 3 gwei", logger.Error(err))
+		return new(big.Int).Set(minBscGasPrice), nil
+	}
+	if gasPrice == nil || gasPrice.Cmp(minBscGasPrice) < 0 {
+		return new(big.Int).Set(minBscGasPrice), nil
+	}
+	if c.maxGasPrice != nil && c.maxGasPrice.Sign() > 0 && gasPrice.Cmp(c.maxGasPrice) > 0 {
+		return nil, fmt.Errorf("suggested gas price %s exceeds max allowed %s", gasPrice.String(), c.maxGasPrice.String())
+	}
+	return gasPrice, nil
 }
 
 // Broadcast broadcasts the raw signed transaction to the BSC RPC node.

@@ -1,0 +1,126 @@
+name: Weekly Security & CI Hygiene
+
+on:
+  schedule:
+    # Mondays at 01:30 UTC (08:30 GMT+7)
+    - cron: "30 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trivy-scan:
+    name: Trivy FS, IaC & Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Trivy CRITICAL Vulnerability & Secret Gate
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          scanners: "vuln,misconfig,secret"
+          severity: "CRITICAL"
+          exit-code: "1"
+          format: "table"
+
+      - name: Trivy HIGH Advisory Summary
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          scanners: "vuln,misconfig,secret"
+          severity: "HIGH"
+          exit-code: "0"
+          format: "table"
+
+  actionlint:
+    name: Workflow Syntax & Actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          check-latest: true
+
+      - name: Run actionlint on .github/workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@latest
+
+  golangci-lint-advisory:
+    name: GolangCI-Lint Advisory Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          check-latest: true
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v9.3.0
+        with:
+          version: latest
+          install-only: true
+
+      - name: Run advisory golangci-lint across workspace modules
+        run: |
+          echo "## GolangCI-Lint Advisory Report" >> "$GITHUB_STEP_SUMMARY"
+          for mod in pkg/core cmd/server cmd/migrate services/auth-svc services/wallet-svc services/payout-svc services/notification-svc; do
+            echo "### \`$mod\`" >> "$GITHUB_STEP_SUMMARY"
+            if (cd "$mod" && golangci-lint run ./...) > /tmp/lint.out 2>&1; then
+              echo "No issues found." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo '```text' >> "$GITHUB_STEP_SUMMARY"
+              head -n 60 /tmp/lint.out >> "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+  vulncheck:
+    name: Weekly Govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          check-latest: true
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Run Make Vulncheck
+        run: make vulncheck

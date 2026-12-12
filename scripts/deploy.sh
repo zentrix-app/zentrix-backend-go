@@ -47,6 +47,12 @@ validate_prod_env() {
     fi
     if [[ ! -s ".keys/jwt_private.pem" || ! -s ".keys/jwt_public.pem" ]]; then
         errors+=("JWT RSA key pair missing or empty in .keys/ (jwt_private.pem, jwt_public.pem)")
+    else
+        local key_perm
+        key_perm="$(stat -c '%a' .keys/jwt_private.pem 2>/dev/null || echo "")"
+        if [[ -n "${key_perm}" && "${key_perm: -1}" =~ [4567] ]]; then
+            errors+=(".keys/jwt_private.pem is world-readable (mode ${key_perm}); restrict to 600 or 640")
+        fi
     fi
     if [[ "${APP_ENV:-}" != "production" ]]; then
         errors+=("APP_ENV must be 'production' (got '${APP_ENV:-unset}')")
@@ -60,33 +66,42 @@ validate_prod_env() {
     if [[ -z "${DATA_ENCRYPTION_KEY:-}" || "${DATA_ENCRYPTION_KEY}" == replace-with-* ]]; then
         errors+=("DATA_ENCRYPTION_KEY must be set to a valid 32-byte base64 key")
     fi
-    if [[ "${CHAIN_MODE:-}" != "bsc" ]]; then
-        errors+=("CHAIN_MODE must be 'bsc' for production (got '${CHAIN_MODE:-unset}')")
+    if [[ "${ALLOW_PREPROD_MOCK:-false}" == "true" ]]; then
+        log_warn "ALLOW_PREPROD_MOCK=true: skipping BSC Mainnet & SMTP strict checks (pre-production mode)."
+        if [[ -n "${TELEGRAM_ADMIN_CHAT_ID:-}" && ! "${TELEGRAM_ADMIN_CHAT_ID}" =~ ^-?[0-9]+$ ]]; then
+            errors+=("TELEGRAM_ADMIN_CHAT_ID must be a numeric Telegram chat ID")
+        fi
+    else
+        if [[ "${CHAIN_MODE:-}" != "bsc" ]]; then
+            errors+=("CHAIN_MODE must be 'bsc' for production (got '${CHAIN_MODE:-unset}')")
+        fi
+        if [[ "${CHAIN_ID:-}" != "56" ]]; then
+            errors+=("CHAIN_ID must be '56' for BSC Mainnet (got '${CHAIN_ID:-unset}')")
+        fi
+        if [[ -z "${BSC_RPC_URL:-}" || "${BSC_RPC_URL}" =~ (anvil|localhost|127\.0\.0\.1) ]]; then
+            errors+=("BSC_RPC_URL must point to a real BSC Mainnet RPC endpoint (got '${BSC_RPC_URL:-unset}')")
+        fi
+        local normalized_pk="${HOT_WALLET_PRIVATE_KEY:-}"
+        normalized_pk="${normalized_pk#0x}"
+        if [[ -z "${normalized_pk}" || "${normalized_pk,,}" == "${foundry_key}" ]]; then
+            errors+=("HOT_WALLET_PRIVATE_KEY must be set to the production hot wallet key (not empty or Foundry test key)")
+        fi
+        if [[ -z "${USDT_CONTRACT_ADDRESS:-}" || -z "${VAULT_CONTRACT_ADDRESS:-}" ]]; then
+            errors+=("USDT_CONTRACT_ADDRESS and VAULT_CONTRACT_ADDRESS must be set")
+        fi
+        if [[ "${EMAIL_PROVIDER:-}" != "smtp" || -z "${SMTP_HOST:-}" || -z "${SMTP_USER:-}" ]]; then
+            errors+=("EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER is required in production")
+        fi
+        if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_ADMIN_CHAT_ID:-}" ]]; then
+            errors+=("TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID are required for production alerts")
+        elif [[ ! "${TELEGRAM_ADMIN_CHAT_ID}" =~ ^-?[0-9]+$ ]]; then
+            errors+=("TELEGRAM_ADMIN_CHAT_ID must be a numeric Telegram chat ID")
+        fi
     fi
-    if [[ "${CHAIN_ID:-}" != "56" ]]; then
-        errors+=("CHAIN_ID must be '56' for BSC Mainnet (got '${CHAIN_ID:-unset}')")
-    fi
-    if [[ -z "${BSC_RPC_URL:-}" || "${BSC_RPC_URL}" =~ (anvil|localhost|127\.0\.0\.1) ]]; then
-        errors+=("BSC_RPC_URL must point to a real BSC Mainnet RPC endpoint (got '${BSC_RPC_URL:-unset}')")
-    fi
-    local normalized_pk="${HOT_WALLET_PRIVATE_KEY:-}"
-    normalized_pk="${normalized_pk#0x}"
-    if [[ -z "${normalized_pk}" || "${normalized_pk,,}" == "${foundry_key}" ]]; then
-        errors+=("HOT_WALLET_PRIVATE_KEY must be set to the production hot wallet key (not empty or Foundry test key)")
-    fi
-    if [[ -z "${USDT_CONTRACT_ADDRESS:-}" || -z "${VAULT_CONTRACT_ADDRESS:-}" ]]; then
-        errors+=("USDT_CONTRACT_ADDRESS and VAULT_CONTRACT_ADDRESS must be set")
-    fi
-    if [[ "${EMAIL_PROVIDER:-}" != "smtp" || -z "${SMTP_HOST:-}" || -z "${SMTP_USER:-}" ]]; then
-        errors+=("EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER is required in production")
-    fi
-    if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_ADMIN_CHAT_ID:-}" ]]; then
-        errors+=("TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID are required for production alerts")
-    elif [[ ! "${TELEGRAM_ADMIN_CHAT_ID}" =~ ^-?[0-9]+$ ]]; then
-        errors+=("TELEGRAM_ADMIN_CHAT_ID must be a numeric Telegram chat ID")
-    fi
-    if [[ -z "${TENANT_ID:-}" || -z "${BROKER_CODE:-}" || "${BROKER_CODE,,}" == "sim" ]]; then
-        errors+=("TENANT_ID and non-sim BROKER_CODE must be set for production tenant bootstrap")
+    if [[ -z "${TENANT_ID:-}" || -z "${BROKER_CODE:-}" ]]; then
+        errors+=("TENANT_ID and BROKER_CODE must be set for production tenant bootstrap")
+    elif [[ "${BROKER_CODE,,}" == "sim" && "${ALLOW_SIM_BROKER:-false}" != "true" ]]; then
+        errors+=("BROKER_CODE cannot be 'sim' in production unless ALLOW_SIM_BROKER=true is explicitly set")
     fi
     if [[ -z "${CORS_ALLOWED_ORIGINS:-}" || "${CORS_ALLOWED_ORIGINS}" =~ (localhost|127\.0\.0\.1) ]]; then
         errors+=("CORS_ALLOWED_ORIGINS must specify production frontend origins (no localhost/127.0.0.1)")
@@ -142,7 +157,6 @@ update_nginx_upstream() {
 # Dynamic upstream configuration managed by scripts/deploy.sh
 upstream zentrix_backend {
     server server-${target_slot}:8080 max_fails=3 fail_timeout=10s;
-    server host.docker.internal:8080 backup;
     keepalive 32;
 }
 EOF
@@ -200,7 +214,12 @@ backup_database() {
         log_error "PostgreSQL backup failed; aborting to protect production data."
         exit 1
     fi
-    log_succ "PostgreSQL backup saved: ${dump_file} ($(du -h "${dump_file}" | cut -f1))."
+    if ! docker compose exec -T postgres pg_restore --list < "${dump_file}" >/dev/null 2>&1; then
+        rm -f "${dump_file}"
+        log_error "PostgreSQL backup verification (pg_restore --list) failed; aborting."
+        exit 1
+    fi
+    log_succ "PostgreSQL backup saved & verified: ${dump_file} ($(du -h "${dump_file}" | cut -f1))."
 
     # Retain the 10 most recent dumps
     mapfile -t old_dumps < <(ls -1t "${BACKUP_DIR}"/*.dump 2>/dev/null | tail -n +11)
@@ -344,7 +363,7 @@ cmd_deploy() {
 
     log_succ "Healthcheck PASSED on target slot '${target_slot}' (HTTP 200 OK)."
 
-    # 6. Switch Nginx Upstream & Reload
+    # 6. Switch Nginx Upstream & Reload (with automatic revert on probe failure)
     log_info "Switching Nginx Upstream to 'server-${target_slot}:8080'..."
     update_nginx_upstream "${target_slot}"
 
@@ -352,14 +371,23 @@ cmd_deploy() {
     docker compose up -d --no-deps ingress
     docker compose exec -T ingress nginx -s reload
 
+    revert_upstream() {
+        log_warn "Reverting Nginx upstream back to '${old_slot}'..."
+        update_nginx_upstream "${old_slot}"
+        docker compose exec -T ingress nginx -s reload || true
+        docker compose stop "server-${target_slot}" || true
+    }
+
     if ! curl -sf -m 3 "http://127.0.0.1:${PORT_INGRESS}/health" >/dev/null 2>&1; then
         log_error "Ingress healthcheck failed on http://127.0.0.1:${PORT_INGRESS}/health after reload!"
+        revert_upstream
         exit 1
     fi
     local metrics_code
     metrics_code="$(curl -s -o /dev/null -w "%{http_code}" -m 3 "http://127.0.0.1:${PORT_INGRESS}/metrics" || echo "000")"
     if [[ "${metrics_code}" != "403" ]]; then
         log_error "Security check failed: public /metrics via ingress returned HTTP ${metrics_code} (expected 403)!"
+        revert_upstream
         exit 1
     fi
     log_succ "Ingress verified on :${PORT_INGRESS} (/health=200, /metrics=403)."
@@ -370,14 +398,15 @@ cmd_deploy() {
     fi
 
     # 7. Grace period & Standby old slot
-    log_info "Waiting 5 seconds for existing connections on '${old_slot}' to complete..."
-    sleep 5
+    local drain_seconds="${DEPLOY_DRAIN_SECONDS:-15}"
+    log_info "Waiting ${drain_seconds}s for existing connections on '${old_slot}' to complete..."
+    sleep "${drain_seconds}"
     log_info "Stopping previous slot 'server-${old_slot}'..."
     docker compose stop "server-${old_slot}" || true
 
     # 8. Update Prometheus active target & ensure monitoring stack is up/reloaded
     update_prometheus_target "${target_slot}"
-    docker compose up -d --no-deps prometheus alertmanager
+    docker compose up -d --no-deps postgres-exporter redis-exporter prometheus alertmanager
     docker compose kill -s SIGHUP prometheus 2>/dev/null || true
 
     # 8. Persist deploy state

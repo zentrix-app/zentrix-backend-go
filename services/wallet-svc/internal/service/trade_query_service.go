@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
@@ -73,9 +74,6 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 	mt5Account, _ := s.txRepo.GetTradingAccountNumber(ctx, trade.TradingAccountID)
 	if mt5Account == "" && viewer.AccountNumber != "" {
 		mt5Account = viewer.AccountNumber
-	}
-	if mt5Account == "" {
-		mt5Account = "MT5-882190"
 	}
 
 	// Permission & Scoping
@@ -286,9 +284,7 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 }
 
 func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID, limit, offset int) ([]dto.TradeListItem, error) {
-	if limit <= 0 {
-		limit = 20
-	}
+	limit, offset = response.NormalizeLimitOffset(limit, offset, 20, 100)
 	viewer, err := s.findViewer(ctx, tenantID, viewerTenantUserID)
 	if err != nil {
 		return nil, err

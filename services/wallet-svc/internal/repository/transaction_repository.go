@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
@@ -212,6 +213,7 @@ func (r *transactionRepository) FindClawbackByOriginalID(ctx context.Context, te
 }
 
 func (r *transactionRepository) ListByTenant(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
+	limit, offset = response.NormalizeLimitOffset(limit, offset, 20, 100)
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	rows, err := executor.Query(ctx, queryTransactionListByTenant, tenantID, limit, offset)
 	if err != nil {
@@ -221,6 +223,7 @@ func (r *transactionRepository) ListByTenant(ctx context.Context, tenantID uuid.
 }
 
 func (r *transactionRepository) ListByDownlines(ctx context.Context, tenantID uuid.UUID, downlineUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
+	limit, offset = response.NormalizeLimitOffset(limit, offset, 20, 100)
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	rows, err := executor.Query(ctx, queryTransactionListByDownlines, tenantID, downlineUserIDs, limit, offset)
 	if err != nil {
@@ -230,6 +233,7 @@ func (r *transactionRepository) ListByDownlines(ctx context.Context, tenantID uu
 }
 
 func (r *transactionRepository) ListByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
+	limit, offset = response.NormalizeLimitOffset(limit, offset, 20, 100)
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	rows, err := executor.Query(ctx, queryTransactionListByTenantUser, tenantID, tenantUserID, limit, offset)
 	if err != nil {

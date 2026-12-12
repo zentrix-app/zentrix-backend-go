@@ -43,8 +43,9 @@ var _ app.Module = (*Module)(nil)
 type Option func(*options)
 
 type options struct {
-	sub messaging.Subscriber
-	db  database.DBTX
+	sub    messaging.Subscriber
+	db     database.DBTX
+	logger logger.Logger
 }
 
 // WithSubscriber allows injecting a shared subscriber.
@@ -61,6 +62,13 @@ func WithDatabase(db database.DBTX) Option {
 	}
 }
 
+// WithLogger allows sharing an existing logger (e.g. in monoservice mode).
+func WithLogger(log logger.Logger) Option {
+	return func(o *options) {
+		o.logger = log
+	}
+}
+
 // New loads the notification config from the environment and wires every dependency.
 func New(opts ...Option) (*Module, error) {
 	var opt options
@@ -68,11 +76,19 @@ func New(opts ...Option) (*Module, error) {
 		fn(&opt)
 	}
 	cfg := config.LoadConfig()
-	appLogger := logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
-		Level:  cfg.Logger.Level,
-		Stdout: cfg.Logger.Stdout,
-		StSkip: 1,
-	}))
+	appLogger := opt.logger
+	if appLogger == nil {
+		logFormat := "console"
+		if !strings.EqualFold(cfg.Environment, "local") && !strings.EqualFold(cfg.Environment, "development") {
+			logFormat = "json"
+		}
+		appLogger = logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{
+			Level:  cfg.Logger.Level,
+			Stdout: cfg.Logger.Stdout,
+			StSkip: 1,
+			Format: logFormat,
+		}))
+	}
 	appLogger.Info("starting notification service",
 		logger.String("port", cfg.Server.Port),
 		logger.String("email_provider", cfg.Email.Provider),

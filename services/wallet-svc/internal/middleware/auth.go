@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
-	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
+	coremw "github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
@@ -26,38 +26,14 @@ import (
 // Every check fails closed: a request without an authenticated caller is
 // rejected, never passed through.
 
-// AuthMiddleware validates the JWT bearer token against JWTManager and sets identity to context.
+// AuthMiddleware validates the JWT bearer token via pkg/core/middleware.RequireAuth.
 func AuthMiddleware(jwtManager *security.JWTManager) echo.MiddlewareFunc {
-	return func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c echo.Context) error {
-			authHeader := c.Request().Header.Get(echo.HeaderAuthorization)
-			if authHeader == "" {
-				return response.Unauthorized(c, "Authorization header required")
-			}
-
-			caller, err := jwtManager.ExtractCaller(authHeader)
-			if err != nil {
-				return response.Unauthorized(c, "Invalid token: "+err.Error())
-			}
-
-			c.Set(middleware.LocalsCaller, caller)
-			c.Set(middleware.LocalsIsAdmin, caller.IsAdmin)
-			c.Set(middleware.LocalsUserID, caller.UserID)
-
-			ctx := middleware.WithCaller(c.Request().Context(), caller)
-			if !caller.IsAdmin && caller.UserID != 0 {
-				ctx = middleware.WithUserID(ctx, caller.UserID)
-			}
-			c.SetRequest(c.Request().WithContext(ctx))
-
-			return next(c)
-		}
-	}
+	return coremw.RequireAuth(jwtManager)
 }
 
 // authenticatedCaller returns the caller set by AuthMiddleware, or nil.
 func authenticatedCaller(c echo.Context) *security.CallerClaims {
-	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
+	caller, _ := c.Get(coremw.LocalsCaller).(*security.CallerClaims)
 	return caller
 }
 

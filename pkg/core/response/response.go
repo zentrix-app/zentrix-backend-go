@@ -71,6 +71,25 @@ func NewPagination(page, pageSize int, totalItems int64) Pagination {
 	}
 }
 
+// NormalizeLimitOffset clamps limit and offset to safe pagination bounds.
+func NormalizeLimitOffset(limit, offset, defaultLimit, maxLimit int) (int, int) {
+	if defaultLimit <= 0 {
+		defaultLimit = 20
+	}
+	if maxLimit <= 0 {
+		maxLimit = 100
+	}
+	if limit <= 0 {
+		limit = defaultLimit
+	} else if limit > maxLimit {
+		limit = maxLimit
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return limit, offset
+}
+
 func normalizePagination(p Pagination) Pagination {
 	// If caller passed legacy Limit/Offset/Total without Page:
 	if p.Page == 0 && p.Limit > 0 {

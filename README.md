@@ -1,43 +1,52 @@
+# Zentrix Backend (Go)
+
+Modular monolith Go backend for the Zentrix affiliate rebate & USDT BEP-20 payout platform (Echo v4, `pgx/v5`, PostgreSQL, Redis, Nginx, Prometheus).
+
+- **API Docs (Swagger Portal - Staging/`dev`):** https://staging-api.zentrix.cash/swagger/index.html
+
+---
+
 ## 🏛️ 1. Kiến trúc hệ thống (System Architecture)
 
 ### 1.1. Sơ đồ kiến trúc tổng thể (Architecture Diagram)
 
 ```mermaid
 flowchart TB
-    subgraph Clients["🌐 Tầng truy cập & Đối tác bên ngoài"]
+    subgraph Clients["🌐 Tầng truy cập & Hệ thống bên ngoài"]
         WebUser["Frontend / End-Users"]
         AdminUser["Quản trị viên (Admin 2FA)"]
-        Brokers["Sàn giao dịch đối tác (Exness, XM)"]
+        BrokerRepo["External Broker Service\n(zentrix-broker)"]
         Blockchain["Mạng lưới Blockchain (BEP-20)"]
     end
 
-    subgraph Gateway["🚪 Ingress Gateway (Nginx)"]
-        Ingress["Nginx Ingress (:8000)\n- Leaky Bucket Rate Limiting\n- Reverse Proxy / Routing\n- X-Request-ID Correlation\n- Real-IP Resolution & Cloudflare Tunnel"]
+    subgraph Gateway["🚪 Ingress Gateway (Nginx + Cloudflare Tunnel)"]
+        Ingress["Nginx Ingress (:8000)\n- Leaky Bucket Rate Limiting\n- Reverse Proxy / Blue-Green Upstream\n- X-Request-ID & Real-IP Resolution"]
+        Cloudflared["Cloudflare Tunnel (cloudflared)"]
     end
 
     subgraph Monolith["⚙️ Zentrix Monoservice (:8080) (Modular Monolith)"]
-        Server["cmd/server (bin/zentrix-server)\nQuản lý vòng đời qua pkg/core/app"]
-        subgraph Modules["Các Module nghiệp vụ (Echo v4)"]
+        Server["cmd/server (bin/zentrix-server)\nQuản lý vòng đời qua pkg/core/app\nSwagger Portal (/swagger/index.html)"]
+        subgraph Modules["4 Module nghiệp vụ (Echo v4)"]
             AuthMod["auth\n- OIDC Broker SSO\n- Admin 2FA TOTP\n- RS256 JWT Minting\n- Multi-tenant"]
-            WalletMod["wallet\n- Cây hoa hồng F0/F1/F2\n- Số dư NUMERIC(20,6)\n- Transactional Outbox\n- Khóa bi quan"]
-            BrokerMod["broker\n- HMAC-SHA256 Webhook Ingestion\n- Statement Pull & Reconcile\n- Data Contracts"]
+            WalletMod["wallet\n- Trade Ingest & Clawback\n- Cây hoa hồng F0/F1/F2\n- Số dư NUMERIC(20,6)\n- Transactional Outbox & Khóa bi quan"]
             PayoutMod["payout\n- Quản lý lệnh rút tiền crypto\n- Ký giao dịch USDT BEP-20\n- Poller 15 Blocks Confirmation"]
-            NotifyMod["notification\n- Gửi email OTP / Cảnh báo\n- Event Consumer"]
+            NotifyMod["notification\n- Gửi email OTP / In-App Inbox\n- Cảnh báo & Event Consumer"]
         end
         EventBus{{"In-Memory EventBus (Zero Kafka)\npkg/core/messaging.MemoryBus"}}
     end
 
     subgraph StorageMonitoring["💾 Tầng Lưu trữ & Giám sát"]
-        Postgres[("PostgreSQL 16 (:5433)\nNative SQL + pgxpool\n17 bảng dữ liệu tập trung")]
+        Postgres[("PostgreSQL 16 (:5433)\nNative SQL + pgxpool\n18 bảng dữ liệu tập trung")]
         Redis[("Redis 7 (:6379)\nSession & Token Blacklist")]
         Prometheus["Prometheus v2.51.0 (:9090)\nAlertmanager v0.27.0 (:9093)"]
     end
 
+    Cloudflared --> Ingress
     WebUser -->|HTTPS| Ingress
     AdminUser -->|HTTPS| Ingress
-    Brokers -->|Webhook HMAC| Ingress
+    BrokerRepo -->|Admin/JWT API Ingest| Ingress
 
-    Ingress -->|Reverse Proxy :8080| Server
+    Ingress -->|Reverse Proxy :8080 / :8081-:8082| Server
     Server --> Modules
 
     Modules -->|Connection Pool| Postgres
@@ -45,10 +54,8 @@ flowchart TB
 
     WalletMod -->|Atomic Outbox Write| Postgres
     WalletMod -.->|Dispatch Outbox Event| EventBus
-    BrokerMod -.->|Publish Rebate Event| EventBus
     PayoutMod -.->|Publish Payout Status| EventBus
 
-    EventBus -.->|In-Process Rebate Consumer| WalletMod
     EventBus -.->|In-Process Withdrawal Consumer| PayoutMod
     EventBus -.->|In-Process Notification Consumer| NotifyMod
 
@@ -58,19 +65,17 @@ flowchart TB
 ```
 
 ### 1.2. Phân chia cấu trúc Monorepo (Flat Idiomatic Go)
-Dự án được cấu trúc theo mô hình **Go Workspaces (`go.work`)** gồm 10 modules vật lý:
-- `cmd/server`: Binary Monoservice thống nhất (`bin/zentrix-server`) vận hành toàn bộ 5 modules nghiệp vụ trên cổng `:8080`.
-- `pkg/core`: Thư viện lõi dùng chung (Telemetry Metrics & Real Latency Histograms, RS256 JWT Security, Transactional Outbox Worker, In-memory EventBus `messaging.MemoryBus`).
+Dự án được cấu trúc theo mô hình **Go Workspaces (`go.work`)** gồm **8 modules vật lý**:
+- `cmd/server`: Binary Monoservice thống nhất (`bin/zentrix-server`) vận hành toàn bộ 4 modules nghiệp vụ trên cổng `:8080`, kèm `/health` và Swagger Documentation Portal (`/swagger/index.html`).
+- `pkg/core`: Thư viện lõi dùng chung (`app` runner, `config`, `database`, `logger`, `middleware`, Telemetry Metrics & Real Latency Histograms, RS256 JWT Security, Transactional Outbox Worker, In-memory EventBus `messaging.MemoryBus`).
 - `services/auth-svc`: Module xác thực, OIDC Broker SSO, Admin 2FA TOTP và cấp phát token RS256.
-- `services/wallet-svc`: Module kế toán ví, cây hoa hồng 3 tầng, tính toán rebate và Transactional Outbox.
-- `services/broker-svc`: Module tiếp nhận dữ liệu giao dịch từ sàn (Webhook HMAC-SHA256 và Daily Statement Pull).
-- `services/payout-svc`: Module xử lý rút tiền on-chain BEP-20 và background worker giám sát 15 block confirmation.
-- `services/notification-svc`: Module gửi email thông báo OTP qua in-process event.
-- `cmd/migrate`: Công cụ CLI thực thi database migration độc lập.
-- `migrations`: Bộ mã nguồn SQL migration đơn nhất (Single Consolidated Baseline).
-- `tools/broker-sim`: Giả lập sàn giao dịch đối tác phục vụ local development và integration test.
+- `services/wallet-svc`: Module kế toán ví, tiếp nhận dữ liệu trade/clawback (`/api/v1/wallet/trades/ingest`, `/api/v1/wallet/trades/clawback`), cây hoa hồng 3 tầng, tính toán rebate, analytics và Transactional Outbox.
+- `services/payout-svc`: Module xử lý rút tiền on-chain USDT BEP-20 và background worker giám sát 15 block confirmation.
+- `services/notification-svc`: Module gửi thông báo email / OTP và in-app notification inbox qua in-process event.
+- `cmd/migrate`: Công cụ CLI thực thi database migration độc lập (`bin/migrate`).
+- `migrations`: Bộ mã nguồn SQL migration có checksum (`000001_init.up.sql` với 17 bảng baseline và `000002_user_notifications.up.sql`).
 
-*(Ghi chú: Mỗi service trong `services/` vẫn giữ entrypoint `cmd/main.go` độc lập phục vụ nhu cầu debug hoặc cô lập lỗi module trong môi trường dev).*
+*(Ghi chú: Tầng tích hợp sàn giao dịch và giả lập trước đây — `broker-svc` và `broker-sim` — đã được tách sang repository `zentrix-broker` độc lập. Mỗi service trong `services/` vẫn giữ entrypoint `cmd/main.go` độc lập phục vụ nhu cầu debug hoặc cô lập lỗi module trong môi trường dev).*
 
 ---
 
@@ -88,9 +93,9 @@ sequenceDiagram
     participant DB as PostgreSQL (pgxpool)
     participant Worker as Outbox Worker (Goroutine)
     participant Bus as In-Memory EventBus
-    participant Consumer as Payout / Event Subscriber
+    participant Consumer as Payout / Notification Subscriber
 
-    Client->>Handler: POST /api/v1/wallet/withdrawals
+    Client->>Handler: POST /api/v1/wallet/withdrawals/request
     Handler->>Service: RequestWithdrawal(ctx, req)
     Note over Service,DB: Mở Database Transaction (txCtx)
     Service->>DB: Khóa bi quan & trừ số dư ví (SELECT ... FOR UPDATE)
@@ -121,31 +126,31 @@ sequenceDiagram
 ### 2.2. Xác thực và Bảo vệ Gateway (Security & Auth Model)
 - **Cơ chế Khóa bất đối xứng RS256**:
   - `auth-svc` nắm giữ Private Key để ký (mint) Access Token và Refresh Token.
-  - Các dịch vụ tài nguyên (`pkg/core/middleware`) chỉ giữ Public Key (`AUTH_JWT_PUBLIC_KEY`). Việc giải mã và kiểm tra chữ ký diễn ra hoàn toàn stateless mà không cần gọi ngược về `auth-svc`.
+  - Các dịch vụ tài nguyên (`pkg/core/middleware`) chỉ giữ Public Key (`AUTH_JWT_PUBLIC_KEY` / `AUTH_JWT_PUBLIC_KEY_FILE`). Việc giải mã và kiểm tra chữ ký diễn ra hoàn toàn stateless mà không cần gọi ngược về `auth-svc`.
 - **Cơ chế Phân loại người dùng**:
   - **End-User (Khách hàng)**: Đăng nhập qua OIDC Tenant Broker SSO. Không lưu mật khẩu người dùng cuối trong hệ thống.
   - **Admin (Quản trị viên)**: Đăng nhập bằng Email + Bcrypt password + 2FA TOTP (Google Authenticator).
-- **Bảo vệ Gateway qua Nginx Ingress**:
-  - Rate limiting theo thuật toán Leaky Bucket phân cấp theo IP và Client type.
-  - Route `/api/v1/auth/admin/login`: Giới hạn nghiêm ngặt chống brute-force mật khẩu và OTP.
-  - Route `/api/v1/brokers/webhooks`: Bỏ qua xác thực JWT, yêu cầu header chữ ký `X-Zentrix-Signature` (HMAC-SHA256 với Secret Key của từng sàn), giới hạn payload 10MB.
-  - Route `/api/v1/wallet/withdrawals`: Yêu cầu JWT token hợp lệ + Rate-limiting chống spam lệnh rút.
+- **Bảo vệ Gateway qua Nginx Ingress (`infra/nginx/nginx.conf`)**:
+  - Rate limiting theo thuật toán Leaky Bucket phân cấp theo IP và endpoint.
+  - Route `/api/v1/auth/admin/login` & `/api/v1/auth/(login|sso/authorize|sso/callback|token/refresh)`: Giới hạn nghiêm ngặt chống brute-force mật khẩu, OTP và auth abuse.
+  - Route `/api/v1/wallet/(withdrawals|payout-wallets)`: Yêu cầu JWT hợp lệ + Rate-limiting chống spam lệnh rút tiền / đăng ký ví.
+  - Route `/swagger`: Hỗ trợ Basic Auth và toggle bật/tắt trên môi trường production qua middleware `pkg/core/middleware/swagger_auth.go`.
 
 ### 2.3. Độ chính xác tài chính & Tính toán hoa hồng (Financial Math Precision)
 - **Kiểu dữ liệu**: Cột số dư và giao dịch sử dụng `NUMERIC(20,6)` trên PostgreSQL.
 - **Quy tắc làm tròn**: Tuyệt đối không dùng số thực `float64` cộng dồn để tránh lỗi sai số dấu phẩy động (floating-point drift). Toàn bộ phép tính chia tỷ lệ hoa hồng làm tròn sàn xuống 6 chữ số thập phân:
   $$\text{Rebate} = \frac{\lfloor x \times 10^6 \rfloor}{10^6}$$
 - **Bảo toàn phần dư**: Phần dư thập phân sau phép chia cây hoa hồng 3 cấp ($F_0 \rightarrow F_1 \rightarrow F_2$) luôn được dồn về cho bên chia cấp trên ($F_0$ hoặc $F_1$) để bảo đảm tổng chi trả đúng bằng tổng tiền sàn trích xuất: $\sum Rebate = P$.
-- **Cơ chế Clawback (Truy thu hoa hồng)**: Khi sàn hủy giao dịch hoặc phát hiện gian lận, sàn gửi yêu cầu clawback. Hệ thống cho phép số dư ví âm tạm thời để ghi nhận nợ nếu số dư khả dụng không đủ, đồng thời khóa yêu cầu rút tiền cho đến khi số dư dương trở lại.
+- **Cơ chế Clawback (Truy thu hoa hồng)**: Khi sàn hủy giao dịch hoặc phát hiện gian lận, `zentrix-broker` hoặc hệ thống quản trị gọi `/api/v1/wallet/trades/clawback`. Hệ thống cho phép số dư ví âm tạm thời để ghi nhận nợ nếu số dư khả dụng không đủ, đồng thời khóa yêu cầu rút tiền cho đến khi số dư dương trở lại.
 
 ### 2.4. Vòng đời rút tiền Blockchain (Payout Lifecycle)
-1. User gửi yêu cầu rút USDT BEP-20 (tỷ giá 1 USD = 1 USDT, phí rút cố định 0.2 USDT).
+1. User gửi yêu cầu rút USDT BEP-20 qua `/api/v1/wallet/withdrawals/request` (tỷ giá 1 USD = 1 USDT, phí rút cố định 0.2 USDT).
 2. `wallet` trừ số dư khả dụng, ghi nhận Outbox message vào bảng `outbox_messages` trong cùng database transaction.
 3. Outbox worker dispatch sự kiện `withdrawals-requested` vào In-Memory EventBus (`messaging.MemoryBus`).
 4. `payout` subscriber nhận sự kiện in-process, xác thực địa chỉ ví EVM hợp lệ và kiểm tra Idempotency.
-5. Hot Wallet ký và phát sóng giao dịch lên mạng blockchain BNB Smart Chain.
+5. Hot Wallet ký và phát sóng giao dịch lên mạng blockchain BNB Smart Chain (hỗ trợ Anvil local RPC khi dev).
 6. Background Poller liên tục kiểm tra trạng thái giao dịch cho đến khi đủ **15 block confirmations**.
-7. Khi xác nhận thành công, `payout` phát sự kiện `withdrawals-status-updated` qua EventBus để `wallet` chuyển trạng thái sang `COMPLETED`.
+7. Khi xác nhận thành công, `payout` phát sự kiện `withdrawals-status-updated` qua EventBus để `wallet` chuyển trạng thái sang `COMPLETED` và `notification` ghi nhận thông báo cho người dùng.
 
 ---
 
@@ -157,7 +162,7 @@ sequenceDiagram
 | **ADR 02** | **Echo v4 Framework** | GoFiber v2 | GoFiber dựa trên `valyala/fasthttp` không tuân thủ chuẩn `net/http` của Go, gây xung đột thư viện đo lường và khó viết integration test. Echo v4 chuẩn `net/http`, memory profile ổn định và tích hợp mượt mà với `echo-swagger`. |
 | **ADR 03** | **In-Memory EventBus (`messaging.MemoryBus`) & Modular Monolith** | Apache Kafka KRaft / Microservice IPC mạng | Kafka KRaft tiêu tốn ~1.8GB RAM VPS, độ trễ serialize mạng và gánh nặng vận hành cluster. In-Memory EventBus kết hợp cùng Transactional Outbox trong tiến trình Monoservice duy nhất mang lại hiệu năng tối đa (độ trễ micro-giây), zero event loss và tiết kiệm tài nguyên hạ tầng. |
 | **ADR 04** | **Explicit Manual DI** | Google Wire | Google Wire cần chạy lệnh sinh code `wire_gen.go` mỗi khi đổi dependency, dễ gãy CI/CD. Manual DI (`services/*/module/module.go`, chạy qua `pkg/core/app`) hoàn toàn minh bạch, dễ debug và tường minh luồng khởi tạo. |
-| **ADR 05** | **Single Consolidated Baseline Migration (`000001_init.up.sql`)** | Multi-file incremental migrations rời rạc | Gom toàn bộ 17 bảng dữ liệu và indexes (bao gồm partial index cho ví mặc định và cột phí rút tiền) vào một baseline duy nhất giúp đơn giản hóa quá trình bootstrap môi trường mới, tránh phân mảnh schema và tối ưu kiểm soát tính toàn vẹn (checksum). |
+| **ADR 05** | **Consolidated Baseline + Checksummed SQL Migrations** | ORM AutoMigrate | Gom 17 bảng lõi vào `000001_init.up.sql` và bổ sung có kiểm soát (`000002_user_notifications.up.sql`) qua `cmd/migrate` giúp đơn giản hóa bootstrap môi trường mới và kiểm soát tính toàn vẹn schema bằng checksum. |
 
 ---
 
@@ -167,19 +172,22 @@ sequenceDiagram
 
 | Dịch vụ | Container Name / Runner | Port Host | Port Nội bộ | Mục đích & Ghi chú |
 |---|---|---|---|---|
-| **Nginx Ingress** | `zentrix-ingress` | `8000` | `8000` | Điểm tiếp nhận API duy nhất từ bên ngoài (Reverse Proxy & Rate Limit) |
-| **Zentrix Monoservice** | `zentrix-server` (Docker) / `cmd/server` (host) | `8080` | `8080` | Hợp nhất 5 module: Auth, Wallet, Broker, Payout, Notification |
-| **Database Migration** | `zentrix-migrate` (Docker init) | - | - | Tự động áp dụng baseline migration 17 bảng khi start Compose |
-| **PostgreSQL 16** | `zentrix-postgres` | `5433` | `5432` | Cơ sở dữ liệu chính (DB: `zentrix`, User: `admin`) |
-| **Redis 7** | `zentrix-redis` | `6379` | `6379` | Session, Cache và Token Blacklist |
-| **Prometheus** | `zentrix-prometheus`| `9090` | `9090` | Thu thập metrics từ `:8080/metrics` của Monoservice |
-| **Alertmanager** | `zentrix-alertmanager`| `9093` | `9093` | Xử lý và gửi cảnh báo theo rules định nghĩa |
-| **Broker Simulator** | `broker-sim` | `9100` | `9100` | Giả lập sàn đối tác (SSO OIDC, Webhook HMAC, Statements) |
+| **Nginx Ingress** | `zentrix-ingress` | `127.0.0.1:8000` | `8000` | Điểm tiếp nhận API duy nhất từ bên ngoài (Reverse Proxy, Rate Limit, Blue/Green) |
+| **Zentrix Monoservice (Blue)** | `zentrix-server-blue` | `127.0.0.1:8081` | `8080` | Slot Blue trong triển khai zero-downtime Blue/Green |
+| **Zentrix Monoservice (Green)** | `zentrix-server-green` | `127.0.0.1:8082` | `8080` | Slot Green trong triển khai zero-downtime Blue/Green |
+| **Zentrix Host Dev** | `cmd/server` (`make dev` / `make run-server`) | `8080` | `8080` | Monoservice chạy trực tiếp trên host khi phát triển local |
+| **Database Migration** | `zentrix-migrate` (Docker init) | - | - | Tự động chạy SQL migrations (`cmd/migrate`) khi khởi tạo Compose |
+| **PostgreSQL 16** | `zentrix-postgres` | `127.0.0.1:5433` | `5432` | Cơ sở dữ liệu chính (DB: `zentrix`, User: `admin`) |
+| **Redis 7** | `zentrix-redis` | `127.0.0.1:6379` | `6379` | Session, Cache và Token Blacklist |
+| **Prometheus** | `zentrix-prometheus` | `127.0.0.1:9090` | `9090` | Thu thập metrics `/metrics` từ Monoservice |
+| **Alertmanager** | `zentrix-alertmanager` | `127.0.0.1:9093` | `9093` | Xử lý và gửi cảnh báo (hỗ trợ Telegram alert template) |
+| **Anvil (Local EVM)** | `zentrix-anvil` (profile `local`) | `127.0.0.1:8545` | `8545` | Node EVM cục bộ phục vụ test payout BEP-20 |
+| **Cloudflare Tunnel** | `zentrix-cloudflared` | - | - | Origin tunnel kết nối lưu lượng HTTPS vào Nginx Ingress |
 
-> 💡 *Ghi chú debug:* Các cổng độc lập `:8081` (wallet-svc), `:8082` (broker-svc), `:8083` (payout-svc), `:8084` (notification-svc) chỉ kích hoạt khi lập trình viên chạy riêng lẻ từng service trong môi trường local debug.
+> 💡 *Ghi chú debug:* Các cổng độc lập `:8080` (`auth-svc`), `:8081` (`wallet-svc`), `:8083` (`payout-svc`), `:8084` (`notification-svc`) chỉ kích hoạt khi lập trình viên chạy riêng lẻ từng service trong môi trường local debug. Môi trường Staging được cô lập riêng tại `docker-compose.staging.yml` (`zentrix-staging-net`).
 
 ### 4.2. Giám sát & Cảnh báo thời gian thực (Prometheus Alerting)
-Hạ tầng tích hợp sẵn bộ quy tắc cảnh báo tại `monitoring/prometheus/production-alerts.yml`:
+Hạ tầng tích hợp sẵn bộ quy tắc cảnh báo tại `monitoring/prometheus/production-alerts.yml` (kèm cấu hình Telegram tại `monitoring/prometheus/alertmanager.telegram.yml`):
 - **Độ sẵn sàng dịch vụ (`ServiceUnavailable`)**: Cảnh báo critical khi monoservice mất kết nối scrape quá 3 phút.
 - **Tỷ lệ lỗi 5xx (`ServiceHighErrorRate`)**: Cảnh báo khi tỷ lệ lỗi HTTP 5xx vượt 5% trong 10 phút.
 - **Độ trễ phản hồi P99 (`ServiceHighLatencyP99`)**: Cảnh báo khi 99% request có độ trễ vượt ngưỡng 1.0 giây.
@@ -189,113 +197,92 @@ Hạ tầng tích hợp sẵn bộ quy tắc cảnh báo tại `monitoring/prome
 
 ### 4.3. Hướng dẫn khởi chạy & Vận hành (Runbook)
 
-#### 🚀 Cách 1: Khởi chạy trọn gói bằng Docker Compose (Khuyến nghị cho Staging / Deployment)
-Toàn bộ hệ thống (Postgres, Redis, Migrate init-container, Monoservice, Nginx Ingress, Prometheus, Alertmanager) được đóng gói và khởi chạy chỉ bằng **1 lệnh duy nhất**:
+#### ⚡ Cách 1: Một lệnh khởi chạy Local Dev đầy đủ (`make dev`)
+```bash
+# Tự động tạo RSA keys, bật Docker infra (Postgres, Redis, Anvil, Ingress),
+# chạy migration, seed personas (F0/F1/F2), kiểm tra/deploy contract trên Anvil và chạy cmd/server (:8080)
+make dev
 
+# Hoặc chỉ chuẩn bị hạ tầng + DB + contract mà chưa chạy server:
+make dev-setup
+```
+
+#### 🚀 Cách 2: Khởi chạy trọn gói bằng Docker Compose
 ```bash
 # Tạo RSA keys cho JWT nếu chưa có
 make jwt-keys
 
-# Build & khởi chạy toàn bộ cụm container
+# Khởi chạy toàn bộ cụm container (profile local bao gồm Anvil)
 make compose-up
-# (Hoặc: docker compose up -d --build)
+# (Hoặc: docker compose --profile local up -d)
 ```
 
 Các lệnh quản trị tiện ích đi kèm:
 ```bash
 make compose-ps            # Xem trạng thái các container
 make compose-logs          # Xem log realtime của toàn bộ hệ thống
-make compose-logs-server   # Xem riêng log của zentrix-server
-make test-e2e              # Chạy kịch bản kiểm thử nghiệm thu E2E tự động
+make compose-logs-server   # Xem log của server-blue và server-green
+make test-e2e              # Chạy kịch bản kiểm thử smoke/monoservice E2E
+make test-e2e-full         # Chạy kịch bản kiểm thử full flow E2E
 make compose-down          # Dừng và giải phóng toàn bộ container
 ```
 
----
-
-#### 💻 Cách 2: Khởi chạy Hybrid / Local Development (Chạy server trên máy host)
-
-##### Bước 1: Khởi động các dịch vụ phụ trợ
-Khởi chạy Postgres, Redis và Nginx Ingress trong Docker:
+#### 💻 Cách 3: Khởi chạy từng bước thủ công trên Host
 ```bash
-make run-infra
-# Kiểm tra: docker compose ps
+make run-infra             # Bật Docker infra (Postgres, Redis, Anvil, Ingress)
+make migrate               # Chạy database migrations (cmd/migrate)
+make jwt-keys              # Sinh cặp khóa RSA 2048-bit tại .keys/
+make run-server            # Khởi chạy cmd/server trên cổng :8080
 ```
-
-##### Bước 2: Chạy Database Migration
-Thực thi migration áp dụng baseline 17 bảng:
-```bash
-make migrate
-```
-
-##### Bước 3: Khởi tạo cặp khóa JWT (RS256)
-```bash
-make jwt-keys
-```
-Sinh cặp khóa RSA 2048-bit tại `.keys/jwt_private.pem` và `.keys/jwt_public.pem`.
-
-##### Bước 4: Khởi chạy Zentrix Monoservice trên Host
-Khởi động toàn bộ 5 modules nghiệp vụ trên cổng `:8080`:
-```bash
-make run-server
-# Hoặc: go run ./cmd/server
-```
-
----
 
 #### 🔨 Hướng dẫn Biên dịch & Tối ưu dung lượng (Build & Compilation)
-
-Mọi lệnh build đều đã được cấu hình mặc định cờ tối ưu hóa kích thước (`-trimpath -ldflags="-s -w -buildid="` và `CGO_ENABLED=0`), giảm tới 25% kích thước file:
-
+Mọi lệnh build đều cấu hình cờ tối ưu kích thước (`-trimpath -ldflags="-s -w -buildid="` và `CGO_ENABLED=0`):
 ```bash
-# 1. Biên dịch local bằng Go toolchain của máy host (kết quả xuất ra thư mục bin/)
-make build-server          # Chỉ build zentrix-server (monoservice)
-make build                 # Build toàn bộ 8 binaries (services, migrate, simulator)
+# 1. Biên dịch local bằng Go toolchain của máy host (kết quả xuất ra bin/)
+make build-server          # Chỉ build bin/zentrix-server (monoservice)
+make migrate-build         # Chỉ build bin/migrate
+make build                 # Build cả 2 binaries cốt lõi (zentrix-server, migrate)
+make compile-check         # Kiểm tra biên dịch toàn bộ các modules trong workspace
 
 # 2. Biên dịch qua Docker-as-a-Compiler (BuildKit Output - Không cần cài Go trên máy host)
-make docker-compile        # Build & xuất các binary cốt lõi (server, migrate, broker-sim) ra bin/
-make docker-compile-all    # Build & xuất toàn bộ 8 binaries ra bin/
+make docker-compile        # Build & xuất export-bin (zentrix-server, migrate) ra bin/
+DOCKER_BUILDKIT=1 docker build --target export-all-bin --output bin/ .  # Xuất cả 6 binaries (monoservice, migrate, 4 services)
+```
+
+#### 🧪 Hướng dẫn Kiểm thử & Chất lượng mã nguồn (Testing & Quality Gates)
+```bash
+# 1. Unit, Contract & Integration Tests
+make test                  # Chạy toàn bộ test suite của các modules (có -race)
+make test-server           # Chạy test suite riêng của cmd/server
+make test-pg PG_TEST_DSN="postgres://admin:adminpassword@localhost:5432/zentrix_test?sslmode=disable"
+make test-e2e              # E2E smoke test (yêu cầu server đang chạy trên :8000 hoặc :8080)
+make test-e2e-full         # E2E full flow test
+
+# 2. Kiểm tra chất lượng mã nguồn & Phân tích tĩnh
+make lint                  # Chạy go vet cho toàn bộ workspace
+make hawk                  # Phân tích tĩnh Gohawk (goroutine leaks, resource leaks, lockorder)
+make lint-all              # Chạy cả make lint và make hawk
+make swagger               # Cập nhật tài liệu Swagger cho cả 4 services
+```
+
+##### 💡 Gohawk Cheatsheet cho Developer
+```bash
+gohawk list                                  # Xem tất cả analyzers
+gohawk doc lockorder                         # Tra cứu quy chuẩn rule lockorder
+gohawk doc cancellationownership             # Tra cứu rule cancellationownership
+make hawk HAWK_FLAGS="-disable=deferinloop"  # Suppress analyzer khi cần
+make hawk HAWK_FLAGS="-enable-groups=concurrency"
 ```
 
 ---
 
-#### 🧪 Hướng dẫn Kiểm thử & Chất lượng mã nguồn (Testing & Quality Gates)
+## 🔄 5. CI/CD & Tài liệu tham khảo
 
-##### 1. Chạy Unit & Integration Tests:
-```bash
-# Chạy toàn bộ test suite của cả 10 modules trong workspace
-make test
-
-# Hoặc chỉ chạy riêng test suite của Zentrix Monoservice
-make test-server
-
-# Chạy kiểm thử tích hợp E2E live (yêu cầu server đang chạy trên :8000 hoặc :8080)
-make test-e2e
-```
-
-##### 2. Kiểm tra chất lượng mã nguồn & Phân tích tĩnh:
-```bash
-# Kiểm tra go vet cho toàn bộ workspace
-make lint
-
-# Chạy phân tích tĩnh chuyên sâu Gohawk (phát hiện rò rỉ goroutine, rò rỉ DB/context, deadlock lockorder)
-make hawk
-
-# Chạy toàn bộ các bước kiểm tra phân tích tĩnh
-make lint-all
-```
-
-##### 💡 Gohawk Cheatsheet & Hướng dẫn xử lý cho Developer:
-```bash
-# Xem danh sách tất cả analyzers và nhóm phân loại
-gohawk list
-
-# Tra cứu tài liệu và quy chuẩn của từng rule cụ thể
-gohawk doc lockorder
-gohawk doc cancellationownership
-
-# Bỏ qua (suppress) một analyzer khi cần thiết (ví dụ deferinloop)
-make hawk HAWK_FLAGS="-disable=deferinloop"
-
-# Chỉ quét riêng nhóm concurrency hoặc resources
-make hawk HAWK_FLAGS="-enable-groups=concurrency"
-```
+- **CI Pipeline (`.github/workflows/ci.yml`)**: Tự động chạy khi push/PR vào `master` và `dev` (`lint`, `hawk`, `unit-tests`, `postgres-integration-tests`, `build-binaries`, `compile-check`).
+- **Auto-Deploy Staging (`.github/workflows/deploy-staging.yml`)**: Tự động build image `zentrix-server` & `zentrix-migrate` lên GHCR và triển khai lên Staging VPS (`scripts/deploy-staging.sh`) khi CI trên nhánh `dev` pass.
+- **Auto-Deploy Production Blue/Green (`.github/workflows/deploy-production.yml`)**: Tự động build image & triển khai zero-downtime Blue/Green lên Production VPS (`scripts/deploy.sh`) khi CI trên nhánh `master` pass hoặc khi push tag `v*`.
+- **Tài liệu chi tiết**:
+  - Business Specs & Broker Contract: [`docs/business/`](./docs/business/)
+  - Database Schema Docs: [`docs/database/`](./docs/database/)
+  - Swagger API Portal (Staging/`dev`): https://staging-api.zentrix.cash/swagger/index.html
+  - Swagger API Portal (Local): `http://127.0.0.1:8080/swagger/index.html` (hoặc qua Nginx Ingress tại `:8000/swagger/index.html`)

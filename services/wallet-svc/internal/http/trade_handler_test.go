@@ -216,6 +216,19 @@ func TestTradeHandler_IngestClawback(t *testing.T) {
 		}
 	})
 
+	t.Run("invalid close_time returns 400", func(t *testing.T) {
+		h := NewTradeHandler(log, &mockAffiliateService{})
+		body := `{"tenant_id":"` + validTenantID + `","external_transaction_id":"cb-1","original_external_transaction_id":"orig-1","close_time":"not-a-timestamp","recall_amount":"10.0","currency":"USD"}`
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+
+		if err := h.IngestClawback(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected status 400, got %d", rec.Code)
+		}
+	})
+
 	t.Run("success returns 200", func(t *testing.T) {
 		h := NewTradeHandler(log, &mockAffiliateService{})
 		body := `{"tenant_id":"` + validTenantID + `","external_transaction_id":"cb-1","original_external_transaction_id":"orig-1","close_time":"` + validCloseTime + `","recall_amount":"10.0","currency":"USD"}`

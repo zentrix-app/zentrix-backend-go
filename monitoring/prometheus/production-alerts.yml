@@ -62,13 +62,13 @@ groups:
           description: "Goroutine count for {{ $labels.instance }} has stayed above 5,000 for 10 minutes."
 
       - alert: ServiceMemoryHigh
-        expr: process_resident_memory_bytes{job=~"zentrix-.+|.*-svc"} > 1073741824
+        expr: process_resident_memory_bytes{job=~"zentrix-.+|.*-svc"} > 419430400
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: "High memory usage on {{ $labels.job }}"
-          description: "Resident memory (RSS) for {{ $labels.instance }} has exceeded 1 GiB for 10 minutes."
+          description: "Resident memory (RSS) for {{ $labels.instance }} has exceeded 400 MiB (512 MiB container limit) for 10 minutes."
 
   - name: zentrix-outbox
     interval: 30s

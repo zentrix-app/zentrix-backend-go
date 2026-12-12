@@ -198,3 +198,22 @@ func TestNewServerCountsRecoveredPanics(t *testing.T) {
 		t.Fatalf("panic not counted; metrics:\n%s", rec.Body.String())
 	}
 }
+
+func TestNewServerSetsSafeHTTPTimeoutsAndIPExtractor(t *testing.T) {
+	e := NewServer(Config{})
+	if e.Server.ReadHeaderTimeout != defaultReadHeaderTimeout {
+		t.Fatalf("ReadHeaderTimeout = %v, want %v", e.Server.ReadHeaderTimeout, defaultReadHeaderTimeout)
+	}
+	if e.Server.ReadTimeout != defaultReadTimeout {
+		t.Fatalf("ReadTimeout = %v, want %v", e.Server.ReadTimeout, defaultReadTimeout)
+	}
+	if e.Server.WriteTimeout != defaultWriteTimeout {
+		t.Fatalf("WriteTimeout = %v, want %v", e.Server.WriteTimeout, defaultWriteTimeout)
+	}
+	if e.Server.IdleTimeout != defaultIdleTimeout {
+		t.Fatalf("IdleTimeout = %v, want %v", e.Server.IdleTimeout, defaultIdleTimeout)
+	}
+	if e.IPExtractor == nil {
+		t.Fatal("expected IPExtractor to be configured")
+	}
+}

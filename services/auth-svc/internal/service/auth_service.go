@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,6 +41,81 @@ type authService struct {
 	logger         logger.Logger
 	// allowMissingAdminTOTP lets admins without an enrolled secret log in (local/development only).
 	allowMissingAdminTOTP bool
+	loginLimiter          *adminLoginLimiter
+}
+
+const (
+	adminMaxFailedAttempts = 5
+	adminLockoutDuration   = 15 * time.Minute
+)
+
+type adminAttempt struct {
+	failures    int
+	lockedUntil time.Time
+	lastSeen    time.Time
+}
+
+type adminLoginLimiter struct {
+	mu       sync.Mutex
+	attempts map[string]adminAttempt
+}
+
+func newAdminLoginLimiter() *adminLoginLimiter {
+	return &adminLoginLimiter{attempts: make(map[string]adminAttempt)}
+}
+
+func (l *adminLoginLimiter) isBlocked(email string, now time.Time) bool {
+	if l == nil || email == "" {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a, ok := l.attempts[email]
+	if !ok {
+		return false
+	}
+	if !a.lockedUntil.IsZero() && now.Before(a.lockedUntil) {
+		return true
+	}
+	if !a.lockedUntil.IsZero() && !now.Before(a.lockedUntil) {
+		delete(l.attempts, email)
+	}
+	return false
+}
+
+func (l *adminLoginLimiter) recordFailure(email string, now time.Time) {
+	if l == nil || email == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.attempts) > 1000 {
+		for k, v := range l.attempts {
+			if now.Sub(v.lastSeen) > adminLockoutDuration {
+				delete(l.attempts, k)
+			}
+		}
+	}
+	a := l.attempts[email]
+	if now.Sub(a.lastSeen) > adminLockoutDuration {
+		a.failures = 0
+		a.lockedUntil = time.Time{}
+	}
+	a.failures++
+	a.lastSeen = now
+	if a.failures >= adminMaxFailedAttempts {
+		a.lockedUntil = now.Add(adminLockoutDuration)
+	}
+	l.attempts[email] = a
+}
+
+func (l *adminLoginLimiter) reset(email string) {
+	if l == nil || email == "" {
+		return
+	}
+	l.mu.Lock()
+	delete(l.attempts, email)
+	l.mu.Unlock()
 }
 
 // Option configures optional AuthService behaviour.
@@ -87,6 +163,7 @@ func NewAuthService(
 		secretCipher:   secretCipher,
 		jwtManager:     jwtManager,
 		logger:         log,
+		loginLimiter:   newAdminLoginLimiter(),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -127,10 +204,18 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 	if req == nil {
 		return nil, ErrBadRequest
 	}
+	now := time.Now().UTC()
+	emailKey := strings.ToLower(strings.TrimSpace(req.Email))
+	if s.loginLimiter.isBlocked(emailKey, now) {
+		s.logger.Warn("admin login temporarily throttled due to repeated failures", logger.String("email", emailKey))
+		return nil, ErrInvalidCredentials
+	}
+
 	admin, err := s.adminRepo.FindByEmail(ctx, req.Email)
 	if err != nil {
 		if errors.Is(err, repository.ErrAdminNotFound) {
 			_ = bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(req.Password))
+			s.loginLimiter.recordFailure(emailKey, now)
 			return nil, ErrInvalidCredentials
 		}
 		s.logger.Error("find admin by email failed", logger.Error(err))
@@ -138,16 +223,18 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)); err != nil {
+		s.loginLimiter.recordFailure(emailKey, now)
 		return nil, ErrInvalidCredentials
 	}
 	if err := s.verifyAdminTOTP(ctx, admin, req.TotpCode); err != nil {
+		s.loginLimiter.recordFailure(emailKey, now)
 		return nil, err
 	}
 	if admin.Status != entity.AdminStatusActive {
 		return nil, ErrAccountLocked
 	}
+	s.loginLimiter.reset(emailKey)
 
-	now := time.Now().UTC()
 	admin.LastLoginAt = &now
 	_ = s.adminRepo.Update(ctx, admin)
 

@@ -1,6 +1,6 @@
 // Package brokerv1 is the inbound broker data contract v1
-// (docs/business/broker-data-contract.md). broker-svc consumes it and the
-// broker simulator (tools/broker-sim) produces it, so both share one definition.
+// (docs/business/broker-data-contract.md). External broker services
+// (zentrix-broker) and Zentrix ingestion pipelines share this contract.
 package brokerv1
 
 import (

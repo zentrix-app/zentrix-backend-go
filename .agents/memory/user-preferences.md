@@ -1,13 +1,14 @@
 ---
 type: user
 created: 2026-07-18
-updated: 2026-11-16
+updated: 2026-12-12
 ---
 
 # User Preferences
 
 ## Git Workflow
-- **No Auto Git Commits**: Tuyệt đối không tự động chạy lệnh `git commit` hay `git push`. Mọi commit và push đều do user tự thực hiện thủ công ("prevent auto commit to git, i will manually commit").
+- **Auto Commit & Branch Mode (Temporary Override from 2026-12-12)**: Cho phép AI tự động `git commit` (và phát triển trực tiếp trên nhánh `dev`) cho đến khi có yêu cầu mới từ user.
+- **Branch Protection**: Luôn giữ Git commit messages và PR descriptions bằng Tiếng Anh; tránh push/merge trực tiếp vào `master` nếu chưa qua PR hoặc xác nhận của user.
 
 ## Communication Style & Language
 - **Language**: Trao đổi, giải thích và báo cáo với user bằng **Tiếng Việt**.

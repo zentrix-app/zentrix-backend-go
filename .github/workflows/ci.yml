@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [ "master", "dev", "feat/*", "feature/*", "fix/*" ]
+    tags: [ "v*" ]
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -38,8 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       core: ${{ steps.filter.outputs.core }}
-      money_services: ${{ steps.filter.outputs.core == 'true' || steps.filter.outputs.migrations == 'true' || steps.filter.outputs.auth == 'true' || steps.filter.outputs.payout == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')) }}
-      full_run: ${{ steps.filter.outputs.core == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')) }}
+      money_services: ${{ steps.filter.outputs.core == 'true' || steps.filter.outputs.migrations == 'true' || steps.filter.outputs.auth == 'true' || steps.filter.outputs.wallet == 'true' || steps.filter.outputs.payout == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v'))) }}
+      full_run: ${{ steps.filter.outputs.core == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v'))) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -81,7 +82,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.27.x"
+          go-version: "1.27.5"
+          check-latest: true
           cache: false
 
       - name: Cache Go modules and build cache
@@ -118,7 +120,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.27.x"
+          go-version: "1.27.5"
+          check-latest: true
           cache: false
 
       - name: Cache Go modules and build cache
@@ -131,8 +134,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-go-
 
-      - name: Run Unit & Contract Tests
-        run: make test RACE_FLAG=""
+      - name: Run Unit & Contract Tests (Race Detector)
+        run: make test RACE_FLAG="-race"
 
   postgres-integration-tests:
     name: Postgres Integration Tests (Money Paths)
@@ -160,7 +163,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.27.x"
+          go-version: "1.27.5"
+          check-latest: true
           cache: false
 
       - name: Cache Go modules and build cache
@@ -179,11 +183,11 @@ jobs:
         run: |
           go run ./cmd/migrate -dsn "$PG_TEST_DSN"
 
-      - name: Run Real-Postgres Integration Tests
+      - name: Run Real-Postgres Integration Tests (Race Detector)
         env:
           PG_TEST_DSN: "postgres://admin:adminpassword@localhost:5432/zentrix_test?sslmode=disable"
         run: |
-          make test-pg PG_TEST_DSN="$PG_TEST_DSN" RACE_FLAG=""
+          make test-pg PG_TEST_DSN="$PG_TEST_DSN" RACE_FLAG="-race"
 
   build-binaries:
     name: Build & Verify Production Binaries
@@ -196,7 +200,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.27.x"
+          go-version: "1.27.5"
+          check-latest: true
           cache: false
 
       - name: Cache Go modules and build cache
@@ -221,9 +226,37 @@ jobs:
           test -f bin/migrate
           echo "==> Core production binaries successfully verified!"
 
+  security-vulncheck:
+    name: Go Vulnerability Check
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          check-latest: true
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Run Govulncheck
+        run: make vulncheck
+
   ci-status-gate:
     name: CI Passed
-    needs: [changes, lint-and-analysis, unit-tests, postgres-integration-tests, build-binaries]
+    needs: [changes, lint-and-analysis, unit-tests, postgres-integration-tests, build-binaries, security-vulncheck]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -234,16 +267,18 @@ jobs:
           UNIT_STATUS="${{ needs.unit-tests.result }}"
           BUILD_STATUS="${{ needs.build-binaries.result }}"
           PG_STATUS="${{ needs.postgres-integration-tests.result }}"
+          VULN_STATUS="${{ needs.security-vulncheck.result }}"
 
           echo "Changes Detection Status: $CHANGES_STATUS"
           echo "Lint & Analysis Status:   $LINT_STATUS"
           echo "Unit Tests Status:        $UNIT_STATUS"
           echo "Build Binaries Status:    $BUILD_STATUS"
           echo "Postgres Tests Status:    $PG_STATUS"
+          echo "Govulncheck Status:       $VULN_STATUS"
 
           # Fail if changes detection or core jobs failed
-          if [ "$CHANGES_STATUS" != "success" ] || [ "$LINT_STATUS" != "success" ] || [ "$UNIT_STATUS" != "success" ] || [ "$BUILD_STATUS" != "success" ]; then
-            echo "::error::One of the core CI jobs (changes, lint, unit-tests, build) failed!"
+          if [ "$CHANGES_STATUS" != "success" ] || [ "$LINT_STATUS" != "success" ] || [ "$UNIT_STATUS" != "success" ] || [ "$BUILD_STATUS" != "success" ] || [ "$VULN_STATUS" != "success" ]; then
+            echo "::error::One of the core CI jobs (changes, lint, unit-tests, build, vulncheck) failed!"
             exit 1
           fi
 

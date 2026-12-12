@@ -508,3 +508,42 @@ func TestBscChainClient_LiveAnvil_AllocateAndClaim(t *testing.T) {
 	}
 	t.Logf("Transaction confirmed in block %d! Current block: %d", receipt.BlockNumber, receipt.CurrentBlock)
 }
+
+func TestRedactRPCURL(t *testing.T) {
+	if got := RedactRPCURL("https://user:pass@bsc.example.com/v2/secret-api-key?token=abc"); got != "https://bsc.example.com" {
+		t.Fatalf("RedactRPCURL = %q, want https://bsc.example.com", got)
+	}
+	if got := RedactRPCURL("not-a-url"); got != "[redacted-rpc-url]" {
+		t.Fatalf("RedactRPCURL(invalid) = %q", got)
+	}
+}
+
+func TestSuggestSafeGasPrice_CapsExcessiveRPCPrice(t *testing.T) {
+	gasPrice := big.NewInt(100_000_000_000) // 100 gwei
+	mock := &mockEVMClient{
+		chainIDFn:  func(context.Context) (*big.Int, error) { return big.NewInt(97), nil },
+		gasPriceFn: func(context.Context) (*big.Int, error) { return gasPrice, nil },
+	}
+	client, err := NewBscChainClientWithEVM(mock, BscConfig{
+		ChainID:             big.NewInt(97),
+		HotWalletPrivateKey: "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+		USDTContractAddress: "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+		MaxGasPrice:         big.NewInt(50_000_000_000), // 50 gwei
+	}, logger.NewNopLogger())
+	if err != nil {
+		t.Fatalf("NewBscChainClientWithEVM: %v", err)
+	}
+
+	if _, err := client.suggestSafeGasPrice(context.Background()); err == nil {
+		t.Fatal("expected error when suggested gas price exceeds MaxGasPrice")
+	}
+
+	gasPrice = big.NewInt(1_000_000_000) // 1 gwei < 3 gwei floor
+	gp, err := client.suggestSafeGasPrice(context.Background())
+	if err != nil {
+		t.Fatalf("suggestSafeGasPrice(1gwei): %v", err)
+	}
+	if gp.Cmp(minBscGasPrice) != 0 {
+		t.Fatalf("expected min floor %s, got %s", minBscGasPrice, gp)
+	}
+}

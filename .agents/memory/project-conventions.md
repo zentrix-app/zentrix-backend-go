@@ -1,34 +1,32 @@
 ---
 type: project
 created: 2026-05-25
-updated: 2026-11-16
+updated: 2026-12-12
 ---
 
 # Project Conventions
 
 ## Git Workflow
-- Không tự động commit git. User chủ động commit thủ công.
-- Khi tạo branch cho thay đổi lớn: Đặt tên theo chuẩn `feature/[task-slug]` hoặc `fix/[bug-slug]`.
+- Cho phép AI auto commit và phát triển trực tiếp trên nhánh `dev` cho đến khi có yêu cầu mới từ user (xem `user-preferences.md`).
+- Khi tách nhánh riêng (khi được yêu cầu): Đặt tên theo chuẩn `feature/[task-slug]` hoặc `fix/[bug-slug]`.
 
 ## Go Monorepo & Module Architecture
 - **Root Module Prefix**: `github.com/zentrix-app/zentrix-backend-go`.
-- **Submodules Mapping**: Gồm 10 modules vật lý trong `go.work`:
+- **Submodules Mapping**: Gồm 8 modules vật lý trong `go.work` (`broker-svc` và `tools/broker-sim` đã tách sang repo `zentrix-broker` độc lập):
   - `cmd/server` → `github.com/zentrix-app/zentrix-backend-go/cmd/server` (Unified Monoservice :8080)
   - `pkg/core` → `github.com/zentrix-app/zentrix-backend-go/pkg/core`
   - `services/auth-svc` → `github.com/zentrix-app/zentrix-backend-go/services/auth-svc`
   - `services/wallet-svc` → `github.com/zentrix-app/zentrix-backend-go/services/wallet-svc`
-  - `services/broker-svc` → `github.com/zentrix-app/zentrix-backend-go/services/broker-svc`
   - `services/payout-svc` → `github.com/zentrix-app/zentrix-backend-go/services/payout-svc`
   - `services/notification-svc` → `github.com/zentrix-app/zentrix-backend-go/services/notification-svc`
   - `cmd/migrate` → `github.com/zentrix-app/zentrix-backend-go/cmd/migrate`
   - `migrations` → `github.com/zentrix-app/zentrix-backend-go/migrations`
-  - `tools/broker-sim` → `github.com/zentrix-app/zentrix-backend-go/tools/broker-sim`
 ## Architecture & Code Structure
-- **Modular Monolith Monoservice**: Kiến trúc chính thức vận hành trên môi trường production và phát triển chuẩn là Monoservice `cmd/server` (`bin/zentrix-server`) lưu trữ cả 5 module nghiệp vụ (`auth`, `wallet`, `broker`, `payout`, `notification`) trên cổng duy nhất `:8080`, chia sẻ chung connection pool PostgreSQL (`pgxpool.Pool`) và In-memory EventBus (`messaging.MemoryBus`).
+- **Modular Monolith Monoservice**: Kiến trúc chính thức vận hành trên môi trường production và phát triển chuẩn là Monoservice `cmd/server` (`bin/zentrix-server`) lưu trữ 4 module nghiệp vụ (`auth`, `wallet`, `payout`, `notification`) trên cổng duy nhất `:8080`, chia sẻ chung connection pool PostgreSQL (`pgxpool.Pool`) và In-memory EventBus (`messaging.MemoryBus`).
 - **Flat Idiomatic Go**: Không dùng thư mục wrapper `domain/`. Cấu trúc chuẩn trong mỗi service:
   - `internal/entity/`: Các domain entity và business validation.
   - `internal/repository/`: Tầng truy xuất database / SQL.
-  - `internal/http/`: Tầng HTTP transport (100% sử dụng Echo v4 trên cả 5 services). Đặt tên theo chuẩn `*Handler` (e.g. `AuthHandler`, `WalletHandler`, `BrokerHandler`) và gom nhóm qua struct `Handlers`. Tích hợp `echo-swagger` cho tài liệu OpenAPI và dùng `httptest.NewRecorder` + `e.ServeHTTP` cho handler tests.
+  - `internal/http/`: Tầng HTTP transport (100% sử dụng Echo v4 trên cả 4 services). Đặt tên theo chuẩn `*Handler` (e.g. `AuthHandler`, `WalletHandler`, `PayoutHandler`) và gom nhóm qua struct `Handlers`. Tích hợp `echo-swagger` cho tài liệu OpenAPI (mỗi service mount `/swagger/<service-name>/*`, `cmd/server` mount `/swagger/index.html` có `SwaggerBasicAuth`) và dùng `httptest.NewRecorder` + `e.ServeHTTP` cho handler tests.
   - `internal/middleware/`: Middleware xử lý cross-cutting concerns (Auth RS256 JWT, CORS, RateLimit, RequestID).
   - `module/module.go` (package công khai duy nhất của service): Manual DI rõ ràng, không dùng Wire. `module.New()` đọc config và wire toàn bộ dependency; kiểu `Module` implement `app.Module` của `pkg/core/app` (`Name`, `Mount`, `Start`, `Stop`) và có `ServerConfig()` cho lúc chạy riêng. Module khác chỉ được import package `module`, không bao giờ import `internal/` của service khác (compiler chặn).
   - `cmd/main.go` (từng service): Entrypoint chạy độc lập từng module (phục vụ mục đích debug / module isolation trong dev). Chỉ gọi `module.New()` rồi `app.Run(ctx, m.ServerConfig(), m)`. Thứ tự tắt: drain HTTP → `Stop` module theo thứ tự ngược → huỷ context worker.
@@ -50,15 +48,15 @@ updated: 2026-11-16
   - `withdrawals-requested`: Sự kiện yêu cầu rút tiền mới sang payout.
   - `withdrawals-status-updated`: Cập nhật trạng thái xử lý/on-chain của lệnh rút về wallet.
 ## Database Migrations
-- **Single Consolidated Baseline**: `migrations/000001_init.up.sql` là baseline hợp nhất 17 bảng dữ liệu và toàn bộ indexes (đã tích hợp user_wallets single default index và payout fee columns). File baseline được đóng băng và runner kiểm tra checksum chặt chẽ (`checksum mismatch`).
+- **Baseline + Incremental Migrations (18 Tables Total)**: `migrations/000001_init.up.sql` là baseline đóng băng gồm 17 bảng dữ liệu (checksummed runner), và `migrations/000002_user_notifications.up.sql` bổ sung bảng thứ 18 (`user_notifications` cho In-App Inbox).
 - **Migration CLI**: Quản lý bằng module `cmd/migrate` độc lập, thực thi thông qua lệnh `make migrate` hoặc `make migrate-build`.
 
 ## Infrastructure & Ingress Gateway
 - **Docker Compose (`docker-compose.yml`)**:
-  - Container prefix: `zentrix-*` (`zentrix-server`, `zentrix-migrate`, `zentrix-postgres`, `zentrix-redis`, `zentrix-ingress`, `zentrix-cloudflared`, `zentrix-prometheus`, `zentrix-alertmanager`) trên bridge network `zentrix-net`. Hoàn toàn loại bỏ Kafka và Kong (tiết kiệm ~1.8GB RAM VPS).
-  - Khởi chạy trọn gói 1 lệnh: `make compose-up` (hoặc `docker compose up -d --build`).
-  - Init Container: `zentrix-migrate` tự động áp dụng migration 17 bảng trước khi `zentrix-server` khởi động.
-  - Monoservice Container: `zentrix-server` chạy `cmd/server/Dockerfile` (chạy dưới non-root user `zentrix:10001`, stripped binary, healthcheck `/health`).
+  - Container prefix: `zentrix-*` (`zentrix-server-blue`/`zentrix-server-green`, `zentrix-migrate`, `zentrix-postgres`, `zentrix-redis`, `zentrix-ingress`, `zentrix-cloudflared`, `zentrix-prometheus`, `zentrix-alertmanager`) trên bridge network `zentrix-net`. Hoàn toàn loại bỏ Kafka và Kong (tiết kiệm ~1.8GB RAM VPS).
+  - Khởi chạy trọn gói 1 lệnh: `make compose-up` (hoặc `docker compose --profile local up -d`).
+  - Init Container: `zentrix-migrate` tự động áp dụng các file migration trước khi `zentrix-server` khởi động.
+  - Monoservice Container: `zentrix-server` chạy `Dockerfile` (`target: runner`, non-root user `zentrix:10001`, stripped binary, healthcheck `/health`).
   - Nginx Ingress Gateway: container `zentrix-ingress`, port `127.0.0.1:8000:8000` (Reverse Proxy, Leaky Bucket Rate Limiting, X-Request-ID, Real-IP resolution).
   - PostgreSQL 16: container `zentrix-postgres`, port `5433:5432` (database: `zentrix`, user: `admin`, pass: `admin123`, tự động chạy script init tại `scripts/postgres/init-databases.sh`).
   - Redis 7: container `zentrix-redis`, port `6379:6379` (password: `redispass`).
@@ -67,7 +65,7 @@ updated: 2026-11-16
   - Cloudflare Tunnel (`zentrix-cloudflared`): Origin protection và bảo vệ chống tấn công DDoS trực diện.
 - **Prometheus Alerting**: Định nghĩa tập trung tại `monitoring/prometheus/production-alerts.yml` (ServiceUnavailable, ServiceHighErrorRate, ServiceHighLatencyP99, OutboxBacklogHigh, GoroutineLeakSuspected, NegativeWalletBalanceDetected).
 - **Ingress Gateway Routing (`infra/nginx/nginx.conf`)**: Cổng 8000 định tuyến và áp dụng rate limiting:
-  - Route `/api/v1/auth/admin/login`: Rate limit nghiêm ngặt theo IP chống brute-force 2FA.
-  - Route `/api/v1/brokers/webhooks`: Xác thực qua HMAC-SHA256 signature header, giới hạn payload 10MB.
-  - Các route protected khác: Bắt buộc RS256 JWT access token từ auth module.
-- **Broker Simulator (`tools/broker-sim`)**: Giả lập sàn đối tác trên cổng 9100 phục vụ test OIDC SSO, webhook events HMAC và sao kê daily.
+  - Route `/api/v1/auth/admin/login`: Rate limit nghiêm ngặt theo IP (5 req/min, burst 2) chống brute-force 2FA.
+  - Route `/api/v1/auth/(login|sso/authorize|sso/callback|token/refresh)`: 20 req/min, burst 5.
+  - Route `/api/v1/wallet/(withdrawals|payout-wallets)`: 10 req/min, burst 3.
+  - Các route `/api/v1/` khác (bao gồm `/api/v1/wallet/trades/ingest` và `/api/v1/wallet/trades/clawback` từ `zentrix-broker`): 120 req/min, burst 20, xác thực RS256 JWT.

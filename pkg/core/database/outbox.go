@@ -18,6 +18,11 @@ const (
 	// OutboxStatusFailed is legacy: messages are no longer parked, a failed publish stays PENDING
 	// and is retried until it succeeds (outbox_oldest_pending_age_seconds alerts on a stuck one).
 	OutboxStatusFailed = "FAILED"
+
+	// outboxClaimLease bounds how long a claimed batch is hidden from sibling workers
+	// while publishing outside the database transaction.
+	outboxClaimLease     = 2 * time.Minute
+	outboxOutcomeTimeout = 10 * time.Second
 )
 
 // DBTX abstracts database operations executed on a pool, connection, or transaction.
@@ -157,19 +162,36 @@ func (r *outboxRepository) PublishPending(ctx context.Context, service string, l
 		return result, errors.New("outbox: nil pool")
 	}
 
+	items, err := r.claimPendingBatch(ctx, service, limit)
+	if err != nil || len(items) == 0 {
+		return result, err
+	}
+
+	// Publish outside the database transaction so external RPC/SMTP/Telegram I/O
+	// never holds PostgreSQL row locks or pool connections.
+	outcomes := publishInOrder(ctx, items, publish)
+	result, err = r.recordBatchOutcomes(ctx, outcomes)
+	return result, err
+}
+
+func (r *outboxRepository) claimPendingBatch(ctx context.Context, service string, limit int) ([]*OutboxMessage, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return result, fmt.Errorf("claim outbox messages: begin tx: %w", err)
+		return nil, fmt.Errorf("claim outbox messages: begin tx: %w", err)
 	}
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
+
+	now := time.Now().UTC()
+	leaseUntil := now.Add(outboxClaimLease)
 
 	// A key whose head already failed contributes only that head, so it cannot starve other keys.
 	selectQuery := `
 		SELECT m.id, m.service, m.topic, m.key, m.payload, m.status, m.retry_count, m.last_error, m.created_at, m.published_at
 		FROM outbox_messages m
 		WHERE m.service = $1 AND m.status = $2
+		  AND (m.locked_until IS NULL OR m.locked_until <= $4)
 		  AND NOT EXISTS (
 			SELECT 1 FROM outbox_messages b
 			WHERE b.service = m.service AND b.status = $2
@@ -181,12 +203,13 @@ func (r *outboxRepository) PublishPending(ctx context.Context, service string, l
 		LIMIT $3
 		FOR UPDATE OF m SKIP LOCKED`
 
-	rows, err := tx.Query(ctx, selectQuery, service, OutboxStatusPending, limit)
+	rows, err := tx.Query(ctx, selectQuery, service, OutboxStatusPending, limit, now)
 	if err != nil {
-		return result, fmt.Errorf("claim outbox messages: query: %w", err)
+		return nil, fmt.Errorf("claim outbox messages: query: %w", err)
 	}
 
 	var items []*OutboxMessage
+	var ids []uuid.UUID
 	for rows.Next() {
 		var item OutboxMessage
 		if err := rows.Scan(
@@ -202,23 +225,42 @@ func (r *outboxRepository) PublishPending(ctx context.Context, service string, l
 			&item.PublishedAt,
 		); err != nil {
 			rows.Close()
-			return result, fmt.Errorf("claim outbox messages: scan: %w", err)
+			return nil, fmt.Errorf("claim outbox messages: scan: %w", err)
 		}
 		items = append(items, &item)
+		ids = append(ids, item.ID)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return result, fmt.Errorf("claim outbox messages: rows error: %w", err)
+		return nil, fmt.Errorf("claim outbox messages: rows error: %w", err)
 	}
 
-	if len(items) == 0 {
-		if err := tx.Commit(ctx); err != nil {
-			return result, fmt.Errorf("commit empty outbox batch: %w", err)
+	if len(ids) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE outbox_messages SET locked_until = $1 WHERE id = ANY($2)`, leaseUntil, ids); err != nil {
+			return nil, fmt.Errorf("lease outbox messages: %w", err)
 		}
-		return result, nil
 	}
 
-	outcomes := publishInOrder(ctx, items, publish)
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit outbox claim tx: %w", err)
+	}
+	return items, nil
+}
+
+func (r *outboxRepository) recordBatchOutcomes(ctx context.Context, outcomes []publishOutcome) (BatchResult, error) {
+	var result BatchResult
+	// Detached short timeout guarantees published/failed outcomes still persist if shutdown started mid-publish.
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outboxOutcomeTimeout)
+	defer cancel()
+
+	tx, err := r.pool.Begin(settleCtx)
+	if err != nil {
+		return result, fmt.Errorf("record outbox outcomes: begin tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback(settleCtx)
+	}()
+
 	now := time.Now().UTC()
 	batch := &pgx.Batch{}
 
@@ -226,11 +268,17 @@ func (r *outboxRepository) PublishPending(ctx context.Context, service string, l
 		switch {
 		case o.deferred:
 			result.Deferred++
+			batch.Queue(`
+				UPDATE outbox_messages
+				SET locked_until = NULL
+				WHERE id = $1`,
+				o.msg.ID,
+			)
 		case o.err == nil:
 			result.Published++
 			batch.Queue(`
 				UPDATE outbox_messages
-				SET status = $1, published_at = $2, last_error = NULL
+				SET status = $1, published_at = $2, last_error = NULL, locked_until = NULL
 				WHERE id = $3`,
 				OutboxStatusPublished, now, o.msg.ID,
 			)
@@ -238,7 +286,7 @@ func (r *outboxRepository) PublishPending(ctx context.Context, service string, l
 			result.Failed++
 			batch.Queue(`
 				UPDATE outbox_messages
-				SET retry_count = retry_count + 1, last_error = $1
+				SET retry_count = retry_count + 1, last_error = $1, locked_until = NULL
 				WHERE id = $2`,
 				o.err.Error(), o.msg.ID,
 			)
@@ -246,7 +294,7 @@ func (r *outboxRepository) PublishPending(ctx context.Context, service string, l
 	}
 
 	if batch.Len() > 0 {
-		br := tx.SendBatch(ctx, batch)
+		br := tx.SendBatch(settleCtx, batch)
 		for i := 0; i < batch.Len(); i++ {
 			if _, err := br.Exec(); err != nil {
 				_ = br.Close()
@@ -258,8 +306,8 @@ func (r *outboxRepository) PublishPending(ctx context.Context, service string, l
 		}
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return result, fmt.Errorf("commit outbox tx: %w", err)
+	if err := tx.Commit(settleCtx); err != nil {
+		return result, fmt.Errorf("commit outbox outcomes tx: %w", err)
 	}
 
 	return result, nil

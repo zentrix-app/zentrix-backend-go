@@ -23,3 +23,15 @@ scrape_configs:
       - files:
           - /etc/prometheus/targets/server.json
         refresh_interval: 15s
+
+  - job_name: postgres-exporter
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+        labels:
+          service: "postgres"
+
+  - job_name: redis-exporter
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+        labels:
+          service: "redis"

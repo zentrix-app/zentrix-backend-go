@@ -1,7 +1,7 @@
 .PHONY: all build build-server migrate-build compile-check docker-compile docker-build-server docker-build \
         dev dev-setup run-server migrate \
         compose-up compose-down compose-logs compose-logs-server compose-ps run-infra stop-infra \
-        test test-server test-e2e test-e2e-full test-pg lint hawk hawk-install lint-all \
+        test test-server test-e2e test-e2e-full test-pg lint hawk hawk-install lint-all vulncheck \
         jwt-keys seed-personas swagger tidy hooks clean
 
 # ------------------------------------------------------------------------------
@@ -127,6 +127,13 @@ hawk: hawk-install
 
 lint-all: lint hawk
 
+vulncheck:
+	@for mod in $(TEST_MODULES); do \
+		echo "  -> Checking vulnerabilities in $$mod..."; \
+		(cd $$mod && go run golang.org/x/vuln/cmd/govulncheck@latest ./...) || exit 1; \
+	done
+	@echo "==> Govulncheck passed!"
+
 # ------------------------------------------------------------------------------
 # 5. Setup, Tools & Utilities
 # ------------------------------------------------------------------------------
@@ -134,7 +141,8 @@ jwt-keys:
 	@mkdir -p .keys
 	@test -f .keys/jwt_private.pem || openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out .keys/jwt_private.pem
 	@openssl rsa -in .keys/jwt_private.pem -pubout -out .keys/jwt_public.pem 2>/dev/null
-	@chmod 644 .keys/jwt_private.pem .keys/jwt_public.pem
+	@chmod 600 .keys/jwt_private.pem
+	@chmod 644 .keys/jwt_public.pem
 
 seed-personas:
 	@docker exec -i zentrix-postgres psql -q -U admin -d zentrix -v ON_ERROR_STOP=1 < scripts/postgres/seed_personas.sql \
