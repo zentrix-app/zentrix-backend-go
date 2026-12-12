@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       core: ${{ steps.filter.outputs.core }}
-      money_services: ${{ steps.filter.outputs.core == 'true' || steps.filter.outputs.migrations == 'true' || steps.filter.outputs.auth == 'true' || steps.filter.outputs.broker == 'true' || steps.filter.outputs.payout == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')) }}
+      money_services: ${{ steps.filter.outputs.core == 'true' || steps.filter.outputs.migrations == 'true' || steps.filter.outputs.auth == 'true' || steps.filter.outputs.payout == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')) }}
       full_run: ${{ steps.filter.outputs.core == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')) }}
     steps:
       - name: Checkout repository
@@ -59,8 +59,6 @@ jobs:
               - 'services/auth-svc/**'
             wallet:
               - 'services/wallet-svc/**'
-            broker:
-              - 'services/broker-svc/**'
             payout:
               - 'services/payout-svc/**'
             notification:
@@ -69,8 +67,6 @@ jobs:
               - 'cmd/server/**'
             migrate:
               - 'cmd/migrate/**'
-            broker_sim:
-              - 'tools/broker-sim/**'
             migrations:
               - 'migrations/**'
 

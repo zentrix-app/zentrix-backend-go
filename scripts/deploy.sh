@@ -8,12 +8,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${ROOT_DIR}"
 
+export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-zentrix-prod}"
+
 IMAGE_BASE="${IMAGE_BASE:-ghcr.io/zentrix-app/zentrix-server}"
+MIGRATE_IMAGE_BASE="${MIGRATE_IMAGE_BASE:-ghcr.io/zentrix-app/zentrix-migrate}"
 UPSTREAM_CONF="infra/nginx/conf.d/upstream.conf"
+PROM_TARGETS_FILE="monitoring/prometheus/targets/server.json"
+BACKUP_DIR="backups"
 STATE_FILE=".deploy_state"
 
 PORT_BLUE=8081
 PORT_GREEN=8082
+PORT_INGRESS=8000
 
 # ------------------------------------------------------------------------------
 # Helper Functions
@@ -22,6 +28,82 @@ log_info()  { echo -e "\033[1;34m[INFO]\033[0m $*"; }
 log_succ()  { echo -e "\033[1;32m[SUCCESS]\033[0m $*"; }
 log_warn()  { echo -e "\033[1;33m[WARN]\033[0m $*"; }
 log_error() { echo -e "\033[1;31m[ERROR]\033[0m $*"; }
+
+load_env_file() {
+    if [[ -f ".env" ]]; then
+        set -a
+        # shellcheck disable=SC1091
+        source ".env"
+        set +a
+    fi
+}
+
+validate_prod_env() {
+    local errors=()
+    local foundry_key="ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+
+    if [[ ! -f ".env" ]]; then
+        errors+=(".env file is missing in ${ROOT_DIR}")
+    fi
+    if [[ ! -s ".keys/jwt_private.pem" || ! -s ".keys/jwt_public.pem" ]]; then
+        errors+=("JWT RSA key pair missing or empty in .keys/ (jwt_private.pem, jwt_public.pem)")
+    fi
+    if [[ "${APP_ENV:-}" != "production" ]]; then
+        errors+=("APP_ENV must be 'production' (got '${APP_ENV:-unset}')")
+    fi
+    if [[ -z "${DB_PASSWORD:-}" || "${DB_PASSWORD}" == "admin123" ]]; then
+        errors+=("DB_PASSWORD must be set and not default 'admin123'")
+    fi
+    if [[ -z "${REDIS_PASSWORD:-}" || "${REDIS_PASSWORD}" == "redispass" ]]; then
+        errors+=("REDIS_PASSWORD must be set and not default 'redispass'")
+    fi
+    if [[ -z "${DATA_ENCRYPTION_KEY:-}" || "${DATA_ENCRYPTION_KEY}" == replace-with-* ]]; then
+        errors+=("DATA_ENCRYPTION_KEY must be set to a valid 32-byte base64 key")
+    fi
+    if [[ "${CHAIN_MODE:-}" != "bsc" ]]; then
+        errors+=("CHAIN_MODE must be 'bsc' for production (got '${CHAIN_MODE:-unset}')")
+    fi
+    if [[ "${CHAIN_ID:-}" != "56" ]]; then
+        errors+=("CHAIN_ID must be '56' for BSC Mainnet (got '${CHAIN_ID:-unset}')")
+    fi
+    if [[ -z "${BSC_RPC_URL:-}" || "${BSC_RPC_URL}" =~ (anvil|localhost|127\.0\.0\.1) ]]; then
+        errors+=("BSC_RPC_URL must point to a real BSC Mainnet RPC endpoint (got '${BSC_RPC_URL:-unset}')")
+    fi
+    local normalized_pk="${HOT_WALLET_PRIVATE_KEY:-}"
+    normalized_pk="${normalized_pk#0x}"
+    if [[ -z "${normalized_pk}" || "${normalized_pk,,}" == "${foundry_key}" ]]; then
+        errors+=("HOT_WALLET_PRIVATE_KEY must be set to the production hot wallet key (not empty or Foundry test key)")
+    fi
+    if [[ -z "${USDT_CONTRACT_ADDRESS:-}" || -z "${VAULT_CONTRACT_ADDRESS:-}" ]]; then
+        errors+=("USDT_CONTRACT_ADDRESS and VAULT_CONTRACT_ADDRESS must be set")
+    fi
+    if [[ "${EMAIL_PROVIDER:-}" != "smtp" || -z "${SMTP_HOST:-}" || -z "${SMTP_USER:-}" ]]; then
+        errors+=("EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER is required in production")
+    fi
+    if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_ADMIN_CHAT_ID:-}" ]]; then
+        errors+=("TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID are required for production alerts")
+    elif [[ ! "${TELEGRAM_ADMIN_CHAT_ID}" =~ ^-?[0-9]+$ ]]; then
+        errors+=("TELEGRAM_ADMIN_CHAT_ID must be a numeric Telegram chat ID")
+    fi
+    if [[ -z "${TENANT_ID:-}" || -z "${BROKER_CODE:-}" || "${BROKER_CODE,,}" == "sim" ]]; then
+        errors+=("TENANT_ID and non-sim BROKER_CODE must be set for production tenant bootstrap")
+    fi
+    if [[ -z "${CORS_ALLOWED_ORIGINS:-}" || "${CORS_ALLOWED_ORIGINS}" =~ (localhost|127\.0\.0\.1) ]]; then
+        errors+=("CORS_ALLOWED_ORIGINS must specify production frontend origins (no localhost/127.0.0.1)")
+    fi
+    if [[ -z "${AUTH_SSO_REDIRECT_URIS:-}" || "${AUTH_SSO_REDIRECT_URIS}" =~ (localhost|127\.0\.0\.1) ]]; then
+        errors+=("AUTH_SSO_REDIRECT_URIS must specify production SSO callback URIs (no localhost/127.0.0.1)")
+    fi
+
+    if (( ${#errors[@]} > 0 )); then
+        log_error "Production pre-flight validation failed:"
+        for err in "${errors[@]}"; do
+            echo "  - ${err}" >&2
+        done
+        exit 1
+    fi
+    log_succ "Production environment pre-flight validation passed (BSC Mainnet, secrets, SMTP, Telegram)."
+}
 
 load_state() {
     if [[ -f "${STATE_FILE}" ]]; then
@@ -66,19 +148,92 @@ upstream zentrix_backend {
 EOF
 }
 
-cleanup_old_images() {
-    log_info "Pruning dangling images and keeping recent releases..."
-    # Keep last 3 versions of the image
-    docker images "${IMAGE_BASE}" --format "{{.Repository}}:{{.Tag}} {{.CreatedAt}}" \
-        | sort -k2 -r \
-        | tail -n +4 \
-        | awk '{print $1}' \
-        | while read -r old_img; do
-            if [[ -n "${old_img}" ]]; then
-                log_info "Removing old image release: ${old_img}"
-                docker rmi "${old_img}" 2>/dev/null || true
+ensure_upstream_conf() {
+    if [[ ! -f "${UPSTREAM_CONF}" ]]; then
+        log_warn "Upstream config '${UPSTREAM_CONF}' not found; initializing default blue slot."
+        update_nginx_upstream "blue"
+    fi
+}
+
+update_prometheus_target() {
+    local target_slot="$1"
+    mkdir -p "$(dirname "${PROM_TARGETS_FILE}")"
+    cat <<EOF > "${PROM_TARGETS_FILE}"
+[
+  {
+    "targets": ["server-${target_slot}:8080"],
+    "labels": {
+      "service": "zentrix-server",
+      "slot": "${target_slot}",
+      "env": "production"
+    }
+  }
+]
+EOF
+}
+
+ensure_prometheus_target() {
+    if [[ ! -f "${PROM_TARGETS_FILE}" ]]; then
+        update_prometheus_target "$(detect_active_slot)"
+    fi
+}
+
+backup_database() {
+    local prefix="${1:-manual}"
+    local db_user="${DB_USER:-admin}"
+    local db_name="${DB_NAME:-zentrix}"
+    mkdir -p "${BACKUP_DIR}"
+    local dump_file="${BACKUP_DIR}/${prefix}_${db_name}_$(date -u +"%Y%m%dT%H%M%SZ").dump"
+
+    log_info "Ensuring Postgres is healthy before creating backup..."
+    docker compose up -d postgres
+    for attempt in {1..15}; do
+        if docker compose exec -T postgres pg_isready -U "${db_user}" -d "${db_name}" >/dev/null 2>&1; then
+            break
+        fi
+        sleep 2
+    done
+
+    log_info "Creating PostgreSQL backup at '${dump_file}'..."
+    if ! docker compose exec -T postgres pg_dump -U "${db_user}" -d "${db_name}" --format=custom --no-owner > "${dump_file}" || [[ ! -s "${dump_file}" ]]; then
+        rm -f "${dump_file}"
+        log_error "PostgreSQL backup failed; aborting to protect production data."
+        exit 1
+    fi
+    log_succ "PostgreSQL backup saved: ${dump_file} ($(du -h "${dump_file}" | cut -f1))."
+
+    # Retain the 10 most recent dumps
+    mapfile -t old_dumps < <(ls -1t "${BACKUP_DIR}"/*.dump 2>/dev/null | tail -n +11)
+    if (( ${#old_dumps[@]} > 0 )); then
+        rm -f "${old_dumps[@]}"
+        log_info "Pruned ${#old_dumps[@]} old backup dump(s) (keeping latest 10)."
+    fi
+}
+
+cleanup_repo_images() {
+    local repo="$1"
+    local keep_count=3
+    local kept=0
+    docker images "${repo}" --format "{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}" \
+        | sort -r \
+        | cut -f2 \
+        | while read -r img; do
+            local tag="${img##*:}"
+            if [[ -z "${tag}" || "${tag}" == "<none>" || "${tag}" == "latest" || "${tag}" == stag-* || "${tag}" == "${CURRENT_TAG}" || "${tag}" == "${PREVIOUS_TAG}" ]]; then
+                continue
+            fi
+            kept=$((kept + 1))
+            if (( kept > keep_count )); then
+                log_info "Removing old image release: ${img}"
+                docker rmi "${img}" 2>/dev/null || true
             fi
         done
+}
+
+cleanup_old_images() {
+    log_info "Pruning older production releases (keeping active, rollback, and last 3)..."
+    cleanup_repo_images "${IMAGE_BASE}"
+    cleanup_repo_images "${MIGRATE_IMAGE_BASE}"
 }
 
 # ------------------------------------------------------------------------------
@@ -117,7 +272,11 @@ cmd_deploy() {
         exit 1
     fi
 
+    load_env_file
+    validate_prod_env
     load_state
+    ensure_upstream_conf
+    ensure_prometheus_target
     local current_active
     current_active="$(detect_active_slot)"
 
@@ -133,24 +292,36 @@ cmd_deploy() {
     fi
 
     local target_image="${IMAGE_BASE}:${tag}"
+    local migrate_image="${MIGRATE_IMAGE_BASE}:${tag}"
     log_info "Starting zero-downtime deployment:"
     log_info "  - Active Slot:    ${current_active} (${CURRENT_TAG})"
     log_info "  - Target Slot:    ${target_slot} (Port: ${target_port})"
     log_info "  - Deploy Image:   ${target_image}"
+    log_info "  - Migrate Image:  ${migrate_image}"
 
-    # 1. Pull new Docker image
-    log_info "Pulling image ${target_image}..."
+    # 1. Pull new Docker images
+    log_info "Pulling images ${target_image} and ${migrate_image}..."
     docker pull "${target_image}"
+    docker pull "${migrate_image}"
 
-    # 2. Start target slot
+    # 2. Ensure core infra, take pre-migrate DB backup, and run database migrations (fail-fast)
+    log_info "Ensuring Postgres and Redis are running..."
+    docker compose up -d postgres redis
+
+    backup_database "pre_migrate"
+
+    log_info "Running database migrations with ${migrate_image}..."
+    MIGRATE_IMAGE="${migrate_image}" docker compose run --rm migrate
+
+    # 3. Start target slot
     log_info "Launching container 'server-${target_slot}'..."
     if [[ "${target_slot}" == "blue" ]]; then
-        SERVER_IMAGE_BLUE="${target_image}" docker compose up -d "server-${target_slot}"
+        SERVER_IMAGE_BLUE="${target_image}" docker compose up -d --no-deps "server-${target_slot}"
     else
-        SERVER_IMAGE_GREEN="${target_image}" docker compose up -d "server-${target_slot}"
+        SERVER_IMAGE_GREEN="${target_image}" docker compose up -d --no-deps "server-${target_slot}"
     fi
 
-    # 3. Healthcheck verification loop (up to 15 attempts = 30s)
+    # 4. Healthcheck verification loop (up to 15 attempts = 30s)
     log_info "Verifying healthcheck on http://127.0.0.1:${target_port}/health..."
     local healthy=false
     for attempt in {1..15}; do
@@ -162,7 +333,7 @@ cmd_deploy() {
         sleep 2
     done
 
-    # 4. Handle Healthcheck outcome
+    # 5. Handle Healthcheck outcome
     if [[ "${healthy}" != "true" ]]; then
         log_error "Healthcheck FAILED on target slot '${target_slot}'!"
         log_warn "Aborting deployment. Stopping failed slot container..."
@@ -173,27 +344,50 @@ cmd_deploy() {
 
     log_succ "Healthcheck PASSED on target slot '${target_slot}' (HTTP 200 OK)."
 
-    # 5. Switch Nginx Upstream & Reload
+    # 6. Switch Nginx Upstream & Reload
     log_info "Switching Nginx Upstream to 'server-${target_slot}:8080'..."
     update_nginx_upstream "${target_slot}"
 
-    log_info "Reloading Nginx ingress configuration..."
+    log_info "Ensuring Nginx ingress is running and reloading configuration..."
+    docker compose up -d --no-deps ingress
     docker compose exec -T ingress nginx -s reload
 
-    # 6. Grace period & Standby old slot
+    if ! curl -sf -m 3 "http://127.0.0.1:${PORT_INGRESS}/health" >/dev/null 2>&1; then
+        log_error "Ingress healthcheck failed on http://127.0.0.1:${PORT_INGRESS}/health after reload!"
+        exit 1
+    fi
+    local metrics_code
+    metrics_code="$(curl -s -o /dev/null -w "%{http_code}" -m 3 "http://127.0.0.1:${PORT_INGRESS}/metrics" || echo "000")"
+    if [[ "${metrics_code}" != "403" ]]; then
+        log_error "Security check failed: public /metrics via ingress returned HTTP ${metrics_code} (expected 403)!"
+        exit 1
+    fi
+    log_succ "Ingress verified on :${PORT_INGRESS} (/health=200, /metrics=403)."
+
+    if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]] || grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=[^[:space:]#]+' .env 2>/dev/null; then
+        log_info "Ensuring Cloudflare Tunnel (cloudflared) is running..."
+        docker compose --profile tunnel up -d --no-deps cloudflared
+    fi
+
+    # 7. Grace period & Standby old slot
     log_info "Waiting 5 seconds for existing connections on '${old_slot}' to complete..."
     sleep 5
     log_info "Stopping previous slot 'server-${old_slot}'..."
     docker compose stop "server-${old_slot}" || true
 
-    # 7. Persist deploy state
+    # 8. Update Prometheus active target & ensure monitoring stack is up/reloaded
+    update_prometheus_target "${target_slot}"
+    docker compose up -d --no-deps prometheus alertmanager
+    docker compose kill -s SIGHUP prometheus 2>/dev/null || true
+
+    # 8. Persist deploy state
     PREVIOUS_SLOT="${old_slot}"
     PREVIOUS_TAG="${CURRENT_TAG}"
     ACTIVE_SLOT="${target_slot}"
     CURRENT_TAG="${tag}"
     save_state
 
-    # 8. Clean up older images (keep last 3)
+    # 9. Clean up older images (keep last 3)
     cleanup_old_images
 
     log_succ "Deployment successfully completed! Version '${tag}' is now LIVE on slot '${target_slot}'."
@@ -229,8 +423,12 @@ case "${1:-}" in
     status)
         cmd_status
         ;;
+    backup)
+        load_env_file
+        backup_database "scheduled"
+        ;;
     *)
-        echo "Usage: $0 {deploy <TAG> | rollback | status}"
+        echo "Usage: $0 {deploy <TAG> | rollback | status | backup}"
         exit 1
         ;;
 esac

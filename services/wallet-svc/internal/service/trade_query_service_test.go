@@ -231,3 +231,14 @@ func TestTradeQueries_RejectViewerFromAnotherTenant(t *testing.T) {
 		t.Fatalf("unknown viewer: got %v, want ErrViewerNotFound", err)
 	}
 }
+
+func TestListTrades_IncludesTenantUserID(t *testing.T) {
+	f := newOverviewFixture(t)
+	items, err := f.svc.ListTrades(context.Background(), f.tenantID, f.f2a.ID, 10, 0)
+	if err != nil {
+		t.Fatalf("ListTrades failed: %v", err)
+	}
+	if len(items) != 1 || items[0].TenantUserID == nil || *items[0].TenantUserID != f.f2a.ID {
+		t.Fatalf("expected tenant_user_id %s in trade item, got %+v", f.f2a.ID, items)
+	}
+}

@@ -1,0 +1,155 @@
+name: zentrix-staging
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  postgres-staging:
+    logging: *default-logging
+    image: postgres:16-alpine
+    container_name: zentrix-staging-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-admin123}
+      POSTGRES_DB: ${DB_NAME:-zentrix_staging}
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - postgres_staging_data:/var/lib/postgresql/data
+      - ./scripts/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-admin} -d $${POSTGRES_DB:-zentrix_staging}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - zentrix-staging-net
+
+  redis-staging:
+    logging: *default-logging
+    image: redis:7-alpine
+    container_name: zentrix-staging-redis
+    restart: unless-stopped
+    command: ["sh", "-c", "exec redis-server --requirepass \"${REDIS_PASSWORD:-redispass}\""]
+    ports:
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - redis_staging_data:/data
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redispass}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - zentrix-staging-net
+
+  migrate-staging:
+    logging: *default-logging
+    image: ${MIGRATE_IMAGE:-ghcr.io/zentrix-app/zentrix-migrate:stag-latest}
+    container_name: zentrix-staging-migrate
+    restart: "no"
+    depends_on:
+      postgres-staging:
+        condition: service_healthy
+    environment:
+      - DB_HOST=postgres-staging
+      - DB_PORT=5432
+      - DB_USER=${DB_USER:-admin}
+      - DB_PASSWORD=${DB_PASSWORD:-admin123}
+      - DB_NAME=${DB_NAME:-zentrix_staging}
+      - DB_SSLMODE=${DB_SSLMODE:-disable}
+    networks:
+      - zentrix-staging-net
+
+  server-staging:
+    logging: *default-logging
+    image: ${SERVER_IMAGE_STAGING:-ghcr.io/zentrix-app/zentrix-server:stag-latest}
+    container_name: zentrix-server-staging
+    restart: unless-stopped
+    depends_on:
+      postgres-staging:
+        condition: service_healthy
+      redis-staging:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - APP_ENV=${APP_ENV:-staging}
+      - PORT=8080
+      - DB_HOST=postgres-staging
+      - DB_PORT=5432
+      - DB_USER=${DB_USER:-admin}
+      - DB_PASSWORD=${DB_PASSWORD:-admin123}
+      - DB_NAME=${DB_NAME:-zentrix_staging}
+      - DB_SSLMODE=${DB_SSLMODE:-disable}
+      - REDIS_HOST=redis-staging
+      - REDIS_ADDRESS=redis-staging:6379
+      - REDIS_PORT=6379
+      - REDIS_DB=${REDIS_DB:-0}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-redispass}
+      - AUTH_JWT_PRIVATE_KEY_FILE=/app/.keys/jwt_private.pem
+      - AUTH_JWT_PUBLIC_KEY_FILE=/app/.keys/jwt_public.pem
+      - AUTH_SSO_REDIRECT_URIS=${AUTH_SSO_REDIRECT_URIS:-http://localhost:3000/auth/sso/callback}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
+      - SWAGGER_USER=${SWAGGER_USER:-}
+      - SWAGGER_PASSWORD=${SWAGGER_PASSWORD:-}
+      - LOG_LEVEL=${LOG_LEVEL:-debug}
+      - CHAIN_MODE=${CHAIN_MODE:-mock}
+      - BSC_RPC_URL=${BSC_RPC_URL:-}
+      - HOT_WALLET_PRIVATE_KEY=${HOT_WALLET_PRIVATE_KEY:-}
+      - USDT_CONTRACT_ADDRESS=${USDT_CONTRACT_ADDRESS:-}
+      - VAULT_CONTRACT_ADDRESS=${VAULT_CONTRACT_ADDRESS:-}
+      - USDT_DECIMALS=${USDT_DECIMALS:-6}
+      - CHAIN_ID=${CHAIN_ID:-97}
+      - REQUIRED_CONFIRMATIONS=${REQUIRED_CONFIRMATIONS:-15}
+    volumes:
+      - ./.keys:/app/.keys:ro
+    ports:
+      - "127.0.0.1:8083:8080"
+    networks:
+      - zentrix-staging-net
+
+  ingress-staging:
+    logging: *default-logging
+    image: nginx:1.27-alpine
+    container_name: zentrix-staging-ingress
+    restart: unless-stopped
+    depends_on:
+      - server-staging
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - ./infra/nginx/nginx.staging.conf:/etc/nginx/nginx.conf:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - zentrix-staging-net
+
+  cloudflared-staging:
+    profiles: ["tunnel"]
+    logging: *default-logging
+    image: cloudflare/cloudflared:latest
+    container_name: zentrix-staging-cloudflared
+    restart: unless-stopped
+    depends_on:
+      - ingress-staging
+    command: tunnel run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN_STAGING:-}
+    networks:
+      - zentrix-staging-net
+
+volumes:
+  postgres_staging_data:
+  redis_staging_data:
+
+networks:
+  zentrix-staging-net:
+    driver: bridge

@@ -331,6 +331,7 @@ func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTena
 			Status:               tx.Status,
 			CloseTime:            tx.CloseTime,
 			TradingAccountNumber: accNum,
+			TenantUserID:         tx.TenantUserID,
 		})
 	}
 	return items, nil
