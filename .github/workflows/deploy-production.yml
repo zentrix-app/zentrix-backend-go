@@ -1,11 +1,6 @@
 name: Deploy Production (Blue/Green)
 
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches:
-      - master
   push:
     tags:
       - 'v*'
@@ -31,11 +26,10 @@ env:
 
 jobs:
   # ----------------------------------------------------------------------------
-  # Job 1: Build & Push Production Docker Image to GHCR (Only runs if CI succeeded)
+  # Job 1: Build & Push Production Docker Image to GHCR
   # ----------------------------------------------------------------------------
   build-and-push:
     name: Build & Push Production Image
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     outputs:
       deploy_tag: ${{ steps.version_calc.outputs.deploy_tag }}
@@ -43,7 +37,7 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -64,9 +58,9 @@ jobs:
           # 2. Git Tag release (e.g. v1.0.0)
           elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
-          # 3. Master commit push (e.g. prod-202611221540-f5d769d)
+          # 3. Manual workflow_dispatch push (e.g. prod-202611221540-f5d769d)
           else
-            COMMIT_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+            COMMIT_SHA="${{ github.sha }}"
             SHORT_SHA=$(echo "${COMMIT_SHA}" | cut -c1-7)
             TIMESTAMP=$(date -u +"%Y%m%d%H%M")
             TAG="prod-${TIMESTAMP}-${SHORT_SHA}"
@@ -131,7 +125,7 @@ jobs:
       - name: Checkout Deployment Files
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Verify Production Deploy Directory Permissions
         uses: appleboy/ssh-action@v1.2.0
@@ -171,6 +165,45 @@ jobs:
           key: ${{ secrets.PROD_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
           source: "docker-compose.yml,scripts/deploy.sh,scripts/postgres/init-databases.sh,infra/nginx/nginx.conf,monitoring/prometheus/prometheus.yml,monitoring/prometheus/production-alerts.yml,monitoring/prometheus/alertmanager.yml,monitoring/prometheus/alertmanager.telegram.yml"
           target: ${{ env.DEPLOY_PATH }}
+
+      - name: Prepare Production .env Payload
+        id: env_payload
+        env:
+          RAW_ENV_FILE: ${{ secrets.ENV_FILE }}
+        run: |
+          if [ -n "${RAW_ENV_FILE:-}" ]; then
+            ENV_B64="$(printf '%s' "${RAW_ENV_FILE}" | base64 -w0)"
+            echo "::add-mask::${ENV_B64}"
+            echo "has_env=true" >> "$GITHUB_OUTPUT"
+            echo "ENV_FILE_B64=${ENV_B64}" >> "$GITHUB_ENV"
+          else
+            echo "has_env=false" >> "$GITHUB_OUTPUT"
+            echo "ENV_FILE_B64=" >> "$GITHUB_ENV"
+          fi
+
+      - name: Sync Production .env from GitHub Environment (if configured)
+        if: steps.env_payload.outputs.has_env == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
+        with:
+          host: ${{ secrets.PROD_VPS_SSH_HOST || secrets.VPS_SSH_HOST }}
+          port: ${{ secrets.PROD_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
+          username: ${{ secrets.PROD_VPS_SSH_USER || secrets.VPS_SSH_USER || 'dev' }}
+          key: ${{ secrets.PROD_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
+          envs: DEPLOY_PATH,ENV_FILE_B64
+          script: |
+            set -euo pipefail
+            umask 077
+            tmp_env="$(mktemp "${DEPLOY_PATH}/.env.tmp.XXXXXX")"
+            trap 'rm -f "${tmp_env}"' EXIT
+            printf '%s' "${ENV_FILE_B64}" | base64 -d | tr -d '\r' > "${tmp_env}"
+            if [ -s "${tmp_env}" ] && [ "$(tail -c1 "${tmp_env}" | wc -l)" -eq 0 ]; then
+              printf '\n' >> "${tmp_env}"
+            fi
+            chmod 600 "${tmp_env}"
+            mv -f "${tmp_env}" "${DEPLOY_PATH}/.env"
+            echo "==> Synced ${DEPLOY_PATH}/.env from GitHub production environment secret."
 
       - name: Execute Blue/Green Deployment on Production VPS via SSH
         uses: appleboy/ssh-action@v1.2.0

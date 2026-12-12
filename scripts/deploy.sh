@@ -91,8 +91,10 @@ validate_prod_env() {
     elif [[ ! "${TELEGRAM_ADMIN_CHAT_ID}" =~ ^-?[0-9]+$ ]]; then
         errors+=("TELEGRAM_ADMIN_CHAT_ID must be a numeric Telegram chat ID")
     fi
-    if [[ -z "${TENANT_ID:-}" || -z "${BROKER_CODE:-}" || "${BROKER_CODE,,}" == "sim" ]]; then
-        errors+=("TENANT_ID and non-sim BROKER_CODE must be set for production tenant bootstrap")
+    if [[ -z "${TENANT_ID:-}" || -z "${BROKER_CODE:-}" ]]; then
+        errors+=("TENANT_ID and BROKER_CODE must be set for production tenant bootstrap")
+    elif [[ "${BROKER_CODE,,}" == "sim" && "${ALLOW_SIM_BROKER:-false}" != "true" ]]; then
+        errors+=("BROKER_CODE cannot be 'sim' in production unless ALLOW_SIM_BROKER=true is explicitly set")
     fi
     if [[ -z "${CORS_ALLOWED_ORIGINS:-}" || "${CORS_ALLOWED_ORIGINS}" =~ (localhost|127\.0\.0\.1) ]]; then
         errors+=("CORS_ALLOWED_ORIGINS must specify production frontend origins (no localhost/127.0.0.1)")
@@ -397,7 +399,7 @@ cmd_deploy() {
 
     # 8. Update Prometheus active target & ensure monitoring stack is up/reloaded
     update_prometheus_target "${target_slot}"
-    docker compose up -d --no-deps prometheus alertmanager
+    docker compose up -d --no-deps postgres-exporter redis-exporter prometheus alertmanager
     docker compose kill -s SIGHUP prometheus 2>/dev/null || true
 
     # 8. Persist deploy state

@@ -113,6 +113,7 @@ jobs:
   deploy-staging:
     name: Deploy to Staging VPS
     needs: build-and-push
+    environment: staging
     runs-on: ubuntu-latest
     env:
       DEPLOY_PATH: ${{ secrets.STAG_VPS_DEPLOY_PATH || '/opt/zentrix-backend-go/staging' }}
@@ -160,6 +161,45 @@ jobs:
           key: ${{ secrets.STAG_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
           source: "docker-compose.staging.yml,scripts/deploy-staging.sh,scripts/postgres/init-databases.sh,infra/nginx/nginx.staging.conf"
           target: ${{ env.DEPLOY_PATH }}
+
+      - name: Prepare Staging .env Payload
+        id: env_payload
+        env:
+          RAW_ENV_FILE: ${{ secrets.ENV_FILE }}
+        run: |
+          if [ -n "${RAW_ENV_FILE:-}" ]; then
+            ENV_B64="$(printf '%s' "${RAW_ENV_FILE}" | base64 -w0)"
+            echo "::add-mask::${ENV_B64}"
+            echo "has_env=true" >> "$GITHUB_OUTPUT"
+            echo "ENV_FILE_B64=${ENV_B64}" >> "$GITHUB_ENV"
+          else
+            echo "has_env=false" >> "$GITHUB_OUTPUT"
+            echo "ENV_FILE_B64=" >> "$GITHUB_ENV"
+          fi
+
+      - name: Sync Staging .env from GitHub Environment (if configured)
+        if: steps.env_payload.outputs.has_env == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
+        with:
+          host: ${{ secrets.STAG_VPS_SSH_HOST || secrets.VPS_SSH_HOST }}
+          port: ${{ secrets.STAG_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
+          username: ${{ secrets.STAG_VPS_SSH_USER || secrets.VPS_SSH_USER || 'dev' }}
+          key: ${{ secrets.STAG_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
+          envs: DEPLOY_PATH,ENV_FILE_B64
+          script: |
+            set -euo pipefail
+            umask 077
+            tmp_env="$(mktemp "${DEPLOY_PATH}/.env.tmp.XXXXXX")"
+            trap 'rm -f "${tmp_env}"' EXIT
+            printf '%s' "${ENV_FILE_B64}" | base64 -d | tr -d '\r' > "${tmp_env}"
+            if [ -s "${tmp_env}" ] && [ "$(tail -c1 "${tmp_env}" | wc -l)" -eq 0 ]; then
+              printf '\n' >> "${tmp_env}"
+            fi
+            chmod 600 "${tmp_env}"
+            mv -f "${tmp_env}" "${DEPLOY_PATH}/.env"
+            echo "==> Synced ${DEPLOY_PATH}/.env from GitHub staging environment secret."
 
       - name: Execute Staging Deployment on VPS via SSH
         uses: appleboy/ssh-action@v1.2.0
