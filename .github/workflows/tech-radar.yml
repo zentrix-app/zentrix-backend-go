@@ -1,0 +1,99 @@
+name: Bi-Weekly Tech Radar & Evolution Digest
+
+on:
+  schedule:
+    # 1st and 15th of each month at 02:00 UTC (09:00 GMT+7)
+    - cron: "0 2 1,15 * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Generate report artifact/summary without creating a GitHub Issue"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  tech-radar:
+    name: Collect & Analyze Tech Radar
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Collect repo snapshot & upstream tech feeds
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/tech-radar/collect_context.py \
+            --repo-root . \
+            --out /tmp/tech-radar-bundle.json
+
+      - name: Analyze Tech Radar & synthesize report
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+        run: |
+          python3 scripts/tech-radar/analyze_radar.py \
+            --bundle /tmp/tech-radar-bundle.json \
+            --out /tmp/tech-radar-report.md \
+            --telegram-out /tmp/tech-radar-telegram.txt
+          cat /tmp/tech-radar-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Tech Radar artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tech-radar-${{ github.run_id }}
+          path: |
+            /tmp/tech-radar-bundle.json
+            /tmp/tech-radar-report.md
+          retention-days: 30
+
+      - name: Create GitHub Issue & Optional Telegram Digest
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          TODAY=$(date -u +"%Y-%m-%d")
+          TITLE="[Tech Radar] ${TODAY}"
+
+          gh label create "tech-radar" \
+            --description "Automated bi-weekly tech & CI/CD improvement digest" \
+            --color "0e8a16" --force || true
+
+          EXISTING=$(gh issue list --label "tech-radar" --state open --search "\"${TITLE}\" in:title" --json url --jq '.[0].url // empty')
+          if [ -n "$EXISTING" ]; then
+            echo "Issue already exists for ${TODAY}: ${EXISTING}"
+            ISSUE_URL="$EXISTING"
+          else
+            ISSUE_URL=$(gh issue create --title "$TITLE" --label "tech-radar" --body-file /tmp/tech-radar-report.md)
+            echo "Created Tech Radar issue: ${ISSUE_URL}"
+          fi
+
+          if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
+            MSG=$(cat /tmp/tech-radar-telegram.txt)
+            MSG="${MSG}"$'\n'"• Issue: ${ISSUE_URL}"
+            curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -d "chat_id=${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "text=${MSG}" \
+              -d "parse_mode=Markdown" \
+              -d "disable_web_page_preview=true" > /dev/null
+            echo "Sent Telegram Tech Radar notification."
+          else
+            echo "Telegram secrets not configured; skipping Telegram notification."
+          fi
