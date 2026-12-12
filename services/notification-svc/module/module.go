@@ -11,6 +11,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/redis/go-redis/v9"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
+	coreConfig "github.com/zentrix-app/zentrix-backend-go/pkg/core/config"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
@@ -102,13 +103,16 @@ func New(opts ...Option) (*Module, error) {
 
 	// Email Sender (SMTP or Mock)
 	smtpReady := cfg.Email.Provider == "smtp" && cfg.Email.SMTP.Host != "" && cfg.Email.SMTP.User != ""
-	if strings.EqualFold(cfg.Environment, "production") {
+	preprodMock := coreConfig.GetBool("ALLOW_PREPROD_MOCK", false)
+	if strings.EqualFold(cfg.Environment, "production") && !preprodMock {
 		if !smtpReady {
 			return nil, errors.New("production requires EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER set")
 		}
 		if cfg.Telegram.BotToken == "" || cfg.Telegram.AdminChatID == "" {
 			return nil, errors.New("production requires TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID for payout alerts")
 		}
+	} else if strings.EqualFold(cfg.Environment, "production") && preprodMock {
+		appLogger.Warn("ALLOW_PREPROD_MOCK=true: allowing non-SMTP email / optional Telegram in production")
 	}
 	var emailSender sender.EmailSender
 	if smtpReady {

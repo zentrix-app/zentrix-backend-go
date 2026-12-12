@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
+	coreConfig "github.com/zentrix-app/zentrix-backend-go/pkg/core/config"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -156,7 +157,10 @@ func New(opts ...Option) (*Module, error) {
 		)
 	} else {
 		if strings.EqualFold(cfg.Environment, "production") {
-			return nil, fmt.Errorf("mock chain mode is forbidden in production environment")
+			if !coreConfig.GetBool("ALLOW_PREPROD_MOCK", false) {
+				return nil, fmt.Errorf("mock chain mode is forbidden in production environment")
+			}
+			appLogger.Warn("ALLOW_PREPROD_MOCK=true: allowing mock chain mode in production")
 		}
 		chainClient = blockchain.NewMockChainClient(appLogger)
 		appLogger.Info("using Mock EVM Chain Client (dev/simulation mode)")
