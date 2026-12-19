@@ -51,6 +51,9 @@ var (
 
 	// defaultVaultGasLimit is 300,000 for allocateAndClaim execution on ZentrixRebateVault
 	defaultVaultGasLimit uint64 = 300000
+
+	// defaultPayoutDeadline applies when the caller sets no Expiry
+	defaultPayoutDeadline = time.Hour
 )
 
 // startupRPCTimeout bounds the chain checks done once at startup.
@@ -333,8 +336,8 @@ func (c *BscChainClient) SignPayout(ctx context.Context, req PayoutRequest) (*Si
 
 	expiry := req.Expiry
 	if expiry == nil || expiry.Sign() <= 0 {
-		// Default expiry: 7 days from now
-		expiry = big.NewInt(time.Now().Unix() + 7*24*3600)
+		// Short default so a stuck tx expires long before anyone reviews it.
+		expiry = big.NewInt(time.Now().Add(defaultPayoutDeadline).Unix())
 	}
 
 	data := packAllocateAndClaim(payoutID, recipient, grossAmountWei, netAmountWei, relayerFee, devFee, expiry)
