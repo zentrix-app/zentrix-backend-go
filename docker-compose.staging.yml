@@ -105,7 +105,7 @@ services:
       - TENANT_ID=${TENANT_ID:-00000000-0000-0000-0000-000000005101}
       - BROKER_CODE=${BROKER_CODE:-sim}
       - BROKER_NAME=${BROKER_NAME:-Zentrix Exchange}
-      - SSO_ISSUER=${SSO_ISSUER:-https://sim.zentrix.cash}
+      - SSO_ISSUER=${SSO_ISSUER:-https://broker.zentrix.cash}
       - SSO_CLIENT_ID=${SSO_CLIENT_ID:-zentrix-local}
       - SSO_CLIENT_SECRET_ENC=${SSO_CLIENT_SECRET_ENC:-}
       - DATA_ENCRYPTION_KEY=${DATA_ENCRYPTION_KEY:-}

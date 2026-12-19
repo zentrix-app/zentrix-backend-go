@@ -336,7 +336,7 @@ const (
 	defaultSimBrokerCode  = "sim"
 	defaultSimBrokerName  = "Zentrix Exchange"
 	defaultSimLocalIssuer = "http://localhost:9100"
-	defaultSimStagIssuer  = "https://sim.zentrix.cash"
+	defaultSimStagIssuer  = "https://broker.zentrix.cash"
 	defaultSimClientID    = "zentrix-local"
 )
 
