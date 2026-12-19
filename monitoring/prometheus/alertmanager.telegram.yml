@@ -17,8 +17,8 @@ receivers:
         send_resolved: true
         message: |
           {{ if eq .Status "firing" }}🚨 <b>ALERT FIRING</b>{{ else }}✅ <b>RESOLVED</b>{{ end }}
-          <b>Alert:</b> {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity | default "unknown" }})
-          <b>Service:</b> {{ .CommonLabels.service | default .CommonLabels.job }}
+          <b>Alert:</b> {{ .CommonLabels.alertname }} ({{ if .CommonLabels.severity }}{{ .CommonLabels.severity }}{{ else }}unknown{{ end }})
+          <b>Service:</b> {{ if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}
           {{ range .Alerts }}
           • <b>{{ .Annotations.summary }}</b>
             {{ .Annotations.description }}
