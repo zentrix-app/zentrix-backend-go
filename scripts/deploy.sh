@@ -192,6 +192,56 @@ ensure_prometheus_target() {
     fi
 }
 
+TEXTFILE_DIR="monitoring/textfile_collector"
+
+send_telegram_alert() {
+    local text="$1"
+    if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_ADMIN_CHAT_ID:-}" ]]; then
+        return 0
+    fi
+    curl -fsS --max-time 10 \
+        -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+        -d "chat_id=${TELEGRAM_ADMIN_CHAT_ID}" \
+        -d "parse_mode=HTML" \
+        --data-urlencode "text=${text}" >/dev/null 2>&1 || log_warn "Failed to send Telegram alert."
+}
+
+write_backup_metrics() {
+    local exit_code="$1"
+    local size_bytes="${2:-0}"
+    local now_ts
+    now_ts="$(date -u +%s)"
+    mkdir -p "${TEXTFILE_DIR}"
+    chmod 755 "${TEXTFILE_DIR}"
+    local metrics_file="${TEXTFILE_DIR}/zentrix_backup.prom"
+    local tmp_file="${metrics_file}.tmp.$$"
+
+    local last_success_ts=0
+    if [[ "${exit_code}" -eq 0 ]]; then
+        last_success_ts="${now_ts}"
+    elif [[ -f "${metrics_file}" ]]; then
+        last_success_ts="$(awk '/^zentrix_backup_last_success_timestamp_seconds / {print $2}' "${metrics_file}" 2>/dev/null | head -n1)"
+        last_success_ts="${last_success_ts:-0}"
+    fi
+
+    cat <<EOF > "${tmp_file}"
+# HELP zentrix_backup_last_exit_code Exit code of the most recent PostgreSQL backup (0 = success).
+# TYPE zentrix_backup_last_exit_code gauge
+zentrix_backup_last_exit_code ${exit_code}
+# HELP zentrix_backup_last_run_timestamp_seconds Unix timestamp of the most recent backup attempt.
+# TYPE zentrix_backup_last_run_timestamp_seconds gauge
+zentrix_backup_last_run_timestamp_seconds ${now_ts}
+# HELP zentrix_backup_last_success_timestamp_seconds Unix timestamp of the most recent verified PostgreSQL backup.
+# TYPE zentrix_backup_last_success_timestamp_seconds gauge
+zentrix_backup_last_success_timestamp_seconds ${last_success_ts}
+# HELP zentrix_backup_last_size_bytes Size in bytes of the most recent verified PostgreSQL backup dump.
+# TYPE zentrix_backup_last_size_bytes gauge
+zentrix_backup_last_size_bytes ${size_bytes}
+EOF
+    chmod 644 "${tmp_file}"
+    mv -f "${tmp_file}" "${metrics_file}"
+}
+
 backup_database() {
     local prefix="${1:-manual}"
     local db_user="${DB_USER:-admin}"
@@ -200,25 +250,45 @@ backup_database() {
     local dump_file="${BACKUP_DIR}/${prefix}_${db_name}_$(date -u +"%Y%m%dT%H%M%SZ").dump"
 
     log_info "Ensuring Postgres is healthy before creating backup..."
-    docker compose up -d postgres
+    if ! docker compose up -d postgres; then
+        write_backup_metrics 1 0
+        send_telegram_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> docker compose up -d postgres failed'
+        log_error "Failed to ensure Postgres container is running."
+        exit 1
+    fi
+    local pg_ready=0
     for attempt in {1..15}; do
         if docker compose exec -T postgres pg_isready -U "${db_user}" -d "${db_name}" >/dev/null 2>&1; then
+            pg_ready=1
             break
         fi
         sleep 2
     done
+    if [[ "${pg_ready}" -ne 1 ]]; then
+        write_backup_metrics 1 0
+        send_telegram_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> PostgreSQL did not become ready in time'
+        log_error "PostgreSQL did not become ready for backup."
+        exit 1
+    fi
 
     log_info "Creating PostgreSQL backup at '${dump_file}'..."
     if ! docker compose exec -T postgres pg_dump -U "${db_user}" -d "${db_name}" --format=custom --no-owner > "${dump_file}" || [[ ! -s "${dump_file}" ]]; then
         rm -f "${dump_file}"
+        write_backup_metrics 1 0
+        send_telegram_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> pg_dump failed or output file is empty'
         log_error "PostgreSQL backup failed; aborting to protect production data."
         exit 1
     fi
     if ! docker compose exec -T postgres pg_restore --list < "${dump_file}" >/dev/null 2>&1; then
         rm -f "${dump_file}"
+        write_backup_metrics 1 0
+        send_telegram_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> pg_restore --list verification failed'
         log_error "PostgreSQL backup verification (pg_restore --list) failed; aborting."
         exit 1
     fi
+    local size_bytes
+    size_bytes="$(stat -c %s "${dump_file}" 2>/dev/null || wc -c < "${dump_file}")"
+    write_backup_metrics 0 "${size_bytes}"
     log_succ "PostgreSQL backup saved & verified: ${dump_file} ($(du -h "${dump_file}" | cut -f1))."
 
     # Retain the 10 most recent dumps

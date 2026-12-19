@@ -3,7 +3,7 @@ groups:
     interval: 30s
     rules:
       - alert: ServiceUnavailable
-        expr: min_over_time(up{job=~"zentrix-.+|.*-svc"}[2m]) == 0
+        expr: min_over_time(up{job=~"zentrix-.+|.*-svc",env!="staging"}[2m]) == 0
         for: 3m
         labels:
           severity: critical
@@ -14,20 +14,10 @@ groups:
       - alert: ServiceHighErrorRate
         expr: |
           (
-            (
-              sum by (job) (rate({__name__=~".+_http_request_errors_total",job=~"zentrix-.+|.*-svc"}[5m]))
-              /
-              clamp_min(sum by (job) (rate({__name__=~".+_http_requests_total",job=~"zentrix-.+|.*-svc"}[5m])), 0.001)
-            ) > 0.05
-          )
-          or
-          (
-            (
-              sum by (job) (rate(http_requests_total{job=~"zentrix-.+|.*-svc",status=~"5.."}[5m]))
-              /
-              clamp_min(sum by (job) (rate(http_requests_total{job=~"zentrix-.+|.*-svc"}[5m])), 0.001)
-            ) > 0.05
-          )
+            sum by (job) (rate({__name__=~".+_http_request_errors_total",job=~"zentrix-.+|.*-svc",env!="staging"}[5m]))
+            /
+            clamp_min(sum by (job) (rate({__name__=~".+_http_requests_total",job=~"zentrix-.+|.*-svc",env!="staging"}[5m])), 0.001)
+          ) > 0.05
         for: 10m
         labels:
           severity: critical
@@ -37,11 +27,9 @@ groups:
 
       - alert: ServiceHighLatencyP99
         expr: |
-          (
-            histogram_quantile(0.99, sum by (le, job) (
-              rate({__name__=~".+_http_request_duration_seconds_bucket|http_request_duration_seconds_bucket",job=~"zentrix-.+|.*-svc"}[5m])
-            ))
-          ) > 1.0
+          histogram_quantile(0.99, sum by (le, job) (
+            rate({__name__=~".+_http_request_duration_seconds_bucket",job=~"zentrix-.+|.*-svc",env!="staging"}[5m])
+          )) > 1.0
         for: 5m
         labels:
           severity: warning
@@ -53,7 +41,7 @@ groups:
     interval: 30s
     rules:
       - alert: GoroutineLeakSuspected
-        expr: go_goroutines{job=~"zentrix-.+|.*-svc"} > 5000
+        expr: go_goroutines{job=~"zentrix-.+|.*-svc",env!="staging"} > 5000
         for: 10m
         labels:
           severity: warning
@@ -62,7 +50,7 @@ groups:
           description: "Goroutine count for {{ $labels.instance }} has stayed above 5,000 for 10 minutes."
 
       - alert: ServiceMemoryHigh
-        expr: process_resident_memory_bytes{job=~"zentrix-.+|.*-svc"} > 419430400
+        expr: process_resident_memory_bytes{job=~"zentrix-.+|.*-svc",env!="staging"} > 419430400
         for: 10m
         labels:
           severity: warning
@@ -74,7 +62,7 @@ groups:
     interval: 30s
     rules:
       - alert: OutboxBacklogHigh
-        expr: sum by (service) (outbox_pending_messages) > 1000
+        expr: sum by (service) (outbox_pending_messages{env!="staging"}) > 1000
         for: 10m
         labels:
           severity: warning
@@ -83,7 +71,7 @@ groups:
           description: "More than 1,000 unpublished outbox messages remain pending for 10 minutes in {{ $labels.service }}."
 
       - alert: OutboxOldestMessageStale
-        expr: max by (service) (outbox_oldest_pending_age_seconds) > 300
+        expr: max by (service) (outbox_oldest_pending_age_seconds{env!="staging"}) > 300
         for: 5m
         labels:
           severity: critical
@@ -95,7 +83,7 @@ groups:
     interval: 30s
     rules:
       - alert: ReconciliationMismatchDetected
-        expr: reconciliation_mismatch_count > 0
+        expr: reconciliation_mismatch_count{env!="staging"} > 0
         for: 3m
         labels:
           severity: critical
@@ -104,7 +92,7 @@ groups:
           description: "{{ $value }} balance or transaction reconciliation mismatches reported for {{ $labels.service }}."
 
       - alert: NegativeWalletBalanceDetected
-        expr: wallet_negative_balances_count > 0
+        expr: wallet_negative_balances_count{env!="staging"} > 0
         for: 1m
         labels:
           severity: critical
@@ -113,7 +101,7 @@ groups:
           description: "Integrity violation: {{ $value }} wallet accounts with negative balance detected in ledger."
 
       - alert: PayoutStuckPendingHigh
-        expr: payout_stuck_pending_count > 10
+        expr: payout_stuck_pending_count{env!="staging"} > 10
         for: 10m
         labels:
           severity: warning
@@ -127,20 +115,10 @@ groups:
       - alert: DatabasePoolNearCapacity
         expr: |
           (
-            (
-              db_pool_connections{state="in_use"}
-              /
-              clamp_min(db_pool_max_connections, 1)
-            ) > 0.85
-          )
-          or
-          (
-            (
-              go_sql_db_connections_in_use
-              /
-              clamp_min(go_sql_db_connections_max_open, 1)
-            ) > 0.85
-          )
+            db_pool_connections{state="in_use",env!="staging"}
+            /
+            clamp_min(db_pool_max_connections{env!="staging"}, 1)
+          ) > 0.85
         for: 10m
         labels:
           severity: warning
@@ -149,10 +127,7 @@ groups:
           description: "More than 85% of PostgreSQL database pool connections have been in use for 10 minutes."
 
       - alert: DatabasePoolWaitsHigh
-        expr: |
-          rate(db_pool_wait_count_total[5m]) > 5
-          or
-          rate(go_sql_db_connections_wait_count_total[5m]) > 5
+        expr: rate(db_pool_wait_count_total{env!="staging"}[5m]) > 5
         for: 10m
         labels:
           severity: warning

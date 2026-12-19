@@ -2,11 +2,36 @@ global:
   resolve_timeout: 5m
 
 route:
-  group_by: ["alertname", "job", "service"]
+  group_by: ["alertname", "job", "service", "env"]
   group_wait: 10s
   group_interval: 1m
   repeat_interval: 4h
   receiver: "telegram-ops"
+  routes:
+    - matchers:
+        - env="staging"
+      receiver: "telegram-staging"
+      repeat_interval: 12h
+    - matchers:
+        - severity="critical"
+      receiver: "telegram-ops"
+      repeat_interval: 1h
+    - matchers:
+        - severity="warning"
+      receiver: "telegram-ops"
+      repeat_interval: 4h
+
+inhibit_rules:
+  - source_matchers:
+      - alertname="ServiceUnavailable"
+    target_matchers:
+      - alertname=~"ServiceHighErrorRate|ServiceHighLatencyP99|GoroutineLeakSuspected|ServiceMemoryHigh"
+    equal: ["job"]
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal: ["alertname", "job", "service"]
 
 receivers:
   - name: "telegram-ops"
@@ -16,8 +41,24 @@ receivers:
         parse_mode: "HTML"
         send_resolved: true
         message: |
-          {{ if eq .Status "firing" }}🚨 <b>ALERT FIRING</b>{{ else }}✅ <b>RESOLVED</b>{{ end }}
+          {{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}🔴 <b>CRITICAL FIRING</b>{{ else }}🟡 <b>WARNING FIRING</b>{{ end }}{{ else }}✅ <b>RESOLVED</b>{{ end }}
           <b>Alert:</b> {{ .CommonLabels.alertname }} ({{ if .CommonLabels.severity }}{{ .CommonLabels.severity }}{{ else }}unknown{{ end }})
+          <b>Env:</b> {{ if .CommonLabels.env }}{{ .CommonLabels.env }}{{ else }}production{{ end }}
+          <b>Service:</b> {{ if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}
+          {{ range .Alerts }}
+          • <b>{{ .Annotations.summary }}</b>
+            {{ .Annotations.description }}
+          {{ end }}
+
+  - name: "telegram-staging"
+    telegram_configs:
+      - bot_token: "__TELEGRAM_BOT_TOKEN__"
+        chat_id: __TELEGRAM_ADMIN_CHAT_ID__
+        parse_mode: "HTML"
+        send_resolved: true
+        message: |
+          {{ if eq .Status "firing" }}🧪 <b>[STAGING] FIRING</b>{{ else }}✅ <b>[STAGING] RESOLVED</b>{{ end }}
+          <b>Alert:</b> {{ .CommonLabels.alertname }} ({{ if .CommonLabels.severity }}{{ .CommonLabels.severity }}{{ else }}warning{{ end }})
           <b>Service:</b> {{ if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}
           {{ range .Alerts }}
           • <b>{{ .Annotations.summary }}</b>

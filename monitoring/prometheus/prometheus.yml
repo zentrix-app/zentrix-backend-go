@@ -5,6 +5,8 @@ global:
 
 rule_files:
   - /etc/prometheus/production-alerts.yml
+  - /etc/prometheus/host-alerts.yml
+  - /etc/prometheus/infra-alerts.yml
 
 alerting:
   alertmanagers:
@@ -29,9 +31,75 @@ scrape_configs:
       - targets: ["postgres-exporter:9187"]
         labels:
           service: "postgres"
+          env: "production"
 
   - job_name: redis-exporter
     static_configs:
       - targets: ["redis-exporter:9121"]
         labels:
           service: "redis"
+          env: "production"
+
+  - job_name: node-exporter
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels:
+          service: "vps-host"
+          env: "host"
+
+  - job_name: cadvisor
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["cadvisor:8080"]
+        labels:
+          service: "docker-host"
+          env: "host"
+
+  - job_name: blackbox-http
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - http://ingress:8000/health
+        labels:
+          service: "zentrix-ingress"
+          env: "production"
+          layer: "internal"
+      - targets:
+          - http://ingress-staging:8001/health
+        labels:
+          service: "zentrix-staging-ingress"
+          env: "staging"
+          layer: "internal"
+      - targets:
+          - https://api.zentrix.cash/health
+        labels:
+          service: "zentrix-api-public"
+          env: "production"
+          layer: "external"
+      - targets:
+          - https://staging-api.zentrix.cash/health
+        labels:
+          service: "zentrix-staging-api-public"
+          env: "staging"
+          layer: "external"
+      - targets:
+          - https://broker-origin.zentrix.cash/health
+        labels:
+          service: "zentrix-broker-sim"
+          env: "staging"
+          layer: "external"
+      - targets:
+          - https://broker.zentrix.cash/.well-known/openid-configuration
+        labels:
+          service: "zentrix-broker-oidc"
+          env: "staging"
+          layer: "external"
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
