@@ -196,6 +196,7 @@ func wire(
 	userWalletRepo := repository.NewUserWalletRepository(db)
 	walletOtpRepo := repository.NewWalletOtpRepository(db)
 	userRepo := repository.NewUserRepository(db)
+	autoWithdrawRepo := repository.NewAutoWithdrawRepository(db)
 	outboxRepo := database.NewOutboxRepository(db)
 
 	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo)
@@ -204,14 +205,16 @@ func wire(
 	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
 	payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo)
 	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, walletRepo)
+	autoWithdrawSvc := service.NewAutoWithdrawService(autoWithdrawRepo, userWalletRepo, service.DefaultMaxWithdrawal)
 
 	m.handlers = &http.Handlers{
-		TradeHandler:      http.NewTradeHandler(appLogger, affiliateSvc),
-		TradeQueryHandler: http.NewTradeQueryHandler(appLogger, tradeQuerySvc),
-		TreeHandler:       http.NewTreeHandler(appLogger, treeSvc),
-		AgreementHandler:  http.NewAgreementHandler(appLogger, agreementSvc),
-		WalletHandler:     http.NewWalletHandler(appLogger, walletSvc, payoutWalletSvc),
-		WithdrawalHandler: http.NewWithdrawalHandler(appLogger, walletSvc),
+		TradeHandler:        http.NewTradeHandler(appLogger, affiliateSvc),
+		TradeQueryHandler:   http.NewTradeQueryHandler(appLogger, tradeQuerySvc),
+		TreeHandler:         http.NewTreeHandler(appLogger, treeSvc),
+		AgreementHandler:    http.NewAgreementHandler(appLogger, agreementSvc),
+		WalletHandler:       http.NewWalletHandler(appLogger, walletSvc, payoutWalletSvc),
+		WithdrawalHandler:   http.NewWithdrawalHandler(appLogger, walletSvc),
+		AutoWithdrawHandler: http.NewAutoWithdrawHandler(appLogger, autoWithdrawSvc),
 	}
 	m.tenantUserRepo = tenantUserRepo
 

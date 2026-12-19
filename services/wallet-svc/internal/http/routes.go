@@ -15,12 +15,13 @@ import (
 )
 
 type Handlers struct {
-	TradeHandler      *TradeHandler
-	TradeQueryHandler *TradeQueryHandler
-	TreeHandler       *TreeHandler
-	AgreementHandler  *AgreementHandler
-	WalletHandler     *WalletHandler
-	WithdrawalHandler *WithdrawalHandler
+	TradeHandler        *TradeHandler
+	TradeQueryHandler   *TradeQueryHandler
+	TreeHandler         *TreeHandler
+	AgreementHandler    *AgreementHandler
+	WalletHandler       *WalletHandler
+	WithdrawalHandler   *WithdrawalHandler
+	AutoWithdrawHandler *AutoWithdrawHandler
 }
 
 func SetupRoutes(
@@ -68,6 +69,11 @@ func SetupRoutes(
 	wallet.POST("/withdrawals/request", h.WithdrawalHandler.RequestWithdrawal, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
 	wallet.POST("/withdrawals/:id/confirm", h.WithdrawalHandler.ConfirmWithdrawal, mw.RequireAdmin())
 	wallet.POST("/withdrawals/:id/fail", h.WithdrawalHandler.FailWithdrawal, mw.RequireAdmin())
+
+	if h.AutoWithdrawHandler != nil {
+		wallet.GET("/auto-withdraw/:tenantId/:tenantUserId", h.AutoWithdrawHandler.GetConfig, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
+		wallet.PUT("/auto-withdraw", h.AutoWithdrawHandler.UpdateConfig, mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
+	}
 
 	if h.TradeQueryHandler != nil {
 		wallet.GET("/trades", h.TradeQueryHandler.ListTradesDefault)
