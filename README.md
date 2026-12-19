@@ -73,7 +73,7 @@ Dự án được cấu trúc theo mô hình **Go Workspaces (`go.work`)** gồm
 - `services/payout-svc`: Module xử lý rút tiền on-chain USDT BEP-20 và background worker giám sát 15 block confirmation.
 - `services/notification-svc`: Module gửi thông báo email / OTP và in-app notification inbox qua in-process event.
 - `cmd/migrate`: Công cụ CLI thực thi database migration độc lập (`bin/migrate`).
-- `migrations`: Bộ mã nguồn SQL migration có checksum (`000001_init.up.sql` với 17 bảng baseline và `000002_user_notifications.up.sql`).
+- `migrations`: Bộ mã nguồn SQL migration có checksum (`000001_init.up.sql` với 17 bảng baseline, `000002_user_notifications.up.sql` thêm `user_notifications` — tổng cộng 18 bảng, và `000003_outbox_lease.up.sql` bổ sung cột `locked_until` + index lease cho `outbox_messages`).
 
 *(Ghi chú: Tầng tích hợp sàn giao dịch và giả lập trước đây — `broker-svc` và `broker-sim` — đã được tách sang repository `zentrix-broker` độc lập. Mỗi service trong `services/` vẫn giữ entrypoint `cmd/main.go` độc lập phục vụ nhu cầu debug hoặc cô lập lỗi module trong môi trường dev).*
 
@@ -81,8 +81,8 @@ Dự án được cấu trúc theo mô hình **Go Workspaces (`go.work`)** gồm
 
 ## ⚡ 2. Cơ chế hoạt động cốt lõi (Operational Mechanisms)
 
-### 2.1. Cơ chế Transactional Outbox Pattern & In-Process Event Dispatching
-Để loại bỏ triệt để rủi ro **Dual-write Problem** (dữ liệu ghi vào database thành công nhưng lỗi truyền phát làm mất sự kiện, gây sai lệch số dư), hệ thống triển khai chặt chẽ mô hình **Transactional Outbox** kết hợp cùng In-Memory EventBus (`messaging.MemoryBus`):
+### 2.1. Cơ chế Transactional Outbox Pattern (Lease-Based) & In-Process Event Dispatching
+Để loại bỏ triệt để rủi ro **Dual-write Problem** (dữ liệu ghi vào database thành công nhưng lỗi truyền phát làm mất sự kiện, gây sai lệch số dư) và tránh giữ DB transaction/row lock qua external I/O (RPC, SMTP, Telegram), hệ thống triển khai mô hình **Transactional Outbox với short-lived lease (`locked_until`)** kết hợp cùng In-Memory EventBus (`messaging.MemoryBus`):
 
 ```mermaid
 sequenceDiagram
@@ -100,18 +100,21 @@ sequenceDiagram
     Note over Service,DB: Mở Database Transaction (txCtx)
     Service->>DB: Khóa bi quan & trừ số dư ví (SELECT ... FOR UPDATE)
     Service->>DB: Tạo bản ghi yêu cầu rút tiền (INSERT INTO withdrawals)
-    Service->>DB: Ghi bản ghi sự kiện (INSERT INTO outbox_messages: status='pending')
+    Service->>DB: Ghi bản ghi sự kiện (INSERT INTO outbox_messages: status='PENDING')
     Note over Service,DB: Commit Transaction đồng thời (Atomicity)
     Service-->>Handler: Phản hồi tạo lệnh thành công (201 Created)
     Handler-->>Client: Trả về Withdrawal ID
 
     loop Định kỳ mỗi Polling Interval
-        Worker->>DB: SELECT * FROM outbox_messages WHERE status='pending' FOR UPDATE SKIP LOCKED LIMIT 50
+        Note over Worker,DB: Tx ngắn: Claim batch & gán lease
+        Worker->>DB: SELECT ... WHERE status='PENDING' AND (locked_until IS NULL OR locked_until <= NOW()) FOR UPDATE SKIP LOCKED
+        Worker->>DB: UPDATE outbox_messages SET locked_until = leaseUntil WHERE id = ANY($ids)
+        Note over Worker,DB: Commit Tx giải phóng lock trước khi dispatch
         Worker->>Bus: Dispatch sự kiện vào topic 'withdrawals-requested'
         alt Dispatch EventBus thành công
-            Worker->>DB: UPDATE outbox_messages SET status='published', published_at=NOW()
+            Worker->>DB: UPDATE outbox_messages SET status='PUBLISHED', published_at=NOW(), last_error=NULL, locked_until=NULL
         else Dispatch EventBus thất bại
-            Worker->>DB: Tăng retry_count, tính toán exponential backoff
+            Worker->>DB: UPDATE outbox_messages SET retry_count=retry_count+1, last_error=..., locked_until=NULL
         end
     end
 
@@ -120,7 +123,7 @@ sequenceDiagram
 
 - **Nguyên lý bảo đảm**:
   1. Trừ số dư và ghi nhận `outbox_messages` xảy ra trong cùng một transaction `txCtx`.
-  2. `OutboxWorker` độc lập sử dụng câu lệnh `SELECT ... FOR UPDATE SKIP LOCKED` để đọc và dispatch trực tiếp vào `messaging.MemoryBus` in-process với độ trễ micro-giây, zero network overhead.
+  2. `OutboxWorker` (`pkg/core/database/outbox.go`) claim batch bằng `FOR UPDATE SKIP LOCKED`, gán lease `locked_until` rồi **commit ngay** để không giữ lock khi thực hiện I/O bên ngoài. Index một phần `ix_outbox_messages_lease` (`000003_outbox_lease.up.sql`) tối ưu truy vấn claim.
   3. Consumer xử lý với cơ chế **Idempotency Guard**: kiểm tra trạng thái trước khi thực thi để bảo đảm tính đúng đắn theo chuẩn *At-least-once Delivery*.
 
 ### 2.2. Xác thực và Bảo vệ Gateway (Security & Auth Model)
@@ -143,10 +146,24 @@ sequenceDiagram
 - **Bảo toàn phần dư**: Phần dư thập phân sau phép chia cây hoa hồng 3 cấp ($F_0 \rightarrow F_1 \rightarrow F_2$) luôn được dồn về cho bên chia cấp trên ($F_0$ hoặc $F_1$) để bảo đảm tổng chi trả đúng bằng tổng tiền sàn trích xuất: $\sum Rebate = P$.
 - **Cơ chế Clawback (Truy thu hoa hồng)**: Khi sàn hủy giao dịch hoặc phát hiện gian lận, `zentrix-broker` hoặc hệ thống quản trị gọi `/api/v1/wallet/trades/clawback`. Hệ thống cho phép số dư ví âm tạm thời để ghi nhận nợ nếu số dư khả dụng không đủ, đồng thời khóa yêu cầu rút tiền cho đến khi số dư dương trở lại.
 
-### 2.4. Vòng đời rút tiền Blockchain (Payout Lifecycle)
+### 2.4. Luồng Trade Ingest, Hoa hồng F0/F1/F2 & Vòng đời rút tiền Blockchain
+
+```mermaid
+flowchart LR
+    Broker["zentrix-broker\n(Webhook / Daily Statement)"] -->|"POST /api/v1/wallet/trades/ingest\nhoặc /trades/clawback"| Wallet["wallet-svc\nNUMERIC(20,6) floor 6 decimals"]
+    Wallet --> Split["Phân bổ F0 -> F1 -> F2\n(Phần dư dồn về cấp trên)"]
+    Split --> UserReq["User rút USDT BEP-20\n(Phí cố định 0.2 USDT)"]
+    UserReq --> Outbox["Outbox Table\n(locked_until lease)"]
+    Outbox -->|"withdrawals-requested"| Bus{{"messaging.MemoryBus"}}
+    Bus --> Payout["payout-svc\nKý tx từ Hot Wallet"]
+    Payout --> Vault["ZentrixRebateVault\n(BSC / Anvil local RPC)"]
+    Vault -->|"Poller 15 blocks confirm"| Status["withdrawals-status-updated"]
+    Status -->|"COMPLETED / FAILED (refund)"| Wallet & Notify["notification-svc\n(Email / In-App Inbox)"]
+```
+
 1. User gửi yêu cầu rút USDT BEP-20 qua `/api/v1/wallet/withdrawals/request` (tỷ giá 1 USD = 1 USDT, phí rút cố định 0.2 USDT).
 2. `wallet` trừ số dư khả dụng, ghi nhận Outbox message vào bảng `outbox_messages` trong cùng database transaction.
-3. Outbox worker dispatch sự kiện `withdrawals-requested` vào In-Memory EventBus (`messaging.MemoryBus`).
+3. Outbox worker claim theo lease `locked_until` và dispatch sự kiện `withdrawals-requested` vào In-Memory EventBus (`messaging.MemoryBus`).
 4. `payout` subscriber nhận sự kiện in-process, xác thực địa chỉ ví EVM hợp lệ và kiểm tra Idempotency.
 5. Hot Wallet ký và phát sóng giao dịch lên mạng blockchain BNB Smart Chain (hỗ trợ Anvil local RPC khi dev).
 6. Background Poller liên tục kiểm tra trạng thái giao dịch cho đến khi đủ **15 block confirmations**.
@@ -162,7 +179,7 @@ sequenceDiagram
 | **ADR 02** | **Echo v4 Framework** | GoFiber v2 | GoFiber dựa trên `valyala/fasthttp` không tuân thủ chuẩn `net/http` của Go, gây xung đột thư viện đo lường và khó viết integration test. Echo v4 chuẩn `net/http`, memory profile ổn định và tích hợp mượt mà với `echo-swagger`. |
 | **ADR 03** | **In-Memory EventBus (`messaging.MemoryBus`) & Modular Monolith** | Apache Kafka KRaft / Microservice IPC mạng | Kafka KRaft tiêu tốn ~1.8GB RAM VPS, độ trễ serialize mạng và gánh nặng vận hành cluster. In-Memory EventBus kết hợp cùng Transactional Outbox trong tiến trình Monoservice duy nhất mang lại hiệu năng tối đa (độ trễ micro-giây), zero event loss và tiết kiệm tài nguyên hạ tầng. |
 | **ADR 04** | **Explicit Manual DI** | Google Wire | Google Wire cần chạy lệnh sinh code `wire_gen.go` mỗi khi đổi dependency, dễ gãy CI/CD. Manual DI (`services/*/module/module.go`, chạy qua `pkg/core/app`) hoàn toàn minh bạch, dễ debug và tường minh luồng khởi tạo. |
-| **ADR 05** | **Consolidated Baseline + Checksummed SQL Migrations** | ORM AutoMigrate | Gom 17 bảng lõi vào `000001_init.up.sql` và bổ sung có kiểm soát (`000002_user_notifications.up.sql`) qua `cmd/migrate` giúp đơn giản hóa bootstrap môi trường mới và kiểm soát tính toàn vẹn schema bằng checksum. |
+| **ADR 05** | **Consolidated Baseline + Checksummed SQL Migrations** | ORM AutoMigrate | Gom 17 bảng lõi vào `000001_init.up.sql` và bổ sung có kiểm soát (`000002_user_notifications.up.sql`, `000003_outbox_lease.up.sql`) qua `cmd/migrate` giúp đơn giản hóa bootstrap môi trường mới và kiểm soát tính toàn vẹn schema bằng checksum. |
 
 ---
 
@@ -281,6 +298,8 @@ make hawk HAWK_FLAGS="-enable-groups=concurrency"
 - **CI Pipeline (`.github/workflows/ci.yml`)**: Tự động chạy khi push/PR vào `master` và `dev` (`lint`, `hawk`, `unit-tests`, `postgres-integration-tests`, `build-binaries`, `compile-check`).
 - **Auto-Deploy Staging (`.github/workflows/deploy-staging.yml`)**: Tự động build image `zentrix-server` & `zentrix-migrate` lên GHCR và triển khai lên Staging VPS (`scripts/deploy-staging.sh`) khi CI trên nhánh `dev` pass.
 - **Auto-Deploy Production Blue/Green (`.github/workflows/deploy-production.yml`)**: Tự động build image & triển khai zero-downtime Blue/Green lên Production VPS (`scripts/deploy.sh`) khi CI trên nhánh `master` pass hoặc khi push tag `v*`.
+- **Security Hygiene (`.github/workflows/security-hygiene.yml`)**: Kiểm tra bảo mật & hygiene tự động cho repository.
+- **Tech Radar (`.github/workflows/tech-radar.yml`)**: Thu thập context & phân tích kỹ thuật định kỳ qua `scripts/tech-radar/`.
 - **Tài liệu chi tiết**:
   - Business Specs & Broker Contract: [`docs/business/`](./docs/business/)
   - Database Schema Docs: [`docs/database/`](./docs/database/)
