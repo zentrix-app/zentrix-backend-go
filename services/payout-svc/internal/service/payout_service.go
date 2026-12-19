@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"time"
 
 	"github.com/google/uuid"
@@ -162,6 +163,7 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 			GrossAmount:  req.Amount,
 			NetAmount:    req.ReceiveAmount,
 			Fee:          req.Fee,
+			Expiry:       big.NewInt(now.Add(s.payoutDeadline()).Unix()),
 		})
 		if err != nil {
 			s.logger.Error("sign payout failed", logger.String("withdrawal_id", req.WithdrawalID.String()), logger.Error(err))
@@ -332,6 +334,11 @@ func (s *payoutService) confirm(ctx context.Context, p *entity.TrackedPayout, bl
 			"tx_hash":        p.TxHash,
 		},
 	})
+}
+
+// payoutDeadline is half the confirmation timeout, so a payout sent to review can no longer be mined.
+func (s *payoutService) payoutDeadline() time.Duration {
+	return s.timeout / 2
 }
 
 func (s *payoutService) needsReview(ctx context.Context, p *entity.TrackedPayout, now time.Time) error {

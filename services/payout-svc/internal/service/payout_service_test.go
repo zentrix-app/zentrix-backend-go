@@ -22,6 +22,7 @@ type mockChainClient struct {
 	broadcastFn  func(ctx context.Context, tx *blockchain.SignedTx) error
 	getReceiptFn func(ctx context.Context, txHash string) (blockchain.Receipt, error)
 	balanceFn    func(ctx context.Context) (decimal.Decimal, decimal.Decimal, error)
+	lastPayout   *blockchain.PayoutRequest
 }
 
 func (m *mockChainClient) SignTransfer(ctx context.Context, toAddress string, amount decimal.Decimal) (*blockchain.SignedTx, error) {
@@ -32,6 +33,7 @@ func (m *mockChainClient) SignTransfer(ctx context.Context, toAddress string, am
 }
 
 func (m *mockChainClient) SignPayout(ctx context.Context, req blockchain.PayoutRequest) (*blockchain.SignedTx, error) {
+	m.lastPayout = &req
 	if m.signFn != nil {
 		return m.signFn(ctx, req.ToAddress, req.NetAmount)
 	}
@@ -125,6 +127,25 @@ func TestPayoutService_ProcessWithdrawalRequest_Success(t *testing.T) {
 	}
 	if outbox.saved[0].Topic != contracts.TopicWithdrawalsStatusUpdated {
 		t.Errorf("expected topic %s, got %s", contracts.TopicWithdrawalsStatusUpdated, outbox.saved[0].Topic)
+	}
+}
+
+func TestPayoutService_ProcessWithdrawalRequest_DeadlineBeforeReview(t *testing.T) {
+	repo := testutil.NewMockPayoutRepository()
+	chain := &mockChainClient{}
+	svc := newTestPayoutService(repo, chain, &mockOutboxRepository{})
+
+	before := time.Now()
+	if err := svc.ProcessWithdrawalRequest(context.Background(), makeWithdrawalRequest()); err != nil {
+		t.Fatalf("expected nil error, got %v", err)
+	}
+	if chain.lastPayout == nil || chain.lastPayout.Expiry == nil {
+		t.Fatal("payout signed without a deadline")
+	}
+	deadline := time.Unix(chain.lastPayout.Expiry.Int64(), 0)
+	// The tx must expire before the 2h confirmation timeout sends it to review.
+	if !deadline.After(before) || !deadline.Before(before.Add(2*time.Hour)) {
+		t.Errorf("deadline %s not within (now, now+timeout)", deadline)
 	}
 }
 

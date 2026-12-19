@@ -37,12 +37,13 @@ type Module struct {
 	sub        messaging.Subscriber
 
 	// Nil in degraded mode (no database): no routes are served, so probes fail.
-	handlers         *http.Handlers
-	tenantUserRepo   repository.TenantUserRepository
-	outboxWorker     *database.OutboxWorker
-	notifyWorker     *database.OutboxWorker
-	tradeWorker      *worker.TradeIngestionWorker
-	withdrawalWorker *worker.WithdrawalStatusWorker
+	handlers           *http.Handlers
+	tenantUserRepo     repository.TenantUserRepository
+	outboxWorker       *database.OutboxWorker
+	notifyWorker       *database.OutboxWorker
+	brokerOutboxWorker *database.OutboxWorker
+	tradeWorker        *worker.TradeIngestionWorker
+	withdrawalWorker   *worker.WithdrawalStatusWorker
 }
 
 var _ app.Module = (*Module)(nil)
@@ -195,6 +196,7 @@ func wire(
 	userWalletRepo := repository.NewUserWalletRepository(db)
 	walletOtpRepo := repository.NewWalletOtpRepository(db)
 	userRepo := repository.NewUserRepository(db)
+	autoWithdrawRepo := repository.NewAutoWithdrawRepository(db)
 	outboxRepo := database.NewOutboxRepository(db)
 
 	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo)
@@ -203,19 +205,23 @@ func wire(
 	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
 	payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo)
 	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, walletRepo)
+	autoWithdrawSvc := service.NewAutoWithdrawService(autoWithdrawRepo, userWalletRepo, service.DefaultMaxWithdrawal)
 
 	m.handlers = &http.Handlers{
-		TradeHandler:      http.NewTradeHandler(appLogger, affiliateSvc),
-		TradeQueryHandler: http.NewTradeQueryHandler(appLogger, tradeQuerySvc),
-		TreeHandler:       http.NewTreeHandler(appLogger, treeSvc),
-		AgreementHandler:  http.NewAgreementHandler(appLogger, agreementSvc),
-		WalletHandler:     http.NewWalletHandler(appLogger, walletSvc, payoutWalletSvc),
-		WithdrawalHandler: http.NewWithdrawalHandler(appLogger, walletSvc),
+		TradeHandler:        http.NewTradeHandler(appLogger, affiliateSvc),
+		TradeQueryHandler:   http.NewTradeQueryHandler(appLogger, tradeQuerySvc),
+		TreeHandler:         http.NewTreeHandler(appLogger, treeSvc),
+		AgreementHandler:    http.NewAgreementHandler(appLogger, agreementSvc),
+		WalletHandler:       http.NewWalletHandler(appLogger, walletSvc, payoutWalletSvc),
+		WithdrawalHandler:   http.NewWithdrawalHandler(appLogger, walletSvc),
+		AutoWithdrawHandler: http.NewAutoWithdrawHandler(appLogger, autoWithdrawSvc),
 	}
 	m.tenantUserRepo = tenantUserRepo
 
 	m.outboxWorker = database.NewOutboxWorker(contracts.ServiceWallet, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.notifyWorker = database.NewOutboxWorker(service.NotificationOutboxService, outboxRepo, pub, metrics, appLogger, 1*time.Second)
+	// Dispatch rebate events persisted by standalone broker-svc onto this process's bus.
+	m.brokerOutboxWorker = database.NewOutboxWorker(contracts.ServiceBroker, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
 	return m
@@ -252,11 +258,16 @@ func (m *Module) Start(ctx context.Context) error {
 	if err := m.withdrawalWorker.Start(ctx); err != nil {
 		return fmt.Errorf("start withdrawal worker: %w", err)
 	}
+	// Start after tradeWorker subscribes so synchronous MemoryBus dispatch never misses the first batch.
+	m.brokerOutboxWorker.Start(ctx)
 	return nil
 }
 
 // Stop drains the outbox before closing the bus it publishes to.
 func (m *Module) Stop(context.Context) error {
+	if m.brokerOutboxWorker != nil {
+		m.brokerOutboxWorker.Stop()
+	}
 	if m.outboxWorker != nil {
 		m.outboxWorker.Stop()
 	}

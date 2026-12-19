@@ -88,32 +88,7 @@ func main() {
 		logger.String("dbname", dbConfig.DBName),
 	)
 
-	// Ensure active tenant from ENV exists in database (Single-Broker white-label model)
-	tenantIDStr := getEnv("TENANT_ID", "00000000-0000-0000-0000-000000005101")
-	brokerCode := strings.ToLower(getEnv("BROKER_CODE", "sim"))
-	brokerName := getEnv("BROKER_NAME", "Zentrix Exchange")
-	if tenantID, err := uuid.Parse(tenantIDStr); err == nil {
-		var existingID uuid.UUID
-		err := sharedPool.QueryRow(initCtx, "SELECT id FROM tenants WHERE LOWER(code) = LOWER($1)", brokerCode).Scan(&existingID)
-		if err == nil && existingID != tenantID {
-			_, _ = sharedPool.Exec(initCtx, "UPDATE tenants SET code = code || '-archived-' || SUBSTRING(id::text, 1, 8) WHERE id = $1", existingID)
-		}
-		_, err = sharedPool.Exec(initCtx, `
-			INSERT INTO tenants (id, code, name, status, created_at, updated_at)
-			VALUES ($1, $2, $3, 'ACTIVE', NOW(), NOW())
-			ON CONFLICT (id) DO UPDATE
-			SET code = EXCLUDED.code, name = EXCLUDED.name, updated_at = NOW();
-		`, tenantID, brokerCode, brokerName)
-		if err != nil {
-			appLogger.Warn("failed to bootstrap tenant from ENV", logger.Error(err))
-		} else {
-			appLogger.Info("bootstrapped active tenant from ENV",
-				logger.String("tenant_id", tenantIDStr),
-				logger.String("broker_code", brokerCode),
-				logger.String("broker_name", brokerName),
-			)
-		}
-	}
+	bootstrapTenant(initCtx, sharedPool, resolveTenantBootstrap(appEnv), appLogger)
 
 	sharedBus := messaging.NewMemoryBus(appLogger).WithOptions(
 		messaging.WithSyncDispatch(true),
@@ -355,6 +330,104 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
 
 func (s *swaggerPortalModuleWrapper) Start(context.Context) error { return nil }
 func (s *swaggerPortalModuleWrapper) Stop(context.Context) error  { return nil }
+
+const (
+	defaultSimTenantID    = "00000000-0000-0000-0000-000000005101"
+	defaultSimBrokerCode  = "sim"
+	defaultSimBrokerName  = "Zentrix Exchange"
+	defaultSimLocalIssuer = "http://localhost:9100"
+	defaultSimStagIssuer  = "https://broker.zentrix.cash"
+	defaultSimClientID    = "zentrix-local"
+)
+
+type tenantBootstrapConfig struct {
+	TenantID           uuid.UUID
+	BrokerCode         string
+	BrokerName         string
+	SSOIssuer          string
+	SSOClientID        string
+	SSOClientSecretEnc string
+	Valid              bool
+}
+
+// resolveTenantBootstrap resolves the active tenant and OIDC SSO settings from ENV.
+// In non-production environments using the simulator broker ("sim"), it fills safe
+// defaults when SSO_ISSUER / SSO_CLIENT_ID are omitted so fresh staging/local DBs
+// can complete SSO without manual SQL seeding.
+func resolveTenantBootstrap(appEnv string) tenantBootstrapConfig {
+	tenantIDStr := strings.TrimSpace(getEnv("TENANT_ID", defaultSimTenantID))
+	tenantID, err := uuid.Parse(tenantIDStr)
+	if err != nil {
+		return tenantBootstrapConfig{}
+	}
+
+	brokerCode := strings.ToLower(strings.TrimSpace(getEnv("BROKER_CODE", defaultSimBrokerCode)))
+	brokerName := strings.TrimSpace(getEnv("BROKER_NAME", defaultSimBrokerName))
+	ssoIssuer := strings.TrimSpace(getEnv("SSO_ISSUER", ""))
+	ssoClientID := strings.TrimSpace(getEnv("SSO_CLIENT_ID", ""))
+	ssoClientSecretEnc := strings.TrimSpace(getEnv("SSO_CLIENT_SECRET_ENC", ""))
+
+	if brokerCode == defaultSimBrokerCode && !strings.EqualFold(appEnv, "production") {
+		if ssoIssuer == "" {
+			if strings.EqualFold(appEnv, "staging") {
+				ssoIssuer = defaultSimStagIssuer
+			} else {
+				ssoIssuer = defaultSimLocalIssuer
+			}
+		}
+		if ssoClientID == "" {
+			ssoClientID = defaultSimClientID
+		}
+	}
+
+	return tenantBootstrapConfig{
+		TenantID:           tenantID,
+		BrokerCode:         brokerCode,
+		BrokerName:         brokerName,
+		SSOIssuer:          ssoIssuer,
+		SSOClientID:        ssoClientID,
+		SSOClientSecretEnc: ssoClientSecretEnc,
+		Valid:              true,
+	}
+}
+
+// bootstrapTenant ensures the active single-broker tenant row and its SSO settings exist.
+// Empty ENV SSO fields never clobber existing database values.
+func bootstrapTenant(ctx context.Context, pool *pgxpool.Pool, cfg tenantBootstrapConfig, log logger.Logger) {
+	if !cfg.Valid || pool == nil {
+		return
+	}
+
+	var existingID uuid.UUID
+	err := pool.QueryRow(ctx, "SELECT id FROM tenants WHERE LOWER(code) = LOWER($1)", cfg.BrokerCode).Scan(&existingID)
+	if err == nil && existingID != cfg.TenantID {
+		_, _ = pool.Exec(ctx, "UPDATE tenants SET code = code || '-archived-' || SUBSTRING(id::text, 1, 8) WHERE id = $1", existingID)
+	}
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO tenants (id, code, name, status, sso_issuer, sso_client_id, sso_client_secret_enc, created_at, updated_at)
+		VALUES ($1, $2, $3, 'ACTIVE', $4, $5, $6, NOW(), NOW())
+		ON CONFLICT (id) DO UPDATE
+		SET code = EXCLUDED.code,
+		    name = EXCLUDED.name,
+		    sso_issuer = COALESCE(NULLIF(EXCLUDED.sso_issuer, ''), tenants.sso_issuer),
+		    sso_client_id = COALESCE(NULLIF(EXCLUDED.sso_client_id, ''), tenants.sso_client_id),
+		    sso_client_secret_enc = COALESCE(NULLIF(EXCLUDED.sso_client_secret_enc, ''), tenants.sso_client_secret_enc),
+		    updated_at = NOW();
+	`, cfg.TenantID, cfg.BrokerCode, cfg.BrokerName, cfg.SSOIssuer, cfg.SSOClientID, cfg.SSOClientSecretEnc)
+	if err != nil {
+		log.Warn("failed to bootstrap tenant from ENV", logger.Error(err))
+		return
+	}
+
+	log.Info("bootstrapped active tenant from ENV",
+		logger.String("tenant_id", cfg.TenantID.String()),
+		logger.String("broker_code", cfg.BrokerCode),
+		logger.String("broker_name", cfg.BrokerName),
+		logger.String("sso_issuer", cfg.SSOIssuer),
+		logger.String("sso_client_id", cfg.SSOClientID),
+	)
+}
 
 // devDBPassword is the local docker-compose password; production must never use it.
 const devDBPassword = "admin123"
