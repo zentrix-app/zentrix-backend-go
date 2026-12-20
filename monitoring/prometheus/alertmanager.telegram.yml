@@ -43,15 +43,13 @@ receivers:
         send_resolved: true
         message: |
           {{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}🔴 <b>KHẨN CẤP · {{ .CommonLabels.alertname }}</b>{{ else }}🟡 <b>CẢNH BÁO · {{ .CommonLabels.alertname }}</b>{{ end }}{{ else }}✅ <b>ĐÃ KHẮC PHỤC · {{ .CommonLabels.alertname }}</b>{{ end }}
-          {{ range .Alerts }}<b>{{ .Annotations.summary }}</b>
+          {{ range .Alerts }}{{ .Annotations.summary }}
           {{ end }}
           <b>Dịch vụ:</b> <code>{{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}</code> · <b>Môi trường:</b> <code>{{ if .CommonLabels.env }}{{ .CommonLabels.env }}{{ else }}production{{ end }}</code>
-          {{ range .Alerts }}<b>Bắt đầu:</b> {{ .StartsAt.Format "2006-01-02 15:04 UTC" }}
+          {{ range .Alerts }}<b>Bắt đầu:</b> {{ .StartsAt.Local.Format "02/01 15:04" }} (+07)
 
-          <b>Chi tiết kỹ thuật:</b>
-          {{ .Annotations.description }}
+          <b>Chi tiết:</b> {{ .Annotations.description }}
           {{ end }}
-          <b>Kiểm tra:</b> <code>ssh zentrix "docker logs --tail 60 zentrix-server-blue"</code>
 
   - name: "telegram-staging"
     telegram_configs:
@@ -62,12 +60,10 @@ receivers:
         send_resolved: true
         message: |
           {{ if eq .Status "firing" }}🧪 <b>STAGING CẢNH BÁO · {{ .CommonLabels.alertname }}</b>{{ else }}✅ <b>STAGING ĐÃ KHẮC PHỤC · {{ .CommonLabels.alertname }}</b>{{ end }}
-          {{ range .Alerts }}<b>{{ .Annotations.summary }}</b>
+          {{ range .Alerts }}{{ .Annotations.summary }}
           {{ end }}
           <b>Dịch vụ:</b> <code>{{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}</code> · <b>Môi trường:</b> <code>staging</code>
-          {{ range .Alerts }}<b>Bắt đầu:</b> {{ .StartsAt.Format "2006-01-02 15:04 UTC" }}
+          {{ range .Alerts }}<b>Bắt đầu:</b> {{ .StartsAt.Local.Format "02/01 15:04" }} (+07)
 
-          <b>Chi tiết kỹ thuật:</b>
-          {{ .Annotations.description }}
+          <b>Chi tiết:</b> {{ .Annotations.description }}
           {{ end }}
-          <b>Kiểm tra:</b> <code>ssh zentrix "docker logs --tail 60 zentrix-server-staging"</code>
