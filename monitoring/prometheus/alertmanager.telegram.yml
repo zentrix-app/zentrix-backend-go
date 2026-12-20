@@ -42,14 +42,15 @@ receivers:
         parse_mode: "HTML"
         send_resolved: true
         message: |
-          {{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}🔴 <b>CRITICAL FIRING</b>{{ else }}🟡 <b>WARNING FIRING</b>{{ end }}{{ else }}✅ <b>RESOLVED</b>{{ end }}
-          <b>Alert:</b> {{ .CommonLabels.alertname }} ({{ if .CommonLabels.severity }}{{ .CommonLabels.severity }}{{ else }}unknown{{ end }})
-          <b>Env:</b> {{ if .CommonLabels.env }}{{ .CommonLabels.env }}{{ else }}production{{ end }}
-          <b>Service:</b> {{ if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}
-          {{ range .Alerts }}
-          • <b>{{ .Annotations.summary }}</b>
-            {{ .Annotations.description }}
+          {{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}🔴 <b>[KHẨN CẤP] Hệ thống gặp sự cố</b>{{ else }}🟡 <b>[CẢNH BÁO] Cần theo dõi</b>{{ end }}{{ else }}✅ <b>[ĐÃ XỬ LÝ] Sự cố đã kết thúc</b>{{ end }}
+          <b>Dịch vụ:</b> {{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }} ({{ if .CommonLabels.env }}{{ .CommonLabels.env }}{{ else }}production{{ end }})
+          {{ range .Alerts }}• {{ .Annotations.summary }}
           {{ end }}
+          <b>Chi tiết cho Dev (chạm để copy):</b>
+          <pre>alert={{ .CommonLabels.alertname }} | severity={{ if .CommonLabels.severity }}{{ .CommonLabels.severity }}{{ else }}unknown{{ end }} | env={{ if .CommonLabels.env }}{{ .CommonLabels.env }}{{ else }}production{{ end }}
+          {{ range .Alerts }}detail={{ .Annotations.description }}
+          startsAt={{ .StartsAt.Format "2006-01-02 15:04:05 UTC" }}
+          {{ end }}check_cmd=ssh zentrix "docker logs --tail 60 zentrix-server-blue"</pre>
 
   - name: "telegram-staging"
     telegram_configs:
@@ -59,10 +60,12 @@ receivers:
         parse_mode: "HTML"
         send_resolved: true
         message: |
-          {{ if eq .Status "firing" }}🧪 <b>[STAGING] FIRING</b>{{ else }}✅ <b>[STAGING] RESOLVED</b>{{ end }}
-          <b>Alert:</b> {{ .CommonLabels.alertname }} ({{ if .CommonLabels.severity }}{{ .CommonLabels.severity }}{{ else }}warning{{ end }})
-          <b>Service:</b> {{ if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}
-          {{ range .Alerts }}
-          • <b>{{ .Annotations.summary }}</b>
-            {{ .Annotations.description }}
+          {{ if eq .Status "firing" }}🧪 <b>[STAGING - CẢNH BÁO]</b>{{ else }}✅ <b>[STAGING - ĐÃ XỬ LÝ]</b>{{ end }}
+          <b>Dịch vụ:</b> {{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}
+          {{ range .Alerts }}• {{ .Annotations.summary }}
           {{ end }}
+          <b>Chi tiết cho Dev (chạm để copy):</b>
+          <pre>alert={{ .CommonLabels.alertname }} | severity={{ if .CommonLabels.severity }}{{ .CommonLabels.severity }}{{ else }}warning{{ end }} | env=staging
+          {{ range .Alerts }}detail={{ .Annotations.description }}
+          startsAt={{ .StartsAt.Format "2006-01-02 15:04:05 UTC" }}
+          {{ end }}check_cmd=ssh zentrix "docker logs --tail 60 zentrix-server-staging"</pre>
