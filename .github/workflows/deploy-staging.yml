@@ -57,12 +57,14 @@ jobs:
 
       - name: Compute Staging Image Tag
         id: version_calc
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          if [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
           else
-            COMMIT_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
-            SHORT_SHA=$(echo "${COMMIT_SHA}" | cut -c1-7)
+            SHORT_SHA=$(echo "${TARGET_SHA}" | cut -c1-7)
             TAG="stag-${SHORT_SHA}"
           fi
           echo "deploy_tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -178,10 +180,10 @@ jobs:
             ENV_B64="$(printf '%s' "${RAW_ENV_FILE}" | base64 -w0)"
             echo "::add-mask::${ENV_B64}"
             echo "has_env=true" >> "$GITHUB_OUTPUT"
-            echo "ENV_FILE_B64=${ENV_B64}" >> "$GITHUB_ENV"
+            echo "env_b64=${ENV_B64}" >> "$GITHUB_OUTPUT"
           else
             echo "has_env=false" >> "$GITHUB_OUTPUT"
-            echo "ENV_FILE_B64=" >> "$GITHUB_ENV"
+            echo "env_b64=" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Sync Staging .env from GitHub Environment (if configured)
@@ -189,6 +191,7 @@ jobs:
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
         env:
           DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
+          ENV_FILE_B64: ${{ steps.env_payload.outputs.env_b64 }}
         with:
           host: ${{ secrets.STAG_VPS_SSH_HOST || secrets.VPS_SSH_HOST }}
           port: ${{ secrets.STAG_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
