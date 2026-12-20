@@ -3,7 +3,6 @@ package http
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -11,6 +10,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -92,6 +92,25 @@ func (h *TradeQueryHandler) GetTradeDetailByTicket(c echo.Context) error {
 }
 
 // ListTrades handles GET /api/v1/wallet/trades/:tenantId/:tenantUserId
+// @Summary List Trades (Paginated)
+// @Description Returns paginated and optionally filtered trade/clawback history scoped to the viewer.
+// @Tags Trades
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param tenantUserId path string true "Tenant User UUID"
+// @Param page query int false "Page number (1-indexed, default 1)"
+// @Param page_size query int false "Items per page (default 20, max 100)"
+// @Param limit query int false "Pagination limit (legacy, default 20, max 100)"
+// @Param offset query int false "Pagination offset (legacy, default 0)"
+// @Param type query string false "Filter by type (TRADE or CLAWBACK)"
+// @Param status query string false "Filter by status (PENDING, PROCESSED, FAILED)"
+// @Param symbol query string false "Filter by trading symbol (e.g. XAUUSD)"
+// @Param search query string false "Search by ticket / external_transaction_id"
+// @Param from query string false "Filter close_time >= from (RFC3339 or YYYY-MM-DD)"
+// @Param to query string false "Filter close_time < to (RFC3339 or YYYY-MM-DD)"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]dto.TradeListItem} "Trades retrieved"
+// @Router /trades/{tenantId}/{tenantUserId} [get]
 func (h *TradeQueryHandler) ListTrades(c echo.Context) error {
 	tenantID, err := uuid.Parse(c.Param("tenantId"))
 	if err != nil {
@@ -107,6 +126,23 @@ func (h *TradeQueryHandler) ListTrades(c echo.Context) error {
 }
 
 // ListTradesDefault handles GET /api/v1/wallet/trades (viewer from resolveQueryViewer).
+// @Summary List Own Trades (Paginated)
+// @Description Returns paginated and optionally filtered trade/clawback history for the authenticated viewer.
+// @Tags Trades
+// @Produce json
+// @Security BearerAuth
+// @Param page query int false "Page number (1-indexed, default 1)"
+// @Param page_size query int false "Items per page (default 20, max 100)"
+// @Param limit query int false "Pagination limit (legacy, default 20, max 100)"
+// @Param offset query int false "Pagination offset (legacy, default 0)"
+// @Param type query string false "Filter by type (TRADE or CLAWBACK)"
+// @Param status query string false "Filter by status (PENDING, PROCESSED, FAILED)"
+// @Param symbol query string false "Filter by trading symbol (e.g. XAUUSD)"
+// @Param search query string false "Search by ticket / external_transaction_id"
+// @Param from query string false "Filter close_time >= from (RFC3339 or YYYY-MM-DD)"
+// @Param to query string false "Filter close_time < to (RFC3339 or YYYY-MM-DD)"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]dto.TradeListItem} "Trades retrieved"
+// @Router /trades [get]
 func (h *TradeQueryHandler) ListTradesDefault(c echo.Context) error {
 	tenantID, tenantUserID, handled, err := resolveQueryViewer(c)
 	if handled {
@@ -116,21 +152,32 @@ func (h *TradeQueryHandler) ListTradesDefault(c echo.Context) error {
 }
 
 func (h *TradeQueryHandler) listTrades(c echo.Context, tenantID, tenantUserID uuid.UUID) error {
-	limit := 20
-	if lStr := c.QueryParam("limit"); lStr != "" {
-		if l, err := strconv.Atoi(lStr); err == nil && l > 0 {
-			limit = l
-		}
+	pg := parsePaginationParams(c)
+
+	from, ok := parseOptionalTimeParam(c.QueryParam("from"), false)
+	if !ok {
+		return response.BadRequest(c, "invalid from date (use RFC3339 or YYYY-MM-DD)")
+	}
+	to, ok := parseOptionalTimeParam(c.QueryParam("to"), true)
+	if !ok {
+		return response.BadRequest(c, "invalid to date (use RFC3339 or YYYY-MM-DD)")
 	}
 
-	offset := 0
-	if oStr := c.QueryParam("offset"); oStr != "" {
-		if o, err := strconv.Atoi(oStr); err == nil && o >= 0 {
-			offset = o
-		}
+	query := dto.TradeListQuery{
+		Page:     pg.Page,
+		PageSize: pg.PageSize,
+		Limit:    pg.Limit,
+		Offset:   pg.Offset,
+		HasPage:  pg.HasPage,
+		Type:     c.QueryParam("type"),
+		Status:   c.QueryParam("status"),
+		Symbol:   c.QueryParam("symbol"),
+		Search:   c.QueryParam("search"),
+		From:     from,
+		To:       to,
 	}
 
-	trades, err := h.tradeQuerySvc.ListTrades(c.Request().Context(), tenantID, tenantUserID, limit, offset)
+	trades, pagination, err := h.tradeQuerySvc.ListTrades(c.Request().Context(), tenantID, tenantUserID, query)
 	if err != nil {
 		if handled, rErr := writeViewerError(c, err); handled {
 			return rErr
@@ -139,7 +186,7 @@ func (h *TradeQueryHandler) listTrades(c echo.Context, tenantID, tenantUserID uu
 		return response.InternalError(c, "failed to list trades", err)
 	}
 
-	return response.Success(c, http.StatusOK, "trades retrieved", trades)
+	return response.SuccessPagination(c, http.StatusOK, "trades retrieved", pagination, trades)
 }
 
 // writeViewerError maps viewer lookup / scope errors to 404 / 403.

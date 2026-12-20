@@ -80,6 +80,12 @@ const (
 		ORDER BY requested_at DESC
 		LIMIT $3 OFFSET $4
 	`
+
+	queryWithdrawalCountByTenantUser = `
+		SELECT COUNT(*)
+		FROM withdrawals
+		WHERE tenant_id = $1 AND tenant_user_id = $2
+	`
 )
 
 func scanWithdrawal(s rowScanner) (*entity.Withdrawal, error) {
@@ -131,6 +137,8 @@ type WithdrawalRepository interface {
 	Create(ctx context.Context, w *entity.Withdrawal) error
 	// ListByTenantUserID retrieves paginated withdrawals for a user ordered by requested_at DESC.
 	ListByTenantUserID(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error)
+	// CountByTenantUserID returns total withdrawal count for pagination metadata.
+	CountByTenantUserID(ctx context.Context, tenantID, tenantUserID uuid.UUID) (int64, error)
 	// TransitionStatus applies t only if the current status is in from, else ErrWithdrawalStateConflict.
 	TransitionStatus(ctx context.Context, id uuid.UUID, from []string, t WithdrawalTransition) error
 	RecordBroadcast(ctx context.Context, id uuid.UUID, txHash *string, broadcastAt time.Time) error
@@ -252,6 +260,15 @@ func (r *withdrawalRepository) ListByTenantUserID(ctx context.Context, tenantID,
 		list = []entity.Withdrawal{}
 	}
 	return list, nil
+}
+
+func (r *withdrawalRepository) CountByTenantUserID(ctx context.Context, tenantID, tenantUserID uuid.UUID) (int64, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	var total int64
+	if err := executor.QueryRow(ctx, queryWithdrawalCountByTenantUser, tenantID, tenantUserID).Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
 }
 
 func (r *withdrawalRepository) TransitionStatus(ctx context.Context, id uuid.UUID, from []string, t WithdrawalTransition) error {

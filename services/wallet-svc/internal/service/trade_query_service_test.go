@@ -8,7 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/testutil"
 )
 
@@ -80,6 +82,27 @@ func newOverviewFixture(t *testing.T) *overviewFixture {
 				}
 			}
 			return out, nil
+		},
+		ListTradesFilteredFn: func(_ context.Context, _ uuid.UUID, scopeIDs []uuid.UUID, allTenant bool, _ repository.TransactionListFilter, _, _ int) ([]*repository.TransactionWithAccount, int64, error) {
+			if allTenant {
+				f.tenantListCalls++
+				out := make([]*repository.TransactionWithAccount, 0, len(tenantWide))
+				for _, tx := range tenantWide {
+					out = append(out, &repository.TransactionWithAccount{Transaction: tx, TradingAccountNumber: "MT5-001"})
+				}
+				return out, int64(len(out)), nil
+			}
+			f.listUserIDs = scopeIDs
+			var out []*repository.TransactionWithAccount
+			for _, tx := range tenantWide {
+				for _, id := range scopeIDs {
+					if tx.TenantUserID != nil && *tx.TenantUserID == id {
+						out = append(out, &repository.TransactionWithAccount{Transaction: tx, TradingAccountNumber: "MT5-001"})
+						break
+					}
+				}
+			}
+			return out, int64(len(out)), nil
 		},
 		GetPeriodVolumeSumFn: func(_ context.Context, _ uuid.UUID, _, _ time.Time) (decimal.Decimal, error) {
 			f.tenantVolumeCalls++
@@ -221,7 +244,7 @@ func TestTradeQueries_RejectViewerFromAnotherTenant(t *testing.T) {
 	if _, err := f.svc.GetTradeDetail(ctx, otherTenant, f.f0.ID, "CB-OWN"); !errors.Is(err, ErrTradeAccessDenied) {
 		t.Fatalf("trade detail: got %v, want ErrTradeAccessDenied", err)
 	}
-	if _, err := f.svc.ListTrades(ctx, otherTenant, f.f0.ID, 10, 0); !errors.Is(err, ErrTradeAccessDenied) {
+	if _, _, err := f.svc.ListTrades(ctx, otherTenant, f.f0.ID, dto.TradeListQuery{Limit: 10}); !errors.Is(err, ErrTradeAccessDenied) {
 		t.Fatalf("list trades: got %v, want ErrTradeAccessDenied", err)
 	}
 	if f.tenantListCalls != 0 {
@@ -232,13 +255,23 @@ func TestTradeQueries_RejectViewerFromAnotherTenant(t *testing.T) {
 	}
 }
 
-func TestListTrades_IncludesTenantUserID(t *testing.T) {
+func TestListTrades_IncludesTenantUserIDAndPagination(t *testing.T) {
 	f := newOverviewFixture(t)
-	items, err := f.svc.ListTrades(context.Background(), f.tenantID, f.f2a.ID, 10, 0)
+	items, pg, err := f.svc.ListTrades(context.Background(), f.tenantID, f.f2a.ID, dto.TradeListQuery{
+		Page:     1,
+		PageSize: 10,
+		HasPage:  true,
+	})
 	if err != nil {
 		t.Fatalf("ListTrades failed: %v", err)
 	}
 	if len(items) != 1 || items[0].TenantUserID == nil || *items[0].TenantUserID != f.f2a.ID {
 		t.Fatalf("expected tenant_user_id %s in trade item, got %+v", f.f2a.ID, items)
+	}
+	if items[0].TradingAccountNumber != "MT5-001" {
+		t.Fatalf("expected trading account number MT5-001, got %q", items[0].TradingAccountNumber)
+	}
+	if pg.Page != 1 || pg.PageSize != 10 || pg.TotalItems != 1 || pg.TotalPages != 1 {
+		t.Fatalf("unexpected pagination: %+v", pg)
 	}
 }

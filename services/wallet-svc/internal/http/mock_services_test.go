@@ -17,7 +17,7 @@ import (
 
 type mockWalletService struct {
 	getWalletFn         func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error)
-	listWithdrawalsFn   func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error)
+	listWithdrawalsFn   func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error)
 	requestWithdrawalFn func(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error)
 	confirmWithdrawalFn func(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error)
 	failWithdrawalFn    func(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error)
@@ -31,11 +31,11 @@ func (m *mockWalletService) GetWallet(ctx context.Context, tenantID, tenantUserI
 	return &entity.WalletAccount{ID: uuid.New(), TenantID: tenantID, TenantUserID: tenantUserID}, nil
 }
 
-func (m *mockWalletService) ListWithdrawals(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error) {
+func (m *mockWalletService) ListWithdrawals(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error) {
 	if m.listWithdrawalsFn != nil {
 		return m.listWithdrawalsFn(ctx, tenantID, tenantUserID, limit, offset)
 	}
-	return []entity.Withdrawal{}, nil
+	return []entity.Withdrawal{}, 0, nil
 }
 
 func (m *mockWalletService) RequestWithdrawal(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error) {

@@ -56,6 +56,20 @@ type TradeDetailResponse struct {
 	Clawback             *TradeClawbackDTO   `json:"clawback"`
 }
 
+type TradeListQuery struct {
+	Page     int
+	PageSize int
+	Limit    int
+	Offset   int
+	HasPage  bool
+	Type     string
+	Status   string
+	Symbol   string
+	Search   string
+	From     *time.Time
+	To       *time.Time
+}
+
 type TradeListItem struct {
 	Ticket               string          `json:"ticket"`
 	Symbol               string          `json:"symbol"`

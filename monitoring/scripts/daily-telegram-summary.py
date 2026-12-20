@@ -149,36 +149,41 @@ def build_message() -> str:
     if not has_error:
         return "\n".join(
             [
-                "🟢 <b>[ZENTRIX DAILY] Hệ thống khỏe re</b>",
-                f"🕒 <i>{html.escape(now_str)}</i>",
-                f"• <b>Targets:</b> {up_targets}/{total_targets} UP",
-                "• <b>Active Alerts:</b> 0",
-                f"• <b>Host:</b> CPU {fmt_pct(cpu_pct)} | RAM {fmt_pct(ram_pct)} | Disk {fmt_pct(disk_pct)}",
-                f"• <b>Backup:</b> {html.escape(backup_str)}",
+                "🟢 <b>[DAILY] Zentrix System Health</b>",
+                f"<code>{html.escape(now_str)} +07</code> · All Systems Operational",
+                "",
+                "<blockquote>"
+                f"<b>Targets:</b>  {up_targets}/{total_targets} UP\n"
+                "<b>Alerts:</b>   0 active\n"
+                f"<b>Host:</b>     CPU {fmt_pct(cpu_pct)} · RAM {fmt_pct(ram_pct)} · Disk {fmt_pct(disk_pct)}\n"
+                f"<b>Backup:</b>   {html.escape(backup_str)}"
+                "</blockquote>",
             ]
         )
 
     lines = [
-        "🔴 <b>[ZENTRIX DAILY] Phát hiện vấn đề cần kiểm tra</b>",
-        f"🕒 <i>{html.escape(now_str)}</i>",
-        f"• <b>Summary:</b> {len(alerts)} alert(s) | {len(down_targets)}/{total_targets} target(s) DOWN | {len(bad_containers)} container(s) bất thường",
-        f"• <b>Host:</b> CPU {fmt_pct(cpu_pct)} | RAM {fmt_pct(ram_pct)} | Disk {fmt_pct(disk_pct)} | Backup: {html.escape(backup_str)}",
+        "🔴 <b>[DAILY] Zentrix Incident Summary</b>",
+        f"<code>{html.escape(now_str)} +07</code> · {len(alerts)} active · {len(down_targets)}/{total_targets} DOWN",
+        "",
+        "<blockquote>"
+        f"<b>Host:</b> CPU {fmt_pct(cpu_pct)} · RAM {fmt_pct(ram_pct)} · Disk {fmt_pct(disk_pct)} · Backup: {html.escape(backup_str)}"
+        "</blockquote>",
     ]
 
     for iss in issues:
         lines.append(f"⚠️ {html.escape(iss)}")
 
     if alerts:
-        lines.append("\n<b>Chi tiết Active Alerts:</b>")
+        lines.append("\n<b>Active Alerts:</b>")
         for a in alerts[:10]:
             lbl = a.get("labels", {})
             ann = a.get("annotations", {})
             name = html.escape(str(lbl.get("alertname", "unknown")))
             sev = html.escape(str(lbl.get("severity", "unknown")))
-            svc = html.escape(str(lbl.get("service") or lbl.get("job") or "-"))
+            svc = html.escape(str(lbl.get("exported_service") or lbl.get("service") or lbl.get("job") or "-"))
             summary = html.escape(str(ann.get("summary") or ann.get("description") or ""))
             icon = "🔴" if sev == "critical" else "🟡"
-            lines.append(f"{icon} <b>{name}</b> ({sev}, {svc}): {summary}")
+            lines.append(f"{icon} <b>{name}</b> (<code>{sev} · {svc}</code>)\n   {summary}")
         if len(alerts) > 10:
             lines.append(f"<i>... và {len(alerts) - 10} alert khác.</i>")
 
@@ -201,8 +206,11 @@ def send_telegram(token: str, chat_id: str, thread_id: str, text: str) -> None:
         "parse_mode": "HTML",
         "disable_web_page_preview": "true",
     }
-    if thread_id:
-        payload["message_thread_id"] = int(thread_id)
+    tid = thread_id.strip()
+    if tid:
+        if not tid.isdigit():
+            raise ValueError(f"Invalid TELEGRAM_THREAD_ID: {tid!r}")
+        payload["message_thread_id"] = int(tid)
 
     body = urllib.parse.urlencode(payload).encode("utf-8")
     req = urllib.request.Request(

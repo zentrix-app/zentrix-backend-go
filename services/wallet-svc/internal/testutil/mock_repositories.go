@@ -524,6 +524,7 @@ type MockWithdrawalRepository struct {
 	FindByIdempotencyKeyFn func(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error)
 	CreateFn               func(ctx context.Context, w *entity.Withdrawal) error
 	ListByTenantUserIDFn   func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error)
+	CountByTenantUserIDFn  func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (int64, error)
 	TransitionStatusFn     func(ctx context.Context, id uuid.UUID, from []string, t repository.WithdrawalTransition) error
 	RecordBroadcastFn      func(ctx context.Context, id uuid.UUID, txHash *string, broadcastAt time.Time) error
 }
@@ -533,6 +534,13 @@ func (m *MockWithdrawalRepository) ListByTenantUserID(ctx context.Context, tenan
 		return m.ListByTenantUserIDFn(ctx, tenantID, tenantUserID, limit, offset)
 	}
 	return []entity.Withdrawal{}, nil
+}
+
+func (m *MockWithdrawalRepository) CountByTenantUserID(ctx context.Context, tenantID, tenantUserID uuid.UUID) (int64, error) {
+	if m.CountByTenantUserIDFn != nil {
+		return m.CountByTenantUserIDFn(ctx, tenantID, tenantUserID)
+	}
+	return 0, nil
 }
 
 func (m *MockWithdrawalRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error) {
@@ -585,6 +593,7 @@ type MockTransactionRepository struct {
 	ListByTenantFn              func(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
 	ListByDownlinesFn           func(ctx context.Context, tenantID uuid.UUID, downlineUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
 	ListByTenantUserFn          func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	ListTradesFilteredFn        func(ctx context.Context, tenantID uuid.UUID, scopeUserIDs []uuid.UUID, allTenant bool, filter repository.TransactionListFilter, limit, offset int) ([]*repository.TransactionWithAccount, int64, error)
 	GetTradingAccountNumberFn   func(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
 	CreateFn                    func(ctx context.Context, tx *entity.Transaction) error
 	SumClawbackUsdFn            func(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
@@ -640,6 +649,13 @@ func (m *MockTransactionRepository) ListByTenantUser(ctx context.Context, tenant
 		return m.ListByTenantUserFn(ctx, tenantID, tenantUserID, limit, offset)
 	}
 	return nil, nil
+}
+
+func (m *MockTransactionRepository) ListTradesFiltered(ctx context.Context, tenantID uuid.UUID, scopeUserIDs []uuid.UUID, allTenant bool, filter repository.TransactionListFilter, limit, offset int) ([]*repository.TransactionWithAccount, int64, error) {
+	if m.ListTradesFilteredFn != nil {
+		return m.ListTradesFilteredFn(ctx, tenantID, scopeUserIDs, allTenant, filter, limit, offset)
+	}
+	return []*repository.TransactionWithAccount{}, 0, nil
 }
 
 func (m *MockTransactionRepository) GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error) {

@@ -3,7 +3,6 @@ package http
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -161,9 +160,11 @@ func (h *WithdrawalHandler) FailWithdrawal(ctx echo.Context) error {
 // @Security BearerAuth
 // @Param tenantId query string false "Tenant UUID (Admin or own tenant)"
 // @Param tenantUserId query string false "Tenant User UUID (Admin or own tenant user)"
+// @Param page query int false "Page number (1-indexed, default 1)"
+// @Param page_size query int false "Items per page (default 20, max 100)"
 // @Param limit query int false "Pagination limit (default 20, max 100)"
 // @Param offset query int false "Pagination offset (default 0)"
-// @Success 200 {object} response.ResponseModel "Withdrawals retrieved"
+// @Success 200 {object} response.ResponsePaginationModel "Withdrawals retrieved"
 // @Router /withdrawals [get]
 func (h *WithdrawalHandler) ListWithdrawals(ctx echo.Context) error {
 	caller, _ := ctx.Get(coremw.LocalsCaller).(*security.CallerClaims)
@@ -215,25 +216,16 @@ func (h *WithdrawalHandler) ListWithdrawals(ctx echo.Context) error {
 		}
 	}
 
-	limit := 20
-	if rawLimit := ctx.QueryParam("limit"); rawLimit != "" {
-		if val, err := strconv.Atoi(rawLimit); err == nil && val > 0 {
-			limit = val
-		}
-	}
-	offset := 0
-	if rawOffset := ctx.QueryParam("offset"); rawOffset != "" {
-		if val, err := strconv.Atoi(rawOffset); err == nil && val >= 0 {
-			offset = val
-		}
-	}
+	pg := parsePaginationParams(ctx)
 
-	withdrawals, err := h.walletSvc.ListWithdrawals(ctx.Request().Context(), tenantID, tenantUserID, limit, offset)
+	withdrawals, totalItems, err := h.walletSvc.ListWithdrawals(ctx.Request().Context(), tenantID, tenantUserID, pg.Limit, pg.Offset)
 	if err != nil {
 		return response.InternalError(ctx, "failed to list withdrawals", err)
 	}
 
-	return response.Success(ctx, http.StatusOK, "withdrawals retrieved", withdrawals)
+	pagination := response.NewPagination(pg.Page, pg.PageSize, totalItems)
+	pagination.Offset = pg.Offset
+	return response.SuccessPagination(ctx, http.StatusOK, "withdrawals retrieved", pagination, withdrawals)
 }
 
 // settlementError maps admin settlement errors without leaking database details.

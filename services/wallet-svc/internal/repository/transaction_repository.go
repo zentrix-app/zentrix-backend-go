@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -108,6 +110,22 @@ const (
 	`
 )
 
+// TransactionListFilter holds optional query filters for paginated trade listing.
+type TransactionListFilter struct {
+	Type   string
+	Status string
+	Symbol string
+	Search string
+	From   *time.Time
+	To     *time.Time
+}
+
+// TransactionWithAccount pairs a Transaction with its trading account number to avoid N+1 lookups.
+type TransactionWithAccount struct {
+	Transaction          *entity.Transaction
+	TradingAccountNumber string
+}
+
 type TransactionRepository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*entity.Transaction, error)
 	FindByExternalID(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
@@ -115,6 +133,7 @@ type TransactionRepository interface {
 	ListByTenant(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
 	ListByDownlines(ctx context.Context, tenantID uuid.UUID, downlineUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
 	ListByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	ListTradesFiltered(ctx context.Context, tenantID uuid.UUID, scopeUserIDs []uuid.UUID, allTenant bool, filter TransactionListFilter, limit, offset int) ([]*TransactionWithAccount, int64, error)
 	GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
 	Create(ctx context.Context, tx *entity.Transaction) error
 	// SumClawbackUsd returns the USD already recalled from an original trade (positive).
@@ -321,4 +340,143 @@ func (r *transactionRepository) GetPeriodVolumeSumByUsers(ctx context.Context, t
 	var sum decimal.Decimal
 	err := executor.QueryRow(ctx, queryTransactionPeriodVolumeSumByUsers, tenantID, tenantUserIDs, from, to).Scan(&sum)
 	return sum, err
+}
+
+func (r *transactionRepository) ListTradesFiltered(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	scopeUserIDs []uuid.UUID,
+	allTenant bool,
+	filter TransactionListFilter,
+	limit, offset int,
+) ([]*TransactionWithAccount, int64, error) {
+	if !allTenant && len(scopeUserIDs) == 0 {
+		return []*TransactionWithAccount{}, 0, nil
+	}
+	limit, offset = response.NormalizeLimitOffset(limit, offset, 20, 100)
+
+	whereClause, args := buildTransactionFilterWhere(tenantID, scopeUserIDs, allTenant, filter)
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+
+	countQuery := "SELECT COUNT(*) FROM transactions t " + whereClause
+	var total int64
+	if err := executor.QueryRow(ctx, countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		return []*TransactionWithAccount{}, 0, nil
+	}
+
+	limitIdx := len(args) + 1
+	offsetIdx := len(args) + 2
+	listQuery := fmt.Sprintf(`
+		SELECT t.id, t.tenant_id, t.tenant_user_id, t.trading_account_id, t.external_transaction_id, t.type,
+		       t.original_transaction_id, t.symbol, t.lots, t.open_time, t.close_time, t.rebate_amount,
+		       t.rebate_currency, t.rebate_usd, t.status, t.received_at, t.created_at, t.updated_at,
+		       COALESCE(ta.account_number, '')
+		FROM transactions t
+		LEFT JOIN trading_accounts ta ON ta.id = t.trading_account_id
+		%s
+		ORDER BY t.close_time DESC
+		LIMIT $%d OFFSET $%d
+	`, whereClause, limitIdx, offsetIdx)
+
+	listArgs := append(args, limit, offset)
+	rows, err := executor.Query(ctx, listQuery, listArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var result []*TransactionWithAccount
+	for rows.Next() {
+		var tx entity.Transaction
+		var accountNum string
+		err := rows.Scan(
+			&tx.ID,
+			&tx.TenantID,
+			&tx.TenantUserID,
+			&tx.TradingAccountID,
+			&tx.ExternalTransactionID,
+			&tx.Type,
+			&tx.OriginalTransactionID,
+			&tx.Symbol,
+			&tx.Lots,
+			&tx.OpenTime,
+			&tx.CloseTime,
+			&tx.RebateAmount,
+			&tx.RebateCurrency,
+			&tx.RebateUsd,
+			&tx.Status,
+			&tx.ReceivedAt,
+			&tx.CreatedAt,
+			&tx.UpdatedAt,
+			&accountNum,
+		)
+		if err != nil {
+			return nil, 0, err
+		}
+		result = append(result, &TransactionWithAccount{
+			Transaction:          &tx,
+			TradingAccountNumber: accountNum,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return result, total, nil
+}
+
+func buildTransactionFilterWhere(
+	tenantID uuid.UUID,
+	scopeUserIDs []uuid.UUID,
+	allTenant bool,
+	filter TransactionListFilter,
+) (string, []any) {
+	clauses := []string{"t.tenant_id = $1"}
+	args := []any{tenantID}
+
+	if !allTenant {
+		idx := len(args) + 1
+		if len(scopeUserIDs) == 1 {
+			clauses = append(clauses, fmt.Sprintf(
+				"(t.tenant_user_id = $%d OR t.trading_account_id IN (SELECT id FROM trading_accounts WHERE tenant_user_id = $%d))",
+				idx, idx,
+			))
+			args = append(args, scopeUserIDs[0])
+		} else {
+			clauses = append(clauses, fmt.Sprintf(
+				"(t.tenant_user_id = ANY($%d) OR t.trading_account_id IN (SELECT id FROM trading_accounts WHERE tenant_user_id = ANY($%d)))",
+				idx, idx,
+			))
+			args = append(args, scopeUserIDs)
+		}
+	}
+
+	if filter.Type != "" {
+		args = append(args, strings.ToUpper(filter.Type))
+		clauses = append(clauses, fmt.Sprintf("t.type = $%d", len(args)))
+	}
+	if filter.Status != "" {
+		args = append(args, strings.ToUpper(filter.Status))
+		clauses = append(clauses, fmt.Sprintf("t.status = $%d", len(args)))
+	}
+	if filter.Symbol != "" {
+		args = append(args, strings.ToUpper(filter.Symbol))
+		clauses = append(clauses, fmt.Sprintf("UPPER(t.symbol) = $%d", len(args)))
+	}
+	if filter.Search != "" {
+		args = append(args, "%"+filter.Search+"%")
+		clauses = append(clauses, fmt.Sprintf("t.external_transaction_id ILIKE $%d", len(args)))
+	}
+	if filter.From != nil {
+		args = append(args, *filter.From)
+		clauses = append(clauses, fmt.Sprintf("t.close_time >= $%d", len(args)))
+	}
+	if filter.To != nil {
+		args = append(args, *filter.To)
+		clauses = append(clauses, fmt.Sprintf("t.close_time < $%d", len(args)))
+	}
+
+	return "WHERE " + strings.Join(clauses, " AND "), args
 }

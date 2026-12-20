@@ -46,8 +46,8 @@ func (m *mockWalletService) GetWallet(ctx context.Context, tenantID, tenantUserI
 	return nil, nil
 }
 
-func (m *mockWalletService) ListWithdrawals(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error) {
-	return nil, nil
+func (m *mockWalletService) ListWithdrawals(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error) {
+	return nil, 0, nil
 }
 
 func (m *mockWalletService) RequestWithdrawal(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error) {
