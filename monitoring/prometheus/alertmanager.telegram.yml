@@ -38,6 +38,7 @@ receivers:
     telegram_configs:
       - bot_token: "__TELEGRAM_BOT_TOKEN__"
         chat_id: __TELEGRAM_ADMIN_CHAT_ID__
+        __TELEGRAM_THREAD_ID_LINE__
         parse_mode: "HTML"
         send_resolved: true
         message: |
@@ -54,6 +55,7 @@ receivers:
     telegram_configs:
       - bot_token: "__TELEGRAM_BOT_TOKEN__"
         chat_id: __TELEGRAM_ADMIN_CHAT_ID__
+        __TELEGRAM_THREAD_ID_LINE__
         parse_mode: "HTML"
         send_resolved: true
         message: |

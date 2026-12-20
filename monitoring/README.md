@@ -38,3 +38,30 @@ sudo bash /opt/zentrix-backend-go/production/monitoring/scripts/host-hardening.s
 
 - Cron `0 2 * * *` chạy `deploy.sh backup`.
 - Khi backup fail: gửi Telegram trực tiếp **và** ghi `zentrix_backup_last_exit_code=1` vào `monitoring/textfile_collector/zentrix_backup.prom` (Prometheus alert `BackupFailed` / `BackupStale` > 26h).
+
+## Telegram Alerts Setup (Alertmanager & Backup)
+
+Alertmanager (`zentrix-alertmanager`) chỉ gửi thông báo Telegram khi **cả 2 biến** `TELEGRAM_BOT_TOKEN` và `TELEGRAM_ADMIN_CHAT_ID` đều có giá trị (nếu thiếu, Alertmanager sẽ tự fallback về `dev-null`).
+
+1. **Chuẩn bị Bot & Group Chat ID**:
+   - Tạo bot qua `@BotFather` để lấy `TELEGRAM_BOT_TOKEN`.
+   - Thêm bot vào group Telegram nhận cảnh báo (và đảm bảo bot có quyền gửi tin nhắn).
+   - Lấy `TELEGRAM_ADMIN_CHAT_ID` của group: chat ID của group/supergroup luôn là **số âm** (thường bắt đầu bằng `-100...`, ví dụ `-1001234567890`). Có thể kiểm tra nhanh bằng cách gửi 1 tin nhắn trong group rồi gọi `https://api.telegram.org/bot<TOKEN>/getUpdates`.
+
+2. **Điền cấu hình**:
+   - **Trên GitHub CI/CD (khuyến nghị để không bị ghi đè khi deploy)**: vào Repo → `Settings → Environments → production → Secrets → ENV_FILE`, thêm:
+     ```env
+     TELEGRAM_BOT_TOKEN=<bot_token>
+     TELEGRAM_ADMIN_CHAT_ID=-100xxxxxxxxxx
+     ```
+   - **Trực tiếp trên VPS Production** (`/opt/zentrix-backend-go/production/.env`): thêm 2 dòng trên rồi recreate container:
+     ```bash
+     cd /opt/zentrix-backend-go/production
+     docker compose up -d --force-recreate alertmanager
+     ```
+
+3. **Kiểm tra Alertmanager đã nhận config Telegram**:
+   ```bash
+   curl -s http://127.0.0.1:9093/api/v2/status | grep -o 'telegram-ops'
+   docker logs --tail 20 zentrix-alertmanager
+   ```

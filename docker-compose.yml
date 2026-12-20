@@ -240,7 +240,7 @@ services:
 
   alertmanager:
     logging: *default-logging
-    image: prom/alertmanager:v0.27.0
+    image: prom/alertmanager:v0.28.0
     container_name: zentrix-alertmanager
     restart: unless-stopped
     env_file:
@@ -249,6 +249,7 @@ services:
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ADMIN_CHAT_ID: ${TELEGRAM_ADMIN_CHAT_ID:-}
+      TELEGRAM_THREAD_ID: ${TELEGRAM_THREAD_ID:-}
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
@@ -257,6 +258,11 @@ services:
           sed -e "s|__TELEGRAM_BOT_TOKEN__|$$TELEGRAM_BOT_TOKEN|g" \
               -e "s|__TELEGRAM_ADMIN_CHAT_ID__|$$TELEGRAM_ADMIN_CHAT_ID|g" \
               /etc/alertmanager/alertmanager.telegram.yml > /tmp/alertmanager.yml
+          if [ -n "$$TELEGRAM_THREAD_ID" ]; then
+            sed -i -e "s|__TELEGRAM_THREAD_ID_LINE__|message_thread_id: $$TELEGRAM_THREAD_ID|g" /tmp/alertmanager.yml
+          else
+            sed -i -e "/__TELEGRAM_THREAD_ID_LINE__/d" /tmp/alertmanager.yml
+          fi
           CONFIG=/tmp/alertmanager.yml
         fi
         /bin/amtool check-config "$$CONFIG"
