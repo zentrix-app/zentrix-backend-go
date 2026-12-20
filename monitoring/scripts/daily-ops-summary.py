@@ -298,9 +298,12 @@ def main() -> int:
 
     sent = False
     if webhook_url:
-        send_webhook(webhook_url, text)
-        print("Daily summary sent to webhook successfully.")
-        sent = True
+        try:
+            send_webhook(webhook_url, text)
+            print("Daily summary sent to webhook successfully.")
+            sent = True
+        except Exception as exc:
+            print(f"Warning: Webhook delivery failed ({exc})", file=sys.stderr)
 
     if token and chat_id:
         try:
@@ -313,10 +316,13 @@ def main() -> int:
             print(f"Warning: Telegram fallback failed ({exc})", file=sys.stderr)
 
     if not sent:
-        print(
-            "No alert channel configured (set ALERT_DISCORD_WEBHOOK_URL, ALERT_WEBHOOK_URL, or TELEGRAM_BOT_TOKEN + TELEGRAM_ADMIN_CHAT_ID)",
-            file=sys.stderr,
-        )
+        if webhook_url:
+            print("Failed to send daily summary to any configured alert channel.", file=sys.stderr)
+        else:
+            print(
+                "No alert channel configured (set ALERT_DISCORD_WEBHOOK_URL, ALERT_WEBHOOK_URL, or TELEGRAM_BOT_TOKEN + TELEGRAM_ADMIN_CHAT_ID)",
+                file=sys.stderr,
+            )
         return 1
 
     return 0
