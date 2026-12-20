@@ -111,12 +111,13 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Outbox & Stuck Payouts",
+      "title": "Outbox Pending & Age by Module",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "expr": "outbox_oldest_pending_age_seconds{env=\"$env\"}", "legendFormat": "outbox oldest age (s)", "refId": "A" },
-        { "expr": "payout_stuck_pending_count{env=\"$env\"}", "legendFormat": "stuck payouts", "refId": "B" }
+        { "expr": "outbox_pending_messages{env=\"$env\"}", "legendFormat": "pending ({{exported_service}})", "refId": "A" },
+        { "expr": "outbox_oldest_pending_age_seconds{env=\"$env\"}", "legendFormat": "oldest age s ({{exported_service}})", "refId": "B" },
+        { "expr": "payout_stuck_pending_count{env=\"$env\"}", "legendFormat": "stuck payouts", "refId": "C" }
       ],
       "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
     }

@@ -96,6 +96,18 @@ scrape_configs:
           service: "zentrix-broker-oidc"
           env: "staging"
           layer: "external"
+      - targets:
+          - http://host.docker.internal:8084/health
+        labels:
+          service: "zentrix-broker-svc"
+          env: "production"
+          layer: "internal"
+      - targets:
+          - http://host.docker.internal:8085/health
+        labels:
+          service: "zentrix-broker-svc-staging"
+          env: "staging"
+          layer: "internal"
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target

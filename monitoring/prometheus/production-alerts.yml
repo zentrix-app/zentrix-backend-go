@@ -62,22 +62,22 @@ groups:
     interval: 30s
     rules:
       - alert: OutboxBacklogHigh
-        expr: sum by (service) (outbox_pending_messages{env!="staging"}) > 1000
+        expr: sum by (service, exported_service) (outbox_pending_messages{env!="staging"}) > 1000
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "{{ $labels.service }} outbox backlog is high"
-          description: "More than 1,000 unpublished outbox messages remain pending for 10 minutes in {{ $labels.service }}."
+          summary: "{{ $labels.service }} ({{ $labels.exported_service }}) outbox backlog is high"
+          description: "More than 1,000 unpublished outbox messages ({{ $value }}) remain pending for 10 minutes in {{ $labels.exported_service }}."
 
       - alert: OutboxOldestMessageStale
-        expr: max by (service) (outbox_oldest_pending_age_seconds{env!="staging"}) > 300
+        expr: max by (service, exported_service) (outbox_oldest_pending_age_seconds{env!="staging"}) > 300
         for: 5m
         labels:
           severity: critical
         annotations:
-          summary: "{{ $labels.service }} outbox publisher is stalled"
-          description: "The oldest unpublished outbox record for {{ $labels.service }} is older than 5 minutes."
+          summary: "{{ $labels.service }} ({{ $labels.exported_service }}) outbox publisher is stalled"
+          description: "The oldest unpublished outbox record for {{ $labels.exported_service }} is {{ $value }}s old (> 5 minutes)."
 
   - name: zentrix-trading-and-accounting
     interval: 30s
