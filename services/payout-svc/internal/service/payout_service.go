@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/repository"
@@ -69,6 +71,35 @@ func WithLimits(l Limits) Option {
 	return func(s *payoutService) { s.limits = l }
 }
 
+// WithMetrics attaches Prometheus collectors to payoutService.
+func WithMetrics(m *telemetry.Metrics) Option {
+	return func(s *payoutService) {
+		if m == nil {
+			return
+		}
+		s.txTotal = m.GetOrCreateCounterVec(prometheus.CounterOpts{
+			Name: "zentrix_payout_tx_total",
+			Help: "Total payout transactions partitioned by status.",
+		}, []string{"status"})
+		for _, st := range []string{"broadcast", "confirmed", "failed", "needs_review"} {
+			s.txTotal.WithLabelValues(st)
+		}
+		s.rpcTotal = m.GetOrCreateCounterVec(prometheus.CounterOpts{
+			Name: "zentrix_blockchain_rpc_requests_total",
+			Help: "Total blockchain RPC requests partitioned by method and status.",
+		}, []string{"method", "status"})
+		s.rpcDuration = m.GetOrCreateHistogramVec(prometheus.HistogramOpts{
+			Name:    "zentrix_blockchain_rpc_duration_seconds",
+			Help:    "Blockchain RPC latency in seconds.",
+			Buckets: telemetry.DurationBuckets,
+		}, []string{"method"})
+		s.hotWalletBal = m.GetOrCreateGaugeVec(prometheus.GaugeOpts{
+			Name: "zentrix_payout_hot_wallet_balance",
+			Help: "Current hot wallet balance partitioned by asset (BNB, USDT).",
+		}, []string{"asset"})
+	}
+}
+
 type payoutService struct {
 	repo                  repository.PayoutRepository
 	outbox                database.OutboxRepository
@@ -80,6 +111,12 @@ type payoutService struct {
 	limits                Limits
 	logger                logger.Logger
 	now                   func() time.Time
+
+	txTotal          *prometheus.CounterVec
+	rpcTotal         *prometheus.CounterVec
+	rpcDuration      *prometheus.HistogramVec
+	hotWalletBal     *prometheus.GaugeVec
+	lastBalanceCheck time.Time
 }
 
 func NewPayoutService(
@@ -157,6 +194,7 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 			return s.fail(ctx, p, []string{entity.StatusSigning}, nil, reason, now)
 		}
 
+		signStart := time.Now()
 		tx, err := s.chain.SignPayout(ctx, blockchain.PayoutRequest{
 			WithdrawalID: req.WithdrawalID,
 			ToAddress:    req.ToAddress,
@@ -165,6 +203,7 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 			Fee:          req.Fee,
 			Expiry:       big.NewInt(now.Add(s.payoutDeadline()).Unix()),
 		})
+		s.observeRPC("sign_payout", signStart, err)
 		if err != nil {
 			s.logger.Error("sign payout failed", logger.String("withdrawal_id", req.WithdrawalID.String()), logger.Error(err))
 			return s.fail(ctx, p, []string{entity.StatusSigning}, nil, reasonSignFailed, now)
@@ -179,7 +218,9 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 		return err
 	}
 
+	bStart := time.Now()
 	berr := s.chain.Broadcast(ctx, signed)
+	s.observeRPC("broadcast", bStart, berr)
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
 	return s.repo.WithinTransaction(settleCtx, func(ctx context.Context) error {
@@ -231,6 +272,7 @@ func (s *payoutService) markBroadcast(ctx context.Context, p *entity.TrackedPayo
 	}); err != nil {
 		return err
 	}
+	s.incTx("broadcast")
 	return s.emitStatus(ctx, p.WithdrawalID, contracts.WithdrawalStatusBroadcast, &p.TxHash, nil, nil)
 }
 
@@ -240,6 +282,7 @@ func (s *payoutService) fail(ctx context.Context, p *entity.TrackedPayout, from 
 	}); err != nil {
 		return err
 	}
+	s.incTx("failed")
 	var txHash *string
 	if p.TxHash != "" {
 		txHash = &p.TxHash
@@ -251,6 +294,18 @@ func (s *payoutService) fail(ctx context.Context, p *entity.TrackedPayout, from 
 // Each row is locked with SKIP LOCKED, so concurrent replicas never settle the same payout twice.
 func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
 	cycleStart := s.now()
+	if s.hotWalletBal != nil && cycleStart.Sub(s.lastBalanceCheck) >= time.Minute {
+		s.lastBalanceCheck = cycleStart
+		bctx, cancel := context.WithTimeout(ctx, s.receiptTimeout)
+		bStart := time.Now()
+		bnb, usdt, berr := s.chain.GetHotWalletBalance(bctx)
+		cancel()
+		s.observeRPC("get_balance", bStart, berr)
+		if berr == nil {
+			s.hotWalletBal.WithLabelValues("BNB").Set(bnb.InexactFloat64())
+			s.hotWalletBal.WithLabelValues("USDT").Set(usdt.InexactFloat64())
+		}
+	}
 	for ctx.Err() == nil {
 		more, err := s.checkNext(ctx, cycleStart)
 		if err != nil {
@@ -282,8 +337,10 @@ func (s *payoutService) checkNext(ctx context.Context, cycleStart time.Time) (bo
 
 		// The receipt wins over the timeout: a mined transfer is final however late we look.
 		rctx, cancel := context.WithTimeout(ctx, s.receiptTimeout)
+		rStart := time.Now()
 		r, rerr := s.chain.GetReceipt(rctx, p.TxHash)
 		cancel()
+		s.observeRPC("get_receipt", rStart, rerr)
 		if rerr == nil && r.Found {
 			if r.CurrentBlock-r.BlockNumber < s.requiredConfirmations {
 				// Mined but still confirming: wait for depth, never hand it to review.
@@ -312,6 +369,7 @@ func (s *payoutService) confirm(ctx context.Context, p *entity.TrackedPayout, bl
 	}); err != nil {
 		return err
 	}
+	s.incTx("confirmed")
 	if err := s.emitStatus(ctx, p.WithdrawalID, contracts.WithdrawalStatusConfirmed, &p.TxHash, &block, nil); err != nil {
 		return err
 	}
@@ -348,6 +406,7 @@ func (s *payoutService) needsReview(ctx context.Context, p *entity.TrackedPayout
 	}); err != nil {
 		return err
 	}
+	s.incTx("needs_review")
 	if err := s.emitStatus(ctx, p.WithdrawalID, contracts.WithdrawalStatusNeedsReview, &p.TxHash, nil, &reason); err != nil {
 		return err
 	}
@@ -403,6 +462,25 @@ func (s *payoutService) CountActive(ctx context.Context) (int, error) {
 
 func (s *payoutService) GetPayoutStatus(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error) {
 	return s.repo.FindByID(ctx, withdrawalID)
+}
+
+func (s *payoutService) incTx(status string) {
+	if s.txTotal != nil {
+		s.txTotal.WithLabelValues(status).Inc()
+	}
+}
+
+func (s *payoutService) observeRPC(method string, started time.Time, err error) {
+	if s.rpcDuration != nil {
+		s.rpcDuration.WithLabelValues(method).Observe(time.Since(started).Seconds())
+	}
+	if s.rpcTotal != nil {
+		status := "ok"
+		if err != nil {
+			status = "error"
+		}
+		s.rpcTotal.WithLabelValues(method, status).Inc()
+	}
 }
 
 func (s *payoutService) GetHotWalletBalance(ctx context.Context) (map[string]interface{}, error) {

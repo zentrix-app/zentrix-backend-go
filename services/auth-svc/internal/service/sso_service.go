@@ -35,16 +35,19 @@ func (s *authService) SSOAuthorize(ctx context.Context, req *dto.SSOAuthorizeReq
 func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*dto.SSOLoginResponse, error) {
 	tenant, ssoTenant, err := s.loadSSOTenant(ctx, req.TenantCode)
 	if err != nil {
+		s.incLogin("user", "failed")
 		return nil, err
 	}
 
 	identity, err := s.ssoClient.Exchange(ctx, ssoTenant, req.Code, req.State, req.LoginTicket)
 	if err != nil {
+		s.incLogin("user", "failed")
 		return nil, s.mapSSOError(err, tenant)
 	}
 
 	user, membership, err := s.resolveSSOUser(ctx, tenant.ID, identity, true)
 	if err != nil {
+		s.incLogin("user", "failed")
 		return nil, err
 	}
 
@@ -58,14 +61,17 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 	accessToken, err := s.jwtManager.GenerateAccessToken(claims)
 	if err != nil {
 		s.logger.Error("generate user access token failed", logger.Error(err))
+		s.incLogin("user", "error")
 		return nil, ErrInternal
 	}
 	refreshToken, err := s.jwtManager.GenerateRefreshToken(claims)
 	if err != nil {
 		s.logger.Error("generate user refresh token failed", logger.Error(err))
+		s.incLogin("user", "error")
 		return nil, ErrInternal
 	}
 
+	s.incLogin("user", "success")
 	return &dto.SSOLoginResponse{
 		Status:       true,
 		UserID:       user.ID,

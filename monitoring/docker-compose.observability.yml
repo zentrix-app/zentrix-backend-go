@@ -74,6 +74,21 @@ services:
       - prod-net
       - staging-net
 
+  nginx-exporter:
+    logging: *default-logging
+    image: nginx/nginx-prometheus-exporter:1.4.0
+    container_name: zentrix-nginx-exporter
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 32m
+    command:
+      - --nginx.scrape-uri=http://ingress:8088/stub_status
+    networks:
+      - prod-net
+
   loki:
     logging: *default-logging
     image: grafana/loki:3.3.2
@@ -139,8 +154,7 @@ services:
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
     ports:
-      - "127.0.0.1:3000:3000"
-      - "100.74.26.81:3000:3000"
+      - "${GRAFANA_BIND_ADDR:-127.0.0.1}:3000:3000"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro

@@ -9,8 +9,10 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
@@ -42,6 +44,7 @@ type authService struct {
 	// allowMissingAdminTOTP lets admins without an enrolled secret log in (local/development only).
 	allowMissingAdminTOTP bool
 	loginLimiter          *adminLoginLimiter
+	loginTotal            *prometheus.CounterVec
 }
 
 const (
@@ -135,6 +138,30 @@ func WithAllowMissingAdminTOTP(allow bool) Option {
 	return func(s *authService) { s.allowMissingAdminTOTP = allow }
 }
 
+// WithMetrics attaches Prometheus collectors to AuthService.
+func WithMetrics(m *telemetry.Metrics) Option {
+	return func(s *authService) {
+		if m == nil {
+			return
+		}
+		s.loginTotal = m.GetOrCreateCounterVec(prometheus.CounterOpts{
+			Name: "zentrix_auth_login_total",
+			Help: "Total login attempts partitioned by type (user, admin) and status.",
+		}, []string{"type", "status"})
+		for _, typ := range []string{"user", "admin"} {
+			for _, st := range []string{"success", "failed"} {
+				s.loginTotal.WithLabelValues(typ, st)
+			}
+		}
+	}
+}
+
+func (s *authService) incLogin(loginType, status string) {
+	if s.loginTotal != nil {
+		s.loginTotal.WithLabelValues(loginType, status).Inc()
+	}
+}
+
 func (s *authService) getTokenStore() TokenStore {
 	if s.tokenStore == nil {
 		s.tokenStore = NewInMemoryTokenStore()
@@ -208,6 +235,7 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 	emailKey := strings.ToLower(strings.TrimSpace(req.Email))
 	if s.loginLimiter.isBlocked(emailKey, now) {
 		s.logger.Warn("admin login temporarily throttled due to repeated failures", logger.String("email", emailKey))
+		s.incLogin("admin", "throttled")
 		return nil, ErrInvalidCredentials
 	}
 
@@ -216,21 +244,26 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 		if errors.Is(err, repository.ErrAdminNotFound) {
 			_ = bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(req.Password))
 			s.loginLimiter.recordFailure(emailKey, now)
+			s.incLogin("admin", "failed")
 			return nil, ErrInvalidCredentials
 		}
 		s.logger.Error("find admin by email failed", logger.Error(err))
+		s.incLogin("admin", "error")
 		return nil, ErrDBError
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)); err != nil {
 		s.loginLimiter.recordFailure(emailKey, now)
+		s.incLogin("admin", "failed")
 		return nil, ErrInvalidCredentials
 	}
 	if err := s.verifyAdminTOTP(ctx, admin, req.TotpCode); err != nil {
 		s.loginLimiter.recordFailure(emailKey, now)
+		s.incLogin("admin", "failed")
 		return nil, err
 	}
 	if admin.Status != entity.AdminStatusActive {
+		s.incLogin("admin", "locked")
 		return nil, ErrAccountLocked
 	}
 	s.loginLimiter.reset(emailKey)
@@ -241,14 +274,17 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 	accessToken, err := s.jwtManager.GenerateAdminAccessToken(admin.ID.String(), admin.Role)
 	if err != nil {
 		s.logger.Error("generate admin access token failed", logger.Error(err))
+		s.incLogin("admin", "error")
 		return nil, ErrInternal
 	}
 	refreshToken, err := s.jwtManager.GenerateAdminRefreshToken(admin.ID.String(), admin.Role)
 	if err != nil {
 		s.logger.Error("generate admin refresh token failed", logger.Error(err))
+		s.incLogin("admin", "error")
 		return nil, ErrInternal
 	}
 
+	s.incLogin("admin", "success")
 	return &dto.AdminLoginResponse{
 		Status:       true,
 		AdminID:      admin.ID,

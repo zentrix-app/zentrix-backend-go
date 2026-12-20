@@ -49,15 +49,6 @@ groups:
           summary: "Potential goroutine leak on {{ $labels.job }}"
           description: "Goroutine count for {{ $labels.instance }} has stayed above 5,000 for 10 minutes."
 
-      - alert: ServiceMemoryHigh
-        expr: process_resident_memory_bytes{job=~"zentrix-.+|.*-svc",env!="staging"} > 419430400
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: "High memory usage on {{ $labels.job }}"
-          description: "Resident memory (RSS) for {{ $labels.instance }} has exceeded 400 MiB (512 MiB container limit) for 10 minutes."
-
   - name: zentrix-outbox
     interval: 30s
     rules:
@@ -108,6 +99,47 @@ groups:
         annotations:
           summary: "Stuck blockchain payouts in payout-svc"
           description: "{{ $value }} payout transactions have been in pending state for over 10 minutes."
+
+      - alert: HotWalletGasLow
+        expr: zentrix_payout_hot_wallet_balance{asset="BNB",env!="staging"} < 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hot wallet BNB gas balance is low"
+          description: "Payout hot wallet BNB balance is {{ $value | printf \"%.4f\" }} BNB (< 0.05 BNB)."
+
+      - alert: HotWalletUSDTLow
+        expr: zentrix_payout_hot_wallet_balance{asset="USDT",env!="staging"} < 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hot wallet USDT balance is low"
+          description: "Payout hot wallet USDT balance is {{ $value | printf \"%.2f\" }} USDT (< 100 USDT)."
+
+      - alert: BlockchainRPCErrorRateHigh
+        expr: |
+          (
+            sum(rate(zentrix_blockchain_rpc_requests_total{status="error",env!="staging"}[5m]))
+            /
+            clamp_min(sum(rate(zentrix_blockchain_rpc_requests_total{env!="staging"}[5m])), 0.001)
+          ) > 0.25
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BSC Blockchain RPC error rate is high (>25%)"
+          description: "More than 25% of blockchain RPC calls failed over the last 5 minutes."
+
+      - alert: AdminLoginBruteForceDetected
+        expr: sum(rate(zentrix_auth_login_total{type="admin",status=~"failed|throttled",env!="staging"}[5m])) > 0.2
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated admin login failures / throttling"
+          description: "Admin login failures or throttles exceeded threshold in the last 5 minutes."
 
   - name: zentrix-database-and-storage
     interval: 30s

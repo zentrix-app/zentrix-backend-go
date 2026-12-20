@@ -210,6 +210,10 @@ func New(opts ...Option) (*Module, error) {
 		appLogger.Info("using in-memory message bus")
 	}
 
+	metrics := opt.metrics
+	if metrics == nil {
+		metrics = telemetry.NewMetrics("payout_svc")
+	}
 	outboxRepo := database.NewOutboxRepository(pool)
 	payoutSvc := service.NewPayoutService(
 		repository.NewPayoutRepository(pool),
@@ -220,11 +224,8 @@ func New(opts ...Option) (*Module, error) {
 		cfg.Blockchain.TimeoutDuration(),
 		appLogger,
 		service.WithLimits(limits),
+		service.WithMetrics(metrics),
 	)
-	metrics := opt.metrics
-	if metrics == nil {
-		metrics = telemetry.NewMetrics("payout_svc")
-	}
 
 	return &Module{
 		cfg:          cfg,

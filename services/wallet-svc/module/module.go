@@ -199,7 +199,8 @@ func wire(
 	autoWithdrawRepo := repository.NewAutoWithdrawRepository(db)
 	outboxRepo := database.NewOutboxRepository(db)
 
-	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo)
+	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, service.WithAffiliateMetrics(metrics))
+	walletOpts = append(walletOpts, service.WithWalletMetrics(metrics))
 	walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, userWalletRepo, tenantUserRepo, userRepo, pub, outboxRepo, walletOpts...)
 	treeSvc := service.NewTreeService(txManager, tenantUserRepo, agreementRepo)
 	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
