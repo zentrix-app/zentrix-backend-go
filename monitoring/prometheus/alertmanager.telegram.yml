@@ -42,14 +42,14 @@ receivers:
         parse_mode: "HTML"
         send_resolved: true
         message: |
-          {{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}🔴 <b>KHẨN CẤP · {{ .CommonLabels.alertname }}</b>{{ else }}🟡 <b>CẢNH BÁO · {{ .CommonLabels.alertname }}</b>{{ end }}{{ else }}✅ <b>ĐÃ KHẮC PHỤC · {{ .CommonLabels.alertname }}</b>{{ end }}
-          {{ range .Alerts }}{{ .Annotations.summary }}
+          {{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}🔴 <b>[CRITICAL] {{ .CommonLabels.alertname }} ({{ len .Alerts }})</b>{{ else }}🟡 <b>[WARNING] {{ .CommonLabels.alertname }} ({{ len .Alerts }})</b>{{ end }}{{ else }}✅ <b>[RESOLVED] {{ .CommonLabels.alertname }}</b>{{ end }}
+          <code>{{ if .CommonLabels.env }}{{ .CommonLabels.env }}{{ else }}production{{ end }}</code> · <code>{{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}</code>
+          {{ range .Alerts }}
+          {{ .Annotations.summary }}
+          <blockquote><b>Detail:</b> {{ .Annotations.description }}
+          <b>Started:</b> {{ .StartsAt.Local.Format "02/01 15:04" }} (+07)</blockquote>
           {{ end }}
-          <b>Dịch vụ:</b> <code>{{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}</code> · <b>Môi trường:</b> <code>{{ if .CommonLabels.env }}{{ .CommonLabels.env }}{{ else }}production{{ end }}</code>
-          {{ range .Alerts }}<b>Bắt đầu:</b> {{ .StartsAt.Local.Format "02/01 15:04" }} (+07)
-
-          <b>Chi tiết:</b> {{ .Annotations.description }}
-          {{ end }}
+          <a href="http://100.74.26.81:3000">📊 Grafana Dashboard</a>
 
   - name: "telegram-staging"
     telegram_configs:
@@ -59,11 +59,11 @@ receivers:
         parse_mode: "HTML"
         send_resolved: true
         message: |
-          {{ if eq .Status "firing" }}🧪 <b>STAGING CẢNH BÁO · {{ .CommonLabels.alertname }}</b>{{ else }}✅ <b>STAGING ĐÃ KHẮC PHỤC · {{ .CommonLabels.alertname }}</b>{{ end }}
-          {{ range .Alerts }}{{ .Annotations.summary }}
+          {{ if eq .Status "firing" }}🧪 <b>[STAGING · {{ if eq .CommonLabels.severity "critical" }}CRITICAL{{ else }}WARNING{{ end }}] {{ .CommonLabels.alertname }} ({{ len .Alerts }})</b>{{ else }}✅ <b>[STAGING · RESOLVED] {{ .CommonLabels.alertname }}</b>{{ end }}
+          <code>staging</code> · <code>{{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}</code>
+          {{ range .Alerts }}
+          {{ .Annotations.summary }}
+          <blockquote><b>Detail:</b> {{ .Annotations.description }}
+          <b>Started:</b> {{ .StartsAt.Local.Format "02/01 15:04" }} (+07)</blockquote>
           {{ end }}
-          <b>Dịch vụ:</b> <code>{{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}</code> · <b>Môi trường:</b> <code>staging</code>
-          {{ range .Alerts }}<b>Bắt đầu:</b> {{ .StartsAt.Local.Format "02/01 15:04" }} (+07)
-
-          <b>Chi tiết:</b> {{ .Annotations.description }}
-          {{ end }}
+          <a href="http://100.74.26.81:3000">📊 Grafana Dashboard</a>
