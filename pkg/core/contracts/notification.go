@@ -6,6 +6,8 @@ type Channel string
 const (
 	ChannelEmail    Channel = "EMAIL"
 	ChannelTelegram Channel = "TELEGRAM"
+	ChannelDiscord  Channel = "DISCORD"
+	ChannelWebhook  Channel = "WEBHOOK"
 )
 
 // TemplateID represents the predefined notification template ID.

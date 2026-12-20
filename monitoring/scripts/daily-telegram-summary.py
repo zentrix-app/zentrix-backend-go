@@ -125,6 +125,21 @@ def build_message() -> str:
     )
     backup_exit = prom_scalar("zentrix_backup_last_exit_code")
     backup_age_h = prom_scalar("(time() - zentrix_backup_last_success_timestamp_seconds) / 3600")
+    hot_bnb = prom_scalar('zentrix_payout_hot_wallet_balance{asset="BNB",env="production"}')
+    hot_usdt = prom_scalar('zentrix_payout_hot_wallet_balance{asset="USDT",env="production"}')
+    wd_ok_24h = prom_scalar('sum(increase(zentrix_wallet_withdrawals_total{status="completed",env="production"}[24h]))')
+    wd_fail_24h = prom_scalar('sum(increase(zentrix_wallet_withdrawals_total{status="failed",env="production"}[24h]))')
+
+    wallet_str = (
+        f"{hot_bnb:.4f} BNB · {hot_usdt:.2f} USDT"
+        if hot_bnb is not None and hot_usdt is not None
+        else "N/A"
+    )
+    wd_str = (
+        f"{int(round(wd_ok_24h or 0))} ok / {int(round(wd_fail_24h or 0))} fail"
+        if wd_ok_24h is not None or wd_fail_24h is not None
+        else "N/A"
+    )
 
     if backup_exit is None:
         backup_str = "N/A"
@@ -156,7 +171,9 @@ def build_message() -> str:
                 f"<b>Targets:</b>  {up_targets}/{total_targets} UP\n"
                 "<b>Alerts:</b>   0 active\n"
                 f"<b>Host:</b>     CPU {fmt_pct(cpu_pct)} · RAM {fmt_pct(ram_pct)} · Disk {fmt_pct(disk_pct)}\n"
-                f"<b>Backup:</b>   {html.escape(backup_str)}"
+                f"<b>Backup:</b>   {html.escape(backup_str)}\n"
+                f"<b>Wallet:</b>   {html.escape(wallet_str)}\n"
+                f"<b>Payouts:</b>  {html.escape(wd_str)} (24h)"
                 "</blockquote>",
             ]
         )
@@ -198,6 +215,41 @@ def build_message() -> str:
     return "\n".join(lines)
 
 
+def html_to_markdown(text: str) -> str:
+    """Convert the compact HTML summary into Discord/Slack-friendly Markdown."""
+    md = (
+        text.replace("<b>", "**")
+        .replace("</b>", "**")
+        .replace("<code>", "`")
+        .replace("</code>", "`")
+        .replace("<i>", "*")
+        .replace("</i>", "*")
+        .replace("<blockquote>", "")
+        .replace("</blockquote>", "")
+    )
+    return html.unescape(md)
+
+
+def send_webhook(webhook_url: str, text: str) -> None:
+    """Send Markdown summary to a Discord or generic JSON webhook."""
+    content = html_to_markdown(text)
+    if len(content) > 1990:
+        content = content[:1987] + "..."
+    body = json.dumps({"content": content}).encode("utf-8")
+    req = urllib.request.Request(
+        webhook_url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "Zentrix-Monitoring/1.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        if resp.status < 200 or resp.status >= 300:
+            raise RuntimeError(f"Webhook returned HTTP {resp.status}")
+
+
 def send_telegram(token: str, chat_id: str, thread_id: str, text: str) -> None:
     """Send HTML message to Telegram Bot API."""
     payload: dict[str, str | int] = {
@@ -229,21 +281,44 @@ def main() -> int:
     env_file = Path(os.environ.get("ENV_FILE", str(default_env)))
     file_env = load_env_file(env_file)
 
+    webhook_url = (
+        os.environ.get("ALERT_DISCORD_WEBHOOK_URL")
+        or file_env.get("ALERT_DISCORD_WEBHOOK_URL", "")
+        or os.environ.get("ALERT_WEBHOOK_URL")
+        or file_env.get("ALERT_WEBHOOK_URL", "")
+    )
     token = os.environ.get("TELEGRAM_BOT_TOKEN") or file_env.get("TELEGRAM_BOT_TOKEN", "")
     chat_id = os.environ.get("TELEGRAM_ADMIN_CHAT_ID") or file_env.get("TELEGRAM_ADMIN_CHAT_ID", "")
     thread_id = os.environ.get("TELEGRAM_THREAD_ID") or file_env.get("TELEGRAM_THREAD_ID", "")
 
     text = build_message()
     if "--dry-run" in sys.argv:
-        print(text)
+        print(html_to_markdown(text) if webhook_url else text)
         return 0
 
-    if not token or not chat_id:
-        print("TELEGRAM_BOT_TOKEN or TELEGRAM_ADMIN_CHAT_ID is missing", file=sys.stderr)
+    sent = False
+    if webhook_url:
+        send_webhook(webhook_url, text)
+        print("Daily summary sent to webhook successfully.")
+        sent = True
+
+    if token and chat_id:
+        try:
+            send_telegram(token, chat_id, thread_id, text)
+            print("Daily Telegram summary sent successfully.")
+            sent = True
+        except Exception as exc:
+            if not sent:
+                raise
+            print(f"Warning: Telegram fallback failed ({exc})", file=sys.stderr)
+
+    if not sent:
+        print(
+            "No alert channel configured (set ALERT_DISCORD_WEBHOOK_URL, ALERT_WEBHOOK_URL, or TELEGRAM_BOT_TOKEN + TELEGRAM_ADMIN_CHAT_ID)",
+            file=sys.stderr,
+        )
         return 1
 
-    send_telegram(token, chat_id, thread_id, text)
-    print("Daily Telegram summary sent successfully.")
     return 0
 
 

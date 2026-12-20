@@ -13,14 +13,15 @@ import (
 
 // Config holds all notification-svc configuration.
 type Config struct {
-	Environment string            `yaml:"environment"`
-	Server      ServerConfig      `yaml:"server"`
-	Logger      LoggerConfig      `yaml:"logger"`
-	Events      EventsConfig      `yaml:"events"`
-	Redis       RedisConfig       `yaml:"redis"`
-	Idempotency IdempotencyConfig `yaml:"idempotency"`
-	Email       EmailConfig       `yaml:"email"`
-	Telegram    TelegramConfig    `yaml:"telegram"`
+	Environment  string             `yaml:"environment"`
+	Server       ServerConfig       `yaml:"server"`
+	Logger       LoggerConfig       `yaml:"logger"`
+	Events       EventsConfig       `yaml:"events"`
+	Redis        RedisConfig        `yaml:"redis"`
+	Idempotency  IdempotencyConfig  `yaml:"idempotency"`
+	Email        EmailConfig        `yaml:"email"`
+	Telegram     TelegramConfig     `yaml:"telegram"`
+	AlertWebhook AlertWebhookConfig `yaml:"alert_webhook"`
 }
 
 type ServerConfig struct {
@@ -77,6 +78,20 @@ type SMTPConfig struct {
 type TelegramConfig struct {
 	BotToken    string `yaml:"bot_token"`
 	AdminChatID string `yaml:"admin_chat_id"` // Corrected: was admin_chat_ID
+}
+
+type AlertWebhookConfig struct {
+	DiscordWebhookURL string `yaml:"discord_webhook_url"`
+	WebhookURL        string `yaml:"webhook_url"`
+	FallbackEmail     string `yaml:"fallback_email"`
+}
+
+// EffectiveWebhookURL returns the configured Discord webhook URL or generic webhook URL.
+func (a AlertWebhookConfig) EffectiveWebhookURL() string {
+	if u := strings.TrimSpace(a.DiscordWebhookURL); u != "" {
+		return u
+	}
+	return strings.TrimSpace(a.WebhookURL)
 }
 
 // LoadConfig loads configuration from YAML file with fallback to environment variables.
@@ -159,6 +174,11 @@ func LoadConfig() *Config {
 	// Telegram overrides
 	config.Telegram.BotToken = getEnv("TELEGRAM_BOT_TOKEN", config.Telegram.BotToken)
 	config.Telegram.AdminChatID = getEnv("TELEGRAM_ADMIN_CHAT_ID", config.Telegram.AdminChatID)
+
+	// Alert webhook & email fallback overrides
+	config.AlertWebhook.DiscordWebhookURL = getEnv("ALERT_DISCORD_WEBHOOK_URL", config.AlertWebhook.DiscordWebhookURL)
+	config.AlertWebhook.WebhookURL = getEnv("ALERT_WEBHOOK_URL", config.AlertWebhook.WebhookURL)
+	config.AlertWebhook.FallbackEmail = getEnv("ALERT_FALLBACK_EMAIL", config.AlertWebhook.FallbackEmail)
 
 	return &config
 }

@@ -103,16 +103,20 @@ func New(opts ...Option) (*Module, error) {
 
 	// Email Sender (SMTP or Mock)
 	smtpReady := cfg.Email.Provider == "smtp" && cfg.Email.SMTP.Host != "" && cfg.Email.SMTP.User != ""
+	telegramReady := cfg.Telegram.BotToken != "" && cfg.Telegram.AdminChatID != ""
+	webhookURL := cfg.AlertWebhook.EffectiveWebhookURL()
+	webhookReady := webhookURL != ""
+	fallbackEmailReady := strings.TrimSpace(cfg.AlertWebhook.FallbackEmail) != "" && smtpReady
 	preprodMock := coreConfig.GetBool("ALLOW_PREPROD_MOCK", false)
 	if strings.EqualFold(cfg.Environment, "production") && !preprodMock {
 		if !smtpReady {
 			return nil, errors.New("production requires EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER set")
 		}
-		if cfg.Telegram.BotToken == "" || cfg.Telegram.AdminChatID == "" {
-			return nil, errors.New("production requires TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID for payout alerts")
+		if !telegramReady && !webhookReady && !fallbackEmailReady {
+			return nil, errors.New("production requires at least one admin alert channel (ALERT_DISCORD_WEBHOOK_URL, ALERT_WEBHOOK_URL, ALERT_FALLBACK_EMAIL, or TELEGRAM_BOT_TOKEN + TELEGRAM_ADMIN_CHAT_ID)")
 		}
 	} else if strings.EqualFold(cfg.Environment, "production") && preprodMock {
-		appLogger.Warn("ALLOW_PREPROD_MOCK=true: allowing non-SMTP email / optional Telegram in production")
+		appLogger.Warn("ALLOW_PREPROD_MOCK=true: allowing non-SMTP email / optional admin alerts in production")
 	}
 	var emailSender sender.EmailSender
 	if smtpReady {
@@ -135,16 +139,25 @@ func New(opts ...Option) (*Module, error) {
 		appLogger.Info("using Mock in-memory email sender (local/test mode)")
 	}
 
-	// Telegram Sender (HTTP Bot API client or Mock)
+	// Telegram Sender (HTTP Bot API client, or nil/Mock when unconfigured)
 	var telegramSender sender.TelegramSender
 	if cfg.Telegram.BotToken != "" {
 		telegramSender = sender.NewHTTPTelegramSender(cfg.Telegram.BotToken, appLogger)
 		appLogger.Info("using HTTP Telegram sender",
 			logger.String("admin_chat_id", cfg.Telegram.AdminChatID),
 		)
-	} else {
+	} else if !webhookReady && cfg.AlertWebhook.FallbackEmail == "" {
 		telegramSender = sender.NewMockTelegramSender(appLogger)
 		appLogger.Info("using Mock in-memory Telegram sender (no bot token configured)")
+	} else {
+		appLogger.Info("Telegram sender disabled; using configured webhook/email alert fallback")
+	}
+
+	// Webhook Sender (Discord / generic JSON webhook)
+	var webhookSender sender.WebhookSender
+	if webhookReady {
+		webhookSender = sender.NewHTTPWebhookSender(webhookURL, appLogger)
+		appLogger.Info("using HTTP Webhook sender for admin alerts")
 	}
 
 	// Redis Client & Idempotency Deduplicator
@@ -186,6 +199,7 @@ func New(opts ...Option) (*Module, error) {
 		cfg.Telegram.AdminChatID,
 		appLogger,
 	)
+	notifSvc.SetAdminAlertConfig(webhookSender, cfg.AlertWebhook.FallbackEmail)
 	if opt.db != nil {
 		repo := repository.NewNotificationRepository(opt.db)
 		notifSvc.SetRepository(repo)

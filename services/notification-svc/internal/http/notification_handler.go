@@ -119,11 +119,11 @@ func (h *NotificationHandler) SendTestNotification(c echo.Context) error {
 		}
 		provider = h.emailProvider
 
-	case contracts.ChannelTelegram:
-		channel = contracts.ChannelTelegram
+	case contracts.ChannelTelegram, contracts.ChannelDiscord, contracts.ChannelWebhook:
+		channel = contracts.Channel(channelStr)
 		recipient = strings.TrimSpace(req.Recipient)
 		if recipient == "" {
-			// Fallback to admin-alert-group which resolves to configured adminChatID in service
+			// Fallback to admin-alert-group which resolves to configured adminChatID / webhook in service
 			recipient = "admin-alert-group"
 		}
 
@@ -140,7 +140,7 @@ func (h *NotificationHandler) SendTestNotification(c echo.Context) error {
 				req.Data["severity"] = "HIGH"
 			}
 		}
-		provider = "telegram"
+		provider = strings.ToLower(string(channel))
 
 	default:
 		return response.BadRequest(c, fmt.Sprintf("unsupported notification channel: %s", req.Channel))

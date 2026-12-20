@@ -293,6 +293,7 @@ def main() -> int:
     parser.add_argument("--bundle", default="/tmp/tech-radar-bundle.json", help="Input JSON bundle path.")
     parser.add_argument("--out", default="/tmp/tech-radar-report.md", help="Output Markdown report path.")
     parser.add_argument("--telegram-out", default="", help="Optional output path for Telegram digest.")
+    parser.add_argument("--webhook-out", default="", help="Optional output path for Discord/Webhook digest.")
     parser.add_argument("--deterministic-only", action="store_true", help="Skip optional LLM synthesis.")
     args = parser.parse_args()
 
@@ -312,10 +313,11 @@ def main() -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(final_md, encoding="utf-8")
 
-    if args.telegram_out:
-        tg_path = Path(args.telegram_out)
-        tg_path.parent.mkdir(parents=True, exist_ok=True)
-        tg_path.write_text(build_telegram_digest(meta) + "\n", encoding="utf-8")
+    digest_out = args.webhook_out or args.telegram_out
+    if digest_out:
+        digest_path = Path(digest_out)
+        digest_path.parent.mkdir(parents=True, exist_ok=True)
+        digest_path.write_text(build_telegram_digest(meta) + "\n", encoding="utf-8")
 
     print(f"Wrote Tech Radar report to {out_path}")
     return 0
