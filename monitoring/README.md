@@ -65,3 +65,17 @@ Alertmanager (`zentrix-alertmanager`) chỉ gửi thông báo Telegram khi **c�
    curl -s http://127.0.0.1:9093/api/v2/status | grep -o 'telegram-ops'
    docker logs --tail 20 zentrix-alertmanager
    ```
+
+## Daily Telegram Health Summary (08:00 mỗi ngày)
+
+Cronjob chạy `monitoring/scripts/daily-telegram-summary.py` lúc `08:00` hằng ngày (`Asia/Ho_Chi_Minh`) để gửi báo cáo tổng hợp vào Telegram (`TELEGRAM_ADMIN_CHAT_ID` / `TELEGRAM_THREAD_ID`):
+- Nếu không có lỗi: báo hệ thống khỏe re kèm chỉ số Targets UP, CPU/RAM/Disk và trạng thái Backup.
+- Nếu có lỗi: báo tổng số vấn đề kèm chi tiết active alerts, target DOWN và container bất thường.
+
+```bash
+# Chạy thử không gửi tin
+python3 /opt/zentrix-backend-go/production/monitoring/scripts/daily-telegram-summary.py --dry-run
+
+# Chạy gửi ngay
+python3 /opt/zentrix-backend-go/production/monitoring/scripts/daily-telegram-summary.py
+```

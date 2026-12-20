@@ -199,9 +199,14 @@ send_telegram_alert() {
     if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_ADMIN_CHAT_ID:-}" ]]; then
         return 0
     fi
+    local thread_args=()
+    if [[ -n "${TELEGRAM_THREAD_ID:-}" ]]; then
+        thread_args=(-d "message_thread_id=${TELEGRAM_THREAD_ID}")
+    fi
     curl -fsS --max-time 10 \
         -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
         -d "chat_id=${TELEGRAM_ADMIN_CHAT_ID}" \
+        "${thread_args[@]}" \
         -d "parse_mode=HTML" \
         --data-urlencode "text=${text}" >/dev/null 2>&1 || log_warn "Failed to send Telegram alert."
 }
