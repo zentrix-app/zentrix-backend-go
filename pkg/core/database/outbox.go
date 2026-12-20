@@ -52,6 +52,16 @@ type PublishFunc func(ctx context.Context, msg *OutboxMessage) error
 // ErrPublishDeferred skips a message this cycle without counting an attempt; its key stays blocked.
 var ErrPublishDeferred = errors.New("outbox: publish deferred")
 
+// RetryAfterError wraps a publish failure with the duration to wait before
+// claiming the message again (persisted via locked_until).
+type RetryAfterError struct {
+	Err   error
+	Delay time.Duration
+}
+
+func (e *RetryAfterError) Error() string { return e.Err.Error() }
+func (e *RetryAfterError) Unwrap() error { return e.Err }
+
 // OutboxRepository abstracts database operations on the outbox table.
 type OutboxRepository interface {
 	// Save inserts msg. Pass the business transaction as tx so the message is
@@ -284,11 +294,17 @@ func (r *outboxRepository) recordBatchOutcomes(ctx context.Context, outcomes []p
 			)
 		default:
 			result.Failed++
+			var lockedUntil *time.Time
+			var retryErr *RetryAfterError
+			if errors.As(o.err, &retryErr) && retryErr.Delay > 0 {
+				t := now.Add(retryErr.Delay)
+				lockedUntil = &t
+			}
 			batch.Queue(`
 				UPDATE outbox_messages
-				SET retry_count = retry_count + 1, last_error = $1, locked_until = NULL
-				WHERE id = $2`,
-				o.err.Error(), o.msg.ID,
+				SET retry_count = retry_count + 1, last_error = $1, locked_until = $2
+				WHERE id = $3`,
+				o.err.Error(), lockedUntil, o.msg.ID,
 			)
 		}
 	}

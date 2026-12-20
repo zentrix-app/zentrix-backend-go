@@ -160,3 +160,21 @@ func TestOutboxWorker_PruneBackoffDropsStaleEntries(t *testing.T) {
 		t.Fatal("active entry must be kept")
 	}
 }
+
+func TestOutboxWorker_PublishWithBackoffReturnsRetryAfterError(t *testing.T) {
+	pub := &flakyPublisher{fail: map[string]bool{"bad": true}, calls: map[string]int{}}
+	w := NewOutboxWorker("svc", nil, pub, nil, nil, time.Second).WithBackoff(time.Second, 8*time.Second)
+	msg := &OutboxMessage{ID: uuid.New(), Topic: "t", Key: "A", Payload: []byte("bad"), RetryCount: 2}
+
+	err := w.publishWithBackoff(context.Background(), msg)
+	var retryErr *RetryAfterError
+	if !errors.As(err, &retryErr) {
+		t.Fatalf("expected *RetryAfterError, got %T (%v)", err, err)
+	}
+	if retryErr.Delay != 4*time.Second {
+		t.Fatalf("delay = %s, want 4s for attempt 3", retryErr.Delay)
+	}
+	if retryErr.Error() != "handler failed" {
+		t.Fatalf("error = %q, want %q", retryErr.Error(), "handler failed")
+	}
+}

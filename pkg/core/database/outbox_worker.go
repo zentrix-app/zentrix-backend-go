@@ -194,7 +194,7 @@ func (w *OutboxWorker) publishWithBackoff(ctx context.Context, msg *OutboxMessag
 			logger.Error(err),
 		)
 	}
-	return err
+	return &RetryAfterError{Err: err, Delay: delay}
 }
 
 // backoffDelay returns base*2^(attempt-1), capped at backoffMax.
