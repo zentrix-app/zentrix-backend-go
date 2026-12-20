@@ -63,3 +63,7 @@ __pycache__/
 
 # Database pre-migrate & scheduled backups
 backups/
+
+# Prometheus node_exporter textfile metrics
+monitoring/textfile_collector/*.prom
+monitoring/textfile_collector/*.tmp.*

@@ -1,0 +1,97 @@
+groups:
+  - name: zentrix-host-resources
+    interval: 30s
+    rules:
+      - alert: HostDiskSpaceLow
+        expr: |
+          (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+           /
+           node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+          service: vps-host
+        annotations:
+          summary: "VPS root disk space below 15%"
+          description: "Available disk space on / is {{ $value | humanizePercentage }}."
+
+      - alert: HostDiskSpaceCritical
+        expr: |
+          (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+           /
+           node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) < 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: vps-host
+        annotations:
+          summary: "VPS root disk space critically low (<5%)"
+          description: "Available disk space on / is {{ $value | humanizePercentage }}."
+
+      - alert: HostInodeSpaceLow
+        expr: |
+          (node_filesystem_files_free{mountpoint="/",fstype!~"tmpfs|overlay"}
+           /
+           node_filesystem_files{mountpoint="/",fstype!~"tmpfs|overlay"}) < 0.10
+        for: 10m
+        labels:
+          severity: warning
+          service: vps-host
+        annotations:
+          summary: "VPS root filesystem inodes below 10%"
+          description: "Free inodes on / are {{ $value | humanizePercentage }}."
+
+      - alert: HostMemoryAvailableLow
+        expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < 0.10
+        for: 10m
+        labels:
+          severity: warning
+          service: vps-host
+        annotations:
+          summary: "VPS available memory below 10%"
+          description: "Available RAM is {{ $value | humanizePercentage }}."
+
+      - alert: HostHighCPUUsage
+        expr: (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 0.85
+        for: 10m
+        labels:
+          severity: warning
+          service: vps-host
+        annotations:
+          summary: "VPS CPU usage above 85%"
+          description: "Sustained CPU usage is {{ $value | humanizePercentage }} for over 10 minutes."
+
+      - alert: HostHighLoadAverage
+        expr: (node_load5 / count without (cpu, mode) (node_cpu_seconds_total{mode="idle"})) > 2
+        for: 10m
+        labels:
+          severity: warning
+          service: vps-host
+        annotations:
+          summary: "VPS 5m load average > 2x CPU count"
+          description: "Normalized 5m load ratio is {{ $value | printf \"%.2f\" }}."
+
+  - name: zentrix-backups
+    interval: 60s
+    rules:
+      - alert: BackupFailed
+        expr: zentrix_backup_last_exit_code != 0
+        for: 1m
+        labels:
+          severity: critical
+          service: postgres-backup
+          env: production
+        annotations:
+          summary: "PostgreSQL scheduled backup failed"
+          description: "Last backup exited with non-zero code {{ $value }}. Check /opt/zentrix-backend-go/production/backups/cron-backup.log."
+
+      - alert: BackupStale
+        expr: (time() - zentrix_backup_last_success_timestamp_seconds) > 93600
+        for: 10m
+        labels:
+          severity: critical
+          service: postgres-backup
+          env: production
+        annotations:
+          summary: "PostgreSQL backup is stale (>26h)"
+          description: "No verified PostgreSQL backup succeeded in the last 26 hours."

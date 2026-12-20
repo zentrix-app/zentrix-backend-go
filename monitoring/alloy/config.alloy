@@ -1,0 +1,171 @@
+// ==============================================================================
+// Grafana Alloy config for Zentrix VPS
+// - Collects all Docker container logs -> Loki
+// - Collects systemd journal logs (cloudflared, docker, ssh) -> Loki
+// - Scrapes zentrix-server-staging metrics -> Prometheus remote_write
+// ==============================================================================
+
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "15s"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "compose_project"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "zentrix-staging"
+    replacement   = "staging"
+    target_label  = "env"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "dev"
+    replacement   = "production"
+    target_label  = "env"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "zentrix-observability"
+    replacement   = "observability"
+    target_label  = "env"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "backend"
+    replacement   = "broker"
+    target_label  = "env"
+  }
+
+  rule {
+    target_label = "source"
+    replacement  = "docker"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.relabel.containers.output
+  forward_to    = [loki.process.docker_logs.receiver]
+  relabel_rules = discovery.relabel.containers.rules
+}
+
+loki.process "docker_logs" {
+  // Parse structured Zap JSON emitted by zentrix-server-* containers (no-op for non-JSON lines)
+  stage.json {
+    expressions = {
+      level       = "level",
+      status_code = "status_code",
+      method      = "method",
+      path        = "path",
+      request_id  = "request_id",
+    }
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+
+  // Keep high-cardinality fields as structured metadata (Loki 3.x) instead of labels
+  stage.structured_metadata {
+    values = {
+      request_id  = "",
+      status_code = "",
+      method      = "",
+      path        = "",
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+// Collect system & user journald logs (cloudflared.service runs as user unit)
+loki.source.journal "system" {
+  max_age       = "12h"
+  path          = "/var/log/journal"
+  relabel_rules = loki.relabel.journal.rules
+  labels        = {
+    source = "journald",
+    env    = "host",
+  }
+  forward_to = [loki.process.journal_filter.receiver]
+}
+
+loki.relabel "journal" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+
+  rule {
+    source_labels = ["__journal__systemd_user_unit"]
+    regex         = "(.+)"
+    target_label  = "unit"
+  }
+
+  rule {
+    source_labels = ["__journal_priority_keyword"]
+    target_label  = "level"
+  }
+}
+
+loki.process "journal_filter" {
+  stage.match {
+    selector = "{unit!~\"cloudflared\\\\.service|docker\\\\.service|ssh\\\\.service|fail2ban\\\\.service|systemd-journald\\\\.service\"}"
+    action   = "drop"
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// Scrape zentrix-server-staging across Docker bridge network and remote_write to Prometheus
+prometheus.scrape "staging_server" {
+  targets = [
+    {
+      "__address__" = "server-staging:8080",
+      "job"         = "staging-zentrix-server",
+      "service"     = "zentrix-server",
+      "env"         = "staging",
+    },
+  ]
+  metrics_path    = "/metrics"
+  scrape_interval = "15s"
+  scrape_timeout  = "10s"
+  forward_to      = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+  }
+}

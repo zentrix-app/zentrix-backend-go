@@ -2,24 +2,72 @@ global:
   resolve_timeout: 5m
 
 route:
-  group_by: ["alertname", "job", "service"]
+  group_by: ["alertname", "job", "service", "env"]
   group_wait: 10s
   group_interval: 1m
   repeat_interval: 4h
   receiver: "telegram-ops"
+  routes:
+    - matchers:
+        - env="staging"
+      receiver: "telegram-staging"
+      repeat_interval: 12h
+    - matchers:
+        - severity="critical"
+      receiver: "telegram-ops"
+      repeat_interval: 1h
+    - matchers:
+        - severity="warning"
+      receiver: "telegram-ops"
+      repeat_interval: 4h
+
+inhibit_rules:
+  - source_matchers:
+      - alertname="ServiceUnavailable"
+    target_matchers:
+      - alertname=~"ServiceHighErrorRate|ServiceHighLatencyP99|GoroutineLeakSuspected|ServiceMemoryHigh"
+    equal: ["job"]
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal: ["alertname", "job", "service"]
 
 receivers:
   - name: "telegram-ops"
     telegram_configs:
       - bot_token: "__TELEGRAM_BOT_TOKEN__"
         chat_id: __TELEGRAM_ADMIN_CHAT_ID__
+        __TELEGRAM_THREAD_ID_LINE__
         parse_mode: "HTML"
         send_resolved: true
         message: |
-          {{ if eq .Status "firing" }}🚨 <b>ALERT FIRING</b>{{ else }}✅ <b>RESOLVED</b>{{ end }}
-          <b>Alert:</b> {{ .CommonLabels.alertname }} ({{ if .CommonLabels.severity }}{{ .CommonLabels.severity }}{{ else }}unknown{{ end }})
-          <b>Service:</b> {{ if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}
-          {{ range .Alerts }}
-          • <b>{{ .Annotations.summary }}</b>
-            {{ .Annotations.description }}
+          {{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}🔴 <b>KHẨN CẤP · {{ .CommonLabels.alertname }}</b>{{ else }}🟡 <b>CẢNH BÁO · {{ .CommonLabels.alertname }}</b>{{ end }}{{ else }}✅ <b>ĐÃ KHẮC PHỤC · {{ .CommonLabels.alertname }}</b>{{ end }}
+          {{ range .Alerts }}<b>{{ .Annotations.summary }}</b>
           {{ end }}
+          <b>Dịch vụ:</b> <code>{{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}</code> · <b>Môi trường:</b> <code>{{ if .CommonLabels.env }}{{ .CommonLabels.env }}{{ else }}production{{ end }}</code>
+          {{ range .Alerts }}<b>Bắt đầu:</b> {{ .StartsAt.Format "2006-01-02 15:04 UTC" }}
+
+          <b>Chi tiết kỹ thuật:</b>
+          {{ .Annotations.description }}
+          {{ end }}
+          <b>Kiểm tra:</b> <code>ssh zentrix "docker logs --tail 60 zentrix-server-blue"</code>
+
+  - name: "telegram-staging"
+    telegram_configs:
+      - bot_token: "__TELEGRAM_BOT_TOKEN__"
+        chat_id: __TELEGRAM_ADMIN_CHAT_ID__
+        __TELEGRAM_THREAD_ID_LINE__
+        parse_mode: "HTML"
+        send_resolved: true
+        message: |
+          {{ if eq .Status "firing" }}🧪 <b>STAGING CẢNH BÁO · {{ .CommonLabels.alertname }}</b>{{ else }}✅ <b>STAGING ĐÃ KHẮC PHỤC · {{ .CommonLabels.alertname }}</b>{{ end }}
+          {{ range .Alerts }}<b>{{ .Annotations.summary }}</b>
+          {{ end }}
+          <b>Dịch vụ:</b> <code>{{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}</code> · <b>Môi trường:</b> <code>staging</code>
+          {{ range .Alerts }}<b>Bắt đầu:</b> {{ .StartsAt.Format "2006-01-02 15:04 UTC" }}
+
+          <b>Chi tiết kỹ thuật:</b>
+          {{ .Annotations.description }}
+          {{ end }}
+          <b>Kiểm tra:</b> <code>ssh zentrix "docker logs --tail 60 zentrix-server-staging"</code>

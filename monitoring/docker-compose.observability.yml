@@ -1,0 +1,162 @@
+name: zentrix-observability
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  node-exporter:
+    logging: *default-logging
+    image: prom/node-exporter:v1.8.2
+    container_name: zentrix-node-exporter
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|rootfs/var/lib/docker/.+|rootfs/run/docker/.+)($|/)
+      - --collector.textfile.directory=/textfile_collector
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro,rslave
+      - ./textfile_collector:/textfile_collector:ro
+    networks:
+      - prod-net
+
+  cadvisor:
+    logging: *default-logging
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    container_name: zentrix-cadvisor
+    restart: unless-stopped
+    privileged: false
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=30s
+      - --disable_metrics=percpu,sched,tcp,udp,disk,diskIO,hugetlb,referenced_memory,cpu_topology,resctrl
+      - --store_container_labels=false
+    devices:
+      - /dev/kmsg:/dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks:
+      - prod-net
+
+  blackbox-exporter:
+    logging: *default-logging
+    image: prom/blackbox-exporter:v0.25.0
+    container_name: zentrix-blackbox-exporter
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 64m
+    command:
+      - --config.file=/etc/blackbox_exporter/config.yml
+    volumes:
+      - ./blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - prod-net
+      - staging-net
+
+  loki:
+    logging: *default-logging
+    image: grafana/loki:3.3.2
+    container_name: zentrix-loki
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 384m
+    command:
+      - -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+    networks:
+      - prod-net
+
+  alloy:
+    logging: *default-logging
+    image: grafana/alloy:v1.5.1
+    container_name: zentrix-alloy
+    restart: unless-stopped
+    user: "0:0"
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 192m
+    depends_on:
+      - loki
+    command:
+      - run
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - alloy_data:/var/lib/alloy/data
+    networks:
+      - prod-net
+      - staging-net
+
+  grafana:
+    logging: *default-logging
+    image: grafana/grafana:11.4.0
+    container_name: zentrix-grafana
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    depends_on:
+      - loki
+    env_file:
+      - path: .env.observability
+        required: false
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-changeme}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "100.74.26.81:3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    networks:
+      - prod-net
+
+volumes:
+  loki_data:
+  alloy_data:
+  grafana_data:
+
+networks:
+  prod-net:
+    external: true
+    name: ${PROD_DOCKER_NETWORK:-dev_zentrix-net}
+  staging-net:
+    external: true
+    name: ${STAGING_DOCKER_NETWORK:-zentrix-staging_zentrix-staging-net}
