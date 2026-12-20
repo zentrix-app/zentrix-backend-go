@@ -59,8 +59,19 @@ type RetryAfterError struct {
 	Delay time.Duration
 }
 
-func (e *RetryAfterError) Error() string { return e.Err.Error() }
-func (e *RetryAfterError) Unwrap() error { return e.Err }
+func (e *RetryAfterError) Error() string {
+	if e == nil || e.Err == nil {
+		return "outbox: retry after delay"
+	}
+	return e.Err.Error()
+}
+
+func (e *RetryAfterError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
 
 // OutboxRepository abstracts database operations on the outbox table.
 type OutboxRepository interface {

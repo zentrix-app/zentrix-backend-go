@@ -135,7 +135,7 @@ loki.relabel "journal" {
 
 loki.process "journal_filter" {
   stage.match {
-    selector = "{unit!~\"cloudflared\\\\.service|docker\\\\.service|ssh\\\\.service|fail2ban\\\\.service|systemd-journald\\\\.service\"}"
+    selector = "{unit!~\"cloudflared\\\\.service|docker\\\\.service|sshd?\\\\.service|fail2ban\\\\.service|systemd-journald\\\\.service\"}"
     action   = "drop"
   }
 
