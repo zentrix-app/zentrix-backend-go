@@ -19,127 +19,127 @@ AM_URL = os.environ.get("ALERTMANAGER_URL", "http://127.0.0.1:9093").rstrip("/")
 HTTP_TIMEOUT = 8
 MAX_TELEGRAM_CHARS = 3850
 
-# Plain-Vietnamese explanations for non-tech readers across all 31 Prometheus rules.
+# Standard Vietnamese descriptions for non-tech / management readers (31 rules).
 ALERT_PLAIN_VI: dict[str, tuple[str, str]] = {
     "ServiceUnavailable": (
-        "Hệ thống/API chính đang không phản hồi.",
-        "Khẩn cấp — người dùng có thể không truy cập được, cần Dev kiểm tra ngay.",
+        "Dịch vụ API chính đang ngừng phản hồi.",
+        "Gián đoạn truy cập người dùng — cần kỹ thuật xử lý khẩn cấp.",
     ),
     "ServiceHighErrorRate": (
-        "Tỷ lệ lỗi hệ thống (5xx) đang tăng cao bất thường.",
-        "Khẩn cấp — nhiều thao tác của người dùng có thể bị lỗi.",
+        "Tỷ lệ lỗi hệ thống (HTTP 5xx) tăng cao bất thường.",
+        "Nhiều yêu cầu của người dùng có thể thất bại — cần kiểm tra ngay.",
     ),
     "ServiceHighLatencyP99": (
-        "Hệ thống phản hồi chậm hơn bình thường.",
-        "Theo dõi — trải nghiệm người dùng có thể bị chậm.",
+        "Thời gian phản hồi của hệ thống chậm hơn ngưỡng cho phép.",
+        "Trải nghiệm người dùng bị chậm — cần theo dõi và tối ưu.",
     ),
     "GoroutineLeakSuspected": (
-        "Tiến trình xử lý nội bộ của server tăng bất thường.",
-        "Cảnh báo kỹ thuật — Dev cần kiểm tra tránh treo server.",
+        "Số lượng tiến trình xử lý nội bộ tăng bất thường.",
+        "Nguy cơ quá tải bộ nhớ — cần kỹ thuật kiểm tra.",
     ),
     "ServiceMemoryHigh": (
-        "Bộ nhớ RAM của ứng dụng đang dùng ở mức cao.",
-        "Cảnh báo kỹ thuật — Dev cần kiểm tra tránh sập dịch vụ.",
+        "Mức sử dụng RAM của dịch vụ ứng dụng vượt ngưỡng an toàn.",
+        "Nguy cơ gián đoạn dịch vụ nếu tiếp tục tăng.",
     ),
     "OutboxBacklogHigh": (
-        "Hàng đợi gửi sự kiện/thông báo đang bị ùn ứ.",
-        "Thông báo hoặc đồng bộ dữ liệu có thể bị chậm — Dev cần kiểm tra.",
+        "Hàng đợi truyền sự kiện/thông báo đang bị tồn đọng.",
+        "Thông báo hoặc đồng bộ dữ liệu có thể bị trễ — cần kỹ thuật kiểm tra.",
     ),
     "OutboxOldestMessageStale": (
-        "Có sự kiện trong hàng đợi bị kẹt lâu chưa gửi đi được.",
-        "Khẩn cấp — luồng gửi sự kiện/đồng bộ có thể đang bị nghẽn, cần Dev xử lý.",
+        "Có sự kiện trong hàng đợi bị kẹt quá lâu chưa được xử lý.",
+        "Luồng gửi sự kiện/đồng bộ đang bị nghẽn — cần xử lý khẩn cấp.",
     ),
     "ReconciliationMismatchDetected": (
-        "Phát hiện sai lệch dữ liệu đối soát tài chính/ví.",
-        "Khẩn cấp — cần Dev & vận hành kiểm tra đối soát ngay.",
+        "Phát hiện sai lệch trong đối soát dữ liệu ví/giao dịch.",
+        "Ảnh hưởng trực tiếp đến số dư — cần đối soát và xử lý khẩn cấp.",
     ),
     "NegativeWalletBalanceDetected": (
-        "Phát hiện ví có số dư âm bất thường.",
-        "Khẩn cấp — cần Dev kiểm tra dữ liệu ví ngay.",
+        "Phát hiện tài khoản ví có số dư âm bất thường.",
+        "Bất thường dữ liệu tài chính — cần kiểm tra khẩn cấp.",
     ),
     "PayoutStuckPendingHigh": (
-        "Nhiều yêu cầu rút tiền đang bị treo ở trạng thái chờ xử lý.",
-        "Cần Dev kiểm tra luồng chi trả/blockchain.",
+        "Số lượng yêu cầu chi trả chờ xử lý tăng cao bất thường.",
+        "Giao dịch rút tiền có thể bị chậm — cần kiểm tra luồng chi trả.",
     ),
     "DatabasePoolNearCapacity": (
-        "Kết nối vào cơ sở dữ liệu sắp đạt giới hạn.",
-        "Cảnh báo kỹ thuật — cần theo dõi tải DB.",
+        "Số kết nối tới cơ sở dữ liệu sắp đạt ngưỡng tối đa.",
+        "Nguy cơ nghẽn truy vấn — cần theo dõi tải hệ thống.",
     ),
     "DatabasePoolWaitsHigh": (
-        "Các yêu cầu truy vấn cơ sở dữ liệu phải chờ lâu.",
-        "Có thể làm chậm thao tác người dùng — Dev cần kiểm tra.",
+        "Các truy vấn cơ sở dữ liệu phải chờ cấp phát kết nối lâu.",
+        "Tốc độ xử lý hệ thống bị suy giảm — cần kỹ thuật kiểm tra.",
     ),
     "PostgresDeadlocksDetected": (
-        "Phát hiện xung đột khóa dữ liệu trong cơ sở dữ liệu.",
-        "Khẩn cấp — một số giao dịch có thể bị lỗi, cần Dev kiểm tra.",
+        "Phát hiện xung đột khóa dữ liệu (deadlock) trong PostgreSQL.",
+        "Một số giao dịch có thể bị lỗi — cần kỹ thuật kiểm tra.",
     ),
     "HostDiskSpaceLow": (
-        "Ổ cứng máy chủ còn ít dung lượng trống.",
-        "Cần dọn dẹp hoặc mở rộng ổ cứng sớm.",
+        "Dung lượng trống ổ cứng máy chủ xuống dưới ngưỡng an toàn.",
+        "Cần dọn dẹp dữ liệu hoặc mở rộng lưu trữ sớm.",
     ),
     "HostDiskSpaceCritical": (
-        "Ổ cứng máy chủ sắp đầy hoàn toàn.",
-        "Khẩn cấp — hệ thống có thể ngừng ghi dữ liệu nếu không xử lý ngay.",
+        "Dung lượng ổ cứng máy chủ sắp hết.",
+        "Hệ thống có thể ngừng ghi dữ liệu — cần xử lý khẩn cấp.",
     ),
     "HostInodeSpaceLow": (
-        "Số lượng file trên ổ cứng sắp đạt giới hạn.",
-        "Cần dọn file tạm/log sớm.",
+        "Số lượng tệp tin (inode) trên ổ cứng sắp đạt giới hạn.",
+        "Cần dọn dẹp tệp tạm và log sớm.",
     ),
     "HostMemoryAvailableLow": (
-        "Bộ nhớ RAM trống trên máy chủ còn thấp.",
-        "Cần theo dõi tránh quá tải máy chủ.",
+        "Bộ nhớ RAM khả dụng của máy chủ còn thấp.",
+        "Cần theo dõi để tránh quá tải máy chủ.",
     ),
     "HostHighCPUUsage": (
-        "CPU máy chủ đang chạy ở mức cao liên tục.",
-        "Hệ thống có thể chậm nếu tải tiếp tục tăng.",
+        "Mức sử dụng CPU máy chủ duy trì ở ngưỡng cao.",
+        "Hiệu năng xử lý có thể bị suy giảm.",
     ),
     "HostHighLoadAverage": (
-        "Tải xử lý trung bình của máy chủ đang cao.",
-        "Cần theo dõi hiệu năng máy chủ.",
+        "Chỉ số tải trung bình (Load Average) của máy chủ tăng cao.",
+        "Cần theo dõi tình trạng tài nguyên máy chủ.",
     ),
     "BackupFailed": (
-        "Sao lưu dữ liệu (backup) hằng ngày bị lỗi.",
-        "Khẩn cấp — cần Dev kiểm tra để đảm bảo an toàn dữ liệu.",
+        "Tác vụ sao lưu dữ liệu hằng ngày thất bại.",
+        "Rủi ro an toàn dữ liệu — cần kỹ thuật kiểm tra ngay.",
     ),
     "BackupStale": (
-        "Quá 26 giờ chưa có bản sao lưu dữ liệu mới thành công.",
-        "Khẩn cấp — cần Dev kiểm tra cron backup.",
+        "Quá 26 giờ chưa ghi nhận bản sao lưu dữ liệu thành công mới.",
+        "Rủi ro an toàn dữ liệu — cần kiểm tra lịch sao lưu.",
     ),
     "PostgresDown": (
-        "Cơ sở dữ liệu chính (PostgreSQL) đang ngừng hoạt động.",
-        "Khẩn cấp — toàn bộ hệ thống sẽ gián đoạn.",
+        "Hệ quản trị cơ sở dữ liệu PostgreSQL ngừng hoạt động.",
+        "Toàn bộ hệ thống bị gián đoạn — cần xử lý khẩn cấp.",
     ),
     "RedisDown": (
-        "Bộ nhớ đệm (Redis) đang ngừng hoạt động.",
-        "Khẩn cấp — đăng nhập/phiên làm việc có thể bị lỗi.",
+        "Hệ thống bộ nhớ đệm Redis ngừng hoạt động.",
+        "Phiên đăng nhập và tác vụ thời gian thực bị ảnh hưởng.",
     ),
     "PostgresConnectionsHigh": (
-        "Số kết nối vào PostgreSQL đang ở mức cao.",
-        "Cảnh báo kỹ thuật — cần Dev theo dõi.",
+        "Số lượng kết nối đồng thời tới PostgreSQL ở mức cao.",
+        "Cần theo dõi tải truy vấn cơ sở dữ liệu.",
     ),
     "RedisMemoryHigh": (
-        "Bộ nhớ Redis sắp đầy.",
-        "Cảnh báo kỹ thuật — có thể mất cache/session.",
+        "Bộ nhớ sử dụng của Redis sắp đạt giới hạn.",
+        "Có thể gây mất dữ liệu đệm hoặc gián đoạn phiên.",
     ),
     "EndpointProbeFailedProd": (
-        "Cổng truy cập Production đang không phản hồi.",
-        "Khẩn cấp — người dùng bên ngoài có thể không vào được hệ thống.",
+        "Cổng truy cập Production không phản hồi kiểm tra sức khỏe.",
+        "Người dùng bên ngoài có thể không truy cập được hệ thống.",
     ),
     "EndpointProbeFailedStaging": (
-        "Môi trường thử nghiệm (Staging) đang không phản hồi.",
-        "Cảnh báo Staging — không ảnh hưởng khách hàng thật.",
+        "Cổng truy cập môi trường Staging không phản hồi.",
+        "Chỉ ảnh hưởng môi trường thử nghiệm, không tác động người dùng thật.",
     ),
     "StagingServerDown": (
-        "Server Staging đang tắt hoặc không phản hồi.",
-        "Cảnh báo Staging — không ảnh hưởng khách hàng thật.",
+        "Máy chủ môi trường Staging đang ngừng hoạt động.",
+        "Chỉ ảnh hưởng môi trường thử nghiệm, không tác động người dùng thật.",
     ),
     "ContainerRestartingFrequently": (
-        "Một dịch vụ Docker đang bị khởi động lại liên tục.",
-        "Cần Dev kiểm tra log lỗi container.",
+        "Một dịch vụ Docker bị khởi động lại liên tục.",
+        "Dịch vụ không ổn định — cần kỹ thuật kiểm tra log lỗi.",
     ),
     "ContainerMemoryNearLimit": (
-        "Một dịch vụ Docker đang dùng gần chạm ngưỡng RAM cho phép.",
-        "Cần Dev theo dõi tránh bị kill (OOM).",
+        "Một dịch vụ Docker sử dụng RAM gần chạm ngưỡng giới hạn.",
+        "Nguy cơ bị hệ thống tự động ngắt (OOM) — cần theo dõi.",
     ),
 }
 
@@ -236,7 +236,6 @@ def collect_docker_status() -> tuple[list[str], list[str]]:
 def guess_container(service: str, running_names: list[str]) -> str:
     """Pick the most relevant running container name for quick dev inspection."""
     low = service.lower()
-    candidates = []
     if "postgres" in low:
         candidates = ["zentrix-postgres"]
     elif "redis" in low:
@@ -251,13 +250,47 @@ def guess_container(service: str, running_names: list[str]) -> str:
     return candidates[0]
 
 
-def collect_recent_error_logs(containers: list[str], limit: int = 4) -> list[str]:
-    """Extract up to `limit` recent error/fatal lines from relevant containers."""
+def format_log_line(raw: str) -> tuple[str, str]:
+    """Convert raw Zap JSON log into concise `HH:MM:SS msg — error (caller)` + dedup key."""
+    try:
+        obj = json.loads(raw)
+    except json.JSONDecodeError:
+        clean = raw.strip()
+        if len(clean) > 140:
+            clean = clean[:137] + "..."
+        return clean, clean
+
+    ts_raw = str(obj.get("timestamp", ""))
+    hhmmss = "--:--:--"
+    if ts_raw:
+        try:
+            dt_obj = dt.datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+            dt_local = dt_obj.astimezone(dt.datetime.now().astimezone().tzinfo)
+            hhmmss = dt_local.strftime("%H:%M:%S")
+        except ValueError:
+            pass
+
+    msg = str(obj.get("msg") or obj.get("message") or "").strip()
+    err = str(obj.get("error") or "").strip()
+    caller = str(obj.get("caller") or "").strip()
+    if "/" in caller:
+        caller = caller.rsplit("/", 1)[-1]
+
+    core = f"{msg} — {err}" if err else msg
+    if len(core) > 110:
+        core = core[:107] + "..."
+    suffix = f" ({caller})" if caller else ""
+    return f"{hhmmss} {core}{suffix}".strip(), f"{msg}|{err}|{caller}"
+
+
+def collect_recent_error_logs(containers: list[str], limit: int = 3) -> list[str]:
+    """Extract up to `limit` unique recent error/fatal lines from relevant containers."""
     lines_out: list[str] = []
+    seen_keys: set[str] = set()
     for cname in containers[:2]:
         try:
             proc = subprocess.run(
-                ["docker", "logs", "--tail", "80", cname],
+                ["docker", "logs", "--tail", "100", cname],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -267,25 +300,25 @@ def collect_recent_error_logs(containers: list[str], limit: int = 4) -> list[str
             continue
         for raw in reversed(combined.splitlines()):
             low = raw.lower()
-            if any(k in low for k in ('"level":"error"', '"level":"fatal"', "error", "panic", "fatal")):
-                clean = raw.strip()
-                if len(clean) > 180:
-                    clean = clean[:177] + "..."
-                lines_out.append(f"[{cname}] {clean}")
-                if len(lines_out) >= limit:
-                    return list(reversed(lines_out))
-    return list(reversed(lines_out))
+            if not any(k in low for k in ('"level":"error"', '"level":"fatal"', "panic", "fatal")):
+                continue
+            formatted, dedup_key = format_log_line(raw)
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            lines_out.append(f"• {formatted}")
+            if len(lines_out) >= limit:
+                return lines_out
+    return lines_out
 
 
-def format_duration(starts_at: str) -> str:
-    """Format Alertmanager RFC3339 startsAt into local time + elapsed duration."""
+def format_duration(starts_at: str) -> tuple[str, str]:
+    """Return (local_time_str, elapsed_str) from Alertmanager RFC3339 startsAt."""
     if not starts_at:
-        return "N/A"
+        return "N/A", "N/A"
     try:
-        iso = starts_at.replace("Z", "+00:00")
-        dt_start = dt.datetime.fromisoformat(iso)
-        local_tz = dt.datetime.now().astimezone().tzinfo
-        dt_local = dt_start.astimezone(local_tz)
+        dt_start = dt.datetime.fromisoformat(starts_at.replace("Z", "+00:00"))
+        dt_local = dt_start.astimezone(dt.datetime.now().astimezone().tzinfo)
         elapsed = dt.datetime.now(dt.timezone.utc) - dt_start.astimezone(dt.timezone.utc)
         mins = max(0, int(elapsed.total_seconds() // 60))
         hours, rem_m = divmod(mins, 60)
@@ -296,9 +329,9 @@ def format_duration(starts_at: str) -> str:
             dur = f"{hours}h {rem_m}m"
         else:
             dur = f"{rem_m}m"
-        return f"{dt_local.strftime('%d/%m %H:%M')} (kéo dài {dur})"
+        return dt_local.strftime("%d/%m %H:%M"), dur
     except ValueError:
-        return starts_at
+        return starts_at, "N/A"
 
 
 def fmt_pct(val: float | None) -> str:
@@ -306,8 +339,8 @@ def fmt_pct(val: float | None) -> str:
 
 
 def build_message() -> str:
-    """Build 2-tier (non-tech summary + dev copyable detail) HTML message."""
-    now_str = dt.datetime.now().strftime("%Y-%m-%d %H:%M %Z").strip()
+    """Build standard SRE 2-tier Telegram report (Ops/Management + Dev Debug)."""
+    now_str = dt.datetime.now().strftime("%d/%m/%Y %H:%M")
     alerts, am_ok = collect_alerts()
     total_targets, down_targets, prom_ok = collect_targets()
     running_containers, bad_containers = collect_docker_status()
@@ -322,13 +355,13 @@ def build_message() -> str:
     backup_age_h = prom_scalar("(time() - zentrix_backup_last_success_timestamp_seconds) / 3600")
 
     if backup_exit is None:
-        backup_str = "Chưa có dữ liệu"
+        backup_str = "Chưa ghi nhận"
     elif int(backup_exit) != 0:
-        backup_str = f"LỖI (exit {int(backup_exit)})"
+        backup_str = f"Thất bại (mã {int(backup_exit)})"
     elif backup_age_h is not None:
-        backup_str = f"OK ({backup_age_h:.1f}h trước)"
+        backup_str = f"Ổn định ({backup_age_h:.1f}h trước)"
     else:
-        backup_str = "OK"
+        backup_str = "Ổn định"
 
     issues: list[str] = []
     if not am_ok:
@@ -336,7 +369,7 @@ def build_message() -> str:
     if not prom_ok:
         issues.append("Prometheus không phản hồi (127.0.0.1:9090)")
     if backup_exit is not None and int(backup_exit) != 0:
-        issues.append(f"Sao lưu dữ liệu lỗi: {backup_str}")
+        issues.append(f"Tác vụ sao lưu dữ liệu: {backup_str}")
 
     has_error = bool(alerts or down_targets or bad_containers or issues)
     up_targets = max(0, total_targets - len(down_targets))
@@ -344,25 +377,37 @@ def build_message() -> str:
     if not has_error:
         return "\n".join(
             [
-                "🟢 <b>[ZENTRIX DAILY] Hệ thống khỏe re — mọi dịch vụ bình thường</b>",
-                f"🕒 <i>{html.escape(now_str)}</i>",
+                f"🟢 <b>ZENTRIX DAILY REPORT · {html.escape(now_str)}</b>",
+                "Trạng thái: <b>Hệ thống hoạt động bình thường</b>",
                 "",
-                "<b>Tình trạng tổng quan:</b>",
-                f"• <b>Kết nối &amp; Dịch vụ:</b> {up_targets}/{total_targets} đang hoạt động tốt",
-                "• <b>Cảnh báo lỗi:</b> Không có (0)",
-                f"• <b>Tài nguyên server:</b> CPU {fmt_pct(cpu_pct)} | RAM {fmt_pct(ram_pct)} | Ổ cứng {fmt_pct(disk_pct)}",
-                f"• <b>Sao lưu dữ liệu:</b> {html.escape(backup_str)}",
+                f"• <b>Dịch vụ:</b> {up_targets}/{total_targets} trực tuyến",
+                "• <b>Cảnh báo:</b> 0 đang mở",
+                f"• <b>Tài nguyên:</b> CPU {fmt_pct(cpu_pct)} · RAM {fmt_pct(ram_pct)} · Ổ cứng {fmt_pct(disk_pct)}",
+                f"• <b>Sao lưu:</b> {html.escape(backup_str)}",
             ]
         )
 
-    # --- Tier 1: Non-tech / Ops Summary ---
+    crit_count = sum(1 for a in alerts if a.get("labels", {}).get("severity") == "critical")
+    warn_count = len(alerts) - crit_count
+    header_badge = "🔴" if (crit_count > 0 or down_targets or bad_containers or issues) else "🟡"
+
+    summary_bits: list[str] = []
+    if crit_count:
+        summary_bits.append(f"{crit_count} khẩn cấp")
+    if warn_count:
+        summary_bits.append(f"{warn_count} cảnh báo")
+    if down_targets:
+        summary_bits.append(f"{len(down_targets)} dịch vụ mất kết nối")
+    if bad_containers:
+        summary_bits.append(f"{len(bad_containers)} container bất thường")
+    if not summary_bits:
+        summary_bits.append(f"{len(issues)} lỗi giám sát")
+
     lines = [
-        "🔴 <b>[ZENTRIX DAILY] Hệ thống đang có vấn đề cần kiểm tra</b>",
-        f"🕒 <i>{html.escape(now_str)}</i>",
+        f"{header_badge} <b>ZENTRIX DAILY REPORT · {html.escape(now_str)}</b>",
+        f"Trạng thái: <b>{html.escape(' · '.join(summary_bits))}</b>",
         "",
-        "<b>1. Tóm tắt (dễ hiểu):</b>",
-        f"• <b>Tổng quan:</b> {len(alerts)} cảnh báo | {len(down_targets)}/{total_targets} dịch vụ mất kết nối | {len(bad_containers)} container bất thường",
-        f"• <b>Server:</b> CPU {fmt_pct(cpu_pct)} | RAM {fmt_pct(ram_pct)} | Ổ cứng {fmt_pct(disk_pct)} | Backup: {html.escape(backup_str)}",
+        "<b>Tổng quan sự cố</b>",
     ]
 
     for iss in issues:
@@ -371,24 +416,25 @@ def build_message() -> str:
     target_containers: list[str] = []
     dev_blocks: list[str] = []
 
-    for idx, a in enumerate(alerts[:6], start=1):
+    for a in alerts[:6]:
         lbl = a.get("labels", {})
         ann = a.get("annotations", {})
         name = str(lbl.get("alertname", "unknown"))
         sev = str(lbl.get("severity", "unknown"))
         svc = str(lbl.get("exported_service") or lbl.get("service") or lbl.get("job") or "-")
         env = str(lbl.get("env") or "production")
-        started = format_duration(str(a.get("startsAt", "")))
+        started_str, dur_str = format_duration(str(a.get("startsAt", "")))
+
         plain_what, plain_impact = ALERT_PLAIN_VI.get(
             name,
             (
-                str(ann.get("summary") or f"Cảnh báo kỹ thuật {name}."),
-                "Cần Dev kiểm tra chi tiết bên dưới.",
+                str(ann.get("summary") or f"Phát sinh cảnh báo {name}."),
+                "Cần kỹ thuật kiểm tra chi tiết bên dưới.",
             ),
         )
         icon = "🔴" if sev == "critical" else "🟡"
-        lines.append(f"{icon} <b>{html.escape(plain_what)}</b>")
-        lines.append(f"   ↳ <i>Tác động:</i> {html.escape(plain_impact)} (từ {html.escape(started)})")
+        lines.append(f"{icon} <b>{html.escape(plain_what)}</b> ({html.escape(svc)})")
+        lines.append(f"   Tác động: {html.escape(plain_impact)} · Kéo dài {html.escape(dur_str)}")
 
         cname = guess_container(svc, running_containers)
         if cname not in target_containers:
@@ -396,36 +442,40 @@ def build_message() -> str:
 
         raw_desc = str(ann.get("description") or ann.get("summary") or "-")
         dev_blocks.append(
-            f"[{idx}] alert={name} | severity={sev} | env={env} | service={svc}\n"
-            f"    started={started}\n"
-            f"    detail={raw_desc}"
+            f"{name} ({sev} · {env} · {svc})\n"
+            f"Started: {started_str} ({dur_str})\n"
+            f"{raw_desc}"
         )
 
     if len(alerts) > 6:
         lines.append(f"<i>... và {len(alerts) - 6} cảnh báo khác.</i>")
 
     if down_targets:
-        lines.append(f"• <b>Dịch vụ mất kết nối:</b> {', '.join(html.escape(t) for t in down_targets[:8])}")
+        lines.append(f"• <b>Mất kết nối:</b> {', '.join(html.escape(t) for t in down_targets[:8])}")
     if bad_containers:
-        lines.append("• <b>Container bất thường:</b> " + "; ".join(html.escape(c) for c in bad_containers[:5]))
+        lines.append("• <b>Container:</b> " + "; ".join(html.escape(c) for c in bad_containers[:5]))
 
-    # --- Tier 2: Dev Technical Details (1-tap copy on Telegram) ---
     lines.append("")
-    lines.append("<b>2. Chi tiết cho Dev (chạm để copy):</b>")
+    lines.append(
+        f"<b>Hạ tầng:</b> {up_targets}/{total_targets} dịch vụ · "
+        f"CPU {fmt_pct(cpu_pct)} · RAM {fmt_pct(ram_pct)} · Ổ cứng {fmt_pct(disk_pct)} · "
+        f"Sao lưu: {html.escape(backup_str)}"
+    )
+
+    # --- Tier 2: Dev Debug Block (clean, 1-tap copy) ---
+    lines.append("")
+    lines.append("<b>Chi tiết kỹ thuật (Dev)</b>")
 
     if not target_containers:
         target_containers = ["zentrix-server-blue"]
-    err_logs = collect_recent_error_logs(target_containers, limit=4)
+    err_logs = collect_recent_error_logs(target_containers, limit=3)
 
-    cmd_hint = f'ssh zentrix "docker logs --tail 60 {target_containers[0]}"'
-    dev_text_parts = dev_blocks + [
-        f"cmd: {cmd_hint}",
-        "alerts_api: ssh zentrix \"curl -s http://127.0.0.1:9093/api/v2/alerts\"",
-    ]
+    dev_parts = ["\n\n".join(dev_blocks)] if dev_blocks else []
     if err_logs:
-        dev_text_parts.append("recent_error_logs:\n" + "\n".join(err_logs))
+        dev_parts.append(f"Recent errors ({target_containers[0]}):\n" + "\n".join(err_logs))
+    dev_parts.append(f'Check: ssh zentrix "docker logs --tail 60 {target_containers[0]}"')
 
-    dev_payload = "\n".join(dev_text_parts)
+    dev_payload = "\n\n".join(p for p in dev_parts if p)
     header_len = sum(len(x) + 1 for x in lines)
     budget = max(400, MAX_TELEGRAM_CHARS - header_len - 20)
     if len(dev_payload) > budget:

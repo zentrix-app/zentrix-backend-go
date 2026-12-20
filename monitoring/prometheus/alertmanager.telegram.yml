@@ -42,15 +42,16 @@ receivers:
         parse_mode: "HTML"
         send_resolved: true
         message: |
-          {{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}🔴 <b>[KHẨN CẤP] Hệ thống gặp sự cố</b>{{ else }}🟡 <b>[CẢNH BÁO] Cần theo dõi</b>{{ end }}{{ else }}✅ <b>[ĐÃ XỬ LÝ] Sự cố đã kết thúc</b>{{ end }}
-          <b>Dịch vụ:</b> {{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }} ({{ if .CommonLabels.env }}{{ .CommonLabels.env }}{{ else }}production{{ end }})
-          {{ range .Alerts }}• {{ .Annotations.summary }}
+          {{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}🔴 <b>KHẨN CẤP · {{ .CommonLabels.alertname }}</b>{{ else }}🟡 <b>CẢNH BÁO · {{ .CommonLabels.alertname }}</b>{{ end }}{{ else }}✅ <b>ĐÃ KHẮC PHỤC · {{ .CommonLabels.alertname }}</b>{{ end }}
+          {{ range .Alerts }}<b>{{ .Annotations.summary }}</b>
           {{ end }}
-          <b>Chi tiết cho Dev (chạm để copy):</b>
-          <pre>alert={{ .CommonLabels.alertname }} | severity={{ if .CommonLabels.severity }}{{ .CommonLabels.severity }}{{ else }}unknown{{ end }} | env={{ if .CommonLabels.env }}{{ .CommonLabels.env }}{{ else }}production{{ end }}
-          {{ range .Alerts }}detail={{ .Annotations.description }}
-          startsAt={{ .StartsAt.Format "2006-01-02 15:04:05 UTC" }}
-          {{ end }}check_cmd=ssh zentrix "docker logs --tail 60 zentrix-server-blue"</pre>
+          <b>Dịch vụ:</b> <code>{{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}</code> · <b>Môi trường:</b> <code>{{ if .CommonLabels.env }}{{ .CommonLabels.env }}{{ else }}production{{ end }}</code>
+          {{ range .Alerts }}<b>Bắt đầu:</b> {{ .StartsAt.Format "2006-01-02 15:04 UTC" }}
+
+          <b>Chi tiết kỹ thuật:</b>
+          {{ .Annotations.description }}
+          {{ end }}
+          <b>Kiểm tra:</b> <code>ssh zentrix "docker logs --tail 60 zentrix-server-blue"</code>
 
   - name: "telegram-staging"
     telegram_configs:
@@ -60,12 +61,13 @@ receivers:
         parse_mode: "HTML"
         send_resolved: true
         message: |
-          {{ if eq .Status "firing" }}🧪 <b>[STAGING - CẢNH BÁO]</b>{{ else }}✅ <b>[STAGING - ĐÃ XỬ LÝ]</b>{{ end }}
-          <b>Dịch vụ:</b> {{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}
-          {{ range .Alerts }}• {{ .Annotations.summary }}
+          {{ if eq .Status "firing" }}🧪 <b>STAGING CẢNH BÁO · {{ .CommonLabels.alertname }}</b>{{ else }}✅ <b>STAGING ĐÃ KHẮC PHỤC · {{ .CommonLabels.alertname }}</b>{{ end }}
+          {{ range .Alerts }}<b>{{ .Annotations.summary }}</b>
           {{ end }}
-          <b>Chi tiết cho Dev (chạm để copy):</b>
-          <pre>alert={{ .CommonLabels.alertname }} | severity={{ if .CommonLabels.severity }}{{ .CommonLabels.severity }}{{ else }}warning{{ end }} | env=staging
-          {{ range .Alerts }}detail={{ .Annotations.description }}
-          startsAt={{ .StartsAt.Format "2006-01-02 15:04:05 UTC" }}
-          {{ end }}check_cmd=ssh zentrix "docker logs --tail 60 zentrix-server-staging"</pre>
+          <b>Dịch vụ:</b> <code>{{ if .CommonLabels.exported_service }}{{ .CommonLabels.exported_service }}{{ else if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.job }}{{ end }}</code> · <b>Môi trường:</b> <code>staging</code>
+          {{ range .Alerts }}<b>Bắt đầu:</b> {{ .StartsAt.Format "2006-01-02 15:04 UTC" }}
+
+          <b>Chi tiết kỹ thuật:</b>
+          {{ .Annotations.description }}
+          {{ end }}
+          <b>Kiểm tra:</b> <code>ssh zentrix "docker logs --tail 60 zentrix-server-staging"</code>
