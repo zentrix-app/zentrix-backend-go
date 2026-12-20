@@ -21,7 +21,17 @@ const (
 	maxDiscordContentLen  = 1990
 )
 
-// WebhookSender defines the interface for delivering alert messages via an HTTP webhook (e.g., Discord).
+// WebhookDialect identifies the target webhook JSON/text schema.
+type WebhookDialect string
+
+const (
+	DialectDiscord WebhookDialect = "discord"
+	DialectSlack   WebhookDialect = "slack"
+	DialectLark    WebhookDialect = "lark"
+	DialectNtfy    WebhookDialect = "ntfy"
+)
+
+// WebhookSender defines the interface for delivering alert messages via an HTTP webhook (e.g., Discord, Slack, Lark, ntfy).
 type WebhookSender interface {
 	SendMessage(ctx context.Context, text string) error
 }
@@ -30,9 +40,10 @@ type webhookPayload struct {
 	Content string `json:"content"`
 }
 
-// HTTPWebhookSender dispatches alert messages to a Discord-compatible JSON webhook endpoint.
+// HTTPWebhookSender dispatches alert messages to a configurable webhook endpoint.
 type HTTPWebhookSender struct {
 	webhookURL string
+	dialect    WebhookDialect
 	client     *http.Client
 	logger     logger.Logger
 }
@@ -49,10 +60,20 @@ func WithWebhookHTTPClient(client *http.Client) WebhookOption {
 	}
 }
 
+// WithWebhookDialect overrides the default Discord payload dialect.
+func WithWebhookDialect(dialect WebhookDialect) WebhookOption {
+	return func(s *HTTPWebhookSender) {
+		if normalized := WebhookDialect(strings.ToLower(strings.TrimSpace(string(dialect)))); normalized != "" {
+			s.dialect = normalized
+		}
+	}
+}
+
 // NewHTTPWebhookSender initializes an HTTPWebhookSender with sensible defaults.
 func NewHTTPWebhookSender(webhookURL string, log logger.Logger, opts ...WebhookOption) *HTTPWebhookSender {
 	s := &HTTPWebhookSender{
 		webhookURL: strings.TrimSpace(webhookURL),
+		dialect:    DialectDiscord,
 		client:     &http.Client{Timeout: defaultWebhookTimeout},
 		logger:     log,
 	}
@@ -79,11 +100,7 @@ func (s *HTTPWebhookSender) SendMessage(ctx context.Context, text string) error 
 	if cleanText == "" {
 		return errors.New("message text cannot be empty")
 	}
-	if len(cleanText) > maxDiscordContentLen {
-		cleanText = cleanText[:maxDiscordContentLen-3] + "..."
-	}
-
-	bodyBytes, err := json.Marshal(webhookPayload{Content: cleanText})
+	bodyBytes, contentType, err := encodeWebhookPayload(s.dialect, cleanText)
 	if err != nil {
 		return fmt.Errorf("marshal webhook payload: %w", err)
 	}
@@ -92,7 +109,7 @@ func (s *HTTPWebhookSender) SendMessage(ctx context.Context, text string) error 
 	if err != nil {
 		return maskWebhookURL(fmt.Errorf("create webhook request: %w", err), cleanURL)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("User-Agent", "Zentrix-NotificationSvc/1.0")
 
 	resp, err := s.client.Do(req)
@@ -129,6 +146,28 @@ func (s *HTTPWebhookSender) SendMessage(ctx context.Context, text string) error 
 		s.logger.Info("webhook alert sent successfully")
 	}
 	return nil
+}
+
+func encodeWebhookPayload(dialect WebhookDialect, text string) ([]byte, string, error) {
+	switch dialect {
+	case DialectSlack:
+		b, err := json.Marshal(map[string]string{"text": text})
+		return b, "application/json", err
+	case DialectLark:
+		b, err := json.Marshal(map[string]interface{}{
+			"msg_type": "text",
+			"content":  map[string]string{"text": text},
+		})
+		return b, "application/json", err
+	case DialectNtfy:
+		return []byte(text), "text/plain; charset=utf-8", nil
+	default: // DialectDiscord
+		if len(text) > maxDiscordContentLen {
+			text = text[:maxDiscordContentLen-3] + "..."
+		}
+		b, err := json.Marshal(webhookPayload{Content: text})
+		return b, "application/json", err
+	}
 }
 
 func maskWebhookURL(err error, rawURL string) error {

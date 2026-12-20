@@ -119,7 +119,7 @@ func (h *NotificationHandler) SendTestNotification(c echo.Context) error {
 		}
 		provider = h.emailProvider
 
-	case contracts.ChannelTelegram, contracts.ChannelDiscord, contracts.ChannelWebhook:
+	case contracts.ChannelTelegram, contracts.ChannelDiscord, contracts.ChannelWebhook, contracts.ChannelAdminAlert:
 		channel = contracts.Channel(channelStr)
 		recipient = strings.TrimSpace(req.Recipient)
 		if recipient == "" {

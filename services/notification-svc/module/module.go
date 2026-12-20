@@ -153,11 +153,17 @@ func New(opts ...Option) (*Module, error) {
 		appLogger.Info("Telegram sender disabled; using configured webhook/email alert fallback")
 	}
 
-	// Webhook Sender (Discord / generic JSON webhook)
+	// Webhook Sender (Discord / Slack / Lark / ntfy)
 	var webhookSender sender.WebhookSender
 	if webhookReady {
-		webhookSender = sender.NewHTTPWebhookSender(webhookURL, appLogger)
-		appLogger.Info("using HTTP Webhook sender for admin alerts")
+		webhookSender = sender.NewHTTPWebhookSender(
+			webhookURL,
+			appLogger,
+			sender.WithWebhookDialect(sender.WebhookDialect(cfg.AlertWebhook.WebhookFormat)),
+		)
+		appLogger.Info("using HTTP Webhook sender for admin alerts",
+			logger.String("format", cfg.AlertWebhook.WebhookFormat),
+		)
 	}
 
 	// Redis Client & Idempotency Deduplicator

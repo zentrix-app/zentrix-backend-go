@@ -83,6 +83,7 @@ type TelegramConfig struct {
 type AlertWebhookConfig struct {
 	DiscordWebhookURL string `yaml:"discord_webhook_url"`
 	WebhookURL        string `yaml:"webhook_url"`
+	WebhookFormat     string `yaml:"webhook_format"`
 	FallbackEmail     string `yaml:"fallback_email"`
 }
 
@@ -178,6 +179,7 @@ func LoadConfig() *Config {
 	// Alert webhook & email fallback overrides
 	config.AlertWebhook.DiscordWebhookURL = getEnv("ALERT_DISCORD_WEBHOOK_URL", config.AlertWebhook.DiscordWebhookURL)
 	config.AlertWebhook.WebhookURL = getEnv("ALERT_WEBHOOK_URL", config.AlertWebhook.WebhookURL)
+	config.AlertWebhook.WebhookFormat = getEnv("ALERT_WEBHOOK_FORMAT", defaultString(config.AlertWebhook.WebhookFormat, "discord"))
 	config.AlertWebhook.FallbackEmail = getEnv("ALERT_FALLBACK_EMAIL", config.AlertWebhook.FallbackEmail)
 
 	return &config

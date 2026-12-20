@@ -77,3 +77,41 @@ func TestHTTPWebhookSender_RateLimitAndMasking(t *testing.T) {
 		t.Fatalf("webhook secret leaked in error: %v", err)
 	}
 }
+
+func TestHTTPWebhookSender_Dialects(t *testing.T) {
+	tests := []struct {
+		name            string
+		dialect         WebhookDialect
+		wantContentType string
+		wantContains    string
+	}{
+		{name: "slack", dialect: DialectSlack, wantContentType: "application/json", wantContains: `"text":"hello"`},
+		{name: "lark", dialect: DialectLark, wantContentType: "application/json", wantContains: `"msg_type":"text"`},
+		{name: "ntfy", dialect: DialectNtfy, wantContentType: "text/plain; charset=utf-8", wantContains: "hello"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotCT, gotBody string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotCT = r.Header.Get("Content-Type")
+				buf := make([]byte, 1024)
+				n, _ := r.Body.Read(buf)
+				gotBody = string(buf[:n])
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			s := NewHTTPWebhookSender(srv.URL, nil, WithWebhookDialect(tc.dialect))
+			if err := s.SendMessage(context.Background(), "hello"); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if gotCT != tc.wantContentType {
+				t.Fatalf("expected Content-Type %q, got %q", tc.wantContentType, gotCT)
+			}
+			if !strings.Contains(gotBody, tc.wantContains) {
+				t.Fatalf("expected body %q to contain %q", gotBody, tc.wantContains)
+			}
+		})
+	}
+}

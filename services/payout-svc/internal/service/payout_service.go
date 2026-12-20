@@ -411,7 +411,7 @@ func (s *payoutService) needsReview(ctx context.Context, p *entity.TrackedPayout
 		return err
 	}
 	return s.emitNotification(ctx, p.WithdrawalID, contracts.NotificationEvent{
-		Channel:   contracts.ChannelTelegram,
+		Channel:   contracts.ChannelAdminAlert,
 		Template:  contracts.TemplateAdminAlert,
 		Recipient: adminAlertRecipient,
 		Data: map[string]interface{}{

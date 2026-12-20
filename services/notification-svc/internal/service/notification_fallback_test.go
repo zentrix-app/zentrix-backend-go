@@ -101,4 +101,32 @@ func TestNotificationService_DiscordAndFallback(t *testing.T) {
 			t.Fatalf("expected 1 fallback email to ops@zentrix.io, got %+v", emails)
 		}
 	})
+
+	t.Run("ChannelAdminAlert routes Webhook first, then Telegram, then Email", func(t *testing.T) {
+		emailMock := sender.NewMockEmailSender(nil)
+		tgMock := sender.NewMockTelegramSender(nil)
+		whMock := sender.NewMockWebhookSender(nil)
+		whMock.SetError(true, errors.New("webhook down"))
+		dedup := idempotency.NewInMemoryDeduplicator(time.Hour, time.Minute)
+		t.Cleanup(func() { _ = dedup.Close() })
+
+		svc := service.NewNotificationService(emailMock, tgMock, dedup, "12345", nil)
+		svc.SetAdminAlertConfig(whMock, "ops@zentrix.io")
+
+		err := svc.ProcessNotification(ctx, &contracts.NotificationEvent{
+			ID:       "evt-admin-alert-chain",
+			Channel:  contracts.ChannelAdminAlert,
+			Template: contracts.TemplateAdminAlert,
+			Data: map[string]interface{}{
+				"severity": "HIGH",
+				"reason":   "Payout review needed",
+			},
+		})
+		if err != nil {
+			t.Fatalf("expected telegram fallback to succeed, got error: %v", err)
+		}
+		if len(tgMock.GetSentMessages()) != 1 {
+			t.Fatalf("expected 1 telegram fallback message, got %d", len(tgMock.GetSentMessages()))
+		}
+	})
 }

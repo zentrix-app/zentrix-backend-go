@@ -4,10 +4,11 @@ package contracts
 type Channel string
 
 const (
-	ChannelEmail    Channel = "EMAIL"
-	ChannelTelegram Channel = "TELEGRAM"
-	ChannelDiscord  Channel = "DISCORD"
-	ChannelWebhook  Channel = "WEBHOOK"
+	ChannelEmail      Channel = "EMAIL"
+	ChannelTelegram   Channel = "TELEGRAM"
+	ChannelDiscord    Channel = "DISCORD"
+	ChannelWebhook    Channel = "WEBHOOK"
+	ChannelAdminAlert Channel = "ADMIN_ALERT"
 )
 
 // TemplateID represents the predefined notification template ID.
