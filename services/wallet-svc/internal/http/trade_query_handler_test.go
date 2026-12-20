@@ -14,6 +14,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	coremw "github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
@@ -180,9 +181,9 @@ func (s *spyTradeQueryService) GetOverviewAnalytics(_ context.Context, tenantID,
 	return &dto.OverviewAnalyticsResponse{}, nil
 }
 
-func (s *spyTradeQueryService) ListTrades(_ context.Context, tenantID, viewerID uuid.UUID, _, _ int) ([]dto.TradeListItem, error) {
+func (s *spyTradeQueryService) ListTrades(_ context.Context, tenantID, viewerID uuid.UUID, _ dto.TradeListQuery) ([]dto.TradeListItem, response.Pagination, error) {
 	s.tenantID, s.viewerID, s.calls = tenantID, viewerID, s.calls+1
-	return []dto.TradeListItem{}, nil
+	return []dto.TradeListItem{}, response.NewPagination(1, 20, 0), nil
 }
 
 func TestTradeQueryHandler_QueryViewerScoping(t *testing.T) {
@@ -258,8 +259,8 @@ func (s *errTradeQueryService) GetOverviewAnalytics(context.Context, uuid.UUID, 
 	return nil, s.err
 }
 
-func (s *errTradeQueryService) ListTrades(context.Context, uuid.UUID, uuid.UUID, int, int) ([]dto.TradeListItem, error) {
-	return nil, s.err
+func (s *errTradeQueryService) ListTrades(context.Context, uuid.UUID, uuid.UUID, dto.TradeListQuery) ([]dto.TradeListItem, response.Pagination, error) {
+	return nil, response.Pagination{}, s.err
 }
 
 func TestTradeQueryHandler_MapsViewerErrors(t *testing.T) {

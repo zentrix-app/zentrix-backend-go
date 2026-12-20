@@ -3,6 +3,7 @@ package http
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -340,19 +341,22 @@ func TestWithdrawalHandler_ListWithdrawals(t *testing.T) {
 		}
 	})
 
-	t.Run("user lists own withdrawals successfully", func(t *testing.T) {
+	t.Run("user lists own withdrawals successfully with pagination", func(t *testing.T) {
 		svc := &mockWalletService{
-			listWithdrawalsFn: func(ctx context.Context, tID, tuID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error) {
+			listWithdrawalsFn: func(ctx context.Context, tID, tuID uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error) {
 				if tID != tenantID || tuID != tenantUserID {
-					return nil, errors.New("mismatched IDs")
+					return nil, 0, errors.New("mismatched IDs")
+				}
+				if limit != 10 || offset != 10 {
+					return nil, 0, errors.New("unexpected limit/offset")
 				}
 				return []entity.Withdrawal{
 					{ID: uuid.New(), TenantID: tID, TenantUserID: tuID, Status: "CONFIRMED"},
-				}, nil
+				}, 25, nil
 			},
 		}
 		h := NewWithdrawalHandler(log, svc)
-		c, rec := newTestContext(http.MethodGet, "/withdrawals?limit=10&offset=0", nil)
+		c, rec := newTestContext(http.MethodGet, "/withdrawals?page=2&page_size=10", nil)
 		c.Set(coremw.LocalsCaller, &security.CallerClaims{
 			TenantID:     tenantID,
 			TenantUserID: tenantUserID,
@@ -364,6 +368,20 @@ func TestWithdrawalHandler_ListWithdrawals(t *testing.T) {
 		}
 		if rec.Code != http.StatusOK {
 			t.Errorf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Pagination struct {
+				Page       int   `json:"page"`
+				PageSize   int   `json:"page_size"`
+				TotalItems int64 `json:"total_items"`
+				TotalPages int   `json:"total_pages"`
+			} `json:"pagination"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("unmarshal response: %v", err)
+		}
+		if body.Pagination.Page != 2 || body.Pagination.PageSize != 10 || body.Pagination.TotalItems != 25 || body.Pagination.TotalPages != 3 {
+			t.Errorf("unexpected pagination metadata: %+v", body.Pagination)
 		}
 	})
 

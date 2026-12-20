@@ -24,7 +24,7 @@ var (
 
 type TradeQueryService interface {
 	GetTradeDetail(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID, ticket string) (*dto.TradeDetailResponse, error)
-	ListTrades(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID, limit, offset int) ([]dto.TradeListItem, error)
+	ListTrades(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID, query dto.TradeListQuery) ([]dto.TradeListItem, response.Pagination, error)
 	GetOverviewAnalytics(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID) (*dto.OverviewAnalyticsResponse, error)
 }
 
@@ -283,41 +283,36 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 	return resp, nil
 }
 
-func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID, limit, offset int) ([]dto.TradeListItem, error) {
-	limit, offset = response.NormalizeLimitOffset(limit, offset, 20, 100)
+func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID, query dto.TradeListQuery) ([]dto.TradeListItem, response.Pagination, error) {
+	limit, offset, page, pageSize := resolveQueryPagination(query.Page, query.PageSize, query.Limit, query.Offset, query.HasPage)
+
 	viewer, err := s.findViewer(ctx, tenantID, viewerTenantUserID)
 	if err != nil {
-		return nil, err
+		return nil, response.Pagination{}, err
 	}
 
-	var txList []*entity.Transaction
-	switch viewer.Role {
-	case entity.RoleF0:
-		txList, err = s.txRepo.ListByTenant(ctx, tenantID, limit, offset)
-	case entity.RoleF1:
-		f2Children, dErr := s.tenantUserRepo.FindChildren(ctx, viewer.ID)
-		if dErr == nil && len(f2Children) > 0 {
-			ids := make([]uuid.UUID, len(f2Children))
-			for i, d := range f2Children {
-				ids[i] = d.ID
-			}
-			txList, err = s.txRepo.ListByDownlines(ctx, tenantID, ids, limit, offset)
-		} else {
-			txList = []*entity.Transaction{}
-		}
-	case entity.RoleF2:
-		txList, err = s.txRepo.ListByTenantUser(ctx, tenantID, viewer.ID, limit, offset)
-	default:
-		return nil, ErrTradeAccessDenied
-	}
-
+	scope, err := s.resolveTradeScope(ctx, viewer)
 	if err != nil {
-		return nil, err
+		return nil, response.Pagination{}, err
 	}
 
-	items := make([]dto.TradeListItem, 0, len(txList))
-	for _, tx := range txList {
-		accNum, _ := s.txRepo.GetTradingAccountNumber(ctx, tx.TradingAccountID)
+	filter := repository.TransactionListFilter{
+		Type:   query.Type,
+		Status: query.Status,
+		Symbol: query.Symbol,
+		Search: query.Search,
+		From:   query.From,
+		To:     query.To,
+	}
+
+	rows, totalItems, err := s.txRepo.ListTradesFiltered(ctx, tenantID, scope.userIDs, scope.tenantWide, filter, limit, offset)
+	if err != nil {
+		return nil, response.Pagination{}, err
+	}
+
+	items := make([]dto.TradeListItem, 0, len(rows))
+	for _, row := range rows {
+		tx := row.Transaction
 		items = append(items, dto.TradeListItem{
 			Ticket:               tx.ExternalTransactionID,
 			Symbol:               tx.Symbol,
@@ -326,11 +321,27 @@ func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTena
 			RebateUSD:            tx.RebateUsd,
 			Status:               tx.Status,
 			CloseTime:            tx.CloseTime,
-			TradingAccountNumber: accNum,
+			TradingAccountNumber: row.TradingAccountNumber,
 			TenantUserID:         tx.TenantUserID,
 		})
 	}
-	return items, nil
+
+	pagination := response.NewPagination(page, pageSize, totalItems)
+	pagination.Offset = offset
+	return items, pagination, nil
+}
+
+func resolveQueryPagination(page, pageSize, limit, offset int, hasPage bool) (outLimit, outOffset, outPage, outPageSize int) {
+	if hasPage {
+		if page < 1 {
+			page = 1
+		}
+		pageSize, _ = response.NormalizeLimitOffset(pageSize, 0, 20, 100)
+		return pageSize, (page - 1) * pageSize, page, pageSize
+	}
+	limit, offset = response.NormalizeLimitOffset(limit, offset, 20, 100)
+	page = (offset / limit) + 1
+	return limit, offset, page, limit
 }
 
 func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID) (*dto.OverviewAnalyticsResponse, error) {
