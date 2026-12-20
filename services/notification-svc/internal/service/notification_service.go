@@ -31,15 +31,18 @@ type NotificationService interface {
 	MarkAsRead(ctx context.Context, tenantID, tenantUserID, id uuid.UUID) error
 	MarkAllAsRead(ctx context.Context, tenantID, tenantUserID uuid.UUID) error
 	SetRepository(repo repository.NotificationRepository)
+	SetAdminAlertConfig(webhookSender sender.WebhookSender, fallbackEmail string)
 }
 
 type notificationService struct {
-	emailSender    sender.EmailSender
-	telegramSender sender.TelegramSender
-	deduplicator   idempotency.Deduplicator
-	repo           repository.NotificationRepository
-	adminChatID    string
-	logger         logger.Logger
+	emailSender        sender.EmailSender
+	telegramSender     sender.TelegramSender
+	webhookSender      sender.WebhookSender
+	deduplicator       idempotency.Deduplicator
+	repo               repository.NotificationRepository
+	adminChatID        string
+	adminFallbackEmail string
+	logger             logger.Logger
 }
 
 // NewNotificationService constructs a NotificationService with sender, telegram, deduplication, and logger dependencies.
@@ -61,6 +64,11 @@ func NewNotificationService(
 
 func (s *notificationService) SetRepository(repo repository.NotificationRepository) {
 	s.repo = repo
+}
+
+func (s *notificationService) SetAdminAlertConfig(webhookSender sender.WebhookSender, fallbackEmail string) {
+	s.webhookSender = webhookSender
+	s.adminFallbackEmail = strings.TrimSpace(fallbackEmail)
 }
 
 func (s *notificationService) ListNotifications(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.UserNotification, error) {
@@ -119,7 +127,11 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 	case contracts.ChannelEmail:
 		dispatchErr = s.handleEmailNotification(ctx, event)
 	case contracts.ChannelTelegram:
-		dispatchErr = s.handleTelegramNotification(ctx, event)
+		dispatchErr = s.handleAlertChain(ctx, event, contracts.ChannelTelegram)
+	case contracts.ChannelDiscord, contracts.ChannelWebhook:
+		dispatchErr = s.handleAlertChain(ctx, event, contracts.ChannelWebhook)
+	case contracts.ChannelAdminAlert:
+		dispatchErr = s.handleAlertChain(ctx, event, contracts.ChannelAdminAlert)
 	default:
 		if s.logger != nil {
 			s.logger.Warn("unsupported notification channel",
@@ -284,45 +296,71 @@ func (s *notificationService) handleEmailNotification(ctx context.Context, event
 	return s.emailSender.SendEmail(ctx, cleanRecipient, rendered.Subject, rendered.HTMLBody, rendered.TextBody)
 }
 
-// handleTelegramNotification renders Telegram alerts and dispatches via TelegramSender.
-func (s *notificationService) handleTelegramNotification(ctx context.Context, event *contracts.NotificationEvent) error {
-	if s.telegramSender == nil {
-		return fmt.Errorf("telegram sender is not configured")
+func (s *notificationService) handleAlertChain(ctx context.Context, event *contracts.NotificationEvent, primary contracts.Channel) error {
+	msg, err := s.renderAlertMessage(event)
+	if err != nil {
+		return err
 	}
 
-	recipient := strings.TrimSpace(event.Recipient)
-	if recipient == "" || recipient == "admin-alert-group" {
-		recipient = s.adminChatID
+	var webhookTarget, telegramTarget, emailTarget AlertTarget
+	if s.webhookSender != nil {
+		webhookTarget = &webhookAlertTarget{sender: s.webhookSender}
 	}
-	if recipient == "" {
-		return fmt.Errorf("%w: telegram chat ID is required: recipient is empty and adminChatID is not configured", ErrPermanent)
+	if s.telegramSender != nil {
+		telegramTarget = &telegramAlertTarget{sender: s.telegramSender, adminChatID: s.adminChatID}
 	}
-
-	var text string
-	switch event.Template {
-	case contracts.TemplateAdminAlert:
-		alert, err := template.RenderAdminAlert(event.Data)
-		if err != nil {
-			return fmt.Errorf("%w: render admin alert for telegram: %w", ErrPermanent, err)
-		}
-		text = alert.TelegramHTML
-		if text == "" {
-			text = alert.TextBody
-		}
-	default:
-		if event.Data != nil {
-			if msg, ok := event.Data["message"].(string); ok && msg != "" {
-				text = html.EscapeString(msg)
-			}
-		}
-		if text == "" {
-			alert, err := template.RenderAdminAlert(event.Data)
-			if err != nil {
-				return fmt.Errorf("%w: render telegram template %s: %w", ErrPermanent, event.Template, err)
-			}
-			text = alert.TelegramHTML
-		}
+	if s.adminFallbackEmail != "" && s.emailSender != nil {
+		emailTarget = &emailAlertTarget{sender: s.emailSender, recipient: s.adminFallbackEmail}
 	}
 
-	return s.telegramSender.SendMessage(ctx, recipient, text)
+	var targets []AlertTarget
+	switch primary {
+	case contracts.ChannelTelegram:
+		if telegramTarget == nil && webhookTarget == nil && emailTarget == nil {
+			return fmt.Errorf("telegram sender is not configured")
+		}
+		targets = []AlertTarget{telegramTarget, webhookTarget, emailTarget}
+	case contracts.ChannelWebhook:
+		if webhookTarget == nil && emailTarget == nil {
+			return fmt.Errorf("%w: webhook sender is not configured", ErrPermanent)
+		}
+		targets = []AlertTarget{webhookTarget, emailTarget}
+	default: // ChannelAdminAlert: Webhook -> Telegram -> Email fallback
+		targets = []AlertTarget{webhookTarget, telegramTarget, emailTarget}
+	}
+
+	dispatcher := NewAdminAlertDispatcher(s.logger, targets...)
+	return dispatcher.Dispatch(ctx, event.ID, msg)
+}
+
+func (s *notificationService) renderAlertMessage(event *contracts.NotificationEvent) (AlertMessage, error) {
+	msg := AlertMessage{TelegramRecipient: event.Recipient}
+
+	if event.Template != contracts.TemplateAdminAlert && event.Data != nil {
+		if raw, ok := event.Data["message"].(string); ok && raw != "" {
+			msg.Subject = "[Zentrix Admin Alert]"
+			msg.Markdown = raw
+			msg.TextBody = raw
+			msg.TelegramHTML = html.EscapeString(raw)
+			msg.EmailHTML = "<p>" + html.EscapeString(raw) + "</p>"
+			return msg, nil
+		}
+	}
+
+	alert, err := template.RenderAdminAlert(event.Data)
+	if err != nil {
+		return AlertMessage{}, fmt.Errorf("%w: render template %s: %w", ErrPermanent, event.Template, err)
+	}
+	msg.Subject = alert.Subject
+	msg.TextBody = alert.TextBody
+	msg.Markdown = alert.TextBody
+	if msg.Markdown == "" {
+		msg.Markdown = alert.Subject
+	}
+	msg.TelegramHTML = alert.TelegramHTML
+	if msg.TelegramHTML == "" {
+		msg.TelegramHTML = alert.TextBody
+	}
+	msg.EmailHTML = alert.HTMLBody
+	return msg, nil
 }

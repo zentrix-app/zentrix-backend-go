@@ -92,10 +92,20 @@ validate_prod_env() {
         if [[ "${EMAIL_PROVIDER:-}" != "smtp" || -z "${SMTP_HOST:-}" || -z "${SMTP_USER:-}" ]]; then
             errors+=("EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER is required in production")
         fi
-        if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_ADMIN_CHAT_ID:-}" ]]; then
-            errors+=("TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID are required for production alerts")
-        elif [[ ! "${TELEGRAM_ADMIN_CHAT_ID}" =~ ^-?[0-9]+$ ]]; then
-            errors+=("TELEGRAM_ADMIN_CHAT_ID must be a numeric Telegram chat ID")
+        local has_webhook=false
+        if [[ -n "${ALERT_DISCORD_WEBHOOK_URL:-}" || -n "${ALERT_WEBHOOK_URL:-}" ]]; then
+            has_webhook=true
+        fi
+        local has_telegram=false
+        if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_ADMIN_CHAT_ID:-}" ]]; then
+            if [[ ! "${TELEGRAM_ADMIN_CHAT_ID}" =~ ^-?[0-9]+$ ]]; then
+                errors+=("TELEGRAM_ADMIN_CHAT_ID must be a numeric Telegram chat ID")
+            else
+                has_telegram=true
+            fi
+        fi
+        if [[ "${has_webhook}" == "false" && "${has_telegram}" == "false" ]]; then
+            errors+=("At least one alert channel is required in production (ALERT_DISCORD_WEBHOOK_URL, ALERT_WEBHOOK_URL, or TELEGRAM_BOT_TOKEN + TELEGRAM_ADMIN_CHAT_ID)")
         fi
     fi
     if [[ -z "${TENANT_ID:-}" || -z "${BROKER_CODE:-}" ]]; then
@@ -117,7 +127,7 @@ validate_prod_env() {
         done
         exit 1
     fi
-    log_succ "Production environment pre-flight validation passed (BSC Mainnet, secrets, SMTP, Telegram)."
+    log_succ "Production environment pre-flight validation passed (BSC Mainnet, secrets, SMTP, Alerts)."
 }
 
 load_state() {
@@ -194,21 +204,45 @@ ensure_prometheus_target() {
 
 TEXTFILE_DIR="monitoring/textfile_collector"
 
-send_telegram_alert() {
+send_ops_alert() {
     local text="$1"
-    if [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_ADMIN_CHAT_ID:-}" ]]; then
-        return 0
+    local sent=false
+    local webhook_url="${ALERT_DISCORD_WEBHOOK_URL:-${ALERT_WEBHOOK_URL:-}}"
+
+    if [[ -n "${webhook_url}" ]]; then
+        local plain_text
+        plain_text="${text//<b>/**}"
+        plain_text="${plain_text//<\/b>/**}"
+        local escaped
+        escaped="${plain_text//\\/\\\\}"
+        escaped="${escaped//\"/\\\"}"
+        escaped="${escaped//$'\n'/\\n}"
+        if curl -fsS --max-time 10 \
+            -H "Content-Type: application/json" \
+            -X POST "${webhook_url}" \
+            -d "{\"content\":\"${escaped}\"}" >/dev/null 2>&1; then
+            sent=true
+        else
+            log_warn "Failed to send webhook alert."
+        fi
     fi
-    local thread_args=()
-    if [[ -n "${TELEGRAM_THREAD_ID:-}" ]]; then
-        thread_args=(-d "message_thread_id=${TELEGRAM_THREAD_ID}")
+
+    if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_ADMIN_CHAT_ID:-}" ]]; then
+        local thread_args=()
+        if [[ -n "${TELEGRAM_THREAD_ID:-}" ]]; then
+            thread_args=(-d "message_thread_id=${TELEGRAM_THREAD_ID}")
+        fi
+        if curl -fsS --max-time 10 \
+            -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${TELEGRAM_ADMIN_CHAT_ID}" \
+            "${thread_args[@]}" \
+            -d "parse_mode=HTML" \
+            --data-urlencode "text=${text}" >/dev/null 2>&1; then
+            sent=true
+        elif [[ "${sent}" == "false" ]]; then
+            log_warn "Failed to send Telegram alert."
+        fi
     fi
-    curl -fsS --max-time 10 \
-        -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-        -d "chat_id=${TELEGRAM_ADMIN_CHAT_ID}" \
-        "${thread_args[@]}" \
-        -d "parse_mode=HTML" \
-        --data-urlencode "text=${text}" >/dev/null 2>&1 || log_warn "Failed to send Telegram alert."
 }
 
 write_backup_metrics() {
@@ -257,7 +291,7 @@ backup_database() {
     log_info "Ensuring Postgres is healthy before creating backup..."
     if ! docker compose up -d postgres; then
         write_backup_metrics 1 0
-        send_telegram_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> docker compose up -d postgres failed'
+        send_ops_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> docker compose up -d postgres failed'
         log_error "Failed to ensure Postgres container is running."
         exit 1
     fi
@@ -271,7 +305,7 @@ backup_database() {
     done
     if [[ "${pg_ready}" -ne 1 ]]; then
         write_backup_metrics 1 0
-        send_telegram_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> PostgreSQL did not become ready in time'
+        send_ops_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> PostgreSQL did not become ready in time'
         log_error "PostgreSQL did not become ready for backup."
         exit 1
     fi
@@ -280,14 +314,14 @@ backup_database() {
     if ! docker compose exec -T postgres pg_dump -U "${db_user}" -d "${db_name}" --format=custom --no-owner > "${dump_file}" || [[ ! -s "${dump_file}" ]]; then
         rm -f "${dump_file}"
         write_backup_metrics 1 0
-        send_telegram_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> pg_dump failed or output file is empty'
+        send_ops_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> pg_dump failed or output file is empty'
         log_error "PostgreSQL backup failed; aborting to protect production data."
         exit 1
     fi
     if ! docker compose exec -T postgres pg_restore --list < "${dump_file}" >/dev/null 2>&1; then
         rm -f "${dump_file}"
         write_backup_metrics 1 0
-        send_telegram_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> pg_restore --list verification failed'
+        send_ops_alert $'🔴 <b>BACKUP FAILED</b>\n<b>Env:</b> production\n<b>Prefix:</b> '"${prefix}"$'\n<b>Reason:</b> pg_restore --list verification failed'
         log_error "PostgreSQL backup verification (pg_restore --list) failed; aborting."
         exit 1
     fi

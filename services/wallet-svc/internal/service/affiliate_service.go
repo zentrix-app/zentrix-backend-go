@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
@@ -74,6 +76,35 @@ type AffiliateService interface {
 	ProcessClawback(ctx context.Context, cmd IngestClawbackCommand) (*entity.Transaction, []*entity.CommissionTransaction, error)
 }
 
+// AffiliateOption configures optional AffiliateService behaviour.
+type AffiliateOption func(*affiliateService)
+
+// WithAffiliateMetrics attaches Prometheus collectors to AffiliateService.
+func WithAffiliateMetrics(m *telemetry.Metrics) AffiliateOption {
+	return func(s *affiliateService) {
+		if m == nil {
+			return
+		}
+		s.tradesTotal = m.GetOrCreateCounterVec(prometheus.CounterOpts{
+			Name: "zentrix_wallet_trades_ingested_total",
+			Help: "Total ingested broker trades partitioned by status.",
+		}, []string{"status"})
+		s.clawbacksTotal = m.GetOrCreateCounterVec(prometheus.CounterOpts{
+			Name: "zentrix_wallet_clawbacks_total",
+			Help: "Total broker clawbacks partitioned by status.",
+		}, []string{"status"})
+		s.commissionDuration = m.GetOrCreateHistogramVec(prometheus.HistogramOpts{
+			Name:    "zentrix_wallet_commission_duration_seconds",
+			Help:    "Commission calculation and ledger posting duration in seconds.",
+			Buckets: telemetry.DurationBuckets,
+		}, []string{"operation"})
+		for _, st := range []string{"success", "error"} {
+			s.tradesTotal.WithLabelValues(st)
+			s.clawbacksTotal.WithLabelValues(st)
+		}
+	}
+}
+
 type affiliateService struct {
 	txManager      repository.TransactionManager
 	tenantUserRepo repository.TenantUserRepository
@@ -81,6 +112,10 @@ type affiliateService struct {
 	txRepo         repository.TransactionRepository
 	commRepo       repository.CommissionRepository
 	walletRepo     repository.WalletRepository
+
+	tradesTotal        *prometheus.CounterVec
+	clawbacksTotal     *prometheus.CounterVec
+	commissionDuration *prometheus.HistogramVec
 }
 
 func NewAffiliateService(
@@ -90,8 +125,9 @@ func NewAffiliateService(
 	txRepo repository.TransactionRepository,
 	commRepo repository.CommissionRepository,
 	walletRepo repository.WalletRepository,
+	opts ...AffiliateOption,
 ) AffiliateService {
-	return &affiliateService{
+	s := &affiliateService{
 		txManager:      txManager,
 		tenantUserRepo: tenantUserRepo,
 		agreementRepo:  agreementRepo,
@@ -99,9 +135,33 @@ func NewAffiliateService(
 		commRepo:       commRepo,
 		walletRepo:     walletRepo,
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
+
+func (s *affiliateService) observeAffiliate(op string, counter *prometheus.CounterVec, started time.Time, err error) {
+	if s.commissionDuration != nil {
+		s.commissionDuration.WithLabelValues(op).Observe(time.Since(started).Seconds())
+	}
+	if counter != nil {
+		status := "success"
+		if err != nil {
+			status = "error"
+		}
+		counter.WithLabelValues(status).Inc()
+	}
 }
 
 func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
+	started := time.Now()
+	tx, comms, err := s.processTrade(ctx, cmd)
+	s.observeAffiliate("trade", s.tradesTotal, started, err)
+	return tx, comms, err
+}
+
+func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
 	if cmd.TenantID == uuid.Nil || cmd.TradingAccountID == uuid.Nil || cmd.ExternalTransactionID == "" || cmd.CloseTime.IsZero() {
 		return nil, nil, ErrInvalidTradeInput
 	}
@@ -420,6 +480,13 @@ func (s *affiliateService) postCommissionToWallet(
 }
 
 func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawbackCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
+	started := time.Now()
+	tx, comms, err := s.processClawback(ctx, cmd)
+	s.observeAffiliate("clawback", s.clawbacksTotal, started, err)
+	return tx, comms, err
+}
+
+func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawbackCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
 	if cmd.TenantID == uuid.Nil || cmd.ExternalTransactionID == "" || cmd.OriginalExternalTransactionID == "" {
 		return nil, nil, ErrInvalidTradeInput
 	}

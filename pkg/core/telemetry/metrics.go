@@ -33,6 +33,9 @@ type Metrics struct {
 	customGauges   map[string]prometheus.Gauge
 	rawGaugeVecs   map[string]*prometheus.GaugeVec
 	rawGauges      map[string]prometheus.Gauge
+	counterVecs    map[string]*prometheus.CounterVec
+	gaugeVecs      map[string]*prometheus.GaugeVec
+	histogramVecs  map[string]*prometheus.HistogramVec
 
 	httpHandler http.Handler
 }
@@ -81,6 +84,9 @@ func NewMetrics(servicePrefix string) *Metrics {
 		customGauges:           make(map[string]prometheus.Gauge),
 		rawGaugeVecs:           make(map[string]*prometheus.GaugeVec),
 		rawGauges:              make(map[string]prometheus.Gauge),
+		counterVecs:            make(map[string]*prometheus.CounterVec),
+		gaugeVecs:              make(map[string]*prometheus.GaugeVec),
+		histogramVecs:          make(map[string]*prometheus.HistogramVec),
 		httpHandler:            promHandler,
 	}
 }
@@ -230,6 +236,66 @@ func (m *Metrics) NewGaugeVec(opts prometheus.GaugeOpts, labelNames []string) *p
 func (m *Metrics) NewHistogramVec(opts prometheus.HistogramOpts, labelNames []string) *prometheus.HistogramVec {
 	vec := prometheus.NewHistogramVec(opts, labelNames)
 	m.registry.MustRegister(vec)
+	return vec
+}
+
+// GetOrCreateCounterVec returns an existing CounterVec by opts.Name or registers a new one safely.
+func (m *Metrics) GetOrCreateCounterVec(opts prometheus.CounterOpts, labelNames []string) *prometheus.CounterVec {
+	m.mu.RLock()
+	vec, ok := m.counterVecs[opts.Name]
+	m.mu.RUnlock()
+	if ok {
+		return vec
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if vec, ok = m.counterVecs[opts.Name]; ok {
+		return vec
+	}
+	vec = prometheus.NewCounterVec(opts, labelNames)
+	_ = m.registry.Register(vec)
+	m.counterVecs[opts.Name] = vec
+	return vec
+}
+
+// GetOrCreateGaugeVec returns an existing GaugeVec by opts.Name or registers a new one safely.
+func (m *Metrics) GetOrCreateGaugeVec(opts prometheus.GaugeOpts, labelNames []string) *prometheus.GaugeVec {
+	m.mu.RLock()
+	vec, ok := m.gaugeVecs[opts.Name]
+	m.mu.RUnlock()
+	if ok {
+		return vec
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if vec, ok = m.gaugeVecs[opts.Name]; ok {
+		return vec
+	}
+	vec = prometheus.NewGaugeVec(opts, labelNames)
+	_ = m.registry.Register(vec)
+	m.gaugeVecs[opts.Name] = vec
+	return vec
+}
+
+// GetOrCreateHistogramVec returns an existing HistogramVec by opts.Name or registers a new one safely.
+func (m *Metrics) GetOrCreateHistogramVec(opts prometheus.HistogramOpts, labelNames []string) *prometheus.HistogramVec {
+	m.mu.RLock()
+	vec, ok := m.histogramVecs[opts.Name]
+	m.mu.RUnlock()
+	if ok {
+		return vec
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if vec, ok = m.histogramVecs[opts.Name]; ok {
+		return vec
+	}
+	vec = prometheus.NewHistogramVec(opts, labelNames)
+	_ = m.registry.Register(vec)
+	m.histogramVecs[opts.Name] = vec
 	return vec
 }
 

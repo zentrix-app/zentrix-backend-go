@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
@@ -22,6 +23,7 @@ type OutboxWorker struct {
 	repo      OutboxRepository
 	publisher messaging.Publisher
 	metrics   *telemetry.Metrics
+	pubTotal  *prometheus.CounterVec
 	logger    logger.Logger
 	interval  time.Duration
 	batchSize int
@@ -51,11 +53,19 @@ func NewOutboxWorker(
 	if interval <= 0 {
 		interval = 2 * time.Second
 	}
+	var pubTotal *prometheus.CounterVec
+	if metrics != nil {
+		pubTotal = metrics.GetOrCreateCounterVec(prometheus.CounterOpts{
+			Name: "outbox_published_total",
+			Help: "Total outbox publish attempts partitioned by service, topic, and status.",
+		}, []string{"service", "topic", "status"})
+	}
 	return &OutboxWorker{
 		service:   service,
 		repo:      repo,
 		publisher: publisher,
 		metrics:   metrics,
+		pubTotal:  pubTotal,
 		logger:    log,
 		interval:  interval,
 		batchSize: 50,
@@ -179,7 +189,13 @@ func (w *OutboxWorker) publishWithBackoff(ctx context.Context, msg *OutboxMessag
 	defer w.backoffMu.Unlock()
 	if err == nil {
 		delete(w.retryAt, msg.ID)
+		if w.pubTotal != nil {
+			w.pubTotal.WithLabelValues(w.service, msg.Topic, "success").Inc()
+		}
 		return nil
+	}
+	if w.pubTotal != nil {
+		w.pubTotal.WithLabelValues(w.service, msg.Topic, "failed").Inc()
 	}
 	delay := w.backoffDelay(msg.RetryCount + 1)
 	w.retryAt[msg.ID] = now.Add(delay)

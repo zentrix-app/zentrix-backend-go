@@ -349,12 +349,11 @@ func TestChallenge_Channel_Routing_Safety(t *testing.T) {
 	unsupported := []contracts.Channel{
 		"SMS",
 		"WHATSAPP",
-		"DISCORD",
 		"PUSH",
-		"WEBHOOK",
 		"",
 		"email",    // lowercase should be rejected
 		"telegram", // lowercase should be rejected
+		"discord",  // lowercase should be rejected
 	}
 
 	for _, ch := range unsupported {

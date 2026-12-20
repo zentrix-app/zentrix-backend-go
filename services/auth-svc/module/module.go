@@ -175,6 +175,7 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 	authService := service.NewAuthService(userRepo, adminRepo, tenantRepo, tenantUserRepo, ssoClient, secretCipher, jwtManager, appLogger,
 		service.WithTokenStore(tokenStore),
 		service.WithAllowMissingAdminTOTP(cfg.IsLocal()),
+		service.WithMetrics(metrics),
 	)
 
 	return &Module{

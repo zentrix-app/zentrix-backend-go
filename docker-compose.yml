@@ -248,6 +248,8 @@ services:
         required: false
     environment:
       TZ: ICT-7
+      ALERT_DISCORD_WEBHOOK_URL: ${ALERT_DISCORD_WEBHOOK_URL:-}
+      ALERT_DISCORD_STAGING_WEBHOOK_URL: ${ALERT_DISCORD_STAGING_WEBHOOK_URL:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ADMIN_CHAT_ID: ${TELEGRAM_ADMIN_CHAT_ID:-}
       TELEGRAM_THREAD_ID: ${TELEGRAM_THREAD_ID:-}
@@ -255,7 +257,13 @@ services:
     command:
       - |
         CONFIG=/etc/alertmanager/alertmanager.yml
-        if [ -n "$$TELEGRAM_BOT_TOKEN" ] && [ -n "$$TELEGRAM_ADMIN_CHAT_ID" ]; then
+        if [ -n "$$ALERT_DISCORD_WEBHOOK_URL" ]; then
+          STAGING_URL="$${ALERT_DISCORD_STAGING_WEBHOOK_URL:-$$ALERT_DISCORD_WEBHOOK_URL}"
+          sed -e "s|__DISCORD_WEBHOOK_URL__|$$ALERT_DISCORD_WEBHOOK_URL|g" \
+              -e "s|__DISCORD_STAGING_WEBHOOK_URL__|$$STAGING_URL|g" \
+              /etc/alertmanager/alertmanager.discord.yml > /tmp/alertmanager.yml
+          CONFIG=/tmp/alertmanager.yml
+        elif [ -n "$$TELEGRAM_BOT_TOKEN" ] && [ -n "$$TELEGRAM_ADMIN_CHAT_ID" ]; then
           sed -e "s|__TELEGRAM_BOT_TOKEN__|$$TELEGRAM_BOT_TOKEN|g" \
               -e "s|__TELEGRAM_ADMIN_CHAT_ID__|$$TELEGRAM_ADMIN_CHAT_ID|g" \
               /etc/alertmanager/alertmanager.telegram.yml > /tmp/alertmanager.yml
@@ -272,6 +280,7 @@ services:
       - "127.0.0.1:9093:9093"
     volumes:
       - ./monitoring/prometheus/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./monitoring/prometheus/alertmanager.discord.yml:/etc/alertmanager/alertmanager.discord.yml:ro
       - ./monitoring/prometheus/alertmanager.telegram.yml:/etc/alertmanager/alertmanager.telegram.yml:ro
       - alertmanager_data:/alertmanager
     networks:

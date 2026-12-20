@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
@@ -74,6 +76,27 @@ func WithMaxWithdrawal(max decimal.Decimal) WalletOption {
 	}
 }
 
+// WithWalletMetrics attaches Prometheus collectors to WalletService.
+func WithWalletMetrics(m *telemetry.Metrics) WalletOption {
+	return func(s *walletService) {
+		if m == nil {
+			return
+		}
+		s.withdrawalsTotal = m.GetOrCreateCounterVec(prometheus.CounterOpts{
+			Name: "zentrix_wallet_withdrawals_total",
+			Help: "Total withdrawal lifecycle transitions partitioned by status.",
+		}, []string{"status"})
+		s.withdrawalsAmount = m.GetOrCreateCounterVec(prometheus.CounterOpts{
+			Name: "zentrix_wallet_withdrawals_amount_total",
+			Help: "Total USDT withdrawal amount partitioned by status.",
+		}, []string{"status"})
+		for _, st := range []string{"requested", "completed", "failed"} {
+			s.withdrawalsTotal.WithLabelValues(st)
+			s.withdrawalsAmount.WithLabelValues(st)
+		}
+	}
+}
+
 type walletService struct {
 	maxWithdrawal  decimal.Decimal
 	txManager      repository.TransactionManager
@@ -84,6 +107,9 @@ type walletService struct {
 	userRepo       repository.UserRepository
 	publisher      messaging.Publisher
 	outboxRepo     database.OutboxRepository
+
+	withdrawalsTotal  *prometheus.CounterVec
+	withdrawalsAmount *prometheus.CounterVec
 }
 
 func NewWalletService(
@@ -328,6 +354,9 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 	if err != nil {
 		return nil, err
 	}
+	if created {
+		s.recordWithdrawal("requested", withdrawal.Amount)
+	}
 	return withdrawal, nil
 }
 
@@ -495,5 +524,15 @@ func (s *walletService) settleWithdrawal(ctx context.Context, withdrawalID uuid.
 	if err != nil {
 		return nil, err
 	}
+	s.recordWithdrawal(strings.ToLower(st.target), withdrawal.Amount)
 	return withdrawal, nil
+}
+
+func (s *walletService) recordWithdrawal(status string, amount decimal.Decimal) {
+	if s.withdrawalsTotal != nil {
+		s.withdrawalsTotal.WithLabelValues(status).Inc()
+	}
+	if s.withdrawalsAmount != nil {
+		s.withdrawalsAmount.WithLabelValues(status).Add(amount.InexactFloat64())
+	}
 }
