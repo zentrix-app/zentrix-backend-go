@@ -9,7 +9,7 @@ import (
 const memberColumns = `
 SELECT tu.id, tu.tenant_id, t.code, u.id, u.name, u.email, tu.role, tu.status, tu.referral_code,
        tu.parent_tenant_user_id, pu.name, tu.linked_at, tu.created_at,
-       COALESCE(acc.numbers, '{}'), COALESCE(tr.trades, 0), COALESCE(tr.lots, 0), COALESCE(tr.rebate, 0),
+       COALESCE(acc.numbers, '{}'), COALESCE(tr.trades, 0), COALESCE(tr.lots, 0), COALESCE(tr.month_lots, 0), COALESCE(tr.rebate, 0),
        COALESCE(cm.commission, 0), COALESCE(wa.available_balance, 0), COALESCE(wa.pending_balance, 0),
        COALESCE(wa.total_withdrawn, 0), tr.last_at
 FROM tenant_users tu
@@ -22,7 +22,9 @@ LEFT JOIN LATERAL (
   FROM trading_accounts ta WHERE ta.tenant_user_id = tu.id) acc ON TRUE
 LEFT JOIN LATERAL (
   SELECT COUNT(*) FILTER (WHERE type = 'TRADE') AS trades,
-         SUM(lots) FILTER (WHERE type = 'TRADE') AS lots, SUM(rebate_usd) AS rebate, MAX(close_time) AS last_at
+         SUM(lots) FILTER (WHERE type = 'TRADE') AS lots,
+         SUM(lots) FILTER (WHERE type = 'TRADE' AND close_time >= ` + monthStart + `) AS month_lots,
+         SUM(rebate_usd) AS rebate, MAX(close_time) AS last_at
   FROM transactions x WHERE x.tenant_user_id = tu.id) tr ON TRUE
 LEFT JOIN LATERAL (
   SELECT SUM(commission_amount) AS commission
@@ -57,7 +59,7 @@ func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64
 		var m Member
 		err := row.Scan(&m.TenantUserID, &m.TenantID, &m.TenantCode, &m.UserID, &m.Name, &m.Email, &m.Role,
 			&m.Status, &m.ReferralCode, &m.ParentTenantUserID, &m.ParentName, &m.LinkedAt, &m.CreatedAt,
-			&m.Accounts, &m.Trades, &m.Lots, &m.RebateUSD, &m.CommissionUSD,
+			&m.Accounts, &m.Trades, &m.Lots, &m.MonthLots, &m.RebateUSD, &m.CommissionUSD,
 			&m.AvailableBalance, &m.PendingBalance, &m.TotalWithdrawn, &m.LastTradeAt)
 		return m, err
 	})
@@ -66,7 +68,8 @@ func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64
 
 const queryUnowned = `
 SELECT ta.id, ta.tenant_id, t.code, ta.account_number, ta.external_client_id, ta.platform, ta.account_type,
-       ta.currency, ta.created_at, COUNT(x.id) FILTER (WHERE x.type = 'TRADE'), COALESCE(SUM(x.rebate_usd), 0)
+       ta.currency, ta.created_at, COUNT(x.id) FILTER (WHERE x.type = 'TRADE'), COALESCE(SUM(x.rebate_usd), 0),
+       MAX(x.close_time), COALESCE(SUM(x.lots) FILTER (WHERE x.type = 'TRADE' AND x.close_time >= ` + monthStart + `), 0)
 FROM trading_accounts ta
 JOIN tenants t ON t.id = ta.tenant_id
 LEFT JOIN transactions x ON x.trading_account_id = ta.id
@@ -86,7 +89,7 @@ func (r *Repository) ListUnownedAccounts(ctx context.Context, f Filter) ([]Unown
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (UnownedAccount, error) {
 		var a UnownedAccount
 		err := row.Scan(&a.ID, &a.TenantID, &a.TenantCode, &a.AccountNumber, &a.ExternalClientID, &a.Platform,
-			&a.AccountType, &a.Currency, &a.CreatedAt, &a.Trades, &a.RebateUSD)
+			&a.AccountType, &a.Currency, &a.CreatedAt, &a.Trades, &a.RebateUSD, &a.LastTradeAt, &a.MonthLots)
 		return a, err
 	})
 }

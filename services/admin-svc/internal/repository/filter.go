@@ -11,6 +11,9 @@ import (
 // ReportTimeZone buckets daily figures by the operators' calendar day.
 const ReportTimeZone = "Asia/Ho_Chi_Minh"
 
+// monthStart is midnight of the 1st of the current month in ReportTimeZone.
+const monthStart = `(date_trunc('month', now() AT TIME ZONE '` + ReportTimeZone + `') AT TIME ZONE '` + ReportTimeZone + `')`
+
 // Filter narrows an admin list; zero fields mean "no filter".
 type Filter struct {
 	TenantID *uuid.UUID

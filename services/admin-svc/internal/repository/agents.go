@@ -27,7 +27,29 @@ type Agent struct {
 	ClawbackUSD       decimal.Decimal `json:"clawback_usd"`
 	CommissionUSD     decimal.Decimal `json:"commission_usd"`
 	PrevCommissionUSD decimal.Decimal `json:"prev_commission_usd"`
+	// R1 is the F0-to-F1 rate in force now; R2 the F1's default rate for its F2. Nil when unset.
+	R1 *decimal.Decimal `json:"r1"`
+	R2 *decimal.Decimal `json:"r2"`
+	// Trend is the F1's own commission per day over the window, oldest first.
+	Trend      []decimal.Decimal `json:"trend"`
+	TopTraders []AgentTrader     `json:"top_traders"`
 }
+
+// AgentTrader is a member of the branch and the commission the F1 earned from their trades.
+type AgentTrader struct {
+	TenantUserID  uuid.UUID       `json:"tenant_user_id"`
+	Name          string          `json:"name"`
+	CommissionUSD decimal.Decimal `json:"commission_usd"`
+}
+
+// agentTopTraders caps each F1's trader list.
+const agentTopTraders = 3
+
+// tradeSums totals TRADE count, lots, rebate and the clawed-back amount (positive) of x.
+const tradeSums = `COUNT(*) FILTER (WHERE x.type = 'TRADE'),
+       COALESCE(SUM(x.lots) FILTER (WHERE x.type = 'TRADE'), 0),
+       COALESCE(SUM(x.rebate_usd) FILTER (WHERE x.type = 'TRADE'), 0),
+       COALESCE(SUM(-x.rebate_usd) FILTER (WHERE x.type = 'CLAWBACK'), 0)`
 
 const queryAgents = `
 SELECT f1.id, f1.tenant_id, t.code, u.name, u.email, f1.referral_code, f1.created_at,
@@ -37,7 +59,15 @@ SELECT f1.id, f1.tenant_id, t.code, u.name, u.email, f1.referral_code, f1.create
        (SELECT COALESCE(SUM(commission_amount), 0) FROM commission_transactions ct
          WHERE ct.beneficiary_tenant_user_id = f1.id AND ct.created_at >= $1 AND ct.created_at < $2),
        (SELECT COALESCE(SUM(commission_amount), 0) FROM commission_transactions ct
-         WHERE ct.beneficiary_tenant_user_id = f1.id AND ct.created_at >= $3 AND ct.created_at < $1)
+         WHERE ct.beneficiary_tenant_user_id = f1.id AND ct.created_at >= $3 AND ct.created_at < $1),
+       (SELECT ca.rate FROM commission_agreements ca
+         WHERE ca.child_tenant_user_id = f1.id AND ca.parent_tenant_user_id = f1.parent_tenant_user_id
+           AND ca.effective_from <= now() AND (ca.effective_to IS NULL OR ca.effective_to > now())
+         ORDER BY ca.effective_from DESC LIMIT 1),
+       (SELECT ca.rate FROM commission_agreements ca
+         WHERE ca.parent_tenant_user_id = f1.id AND ca.child_tenant_user_id IS NULL
+           AND ca.effective_from <= now() AND (ca.effective_to IS NULL OR ca.effective_to > now())
+         ORDER BY ca.effective_from DESC LIMIT 1)
 FROM tenant_users f1
 JOIN tenants t ON t.id = f1.tenant_id
 JOIN users u ON u.id = f1.user_id
@@ -46,6 +76,29 @@ LEFT JOIN transactions x ON x.close_time >= $1 AND x.close_time < $2 AND x.tenan
 WHERE f1.role = 'F1' %s
 GROUP BY f1.id, t.code, u.name, u.email
 ORDER BY 14 DESC, 11 DESC, u.name`
+
+// Commission each F1 earned per day in [from, to).
+const queryAgentTrend = `
+SELECT ct.beneficiary_tenant_user_id, ((ct.created_at AT TIME ZONE '` + ReportTimeZone + `')::date)::text, SUM(ct.commission_amount)
+FROM commission_transactions ct
+JOIN tenant_users f1 ON f1.id = ct.beneficiary_tenant_user_id AND f1.role = 'F1'
+WHERE ct.created_at >= $1 AND ct.created_at < $2
+GROUP BY 1, 2`
+
+// Top traders per F1 by the commission the F1 earned from them in [from, to).
+const queryAgentTraders = `
+SELECT f1_id, trader_id, name, commission FROM (
+  SELECT ct.beneficiary_tenant_user_id AS f1_id, x.tenant_user_id AS trader_id, u.name, SUM(ct.commission_amount) AS commission,
+         ROW_NUMBER() OVER (PARTITION BY ct.beneficiary_tenant_user_id ORDER BY SUM(ct.commission_amount) DESC, u.name) AS rank
+  FROM commission_transactions ct
+  JOIN tenant_users f1 ON f1.id = ct.beneficiary_tenant_user_id AND f1.role = 'F1'
+  JOIN transactions x ON x.id = ct.transaction_id
+  JOIN tenant_users tr ON tr.id = x.tenant_user_id
+  JOIN users u ON u.id = tr.user_id
+  WHERE ct.created_at >= $1 AND ct.created_at < $2
+  GROUP BY 1, 2, 3) ranked
+WHERE rank <= $3
+ORDER BY f1_id, rank`
 
 // ListAgents ranks F1 agents by commission earned in [from, to); the previous window of equal length feeds the change.
 func (r *Repository) ListAgents(ctx context.Context, tenantID *uuid.UUID, from, to time.Time) ([]Agent, error) {
@@ -59,13 +112,81 @@ func (r *Repository) ListAgents(ctx context.Context, tenantID *uuid.UUID, from, 
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Agent, error) {
-		var a Agent
+	agents, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Agent, error) {
+		a := Agent{TopTraders: []AgentTrader{}}
 		err := row.Scan(&a.TenantUserID, &a.TenantID, &a.TenantCode, &a.Name, &a.Email, &a.ReferralCode, &a.JoinedAt,
 			&a.Traders, &a.ActiveTraders, &a.Trades, &a.Lots, &a.RebateUSD, &a.ClawbackUSD,
-			&a.CommissionUSD, &a.PrevCommissionUSD)
+			&a.CommissionUSD, &a.PrevCommissionUSD, &a.R1, &a.R2)
 		return a, err
 	})
+	if err != nil || len(agents) == 0 {
+		return agents, err
+	}
+	index := make(map[uuid.UUID]*Agent, len(agents))
+	for i := range agents {
+		index[agents[i].TenantUserID] = &agents[i]
+	}
+	if err := r.agentTrends(ctx, index, from, to); err != nil {
+		return nil, err
+	}
+	rows, err = r.db.Query(ctx, queryAgentTraders, from, to, agentTopTraders)
+	if err != nil {
+		return nil, err
+	}
+	err = scanEach(rows, func(row pgx.Rows) error {
+		var f1 uuid.UUID
+		var t AgentTrader
+		if err := row.Scan(&f1, &t.TenantUserID, &t.Name, &t.CommissionUSD); err != nil {
+			return err
+		}
+		if a := index[f1]; a != nil {
+			a.TopTraders = append(a.TopTraders, t)
+		}
+		return nil
+	})
+	return agents, err
+}
+
+// agentTrends fills one point per calendar day of [from, to) for every agent.
+func (r *Repository) agentTrends(ctx context.Context, index map[uuid.UUID]*Agent, from, to time.Time) error {
+	days := calendarDays(from, to)
+	pos := make(map[string]int, len(days))
+	for i, d := range days {
+		pos[d] = i
+	}
+	for _, a := range index {
+		a.Trend = make([]decimal.Decimal, len(days))
+	}
+	rows, err := r.db.Query(ctx, queryAgentTrend, from, to)
+	if err != nil {
+		return err
+	}
+	return scanEach(rows, func(row pgx.Rows) error {
+		var f1 uuid.UUID
+		var day string
+		var amount decimal.Decimal
+		if err := row.Scan(&f1, &day, &amount); err != nil {
+			return err
+		}
+		if i, ok := pos[day]; ok && index[f1] != nil {
+			index[f1].Trend[i] = amount
+		}
+		return nil
+	})
+}
+
+// calendarDays lists the ReportTimeZone dates from from's day up to before to.
+func calendarDays(from, to time.Time) []string {
+	loc, err := time.LoadLocation(ReportTimeZone)
+	if err != nil {
+		loc = time.UTC
+	}
+	start := from.In(loc)
+	out := []string{}
+	for cur := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc); cur.Before(to); cur = cur.AddDate(0, 0, 1) {
+		out = append(out, cur.Format(time.DateOnly))
+	}
+	return out
 }
 
 // ActivityBucket counts broker trades received in one minute.

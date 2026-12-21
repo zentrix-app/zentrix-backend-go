@@ -25,22 +25,28 @@ func New(db database.DBTX) *Repository {
 const queryTenants = `
 SELECT t.id, t.code, t.name, t.status, t.created_at,
        (t.sso_issuer <> '' AND t.sso_client_id <> '') AS sso_configured,
-       m.f0, m.f1, m.f2, m.total,
+       m.f0, m.f1, m.f2, m.total, m.unlinked,
        a.total, a.unowned,
        (SELECT COUNT(*) FROM broker_clients bc WHERE bc.tenant_id = t.id AND bc.is_partner),
-       f0.id, f0u.name, f0u.email, f0.referral_code,
+       f0.id, f0.external_user_uuid, f0u.name, f0u.email, f0.referral_code, COALESCE(f0.linked_at, f0.created_at),
        (SELECT MAX(received_at) FROM transactions x WHERE x.tenant_id = t.id),
        st.statement_date::text, st.status, st.source, st.received_at,
        w.trades, w.lots, w.rebate, w.clawback,
        (SELECT COALESCE(SUM(ct.commission_amount), 0) FROM commission_transactions ct
          WHERE ct.tenant_id = t.id AND ct.created_at >= $1),
+       (SELECT COALESCE(SUM(ct.commission_amount), 0) FROM commission_transactions ct
+         WHERE ct.tenant_id = t.id AND ct.created_at >= ` + monthStart + `),
        (SELECT COUNT(*) FROM withdrawals wd WHERE wd.tenant_id = t.id AND wd.status = 'NEEDS_REVIEW'),
-       (SELECT COUNT(*) FROM withdrawals wd WHERE wd.tenant_id = t.id AND wd.status IN ('PENDING', 'BROADCAST'))
+       wp.n, wp.amount
 FROM tenants t
 CROSS JOIN LATERAL (
   SELECT COUNT(*) FILTER (WHERE role = 'F0') AS f0, COUNT(*) FILTER (WHERE role = 'F1') AS f1,
-         COUNT(*) FILTER (WHERE role = 'F2') AS f2, COUNT(*) AS total
+         COUNT(*) FILTER (WHERE role = 'F2') AS f2, COUNT(*) AS total,
+         COUNT(*) FILTER (WHERE role = 'F2' AND parent_tenant_user_id IS NULL) AS unlinked
   FROM tenant_users tu WHERE tu.tenant_id = t.id) m
+CROSS JOIN LATERAL (
+  SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS amount
+  FROM withdrawals wd WHERE wd.tenant_id = t.id AND wd.status IN ('PENDING', 'BROADCAST')) wp
 CROSS JOIN LATERAL (
   SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE tenant_user_id IS NULL) AS unowned
   FROM trading_accounts ta WHERE ta.tenant_id = t.id) a
@@ -81,19 +87,21 @@ func (r *Repository) tenants(ctx context.Context, sql string, days int, now time
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Tenant, error) {
 		t := Tenant{Window: TenantWindow{Days: days}}
 		var f0ID *uuid.UUID
-		var f0Name, f0Email *string
+		var f0Client, f0Name, f0Email *string
+		var f0Since *time.Time
 		var f0Ref *string
 		var stDate, stStatus, stSource *string
 		var stAt *time.Time
 		err := row.Scan(&t.ID, &t.Code, &t.Name, &t.Status, &t.CreatedAt, &t.SSOConfigured,
-			&t.Members.F0, &t.Members.F1, &t.Members.F2, &t.Members.Total,
+			&t.Members.F0, &t.Members.F1, &t.Members.F2, &t.Members.Total, &t.Members.Unlinked,
 			&t.TradingAccounts, &t.UnownedAccounts, &t.PartnerClients,
-			&f0ID, &f0Name, &f0Email, &f0Ref, &t.LastTradeReceivedAt,
+			&f0ID, &f0Client, &f0Name, &f0Email, &f0Ref, &f0Since, &t.LastTradeReceivedAt,
 			&stDate, &stStatus, &stSource, &stAt,
 			&t.Window.Trades, &t.Window.Lots, &t.Window.RebateUSD, &t.Window.ClawbackUSD, &t.Window.CommissionUSD,
-			&t.WithdrawalsInReview, &t.WithdrawalsInProgress)
-		if f0ID != nil {
-			t.F0 = &TenantF0{TenantUserID: *f0ID, Name: deref(f0Name), Email: deref(f0Email), ReferralCode: f0Ref}
+			&t.Window.MonthCommissionUSD, &t.WithdrawalsInReview, &t.WithdrawalsInProgress, &t.WithdrawalsInProgressAmount)
+		if f0ID != nil && f0Since != nil {
+			t.F0 = &TenantF0{TenantUserID: *f0ID, ClientID: deref(f0Client), Name: deref(f0Name), Email: deref(f0Email),
+				ReferralCode: f0Ref, Since: *f0Since}
 		}
 		if stDate != nil && stAt != nil {
 			t.LastStatement = &StatementBrief{Date: *stDate, Status: deref(stStatus), Source: deref(stSource), ReceivedAt: *stAt}

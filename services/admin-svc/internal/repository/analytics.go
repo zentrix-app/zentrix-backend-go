@@ -4,193 +4,247 @@ import (
 	"context"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 )
 
-// breakdownLimit caps each ranked breakdown list.
-const breakdownLimit = 10
+// LargeWithdrawalUSDT splits withdrawals into small (<=) and large (>) buckets.
+const LargeWithdrawalUSDT = 1000
 
-type AnalyticsTotals struct {
-	Trades           int64           `json:"trades"`
-	Lots             decimal.Decimal `json:"lots"`
-	RebateUSD        decimal.Decimal `json:"rebate_usd"`
-	ClawbackUSD      decimal.Decimal `json:"clawback_usd"`
-	CommissionUSD    decimal.Decimal `json:"commission_usd"`
-	ActiveAccounts   int64           `json:"active_accounts"`
-	NewMembers       int64           `json:"new_members"`
-	WithdrawalsCount int64           `json:"withdrawals_count"`
-	WithdrawalsUSD   decimal.Decimal `json:"withdrawals_usd"`
+// FastWithdrawal is the request-to-confirmation time a withdrawal must beat to count as fast.
+const FastWithdrawal = 5 * time.Minute
+
+// Tier of a fact row: the member's role, or TierUnowned for an MT account no member claimed.
+const TierUnowned = "NONE"
+
+// CommissionFact sums commission rows; Tier is the beneficiary, Agent the F1 branch the trade came from.
+type CommissionFact struct {
+	Day         string          `json:"d"`
+	Tenant      string          `json:"t"`
+	Tier        string          `json:"r"`
+	Agent       string          `json:"a"`
+	Symbol      string          `json:"s"`
+	AccountType string          `json:"k"`
+	Commission  decimal.Decimal `json:"commission"`
+	Clawback    decimal.Decimal `json:"clawback"`
 }
 
-// DailyPoint is one calendar day in ReportTimeZone.
-type DailyPoint struct {
-	Date           string          `json:"date"`
-	Trades         int64           `json:"trades"`
-	Lots           decimal.Decimal `json:"lots"`
-	RebateUSD      decimal.Decimal `json:"rebate_usd"`
-	ClawbackUSD    decimal.Decimal `json:"clawback_usd"`
-	NewMembers     int64           `json:"new_members"`
-	WithdrawalsUSD decimal.Decimal `json:"withdrawals_usd"`
-}
-
-// Breakdown is one ranked slice (tenant, symbol or account) of trade data.
-type Breakdown struct {
-	Key         string          `json:"key"`
-	Label       string          `json:"label"`
-	Trades      int64           `json:"trades"`
+// TradeFact sums closed trades; Tier is the trader.
+type TradeFact struct {
+	Day         string          `json:"d"`
+	Tenant      string          `json:"t"`
+	Tier        string          `json:"r"`
+	Agent       string          `json:"a"`
+	Symbol      string          `json:"s"`
+	AccountType string          `json:"k"`
 	Lots        decimal.Decimal `json:"lots"`
-	RebateUSD   decimal.Decimal `json:"rebate_usd"`
-	ClawbackUSD decimal.Decimal `json:"clawback_usd"`
+	Trades      int64           `json:"trades"`
 }
 
-type Analytics struct {
-	From      time.Time       `json:"from"`
-	To        time.Time       `json:"to"`
-	Totals    AnalyticsTotals `json:"totals"`
-	Daily     []DailyPoint    `json:"daily"`
-	ByTenant  []Breakdown     `json:"by_tenant"`
-	BySymbol  []Breakdown     `json:"by_symbol"`
-	ByAccount []Breakdown     `json:"by_account"`
+type MemberFact struct {
+	Day    string `json:"d"`
+	Tenant string `json:"t"`
+	Tier   string `json:"r"`
+	Agent  string `json:"a"`
+	Count  int64  `json:"n"`
 }
 
-const tradeSums = `COUNT(*) FILTER (WHERE x.type = 'TRADE'),
-       COALESCE(SUM(x.lots) FILTER (WHERE x.type = 'TRADE'), 0),
-       COALESCE(SUM(x.rebate_usd) FILTER (WHERE x.type = 'TRADE'), 0),
-       COALESCE(SUM(-x.rebate_usd) FILTER (WHERE x.type = 'CLAWBACK'), 0)`
+// MemberTotal is today's headcount; Linked excludes F2 rows still waiting for a parent.
+type MemberTotal struct {
+	Tenant string `json:"t"`
+	Tier   string `json:"r"`
+	Agent  string `json:"a"`
+	Count  int64  `json:"n"`
+	Linked int64  `json:"linked"`
+}
 
-const dayExpr = `((%s AT TIME ZONE '` + ReportTimeZone + `')::date)::text`
+// WithdrawalFact counts non-failed withdrawals by request day.
+type WithdrawalFact struct {
+	Day       string          `json:"d"`
+	Tenant    string          `json:"t"`
+	Tier      string          `json:"r"`
+	Agent     string          `json:"a"`
+	Large     bool            `json:"large"`
+	Count     int64           `json:"n"`
+	Amount    decimal.Decimal `json:"amount"`
+	Confirmed int64           `json:"confirmed"`
+	Fast      int64           `json:"fast"`
+}
 
-// Analytics aggregates broker trades, members and withdrawals between from and to.
-func (r *Repository) Analytics(ctx context.Context, tenantID *uuid.UUID, from, to time.Time) (*Analytics, error) {
-	a := &Analytics{From: from, To: to}
-	f := Filter{TenantID: tenantID, From: &from, To: &to}
-	days := map[string]*DailyPoint{}
-	day := func(d string) *DailyPoint {
-		if days[d] == nil {
-			days[d] = &DailyPoint{Date: d}
-		}
-		return days[d]
-	}
+type StatementDay struct {
+	Tenant string `json:"t"`
+	Date   string `json:"date"`
+	Status string `json:"status"`
+}
 
-	w := tradeWhere(f)
-	if err := r.db.QueryRow(ctx, "SELECT "+tradeSums+", COUNT(DISTINCT x.trading_account_id) FROM transactions x "+w.sql(), w.args...).
-		Scan(&a.Totals.Trades, &a.Totals.Lots, &a.Totals.RebateUSD, &a.Totals.ClawbackUSD, &a.Totals.ActiveAccounts); err != nil {
-		return nil, err
-	}
-	rows, err := r.db.Query(ctx, "SELECT "+sprintf(dayExpr, "x.close_time")+", "+tradeSums+" FROM transactions x "+w.sql()+" GROUP BY 1", w.args...)
-	if err != nil {
-		return nil, err
-	}
-	if err := scanEach(rows, func(row pgx.Rows) error {
-		var d string
-		var p DailyPoint
-		if err := row.Scan(&d, &p.Trades, &p.Lots, &p.RebateUSD, &p.ClawbackUSD); err != nil {
-			return err
-		}
-		dp := day(d)
-		dp.Trades, dp.Lots, dp.RebateUSD, dp.ClawbackUSD = p.Trades, p.Lots, p.RebateUSD, p.ClawbackUSD
-		return nil
+type FactTenant struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+type FactAgent struct {
+	ID       string    `json:"id"`
+	Tenant   string    `json:"tenant"`
+	Name     string    `json:"name"`
+	JoinedAt time.Time `json:"joined_at"`
+}
+
+// AnalyticsFacts is every measure the overview needs, pre-grouped so the client can filter and sum exactly.
+type AnalyticsFacts struct {
+	From                time.Time        `json:"from"`
+	To                  time.Time        `json:"to"`
+	TimeZone            string           `json:"time_zone"`
+	LargeWithdrawalUSDT int              `json:"large_withdrawal_usdt"`
+	Tenants             []FactTenant     `json:"tenants"`
+	Agents              []FactAgent      `json:"agents"`
+	Commission          []CommissionFact `json:"commission"`
+	Trades              []TradeFact      `json:"trades"`
+	NewMembers          []MemberFact     `json:"new_members"`
+	MemberTotals        []MemberTotal    `json:"member_totals"`
+	Withdrawals         []WithdrawalFact `json:"withdrawals"`
+	Statements          []StatementDay   `json:"statements"`
+}
+
+const (
+	dayOf = `((%s AT TIME ZONE '` + ReportTimeZone + `')::date)::text`
+	// agentOf is the F1 heading the member's branch, '' for F0 and for F2 hanging off F0 or no one.
+	agentOf = `COALESCE(CASE WHEN %[1]s.role = 'F1' THEN %[1]s.id WHEN %[1]s.role = 'F2' AND %[2]s.role = 'F1' THEN %[2]s.id END::text, '')`
+)
+
+var (
+	queryCommissionFacts = `
+SELECT ` + sprintf(dayOf, "x.close_time") + `, t.code, b.role, ` + sprintf(agentOf, "tr", "tp") + `, x.symbol, ta.account_type,
+       COALESCE(SUM(ct.commission_amount) FILTER (WHERE x.type = 'TRADE'), 0),
+       COALESCE(SUM(-ct.commission_amount) FILTER (WHERE x.type = 'CLAWBACK'), 0)
+FROM commission_transactions ct
+JOIN transactions x ON x.id = ct.transaction_id
+JOIN tenants t ON t.id = x.tenant_id
+JOIN trading_accounts ta ON ta.id = x.trading_account_id
+JOIN tenant_users b ON b.id = ct.beneficiary_tenant_user_id
+LEFT JOIN tenant_users tr ON tr.id = x.tenant_user_id
+LEFT JOIN tenant_users tp ON tp.id = tr.parent_tenant_user_id
+WHERE x.close_time >= $1 AND x.close_time < $2
+GROUP BY 1, 2, 3, 4, 5, 6`
+
+	queryTradeFacts = `
+SELECT ` + sprintf(dayOf, "x.close_time") + `, t.code, COALESCE(tr.role, '` + TierUnowned + `'), ` + sprintf(agentOf, "tr", "tp") + `,
+       x.symbol, ta.account_type, SUM(x.lots), COUNT(*)
+FROM transactions x
+JOIN tenants t ON t.id = x.tenant_id
+JOIN trading_accounts ta ON ta.id = x.trading_account_id
+LEFT JOIN tenant_users tr ON tr.id = x.tenant_user_id
+LEFT JOIN tenant_users tp ON tp.id = tr.parent_tenant_user_id
+WHERE x.type = 'TRADE' AND x.close_time >= $1 AND x.close_time < $2
+GROUP BY 1, 2, 3, 4, 5, 6`
+
+	queryMemberFacts = `
+SELECT ` + sprintf(dayOf, "tu.created_at") + `, t.code, tu.role, ` + sprintf(agentOf, "tu", "tp") + `, COUNT(*)
+FROM tenant_users tu
+JOIN tenants t ON t.id = tu.tenant_id
+LEFT JOIN tenant_users tp ON tp.id = tu.parent_tenant_user_id
+WHERE tu.created_at >= $1 AND tu.created_at < $2
+GROUP BY 1, 2, 3, 4`
+
+	queryMemberTotals = `
+SELECT t.code, tu.role, ` + sprintf(agentOf, "tu", "tp") + `, COUNT(*),
+       COUNT(*) FILTER (WHERE NOT (tu.role = 'F2' AND tu.parent_tenant_user_id IS NULL))
+FROM tenant_users tu
+JOIN tenants t ON t.id = tu.tenant_id
+LEFT JOIN tenant_users tp ON tp.id = tu.parent_tenant_user_id
+GROUP BY 1, 2, 3`
+
+	queryWithdrawalFacts = `
+SELECT ` + sprintf(dayOf, "w.requested_at") + `, t.code, tu.role, ` + sprintf(agentOf, "tu", "tp") + `, w.amount > $3,
+       COUNT(*), SUM(w.amount), COUNT(*) FILTER (WHERE w.status = 'CONFIRMED'),
+       COUNT(*) FILTER (WHERE w.status = 'CONFIRMED' AND w.completed_at - w.requested_at <= $4 * INTERVAL '1 second')
+FROM withdrawals w
+JOIN tenants t ON t.id = w.tenant_id
+JOIN tenant_users tu ON tu.id = w.tenant_user_id
+LEFT JOIN tenant_users tp ON tp.id = tu.parent_tenant_user_id
+WHERE w.status <> 'FAILED' AND w.requested_at >= $1 AND w.requested_at < $2
+GROUP BY 1, 2, 3, 4, 5`
+
+	// One row per tenant and day: the latest statement received for it.
+	queryStatementDays = `
+SELECT DISTINCT ON (s.tenant_id, s.statement_date) t.code, s.statement_date::text, s.status
+FROM broker_statements s
+JOIN tenants t ON t.id = s.tenant_id
+WHERE s.statement_date >= ($1::timestamptz AT TIME ZONE '` + ReportTimeZone + `')::date
+  AND s.statement_date < ($2::timestamptz AT TIME ZONE '` + ReportTimeZone + `')::date
+ORDER BY s.tenant_id, s.statement_date, s.received_at DESC`
+
+	queryFactAgents = `
+SELECT tu.id::text, t.code, u.name, tu.created_at
+FROM tenant_users tu JOIN tenants t ON t.id = tu.tenant_id JOIN users u ON u.id = tu.user_id
+WHERE tu.role = 'F1' ORDER BY t.code, u.name`
+)
+
+// AnalyticsFacts loads the grouped facts for [from, to).
+func (r *Repository) AnalyticsFacts(ctx context.Context, from, to time.Time) (*AnalyticsFacts, error) {
+	f := &AnalyticsFacts{From: from, To: to, TimeZone: ReportTimeZone, LargeWithdrawalUSDT: LargeWithdrawalUSDT}
+	var err error
+	window := []any{from, to}
+	if f.Tenants, err = collect(ctx, r, `SELECT code, name FROM tenants ORDER BY created_at`, nil, func(row pgx.CollectableRow) (FactTenant, error) {
+		var t FactTenant
+		return t, row.Scan(&t.Code, &t.Name)
 	}); err != nil {
 		return nil, err
 	}
-
-	if err := r.dailyCounts(ctx, f, "tenant_users", "created_at", "COUNT(*), 0", func(d string, n int64, _ decimal.Decimal) {
-		day(d).NewMembers = n
-		a.Totals.NewMembers += n
+	if f.Agents, err = collect(ctx, r, queryFactAgents, nil, func(row pgx.CollectableRow) (FactAgent, error) {
+		var a FactAgent
+		return a, row.Scan(&a.ID, &a.Tenant, &a.Name, &a.JoinedAt)
 	}); err != nil {
 		return nil, err
 	}
-	if err := r.dailyCounts(ctx, f, "withdrawals", "requested_at", "COUNT(*), COALESCE(SUM(amount), 0)", func(d string, n int64, amt decimal.Decimal) {
-		day(d).WithdrawalsUSD = amt
-		a.Totals.WithdrawalsCount += n
-		a.Totals.WithdrawalsUSD = a.Totals.WithdrawalsUSD.Add(amt)
+	if f.Commission, err = collect(ctx, r, queryCommissionFacts, window, func(row pgx.CollectableRow) (CommissionFact, error) {
+		var c CommissionFact
+		return c, row.Scan(&c.Day, &c.Tenant, &c.Tier, &c.Agent, &c.Symbol, &c.AccountType, &c.Commission, &c.Clawback)
 	}); err != nil {
 		return nil, err
 	}
-
-	cw := &where{}
-	if tenantID != nil {
-		cw.add("tenant_id = %s", *tenantID)
-	}
-	cw.add("created_at >= %s", from)
-	cw.add("created_at < %s", to)
-	if err := r.db.QueryRow(ctx, "SELECT COALESCE(SUM(commission_amount), 0) FROM commission_transactions "+cw.sql(), cw.args...).
-		Scan(&a.Totals.CommissionUSD); err != nil {
+	if f.Trades, err = collect(ctx, r, queryTradeFacts, window, func(row pgx.CollectableRow) (TradeFact, error) {
+		var t TradeFact
+		return t, row.Scan(&t.Day, &t.Tenant, &t.Tier, &t.Agent, &t.Symbol, &t.AccountType, &t.Lots, &t.Trades)
+	}); err != nil {
 		return nil, err
 	}
-
-	a.Daily = fillDays(days, from, to)
-	if a.ByTenant, err = r.breakdown(ctx, f, "t.code", "MAX(t.name)", "JOIN tenants t ON t.id = x.tenant_id"); err != nil {
+	if f.NewMembers, err = collect(ctx, r, queryMemberFacts, window, func(row pgx.CollectableRow) (MemberFact, error) {
+		var m MemberFact
+		return m, row.Scan(&m.Day, &m.Tenant, &m.Tier, &m.Agent, &m.Count)
+	}); err != nil {
 		return nil, err
 	}
-	if a.BySymbol, err = r.breakdown(ctx, f, "x.symbol", "x.symbol", ""); err != nil {
+	if f.MemberTotals, err = collect(ctx, r, queryMemberTotals, nil, func(row pgx.CollectableRow) (MemberTotal, error) {
+		var m MemberTotal
+		return m, row.Scan(&m.Tenant, &m.Tier, &m.Agent, &m.Count, &m.Linked)
+	}); err != nil {
 		return nil, err
 	}
-	a.ByAccount, err = r.breakdown(ctx, f, "ta.account_number", "MAX(COALESCE(u.name, '') || ' · ' || t.code)",
-		`JOIN trading_accounts ta ON ta.id = x.trading_account_id JOIN tenants t ON t.id = x.tenant_id
-		 LEFT JOIN tenant_users tu ON tu.id = x.tenant_user_id LEFT JOIN users u ON u.id = tu.user_id`)
-	return a, err
-}
-
-func (r *Repository) dailyCounts(ctx context.Context, f Filter, table, col, sums string, put func(string, int64, decimal.Decimal)) error {
-	w := &where{}
-	if f.TenantID != nil {
-		w.add("tenant_id = %s", *f.TenantID)
+	wdArgs := []any{from, to, LargeWithdrawalUSDT, int(FastWithdrawal.Seconds())}
+	if f.Withdrawals, err = collect(ctx, r, queryWithdrawalFacts, wdArgs, func(row pgx.CollectableRow) (WithdrawalFact, error) {
+		var w WithdrawalFact
+		return w, row.Scan(&w.Day, &w.Tenant, &w.Tier, &w.Agent, &w.Large, &w.Count, &w.Amount, &w.Confirmed, &w.Fast)
+	}); err != nil {
+		return nil, err
 	}
-	w.add(col+" >= %s", *f.From)
-	w.add(col+" < %s", *f.To)
-	rows, err := r.db.Query(ctx, "SELECT "+sprintf(dayExpr, col)+", "+sums+" FROM "+table+" "+w.sql()+" GROUP BY 1", w.args...)
-	if err != nil {
-		return err
-	}
-	return scanEach(rows, func(row pgx.Rows) error {
-		var d string
-		var n int64
-		var amt decimal.Decimal
-		if err := row.Scan(&d, &n, &amt); err != nil {
-			return err
-		}
-		put(d, n, amt)
-		return nil
+	f.Statements, err = collect(ctx, r, queryStatementDays, window, func(row pgx.CollectableRow) (StatementDay, error) {
+		var s StatementDay
+		return s, row.Scan(&s.Tenant, &s.Date, &s.Status)
 	})
+	return f, err
 }
 
-// breakdown ranks trade data by key; joins must make every column in key and label resolvable.
-func (r *Repository) breakdown(ctx context.Context, f Filter, key, label, joins string) ([]Breakdown, error) {
-	w := tradeWhere(Filter{TenantID: f.TenantID, From: f.From, To: f.To})
-	sql := "SELECT " + key + ", " + label + ", " + tradeSums + " FROM transactions x " + joins + " " + w.sql() +
-		" GROUP BY " + key + " ORDER BY 5 DESC, 1 LIMIT " + sprintf("%d", breakdownLimit)
-	rows, err := r.db.Query(ctx, sql, w.args...)
+// collect runs one query and maps every row; it never returns a nil slice.
+func collect[T any](ctx context.Context, r *Repository, sql string, args []any, fn pgx.RowToFunc[T]) ([]T, error) {
+	rows, err := r.db.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Breakdown, error) {
-		var b Breakdown
-		err := row.Scan(&b.Key, &b.Label, &b.Trades, &b.Lots, &b.RebateUSD, &b.ClawbackUSD)
-		return b, err
-	})
-}
-
-// fillDays returns one point per calendar day in [from, to), zero where nothing happened.
-func fillDays(days map[string]*DailyPoint, from, to time.Time) []DailyPoint {
-	loc, err := time.LoadLocation(ReportTimeZone)
-	if err != nil {
-		loc = time.UTC
+	out, err := pgx.CollectRows(rows, fn)
+	if out == nil {
+		out = []T{}
 	}
-	start := from.In(loc)
-	cur := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
-	out := []DailyPoint{}
-	for ; cur.Before(to); cur = cur.AddDate(0, 0, 1) {
-		d := cur.Format(time.DateOnly)
-		if p := days[d]; p != nil {
-			out = append(out, *p)
-			continue
-		}
-		out = append(out, DailyPoint{Date: d})
-	}
-	return out
+	return out, err
 }
 
 func scanEach(rows pgx.Rows, fn func(pgx.Rows) error) error {

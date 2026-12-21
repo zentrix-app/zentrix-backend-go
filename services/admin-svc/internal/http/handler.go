@@ -19,9 +19,11 @@ const (
 	defaultPageSize   = 50
 	maxPageSize       = 500
 	defaultWindowDays = 30
-	maxWindowDays     = 366
-	defaultActivity   = 30
-	maxActivity       = 240
+	// factsWindowDays covers two 180-day periods, the longest range the overview compares.
+	factsWindowDays = 366
+	maxWindowDays   = 400
+	defaultActivity = 30
+	maxActivity     = 240
 )
 
 // Handler serves read-only admin views of broker-sourced data.
@@ -85,13 +87,13 @@ func (h *Handler) filter(c echo.Context) (repository.Filter, int, error) {
 	return f, page, nil
 }
 
-// window resolves from/to, defaulting to the last defaultWindowDays days.
-func (h *Handler) window(f repository.Filter) (time.Time, time.Time, error) {
+// window resolves from/to, defaulting to the last days days.
+func (h *Handler) window(f repository.Filter, days int) (time.Time, time.Time, error) {
 	to := h.now()
 	if f.To != nil {
 		to = *f.To
 	}
-	from := to.AddDate(0, 0, -defaultWindowDays)
+	from := to.AddDate(0, 0, -days)
 	if f.From != nil {
 		from = *f.From
 	}
@@ -221,17 +223,17 @@ func (h *Handler) ListStatements(c echo.Context) error {
 	return paged(c, list, total, page, f, err, h)
 }
 
-// Analytics handles GET /api/v1/admin/analytics?from&to&tenant_id
+// Analytics handles GET /api/v1/admin/analytics?from&to: grouped facts, last 366 days by default.
 func (h *Handler) Analytics(c echo.Context) error {
 	f, _, err := h.filter(c)
 	if err != nil {
 		return h.fail(c, err)
 	}
-	from, to, err := h.window(f)
+	from, to, err := h.window(f, factsWindowDays)
 	if err != nil {
 		return h.fail(c, err)
 	}
-	a, err := h.repo.Analytics(c.Request().Context(), f.TenantID, from, to)
+	a, err := h.repo.AnalyticsFacts(c.Request().Context(), from, to)
 	if err != nil {
 		return h.fail(c, err)
 	}
@@ -244,7 +246,7 @@ func (h *Handler) ListAgents(c echo.Context) error {
 	if err != nil {
 		return h.fail(c, err)
 	}
-	from, to, err := h.window(f)
+	from, to, err := h.window(f, defaultWindowDays)
 	if err != nil {
 		return h.fail(c, err)
 	}

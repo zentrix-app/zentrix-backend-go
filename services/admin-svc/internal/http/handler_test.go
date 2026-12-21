@@ -50,13 +50,13 @@ func TestWindowDefaultsAndBounds(t *testing.T) {
 	h := &Handler{now: func() time.Time { return now }}
 
 	f, _, _ := h.filter(ctx(""))
-	from, to, err := h.window(f)
+	from, to, err := h.window(f, defaultWindowDays)
 	if err != nil || !to.Equal(now) || !from.Equal(now.AddDate(0, 0, -defaultWindowDays)) {
 		t.Fatalf("default window = %s..%s err=%v", from, to, err)
 	}
 	for _, q := range []string{"from=2026-12-10&to=2026-12-01", "from=2024-01-01&to=2026-01-01"} {
 		f, _, _ := h.filter(ctx(q))
-		if _, _, err := h.window(f); !errors.Is(err, errBadParam) {
+		if _, _, err := h.window(f, defaultWindowDays); !errors.Is(err, errBadParam) {
 			t.Errorf("%s: err = %v, want errBadParam", q, err)
 		}
 	}

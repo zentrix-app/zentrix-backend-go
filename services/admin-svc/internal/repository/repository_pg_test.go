@@ -17,6 +17,7 @@ import (
 )
 
 type seeded struct {
+	code               string
 	tenant             uuid.UUID
 	f0, f1, f2         uuid.UUID
 	ownedAcc, freeAcc  uuid.UUID
@@ -48,12 +49,19 @@ func member(t *testing.T, pool *pgxpool.Pool, tenant uuid.UUID, role, name strin
 // commission splits, a statement, a partner client and a withdrawal waiting for review.
 func seed(t *testing.T, pool *pgxpool.Pool, now time.Time) seeded {
 	s := seeded{tenant: uuid.New()}
+	s.code = "t" + s.tenant.String()[:8]
 	mustExec(t, pool, `INSERT INTO tenants (id, code, name, sso_issuer, sso_client_id) VALUES ($1, $2, 'Sim Broker', 'https://idp', 'cid')`,
-		s.tenant, "t"+s.tenant.String()[:8])
+		s.tenant, s.code)
 	ref := "LAN" + s.tenant.String()[:4]
 	s.f0 = member(t, pool, s.tenant, "F0", "Minh", nil, nil)
 	s.f1 = member(t, pool, s.tenant, "F1", "Lan", &s.f0, &ref)
 	s.f2 = member(t, pool, s.tenant, "F2", "An", &s.f1, nil)
+	member(t, pool, s.tenant, "F2", "Khoa", nil, nil)
+
+	mustExec(t, pool, `INSERT INTO commission_agreements (tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, created_by)
+		VALUES ($1, $2, $3, 70, $4, $2), ($1, $3, NULL, 40, $4, $3), ($1, $2, $3, 60, $4::timestamptz - INTERVAL '30 days', $2)`,
+		s.tenant, s.f0, s.f1, now.AddDate(0, 0, -10))
+	mustExec(t, pool, `UPDATE commission_agreements SET effective_to = $2 WHERE tenant_id = $1 AND rate = 60`, s.tenant, now.AddDate(0, 0, -10))
 
 	s.ownedAcc, s.freeAcc = uuid.New(), uuid.New()
 	mustExec(t, pool, `INSERT INTO trading_accounts (id, tenant_id, tenant_user_id, external_client_id, account_number, platform)
@@ -123,8 +131,8 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tenant.Members != (MemberCounts{F0: 1, F1: 1, F2: 1, Total: 3}) || tenant.TradingAccounts != 2 || tenant.UnownedAccounts != 1 ||
-		tenant.PartnerClients != 1 || !tenant.SSOConfigured || tenant.F0 == nil || tenant.F0.Name != "Minh" ||
+	if tenant.Members != (MemberCounts{F0: 1, F1: 1, F2: 2, Total: 4, Unlinked: 1}) || tenant.TradingAccounts != 2 || tenant.UnownedAccounts != 1 ||
+		tenant.PartnerClients != 1 || !tenant.SSOConfigured || tenant.F0 == nil || tenant.F0.Name != "Minh" || tenant.F0.ClientID != s.f0.String() ||
 		tenant.WithdrawalsInReview != 1 || tenant.LastStatement == nil || tenant.LastStatement.Status != "PARTIAL" {
 		t.Fatalf("tenant = %+v", tenant)
 	}
@@ -134,13 +142,14 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 	eq(t, "window rebate", tenant.Window.RebateUSD, "56")
 	eq(t, "window clawback", tenant.Window.ClawbackUSD, "10")
 	eq(t, "window commission", tenant.Window.CommissionUSD, "37.8")
+	eq(t, "in-progress withdrawals", tenant.WithdrawalsInProgressAmount, "0")
 	all, err := repo.ListTenants(ctx, 30, now)
 	if err != nil || len(all) == 0 {
 		t.Fatalf("list tenants: %v %d", err, len(all))
 	}
 
 	members, total, err := repo.ListMembers(ctx, f)
-	if err != nil || total != 3 || len(members) != 3 {
+	if err != nil || total != 4 || len(members) != 4 {
 		t.Fatalf("members: %v total=%d len=%d", err, total, len(members))
 	}
 	for _, m := range members {
@@ -185,21 +194,72 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 	}
 
 	from, to := now.AddDate(0, 0, -7), now.Add(time.Minute)
-	a, err := repo.Analytics(ctx, &s.tenant, from, to)
+	facts, err := repo.AnalyticsFacts(ctx, from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Totals.Trades != 2 || a.Totals.NewMembers != 3 || a.Totals.WithdrawalsCount != 1 || a.Totals.ActiveAccounts != 1 ||
-		len(a.ByTenant) != 1 || len(a.BySymbol) != 2 || a.BySymbol[0].Key != "EURUSD" || len(a.Daily) < 7 {
-		t.Fatalf("analytics = %+v", a.Totals)
+	var commission, clawback, lots decimal.Decimal
+	byTier := map[string]decimal.Decimal{}
+	for _, c := range facts.Commission {
+		if c.Tenant != s.code {
+			continue
+		}
+		if c.Agent != s.f1.String() || c.AccountType != "STANDARD" {
+			t.Errorf("commission fact %+v: want agent F1 and STANDARD", c)
+		}
+		commission, clawback = commission.Add(c.Commission), clawback.Add(c.Clawback)
+		byTier[c.Tier] = byTier[c.Tier].Add(c.Commission)
 	}
-	eq(t, "analytics rebate", a.Totals.RebateUSD, "56")
-	eq(t, "analytics commission", a.Totals.CommissionUSD, "37.8")
-	var daily decimal.Decimal
-	for _, d := range a.Daily {
-		daily = daily.Add(d.RebateUSD)
+	eq(t, "fact commission", commission, "40")
+	eq(t, "fact clawback", clawback, "2.2")
+	eq(t, "fact F0 commission", byTier["F0"], "20")
+	eq(t, "fact F2 commission", byTier["F2"], "11.2")
+	var tradeCount int64
+	for _, f := range facts.Trades {
+		if f.Tenant == s.code {
+			tradeCount += f.Trades
+			lots = lots.Add(f.Lots)
+			if f.Tier != "F2" || f.Agent != s.f1.String() {
+				t.Errorf("trade fact %+v: want F2 trader in F1 branch", f)
+			}
+		}
 	}
-	eq(t, "sum of daily rebate", daily, "56")
+	if tradeCount != 2 {
+		t.Errorf("fact trades = %d, want 2", tradeCount)
+	}
+	eq(t, "fact lots", lots, "7")
+	var joined, headcount, linked int64
+	for _, m := range facts.NewMembers {
+		if m.Tenant == s.code {
+			joined += m.Count
+		}
+	}
+	for _, m := range facts.MemberTotals {
+		if m.Tenant == s.code {
+			headcount, linked = headcount+m.Count, linked+m.Linked
+		}
+	}
+	if joined != 4 || headcount != 4 || linked != 3 {
+		t.Errorf("members joined=%d total=%d linked=%d, want 4 4 3", joined, headcount, linked)
+	}
+	var wd []WithdrawalFact
+	for _, w := range facts.Withdrawals {
+		if w.Tenant == s.code {
+			wd = append(wd, w)
+		}
+	}
+	if len(wd) != 1 || wd[0].Count != 1 || wd[0].Large || wd[0].Confirmed != 0 || wd[0].Tier != "F2" {
+		t.Errorf("withdrawal facts = %+v", wd)
+	}
+	var stmt []StatementDay
+	for _, d := range facts.Statements {
+		if d.Tenant == s.code {
+			stmt = append(stmt, d)
+		}
+	}
+	if len(stmt) != 1 || stmt[0].Status != "PARTIAL" {
+		t.Errorf("statement days = %+v", stmt)
+	}
 
 	agents, err := repo.ListAgents(ctx, &s.tenant, from, to)
 	if err != nil || len(agents) != 1 || agents[0].TenantUserID != s.f1 || agents[0].Traders != 1 || agents[0].ActiveTraders != 1 {
@@ -207,6 +267,19 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 	}
 	eq(t, "F1 commission", agents[0].CommissionUSD, "6.6")
 	eq(t, "F1 downline lots", agents[0].Lots, "7")
+	if agents[0].R1 == nil || agents[0].R2 == nil {
+		t.Fatalf("agent rates r1=%v r2=%v", agents[0].R1, agents[0].R2)
+	}
+	eq(t, "F1 R1 (current agreement)", *agents[0].R1, "70")
+	eq(t, "F1 R2", *agents[0].R2, "40")
+	var trend decimal.Decimal
+	for _, v := range agents[0].Trend {
+		trend = trend.Add(v)
+	}
+	eq(t, "F1 trend sum", trend, "6.6")
+	if len(agents[0].Trend) != 8 || len(agents[0].TopTraders) != 1 || agents[0].TopTraders[0].Name != "An" {
+		t.Fatalf("agent trend len=%d top=%+v", len(agents[0].Trend), agents[0].TopTraders)
+	}
 
 	act, err := repo.Activity(ctx, 120, now)
 	if err != nil || len(act.Buckets) != 120 || act.Trades < 2 {

@@ -12,13 +12,17 @@ type MemberCounts struct {
 	F1    int `json:"f1"`
 	F2    int `json:"f2"`
 	Total int `json:"total"`
+	// Unlinked counts F2 rows with no parent yet (first SSO login, no referral code).
+	Unlinked int `json:"unlinked"`
 }
 
 type TenantF0 struct {
 	TenantUserID uuid.UUID `json:"tenant_user_id"`
+	ClientID     string    `json:"client_id"`
 	Name         string    `json:"name"`
 	Email        string    `json:"email"`
 	ReferralCode *string   `json:"referral_code"`
+	Since        time.Time `json:"since"`
 }
 
 // TenantWindow sums trade data over the last Days days.
@@ -29,6 +33,8 @@ type TenantWindow struct {
 	RebateUSD     decimal.Decimal `json:"rebate_usd"`
 	ClawbackUSD   decimal.Decimal `json:"clawback_usd"`
 	CommissionUSD decimal.Decimal `json:"commission_usd"`
+	// MonthCommissionUSD is net commission since the 1st of this month in ReportTimeZone.
+	MonthCommissionUSD decimal.Decimal `json:"month_commission_usd"`
 }
 
 type StatementBrief struct {
@@ -56,6 +62,8 @@ type Tenant struct {
 	Window                TenantWindow    `json:"window"`
 	WithdrawalsInReview   int             `json:"withdrawals_in_review"`
 	WithdrawalsInProgress int             `json:"withdrawals_in_progress"`
+	// WithdrawalsInProgressAmount sums PENDING and BROADCAST withdrawals.
+	WithdrawalsInProgressAmount decimal.Decimal `json:"withdrawals_in_progress_amount"`
 }
 
 // Member is one tenant user with its MT accounts, earnings and wallet.
@@ -76,6 +84,7 @@ type Member struct {
 	Accounts           []string        `json:"accounts"`
 	Trades             int64           `json:"trades"`
 	Lots               decimal.Decimal `json:"lots"`
+	MonthLots          decimal.Decimal `json:"month_lots"`
 	RebateUSD          decimal.Decimal `json:"rebate_usd"`
 	CommissionUSD      decimal.Decimal `json:"commission_usd"`
 	AvailableBalance   decimal.Decimal `json:"available_balance"`
@@ -97,6 +106,8 @@ type UnownedAccount struct {
 	CreatedAt        time.Time       `json:"created_at"`
 	Trades           int64           `json:"trades"`
 	RebateUSD        decimal.Decimal `json:"rebate_usd"`
+	LastTradeAt      *time.Time      `json:"last_trade_at"`
+	MonthLots        decimal.Decimal `json:"month_lots"`
 }
 
 // Trade is a TRADE or CLAWBACK row as the broker reported it, plus who earned from it.

@@ -29,19 +29,34 @@ Sai định dạng → `400` kèm tên tham số. Route có phân trang trả th
 
 | Endpoint | Trả về | Lọc |
 | :--- | :--- | :--- |
-| `GET /admin/tenants?days=30` | Mọi sàn: số F0/F1/F2, số tài khoản MT (và số chưa có chủ), số khách partner, F0, lần nhận trade gần nhất, sao kê gần nhất, tổng `days` ngày gần nhất (lệnh, lot, rebate, clawback, hoa hồng), số lệnh rút `NEEDS_REVIEW` và đang chạy, SSO đã cấu hình chưa | `days` (1–366) |
+| `GET /admin/tenants?days=30` | Mọi sàn: số F0/F1/F2 và số F2 chưa liên kết, số tài khoản MT (và số chưa có chủ), số khách partner, F0 (kèm `client_id` và ngày bắt đầu), lần nhận trade gần nhất, sao kê gần nhất, tổng `days` ngày gần nhất (lệnh, lot, rebate, clawback, hoa hồng) và hoa hồng từ đầu tháng, số lệnh rút `NEEDS_REVIEW`, số và tổng tiền lệnh rút đang chạy, SSO đã cấu hình chưa | `days` (1–400) |
 | `GET /admin/tenants/:id?days=30` | Một sàn, cùng cấu trúc. Không có → `404` | `days` |
-| `GET /admin/members` | Thành viên kèm tài khoản MT, cấp trên, số lệnh, lot, rebate, hoa hồng nhận, số dư ví | `tenant_id`, `role`, `status`, `search` (tên, email, mã giới thiệu, số tài khoản), phân trang |
-| `GET /admin/trading-accounts/unowned` | Tài khoản MT sàn đã báo nhưng chưa ai liên kết, kèm số lệnh và rebate (F0 đang giữ 100%) | `tenant_id`, `search`, phân trang |
+| `GET /admin/members` | Thành viên kèm tài khoản MT, cấp trên, số lệnh, lot (tổng và trong tháng), rebate, hoa hồng nhận, số dư ví | `tenant_id`, `role`, `status`, `search` (tên, email, mã giới thiệu, số tài khoản), phân trang |
+| `GET /admin/trading-accounts/unowned` | Tài khoản MT sàn đã báo nhưng chưa ai liên kết, kèm số lệnh, rebate (F0 đang giữ 100%), lần giao dịch cuối và lot trong tháng | `tenant_id`, `search`, phân trang |
 | `GET /admin/trades` | Lệnh `TRADE`/`CLAWBACK` mới nhất trước, kèm người hưởng và tổng hoa hồng đã chia | `tenant_id`, `type`, `status`, `symbol`, `from`/`to` (theo `close_time`), `search` (ticket, tài khoản, email, tên), phân trang |
 | `GET /admin/withdrawals` | Lệnh rút của mọi người, kèm thành viên và trạng thái on-chain từ `payout_transactions` (`payout`, có thể `null`) | `tenant_id`, `status`, `from`/`to` (theo `requested_at`), `search` (tên, email, ví, tx hash, id), phân trang |
 | `GET /admin/withdrawals/summary` | Số lệnh và tổng tiền theo từng trạng thái | `tenant_id` |
 | `GET /admin/statements` | Sao kê ngày sàn gửi (PULL/UPLOAD), số dòng nhận/từ chối, lỗi | `tenant_id`, `status`, `from`/`to` (theo ngày sao kê), phân trang |
-| `GET /admin/analytics` | Tổng trong kỳ (lệnh, lot, rebate, clawback, hoa hồng, tài khoản hoạt động, thành viên mới, rút tiền), số liệu từng ngày (đủ mọi ngày, ngày trống = 0), top 10 theo sàn, symbol và tài khoản | `tenant_id`, `from`/`to` (mặc định 30 ngày, tối đa 366) |
-| `GET /admin/agents` | F1 xếp hạng theo hoa hồng trong kỳ: số F2, số người có giao dịch, lệnh, lot, rebate, clawback của cả nhánh, hoa hồng kỳ này và kỳ trước cùng độ dài | `tenant_id`, `from`/`to` |
+| `GET /admin/analytics` | Dữ liệu cho trang tổng quan dạng **fact đã gom nhóm** (mục 4), để client tự lọc và cộng chính xác | `from`/`to` (mặc định 366 ngày gần nhất, tối đa 400) |
+| `GET /admin/agents` | F1 xếp hạng theo hoa hồng trong kỳ: số F2, số người có giao dịch, lệnh, lot, rebate, clawback của cả nhánh, hoa hồng kỳ này và kỳ trước cùng độ dài, R1/R2 đang hiệu lực (`null` nếu chưa đặt), hoa hồng từng ngày (`trend`), top 3 trader theo hoa hồng F1 nhận từ họ | `tenant_id`, `from`/`to` (mặc định 30 ngày) |
 | `GET /admin/activity?minutes=30` | Số lệnh nhận mỗi phút trong `minutes` phút gần nhất (theo `received_at`), dùng cho widget "đang hoạt động" | `minutes` (1–240) |
 
-## 4. Kiểm thử
+## 4. Fact của `/admin/analytics`
+
+Ngày (`d`) là ngày theo giờ VN. `t` là mã sàn, `r` là cấp, `a` là id F1 đứng đầu nhánh (`""` nếu là F0, F2 treo dưới F0, hoặc chưa có chủ), `s` là symbol, `k` là loại tài khoản MT.
+
+| Mảng | Gom theo | Giá trị | Ghi chú |
+| :--- | :--- | :--- | :--- |
+| `commission` | `d, t, r, a, s, k` | `commission`, `clawback` | `r` là **người nhận** hoa hồng. Ngày theo `close_time` của lệnh. Clawback là số dương |
+| `trades` | `d, t, r, a, s, k` | `lots`, `trades` | `r` là **người giao dịch**, `NONE` nếu tài khoản chưa có chủ |
+| `new_members` | `d, t, r, a` | `n` | Theo ngày tạo `tenant_users` |
+| `member_totals` | `t, r, a` | `n`, `linked` | Số hiện tại. `linked` không tính F2 chưa có cấp trên |
+| `withdrawals` | `d, t, r, a, large` | `n`, `amount`, `confirmed`, `fast` | Không tính lệnh `FAILED`. `large` = trên `large_withdrawal_usdt`. `fast` = xác nhận trong 5 phút |
+| `statements` | `t, date` | `status` | Bản nhận sau cùng của mỗi ngày |
+
+Kèm danh sách `tenants` (mã, tên) và `agents` (F1: id, sàn, tên, ngày tham gia).
+
+## 5. Kiểm thử
 
 - Unit: `cd services/admin-svc && go test ./...`
-- Postgres thật: `make test-pg PG_TEST_DSN=...` (biến `ADMIN_PG_TEST_DSN`). Test dựng một sàn có F0 > F1 > F2, lệnh, clawback, hoa hồng, sao kê và lệnh rút, rồi so từng con số.
+- Postgres thật: `make test-pg PG_TEST_DSN=...` (biến `ADMIN_PG_TEST_DSN`). Test dựng một sàn có F0 > F1 > F2 (và một F2 chưa liên kết), agreement R1/R2, lệnh, clawback, hoa hồng, sao kê và lệnh rút, rồi so từng con số.

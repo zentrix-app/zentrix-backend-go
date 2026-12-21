@@ -236,7 +236,7 @@ func (h *healthModuleWrapper) Mount(e *echo.Echo) {
 			"status":   "UP",
 			"database": "UP",
 			"mode":     "monoservice",
-			"modules":  []string{"auth", "wallet", "payout", "notification"},
+			"modules":  []string{"auth", "wallet", "payout", "notification", "admin"},
 			"time":     time.Now().UTC().Format(time.RFC3339),
 		})
 	})
