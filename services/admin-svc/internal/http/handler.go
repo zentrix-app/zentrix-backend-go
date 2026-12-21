@@ -1,0 +1,273 @@
+package http
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/services/admin-svc/internal/repository"
+)
+
+const (
+	defaultPageSize   = 50
+	maxPageSize       = 500
+	defaultWindowDays = 30
+	maxWindowDays     = 366
+	defaultActivity   = 30
+	maxActivity       = 240
+)
+
+// Handler serves read-only admin views of broker-sourced data.
+type Handler struct {
+	repo *repository.Repository
+	log  logger.Logger
+	now  func() time.Time
+}
+
+func NewHandler(repo *repository.Repository, log logger.Logger) *Handler {
+	return &Handler{repo: repo, log: log, now: time.Now}
+}
+
+var errBadParam = errors.New("bad query parameter")
+
+func (h *Handler) fail(c echo.Context, err error) error {
+	switch {
+	case errors.Is(err, errBadParam):
+		return response.Error(c, http.StatusBadRequest, err.Error(), err)
+	case errors.Is(err, repository.ErrNotFound):
+		return response.Error(c, http.StatusNotFound, "not found", err)
+	}
+	h.log.Error("admin query failed", logger.String("path", c.Path()), logger.Error(err))
+	return response.Error(c, http.StatusInternalServerError, "admin query failed", nil)
+}
+
+func badParam(name, value string) error {
+	return fmt.Errorf("%w: %s=%q is invalid", errBadParam, name, value)
+}
+
+// filter parses tenant_id, from, to, status, type, role, symbol, search, page and page_size.
+func (h *Handler) filter(c echo.Context) (repository.Filter, int, error) {
+	f := repository.Filter{
+		Status: strings.ToUpper(c.QueryParam("status")),
+		Type:   strings.ToUpper(c.QueryParam("type")),
+		Role:   strings.ToUpper(c.QueryParam("role")),
+		Symbol: strings.ToUpper(c.QueryParam("symbol")),
+		Search: strings.TrimSpace(c.QueryParam("search")),
+	}
+	if v := c.QueryParam("tenant_id"); v != "" {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			return f, 0, badParam("tenant_id", v)
+		}
+		f.TenantID = &id
+	}
+	for name, dst := range map[string]**time.Time{"from": &f.From, "to": &f.To} {
+		v := c.QueryParam(name)
+		if v == "" {
+			continue
+		}
+		t, err := parseTime(v)
+		if err != nil {
+			return f, 0, badParam(name, v)
+		}
+		*dst = &t
+	}
+	page := intParam(c, "page", 1, 1, 1<<20)
+	f.Limit = intParam(c, "page_size", defaultPageSize, 1, maxPageSize)
+	f.Offset = (page - 1) * f.Limit
+	return f, page, nil
+}
+
+// window resolves from/to, defaulting to the last defaultWindowDays days.
+func (h *Handler) window(f repository.Filter) (time.Time, time.Time, error) {
+	to := h.now()
+	if f.To != nil {
+		to = *f.To
+	}
+	from := to.AddDate(0, 0, -defaultWindowDays)
+	if f.From != nil {
+		from = *f.From
+	}
+	if !from.Before(to) || to.Sub(from) > maxWindowDays*24*time.Hour {
+		return from, to, badParam("from/to", from.Format(time.RFC3339)+".."+to.Format(time.RFC3339))
+	}
+	return from, to, nil
+}
+
+// parseTime accepts RFC 3339 or a YYYY-MM-DD day starting at midnight in the report time zone.
+func parseTime(v string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t, nil
+	}
+	loc, err := time.LoadLocation(repository.ReportTimeZone)
+	if err != nil {
+		loc = time.UTC
+	}
+	return time.ParseInLocation(time.DateOnly, v, loc)
+}
+
+func intParam(c echo.Context, name string, def, lo, hi int) int {
+	n, err := strconv.Atoi(c.QueryParam(name))
+	if err != nil {
+		return def
+	}
+	return min(max(n, lo), hi)
+}
+
+func paged[T any](c echo.Context, list []T, total int64, page int, f repository.Filter, err error, h *Handler) error {
+	if err != nil {
+		return h.fail(c, err)
+	}
+	if list == nil {
+		list = []T{}
+	}
+	return response.SuccessPagination(c, http.StatusOK, "ok", response.NewPagination(page, f.Limit, total), list)
+}
+
+// ListTenants handles GET /api/v1/admin/tenants?days=30
+func (h *Handler) ListTenants(c echo.Context) error {
+	days := intParam(c, "days", defaultWindowDays, 1, maxWindowDays)
+	list, err := h.repo.ListTenants(c.Request().Context(), days, h.now())
+	if err != nil {
+		return h.fail(c, err)
+	}
+	return response.Success(c, http.StatusOK, "ok", list)
+}
+
+// GetTenant handles GET /api/v1/admin/tenants/:id?days=30
+func (h *Handler) GetTenant(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return h.fail(c, badParam("id", c.Param("id")))
+	}
+	days := intParam(c, "days", defaultWindowDays, 1, maxWindowDays)
+	t, err := h.repo.GetTenant(c.Request().Context(), id, days, h.now())
+	if err != nil {
+		return h.fail(c, err)
+	}
+	return response.Success(c, http.StatusOK, "ok", t)
+}
+
+// ListMembers handles GET /api/v1/admin/members
+func (h *Handler) ListMembers(c echo.Context) error {
+	f, page, err := h.filter(c)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	list, total, err := h.repo.ListMembers(c.Request().Context(), f)
+	return paged(c, list, total, page, f, err, h)
+}
+
+// ListUnownedAccounts handles GET /api/v1/admin/trading-accounts/unowned
+func (h *Handler) ListUnownedAccounts(c echo.Context) error {
+	f, _, err := h.filter(c)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	list, err := h.repo.ListUnownedAccounts(c.Request().Context(), f)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	return response.Success(c, http.StatusOK, "ok", nonNil(list))
+}
+
+// ListTrades handles GET /api/v1/admin/trades
+func (h *Handler) ListTrades(c echo.Context) error {
+	f, page, err := h.filter(c)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	list, total, err := h.repo.ListTrades(c.Request().Context(), f)
+	return paged(c, list, total, page, f, err, h)
+}
+
+// ListWithdrawals handles GET /api/v1/admin/withdrawals
+func (h *Handler) ListWithdrawals(c echo.Context) error {
+	f, page, err := h.filter(c)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	list, total, err := h.repo.ListWithdrawals(c.Request().Context(), f)
+	return paged(c, list, total, page, f, err, h)
+}
+
+// WithdrawalSummary handles GET /api/v1/admin/withdrawals/summary
+func (h *Handler) WithdrawalSummary(c echo.Context) error {
+	f, _, err := h.filter(c)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	list, err := h.repo.WithdrawalSummary(c.Request().Context(), f)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	return response.Success(c, http.StatusOK, "ok", nonNil(list))
+}
+
+// ListStatements handles GET /api/v1/admin/statements
+func (h *Handler) ListStatements(c echo.Context) error {
+	f, page, err := h.filter(c)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	list, total, err := h.repo.ListStatements(c.Request().Context(), f)
+	return paged(c, list, total, page, f, err, h)
+}
+
+// Analytics handles GET /api/v1/admin/analytics?from&to&tenant_id
+func (h *Handler) Analytics(c echo.Context) error {
+	f, _, err := h.filter(c)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	from, to, err := h.window(f)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	a, err := h.repo.Analytics(c.Request().Context(), f.TenantID, from, to)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	return response.Success(c, http.StatusOK, "ok", a)
+}
+
+// ListAgents handles GET /api/v1/admin/agents?from&to&tenant_id
+func (h *Handler) ListAgents(c echo.Context) error {
+	f, _, err := h.filter(c)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	from, to, err := h.window(f)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	list, err := h.repo.ListAgents(c.Request().Context(), f.TenantID, from, to)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	return response.Success(c, http.StatusOK, "ok", nonNil(list))
+}
+
+// Activity handles GET /api/v1/admin/activity?minutes=30
+func (h *Handler) Activity(c echo.Context) error {
+	minutes := intParam(c, "minutes", defaultActivity, 1, maxActivity)
+	a, err := h.repo.Activity(c.Request().Context(), minutes, h.now())
+	if err != nil {
+		return h.fail(c, err)
+	}
+	return response.Success(c, http.StatusOK, "ok", a)
+}
+
+func nonNil[T any](list []T) []T {
+	if list == nil {
+		return []T{}
+	}
+	return list
+}

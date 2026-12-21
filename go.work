@@ -5,6 +5,7 @@ use (
 	./cmd/server
 	./migrations
 	./pkg/core
+	./services/admin-svc
 	./services/auth-svc
 	./services/notification-svc
 	./services/payout-svc

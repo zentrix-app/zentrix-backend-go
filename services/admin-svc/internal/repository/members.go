@@ -1,0 +1,92 @@
+package repository
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const memberColumns = `
+SELECT tu.id, tu.tenant_id, t.code, u.id, u.name, u.email, tu.role, tu.status, tu.referral_code,
+       tu.parent_tenant_user_id, pu.name, tu.linked_at, tu.created_at,
+       COALESCE(acc.numbers, '{}'), COALESCE(tr.trades, 0), COALESCE(tr.lots, 0), COALESCE(tr.rebate, 0),
+       COALESCE(cm.commission, 0), COALESCE(wa.available_balance, 0), COALESCE(wa.pending_balance, 0),
+       COALESCE(wa.total_withdrawn, 0), tr.last_at
+FROM tenant_users tu
+JOIN tenants t ON t.id = tu.tenant_id
+JOIN users u ON u.id = tu.user_id
+LEFT JOIN tenant_users ptu ON ptu.id = tu.parent_tenant_user_id
+LEFT JOIN users pu ON pu.id = ptu.user_id
+LEFT JOIN LATERAL (
+  SELECT ARRAY_AGG(account_number ORDER BY created_at) AS numbers
+  FROM trading_accounts ta WHERE ta.tenant_user_id = tu.id) acc ON TRUE
+LEFT JOIN LATERAL (
+  SELECT COUNT(*) FILTER (WHERE type = 'TRADE') AS trades,
+         SUM(lots) FILTER (WHERE type = 'TRADE') AS lots, SUM(rebate_usd) AS rebate, MAX(close_time) AS last_at
+  FROM transactions x WHERE x.tenant_user_id = tu.id) tr ON TRUE
+LEFT JOIN LATERAL (
+  SELECT SUM(commission_amount) AS commission
+  FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id) cm ON TRUE
+LEFT JOIN wallet_accounts wa ON wa.tenant_user_id = tu.id AND wa.currency = 'USD'
+`
+
+// ListMembers returns tenant users with their accounts, earnings and wallet; Search matches name, email, referral code or account.
+func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64, error) {
+	var w where
+	if f.TenantID != nil {
+		w.add("tu.tenant_id = %s", *f.TenantID)
+	}
+	if f.Role != "" {
+		w.add("tu.role = %s", f.Role)
+	}
+	if f.Status != "" {
+		w.add("tu.status = %s", f.Status)
+	}
+	w.search(f.Search, "u.name", "u.email", "tu.referral_code",
+		"(SELECT STRING_AGG(account_number, ' ') FROM trading_accounts ta2 WHERE ta2.tenant_user_id = tu.id)")
+	base := " FROM tenant_users tu JOIN users u ON u.id = tu.user_id " + w.sql()
+	var total int64
+	if err := r.db.QueryRow(ctx, "SELECT COUNT(*)"+base, w.args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.db.Query(ctx, memberColumns+w.sql()+" ORDER BY t.code, tu.role, tu.created_at "+w.page(f), w.args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Member, error) {
+		var m Member
+		err := row.Scan(&m.TenantUserID, &m.TenantID, &m.TenantCode, &m.UserID, &m.Name, &m.Email, &m.Role,
+			&m.Status, &m.ReferralCode, &m.ParentTenantUserID, &m.ParentName, &m.LinkedAt, &m.CreatedAt,
+			&m.Accounts, &m.Trades, &m.Lots, &m.RebateUSD, &m.CommissionUSD,
+			&m.AvailableBalance, &m.PendingBalance, &m.TotalWithdrawn, &m.LastTradeAt)
+		return m, err
+	})
+	return list, total, err
+}
+
+const queryUnowned = `
+SELECT ta.id, ta.tenant_id, t.code, ta.account_number, ta.external_client_id, ta.platform, ta.account_type,
+       ta.currency, ta.created_at, COUNT(x.id) FILTER (WHERE x.type = 'TRADE'), COALESCE(SUM(x.rebate_usd), 0)
+FROM trading_accounts ta
+JOIN tenants t ON t.id = ta.tenant_id
+LEFT JOIN transactions x ON x.trading_account_id = ta.id
+`
+
+// ListUnownedAccounts returns MT accounts the broker reported that no member has linked yet.
+func (r *Repository) ListUnownedAccounts(ctx context.Context, f Filter) ([]UnownedAccount, error) {
+	w := where{conds: []string{"ta.tenant_user_id IS NULL"}}
+	if f.TenantID != nil {
+		w.add("ta.tenant_id = %s", *f.TenantID)
+	}
+	w.search(f.Search, "ta.account_number", "ta.external_client_id")
+	rows, err := r.db.Query(ctx, queryUnowned+w.sql()+" GROUP BY ta.id, t.code ORDER BY ta.created_at DESC "+w.page(f), w.args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (UnownedAccount, error) {
+		var a UnownedAccount
+		err := row.Scan(&a.ID, &a.TenantID, &a.TenantCode, &a.AccountNumber, &a.ExternalClientID, &a.Platform,
+			&a.AccountType, &a.Currency, &a.CreatedAt, &a.Trades, &a.RebateUSD)
+		return a, err
+	})
+}

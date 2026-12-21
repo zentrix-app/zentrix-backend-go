@@ -5,6 +5,7 @@ go 1.27.2
 replace (
 	github.com/zentrix-app/zentrix-backend-go/migrations => ../../migrations
 	github.com/zentrix-app/zentrix-backend-go/pkg/core => ../../pkg/core
+	github.com/zentrix-app/zentrix-backend-go/services/admin-svc => ../../services/admin-svc
 	github.com/zentrix-app/zentrix-backend-go/services/auth-svc => ../../services/auth-svc
 	github.com/zentrix-app/zentrix-backend-go/services/notification-svc => ../../services/notification-svc
 	github.com/zentrix-app/zentrix-backend-go/services/payout-svc => ../../services/payout-svc
@@ -17,6 +18,7 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/labstack/echo/v4 v4.16.3
 	github.com/zentrix-app/zentrix-backend-go/pkg/core v0.0.0
+	github.com/zentrix-app/zentrix-backend-go/services/admin-svc v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/auth-svc v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/notification-svc v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/payout-svc v0.0.0

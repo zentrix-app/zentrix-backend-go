@@ -14,7 +14,8 @@ GOHAWK          ?= $(shell which gohawk 2>/dev/null || echo $(shell go env GOPAT
 HAWK_FLAGS      ?=
 
 SERVICES     := auth-svc wallet-svc payout-svc notification-svc
-TEST_MODULES := pkg/core cmd/server cmd/migrate $(addprefix services/,$(SERVICES))
+# admin-svc is a library module (no cmd/ or swagger), so it is tested but not in SERVICES
+TEST_MODULES := pkg/core cmd/server cmd/migrate $(addprefix services/,$(SERVICES)) services/admin-svc
 ALL_MODULES  := $(TEST_MODULES) migrations
 
 all: build
@@ -105,6 +106,7 @@ test-pg:
 	done
 	@cd pkg/core && OUTBOX_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./database/
 	@cd services/notification-svc && NOTIFICATION_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/repository/
+	@cd services/admin-svc && ADMIN_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/repository/
 
 lint:
 	@for mod in $(TEST_MODULES); do \
@@ -119,7 +121,7 @@ hawk-install:
 	fi
 
 hawk: hawk-install
-	@for mod in pkg/core $(addprefix services/,$(SERVICES)); do \
+	@for mod in pkg/core $(addprefix services/,$(SERVICES)) services/admin-svc; do \
 		echo "  -> Scanning $$mod..."; \
 		(cd $$mod && $(GOHAWK) $(HAWK_FLAGS) ./...) || exit 1; \
 	done

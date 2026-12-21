@@ -24,6 +24,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
+	adminModule "github.com/zentrix-app/zentrix-backend-go/services/admin-svc/module"
 	authModule "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/module"
 	notifModule "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/module"
 	payoutModule "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/module"
@@ -139,6 +140,14 @@ func main() {
 		log.Fatalf("failed to initialize notification module: %v", err)
 	}
 
+	adminMod, err := adminModule.New(
+		adminModule.WithDatabase(sharedPool),
+		adminModule.WithLogger(appLogger),
+	)
+	if err != nil {
+		log.Fatalf("failed to initialize admin module: %v", err)
+	}
+
 	serverPort := getEnv("PORT", getEnv("SERVER_PORT", "8080"))
 	if serverPort[0] != ':' {
 		serverPort = ":" + serverPort
@@ -169,7 +178,7 @@ func main() {
 	monolithMetricsWrapper := newInvariantMetricsModule(sharedPool, sharedMetrics, appLogger)
 	monolithSwaggerPortal := &swaggerPortalModuleWrapper{}
 
-	appLogger.Info("all 4 modules wired successfully, starting server...",
+	appLogger.Info("all 5 modules wired successfully, starting server...",
 		logger.String("addr", cfg.Addr),
 	)
 
@@ -181,6 +190,7 @@ func main() {
 		walletMod,
 		payoutMod,
 		notifMod,
+		adminMod,
 		monolithHealthWrapper,
 		monolithMetricsWrapper,
 		monolithSwaggerPortal,
