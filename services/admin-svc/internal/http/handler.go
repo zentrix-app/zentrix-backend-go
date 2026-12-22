@@ -54,7 +54,7 @@ func badParam(name, value string) error {
 	return fmt.Errorf("%w: %s=%q is invalid", errBadParam, name, value)
 }
 
-// filter parses tenant_id, from, to, status, type, role, symbol, search, page and page_size.
+// filter parses tenant_id, from, to, status, type, role, symbol, search, latest, page and page_size.
 func (h *Handler) filter(c echo.Context) (repository.Filter, int, error) {
 	f := repository.Filter{
 		Status: strings.ToUpper(c.QueryParam("status")),
@@ -81,8 +81,20 @@ func (h *Handler) filter(c echo.Context) (repository.Filter, int, error) {
 		}
 		*dst = &t
 	}
-	page := intParam(c, "page", 1, 1, 1<<20)
-	f.Limit = intParam(c, "page_size", defaultPageSize, 1, maxPageSize)
+	switch v := c.QueryParam("latest"); v {
+	case "", "false", "0":
+	case "true", "1":
+		f.Latest = true
+	default:
+		return f, 0, badParam("latest", v)
+	}
+	page, err := intParam(c, "page", 1, 1, 1<<20)
+	if err != nil {
+		return f, 0, err
+	}
+	if f.Limit, err = intParam(c, "page_size", defaultPageSize, 1, maxPageSize); err != nil {
+		return f, 0, err
+	}
 	f.Offset = (page - 1) * f.Limit
 	return f, page, nil
 }
@@ -115,12 +127,17 @@ func parseTime(v string) (time.Time, error) {
 	return time.ParseInLocation(time.DateOnly, v, loc)
 }
 
-func intParam(c echo.Context, name string, def, lo, hi int) int {
-	n, err := strconv.Atoi(c.QueryParam(name))
-	if err != nil {
-		return def
+// intParam returns def when the parameter is absent, clamps it to [lo, hi], and rejects non-integers.
+func intParam(c echo.Context, name string, def, lo, hi int) (int, error) {
+	v := c.QueryParam(name)
+	if v == "" {
+		return def, nil
 	}
-	return min(max(n, lo), hi)
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, badParam(name, v)
+	}
+	return min(max(n, lo), hi), nil
 }
 
 func paged[T any](c echo.Context, list []T, total int64, page int, f repository.Filter, err error, h *Handler) error {
@@ -135,7 +152,10 @@ func paged[T any](c echo.Context, list []T, total int64, page int, f repository.
 
 // ListTenants handles GET /api/v1/admin/tenants?days=30
 func (h *Handler) ListTenants(c echo.Context) error {
-	days := intParam(c, "days", defaultWindowDays, 1, maxWindowDays)
+	days, err := intParam(c, "days", defaultWindowDays, 1, maxWindowDays)
+	if err != nil {
+		return h.fail(c, err)
+	}
 	list, err := h.repo.ListTenants(c.Request().Context(), days, h.now())
 	if err != nil {
 		return h.fail(c, err)
@@ -149,7 +169,10 @@ func (h *Handler) GetTenant(c echo.Context) error {
 	if err != nil {
 		return h.fail(c, badParam("id", c.Param("id")))
 	}
-	days := intParam(c, "days", defaultWindowDays, 1, maxWindowDays)
+	days, err := intParam(c, "days", defaultWindowDays, 1, maxWindowDays)
+	if err != nil {
+		return h.fail(c, err)
+	}
 	t, err := h.repo.GetTenant(c.Request().Context(), id, days, h.now())
 	if err != nil {
 		return h.fail(c, err)
@@ -169,15 +192,12 @@ func (h *Handler) ListMembers(c echo.Context) error {
 
 // ListUnownedAccounts handles GET /api/v1/admin/trading-accounts/unowned
 func (h *Handler) ListUnownedAccounts(c echo.Context) error {
-	f, _, err := h.filter(c)
+	f, page, err := h.filter(c)
 	if err != nil {
 		return h.fail(c, err)
 	}
-	list, err := h.repo.ListUnownedAccounts(c.Request().Context(), f)
-	if err != nil {
-		return h.fail(c, err)
-	}
-	return response.Success(c, http.StatusOK, "ok", nonNil(list))
+	list, total, err := h.repo.ListUnownedAccounts(c.Request().Context(), f)
+	return paged(c, list, total, page, f, err, h)
 }
 
 // ListTrades handles GET /api/v1/admin/trades
@@ -259,7 +279,10 @@ func (h *Handler) ListAgents(c echo.Context) error {
 
 // Activity handles GET /api/v1/admin/activity?minutes=30
 func (h *Handler) Activity(c echo.Context) error {
-	minutes := intParam(c, "minutes", defaultActivity, 1, maxActivity)
+	minutes, err := intParam(c, "minutes", defaultActivity, 1, maxActivity)
+	if err != nil {
+		return h.fail(c, err)
+	}
 	a, err := h.repo.Activity(c.Request().Context(), minutes, h.now())
 	if err != nil {
 		return h.fail(c, err)

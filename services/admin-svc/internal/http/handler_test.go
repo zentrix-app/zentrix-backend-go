@@ -38,9 +38,18 @@ func TestFilterClampsPaging(t *testing.T) {
 
 func TestFilterRejectsBadValues(t *testing.T) {
 	h := &Handler{now: time.Now}
-	for _, q := range []string{"tenant_id=nope", "from=yesterday", "to=2026-13-01"} {
+	for _, q := range []string{"tenant_id=nope", "from=yesterday", "to=2026-13-01", "page=abc", "page_size=1.5", "latest=yes"} {
 		if _, _, err := h.filter(ctx(q)); !errors.Is(err, errBadParam) {
 			t.Errorf("%s: err = %v, want errBadParam", q, err)
+		}
+	}
+}
+
+func TestFilterLatest(t *testing.T) {
+	h := &Handler{now: time.Now}
+	for q, want := range map[string]bool{"": false, "latest=false": false, "latest=true": true, "latest=1": true} {
+		if f, _, err := h.filter(ctx(q)); err != nil || f.Latest != want {
+			t.Errorf("%q: latest = %v err=%v, want %v", q, f.Latest, err, want)
 		}
 	}
 }

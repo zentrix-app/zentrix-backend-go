@@ -94,8 +94,19 @@ func seed(t *testing.T, pool *pgxpool.Pool, now time.Time) seeded {
 	mustExec(t, pool, `INSERT INTO payout_transactions (withdrawal_id, tenant_id, tenant_user_id, to_address, amount, fee, receive_amount,
 		tx_hash, status, broadcast_at, updated_at) VALUES ($1, $2, $3, '0x3996d1e25b279a7e48e2fa831813a61866c66eb7', 10, 0.2, 9.8,
 		'0xabc', 'BROADCAST', $4, $4)`, s.withdrawal, s.tenant, s.f2, now.Add(-29*time.Minute))
+	// Old trade on a lower-case broker symbol whose F1 commission posted only now: windows go by close_time
+	old := uuid.New()
+	mustExec(t, pool, `INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
+		symbol, lots, close_time, rebate_amount, rebate_usd, status, received_at)
+		VALUES ($1, $2, $3, $4, 'T0', 'TRADE', 'xauusd.r', 1, $5, 0, 0, 'PROCESSED', $6)`,
+		old, s.tenant, s.f2, s.ownedAcc, now.AddDate(0, 0, -40), now.Add(-time.Hour))
+	mustExec(t, pool, `INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, base_amount, commission_amount, created_at)
+		VALUES ($1, $2, $3, 'F1', 0, 5, $4)`, s.tenant, old, s.f1, now.Add(-time.Hour))
+	// A re-pull supersedes the partial receipt for the same day
+	day := now.Add(-24 * time.Hour).Format(time.DateOnly)
 	mustExec(t, pool, `INSERT INTO broker_statements (tenant_id, statement_date, source, status, lines_total, lines_accepted, lines_rejected, received_at)
-		VALUES ($1, $2::date, 'PULL', 'PARTIAL', 10, 9, 1, $3)`, s.tenant, now.Add(-24*time.Hour).Format(time.DateOnly), now)
+		VALUES ($1, $2::date, 'PULL', 'PARTIAL', 10, 9, 1, $3), ($1, $2::date, 'PULL', 'PROCESSED', 10, 10, 0, $4)`,
+		s.tenant, day, now.Add(-time.Minute), now)
 	return s
 }
 
@@ -133,7 +144,7 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 	}
 	if tenant.Members != (MemberCounts{F0: 1, F1: 1, F2: 2, Total: 4, Unlinked: 1}) || tenant.TradingAccounts != 2 || tenant.UnownedAccounts != 1 ||
 		tenant.PartnerClients != 1 || !tenant.SSOConfigured || tenant.F0 == nil || tenant.F0.Name != "Minh" || tenant.F0.ClientID != s.f0.String() ||
-		tenant.WithdrawalsInReview != 1 || tenant.LastStatement == nil || tenant.LastStatement.Status != "PARTIAL" {
+		tenant.WithdrawalsInReview != 1 || tenant.LastStatement == nil || tenant.LastStatement.Status != "PROCESSED" {
 		t.Fatalf("tenant = %+v", tenant)
 	}
 	if tenant.Window.Trades != 2 {
@@ -156,7 +167,7 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 		if m.TenantUserID != s.f2 {
 			continue
 		}
-		if len(m.Accounts) != 1 || m.Trades != 2 || m.ParentName == nil || *m.ParentName != "Lan" {
+		if len(m.Accounts) != 1 || m.Trades != 3 || m.ParentName == nil || *m.ParentName != "Lan" {
 			t.Errorf("F2 member = %+v", m)
 		}
 		eq(t, "F2 rebate", m.RebateUSD, "46")
@@ -168,13 +179,20 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 		t.Fatalf("search by account: %v %d", err, n)
 	}
 
-	unowned, err := repo.ListUnownedAccounts(ctx, f)
-	if err != nil || len(unowned) != 1 || unowned[0].ID != s.freeAcc {
-		t.Fatalf("unowned = %+v %v", unowned, err)
+	unowned, n, err := repo.ListUnownedAccounts(ctx, f)
+	if err != nil || n != 1 || len(unowned) != 1 || unowned[0].ID != s.freeAcc {
+		t.Fatalf("unowned = %+v total=%d %v", unowned, n, err)
+	}
+	if wild, n, err := repo.ListMembers(ctx, Filter{TenantID: &s.tenant, Search: "%", Limit: 10}); err != nil || n != 0 {
+		t.Fatalf("search %%: want literal match, got %d rows %v %v", n, wild, err)
+	}
+	lower, n, err := repo.ListTrades(ctx, Filter{TenantID: &s.tenant, Symbol: "XAUUSD.R", Limit: 10})
+	if err != nil || n != 1 || lower[0].Ticket != "T0" {
+		t.Fatalf("symbol filter: %v total=%d", err, n)
 	}
 
 	trades, total, err := repo.ListTrades(ctx, Filter{TenantID: &s.tenant, Type: "TRADE", Limit: 10})
-	if err != nil || total != 2 || trades[0].Ticket != "T2" {
+	if err != nil || total != 3 || trades[0].Ticket != "T2" {
 		t.Fatalf("trades: %v total=%d %+v", err, total, trades)
 	}
 	eq(t, "T1 commission", trades[1].CommissionUSD, "40")
@@ -189,8 +207,15 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 	}
 
 	stmts, total, err := repo.ListStatements(ctx, f)
-	if err != nil || total != 1 || stmts[0].LinesRejected != 1 {
+	if err != nil || total != 2 || stmts[0].Status != "PROCESSED" {
 		t.Fatalf("statements: %v %d", err, total)
+	}
+	latest, total, err := repo.ListStatements(ctx, Filter{TenantID: &s.tenant, Latest: true, Limit: 10})
+	if err != nil || total != 1 || latest[0].Status != "PROCESSED" {
+		t.Fatalf("latest statements: %v %d", err, total)
+	}
+	if _, total, err := repo.ListStatements(ctx, Filter{TenantID: &s.tenant, Latest: true, Status: "PARTIAL", Limit: 10}); err != nil || total != 0 {
+		t.Fatalf("superseded partial still counted: %v %d", err, total)
 	}
 
 	from, to := now.AddDate(0, 0, -7), now.Add(time.Minute)
@@ -257,7 +282,7 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 			stmt = append(stmt, d)
 		}
 	}
-	if len(stmt) != 1 || stmt[0].Status != "PARTIAL" {
+	if len(stmt) != 1 || stmt[0].Status != "PROCESSED" {
 		t.Errorf("statement days = %+v", stmt)
 	}
 

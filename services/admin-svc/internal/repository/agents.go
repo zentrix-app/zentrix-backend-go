@@ -56,10 +56,12 @@ SELECT f1.id, f1.tenant_id, t.code, u.name, u.email, f1.referral_code, f1.create
        (SELECT COUNT(*) FROM tenant_users c WHERE c.parent_tenant_user_id = f1.id),
        COUNT(DISTINCT x.tenant_user_id) FILTER (WHERE x.type = 'TRADE' AND x.tenant_user_id <> f1.id),
        ` + tradeSums + `,
-       (SELECT COALESCE(SUM(commission_amount), 0) FROM commission_transactions ct
-         WHERE ct.beneficiary_tenant_user_id = f1.id AND ct.created_at >= $1 AND ct.created_at < $2),
-       (SELECT COALESCE(SUM(commission_amount), 0) FROM commission_transactions ct
-         WHERE ct.beneficiary_tenant_user_id = f1.id AND ct.created_at >= $3 AND ct.created_at < $1),
+       (SELECT COALESCE(SUM(ct.commission_amount), 0) FROM commission_transactions ct
+         JOIN transactions cx ON cx.id = ct.transaction_id
+         WHERE ct.beneficiary_tenant_user_id = f1.id AND cx.close_time >= $1 AND cx.close_time < $2),
+       (SELECT COALESCE(SUM(ct.commission_amount), 0) FROM commission_transactions ct
+         JOIN transactions cx ON cx.id = ct.transaction_id
+         WHERE ct.beneficiary_tenant_user_id = f1.id AND cx.close_time >= $3 AND cx.close_time < $1),
        (SELECT ca.rate FROM commission_agreements ca
          WHERE ca.child_tenant_user_id = f1.id AND ca.parent_tenant_user_id = f1.parent_tenant_user_id
            AND ca.effective_from <= now() AND (ca.effective_to IS NULL OR ca.effective_to > now())
@@ -71,18 +73,19 @@ SELECT f1.id, f1.tenant_id, t.code, u.name, u.email, f1.referral_code, f1.create
 FROM tenant_users f1
 JOIN tenants t ON t.id = f1.tenant_id
 JOIN users u ON u.id = f1.user_id
-LEFT JOIN transactions x ON x.close_time >= $1 AND x.close_time < $2 AND x.tenant_user_id IN (
-  SELECT d.id FROM tenant_users d WHERE d.id = f1.id OR d.parent_tenant_user_id = f1.id)
+LEFT JOIN tenant_users d ON d.tenant_id = f1.tenant_id AND (d.id = f1.id OR d.parent_tenant_user_id = f1.id)
+LEFT JOIN transactions x ON x.tenant_user_id = d.id AND x.close_time >= $1 AND x.close_time < $2
 WHERE f1.role = 'F1' %s
 GROUP BY f1.id, t.code, u.name, u.email
 ORDER BY 14 DESC, 11 DESC, u.name`
 
-// Commission each F1 earned per day in [from, to).
+// Commission each F1 earned per day of trade close in [from, to).
 const queryAgentTrend = `
-SELECT ct.beneficiary_tenant_user_id, ((ct.created_at AT TIME ZONE '` + ReportTimeZone + `')::date)::text, SUM(ct.commission_amount)
+SELECT ct.beneficiary_tenant_user_id, ((x.close_time AT TIME ZONE '` + ReportTimeZone + `')::date)::text, SUM(ct.commission_amount)
 FROM commission_transactions ct
 JOIN tenant_users f1 ON f1.id = ct.beneficiary_tenant_user_id AND f1.role = 'F1'
-WHERE ct.created_at >= $1 AND ct.created_at < $2
+JOIN transactions x ON x.id = ct.transaction_id
+WHERE x.close_time >= $1 AND x.close_time < $2
 GROUP BY 1, 2`
 
 // Top traders per F1 by the commission the F1 earned from them in [from, to).
@@ -95,7 +98,7 @@ SELECT f1_id, trader_id, name, commission FROM (
   JOIN transactions x ON x.id = ct.transaction_id
   JOIN tenant_users tr ON tr.id = x.tenant_user_id
   JOIN users u ON u.id = tr.user_id
-  WHERE ct.created_at >= $1 AND ct.created_at < $2
+  WHERE x.close_time >= $1 AND x.close_time < $2
   GROUP BY 1, 2, 3) ranked
 WHERE rank <= $3
 ORDER BY f1_id, rank`

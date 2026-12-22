@@ -31,7 +31,7 @@ func tradeWhere(f Filter) *where {
 		w.add("x.status = %s", f.Status)
 	}
 	if f.Symbol != "" {
-		w.add("x.symbol = %s", f.Symbol)
+		w.add("UPPER(x.symbol) = %s", f.Symbol)
 	}
 	if f.From != nil {
 		w.add("x.close_time >= %s", *f.From)
@@ -105,7 +105,7 @@ func (r *Repository) ListWithdrawals(ctx context.Context, f Filter) ([]Withdrawa
 	if err := r.db.QueryRow(ctx, count, w.args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.db.Query(ctx, queryWithdrawals+w.sql()+" ORDER BY w.requested_at DESC "+w.page(f), w.args...)
+	rows, err := r.db.Query(ctx, queryWithdrawals+w.sql()+" ORDER BY w.requested_at DESC, w.id "+w.page(f), w.args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -146,6 +146,10 @@ func (r *Repository) WithdrawalSummary(ctx context.Context, f Filter) ([]Withdra
 	})
 }
 
+// latestStatements is the newest receipt per tenant and day; a re-pull or upload supersedes earlier ones.
+const latestStatements = `(SELECT DISTINCT ON (tenant_id, statement_date) * FROM broker_statements
+  ORDER BY tenant_id, statement_date, received_at DESC, id DESC)`
+
 // ListStatements returns daily statements the brokers sent, newest date first.
 func (r *Repository) ListStatements(ctx context.Context, f Filter) ([]Statement, int64, error) {
 	w := &where{}
@@ -161,15 +165,19 @@ func (r *Repository) ListStatements(ctx context.Context, f Filter) ([]Statement,
 	if f.To != nil {
 		w.add("s.statement_date < (%s::timestamptz AT TIME ZONE '"+ReportTimeZone+"')::date", *f.To)
 	}
+	src := "broker_statements"
+	if f.Latest {
+		src = latestStatements
+	}
 	var total int64
-	if err := r.db.QueryRow(ctx, "SELECT COUNT(*) FROM broker_statements s "+w.sql(), w.args...).Scan(&total); err != nil {
+	if err := r.db.QueryRow(ctx, "SELECT COUNT(*) FROM "+src+" s "+w.sql(), w.args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := r.db.Query(ctx, `
 		SELECT s.id, s.tenant_id, t.code, t.name, s.statement_date::text, s.source, s.status, s.lines_total,
 		       s.lines_accepted, s.lines_rejected, s.error, s.received_at
-		FROM broker_statements s JOIN tenants t ON t.id = s.tenant_id `+w.sql()+
-		" ORDER BY s.statement_date DESC, s.received_at DESC "+w.page(f), w.args...)
+		FROM `+src+` s JOIN tenants t ON t.id = s.tenant_id `+w.sql()+
+		" ORDER BY s.statement_date DESC, s.received_at DESC, s.id "+w.page(f), w.args...)
 	if err != nil {
 		return nil, 0, err
 	}

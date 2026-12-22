@@ -6,13 +6,15 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// memberColumns aggregates only the members already chosen in the page CTE.
 const memberColumns = `
 SELECT tu.id, tu.tenant_id, t.code, u.id, u.name, u.email, tu.role, tu.status, tu.referral_code,
        tu.parent_tenant_user_id, pu.name, tu.linked_at, tu.created_at,
        COALESCE(acc.numbers, '{}'), COALESCE(tr.trades, 0), COALESCE(tr.lots, 0), COALESCE(tr.month_lots, 0), COALESCE(tr.rebate, 0),
        COALESCE(cm.commission, 0), COALESCE(wa.available_balance, 0), COALESCE(wa.pending_balance, 0),
        COALESCE(wa.total_withdrawn, 0), tr.last_at
-FROM tenant_users tu
+FROM page p
+JOIN tenant_users tu ON tu.id = p.id
 JOIN tenants t ON t.id = tu.tenant_id
 JOIN users u ON u.id = tu.user_id
 LEFT JOIN tenant_users ptu ON ptu.id = tu.parent_tenant_user_id
@@ -30,7 +32,7 @@ LEFT JOIN LATERAL (
   SELECT SUM(commission_amount) AS commission
   FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id) cm ON TRUE
 LEFT JOIN wallet_accounts wa ON wa.tenant_user_id = tu.id AND wa.currency = 'USD'
-`
+ORDER BY p.code, p.role, p.created_at, p.id`
 
 // ListMembers returns tenant users with their accounts, earnings and wallet; Search matches name, email, referral code or account.
 func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64, error) {
@@ -46,12 +48,14 @@ func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64
 	}
 	w.search(f.Search, "u.name", "u.email", "tu.referral_code",
 		"(SELECT STRING_AGG(account_number, ' ') FROM trading_accounts ta2 WHERE ta2.tenant_user_id = tu.id)")
-	base := " FROM tenant_users tu JOIN users u ON u.id = tu.user_id " + w.sql()
+	base := " FROM tenant_users tu JOIN users u ON u.id = tu.user_id JOIN tenants t ON t.id = tu.tenant_id " + w.sql()
 	var total int64
 	if err := r.db.QueryRow(ctx, "SELECT COUNT(*)"+base, w.args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.db.Query(ctx, memberColumns+w.sql()+" ORDER BY t.code, tu.role, tu.created_at "+w.page(f), w.args...)
+	page := "WITH page AS (SELECT tu.id, t.code, tu.role, tu.created_at" + base +
+		" ORDER BY t.code, tu.role, tu.created_at, tu.id " + w.page(f) + ")"
+	rows, err := r.db.Query(ctx, page+memberColumns, w.args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -66,30 +70,40 @@ func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64
 	return list, total, err
 }
 
+// queryUnowned aggregates trades only for the accounts already chosen in the page CTE.
 const queryUnowned = `
 SELECT ta.id, ta.tenant_id, t.code, ta.account_number, ta.external_client_id, ta.platform, ta.account_type,
        ta.currency, ta.created_at, COUNT(x.id) FILTER (WHERE x.type = 'TRADE'), COALESCE(SUM(x.rebate_usd), 0),
        MAX(x.close_time), COALESCE(SUM(x.lots) FILTER (WHERE x.type = 'TRADE' AND x.close_time >= ` + monthStart + `), 0)
-FROM trading_accounts ta
+FROM page p
+JOIN trading_accounts ta ON ta.id = p.id
 JOIN tenants t ON t.id = ta.tenant_id
 LEFT JOIN transactions x ON x.trading_account_id = ta.id
-`
+GROUP BY ta.id, t.code
+ORDER BY ta.created_at DESC, ta.id`
 
 // ListUnownedAccounts returns MT accounts the broker reported that no member has linked yet.
-func (r *Repository) ListUnownedAccounts(ctx context.Context, f Filter) ([]UnownedAccount, error) {
+func (r *Repository) ListUnownedAccounts(ctx context.Context, f Filter) ([]UnownedAccount, int64, error) {
 	w := where{conds: []string{"ta.tenant_user_id IS NULL"}}
 	if f.TenantID != nil {
 		w.add("ta.tenant_id = %s", *f.TenantID)
 	}
 	w.search(f.Search, "ta.account_number", "ta.external_client_id")
-	rows, err := r.db.Query(ctx, queryUnowned+w.sql()+" GROUP BY ta.id, t.code ORDER BY ta.created_at DESC "+w.page(f), w.args...)
-	if err != nil {
-		return nil, err
+	base := " FROM trading_accounts ta " + w.sql()
+	var total int64
+	if err := r.db.QueryRow(ctx, "SELECT COUNT(*)"+base, w.args...).Scan(&total); err != nil {
+		return nil, 0, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (UnownedAccount, error) {
+	page := "WITH page AS (SELECT ta.id" + base + " ORDER BY ta.created_at DESC, ta.id " + w.page(f) + ")"
+	rows, err := r.db.Query(ctx, page+queryUnowned, w.args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (UnownedAccount, error) {
 		var a UnownedAccount
 		err := row.Scan(&a.ID, &a.TenantID, &a.TenantCode, &a.AccountNumber, &a.ExternalClientID, &a.Platform,
 			&a.AccountType, &a.Currency, &a.CreatedAt, &a.Trades, &a.RebateUSD, &a.LastTradeAt, &a.MonthLots)
 		return a, err
 	})
+	return list, total, err
 }

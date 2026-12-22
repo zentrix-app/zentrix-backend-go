@@ -10,7 +10,8 @@
 - **Xem toàn bộ tenant.** Không truyền `tenant_id` thì trả dữ liệu mọi sàn.
 - Tiền và lot trả về dạng **chuỗi thập phân** (`"37.8"`).
 - Clawback được cộng vào cột `clawback_usd` dưới dạng **số dương**. `rebate_usd` của từng dòng clawback trong `/trades` vẫn là số âm, như khi lưu.
-- `commission_usd` là **số ròng**: đã trừ các dòng hoàn hoa hồng do clawback.
+- `commission_usd` là **số ròng**: đã trừ các dòng hoàn hoa hồng do clawback. Mọi khoảng thời gian của hoa hồng tính theo `close_time` của lệnh gốc (giống `/trades` và `/analytics`), không theo lúc ghi sổ, để số liệu giữa các endpoint khớp nhau.
+- `rebate_usd` của `/tenants` và `/agents` là rebate **gộp** của lệnh `TRADE`, clawback tách riêng ở `clawback_usd`. `rebate_usd` của `/members` và `/trading-accounts/unowned` là số **ròng** (đã cộng các dòng clawback âm).
 - "Ngày" trong biểu đồ tính theo giờ `Asia/Ho_Chi_Minh`.
 
 ## 2. Tham số chung
@@ -20,10 +21,11 @@
 | `tenant_id` | UUID | Lọc theo sàn |
 | `from`, `to` | RFC3339 hoặc `YYYY-MM-DD` | `YYYY-MM-DD` là 00:00 giờ VN. `to` không tính chính nó |
 | `status`, `type`, `role`, `symbol` | chuỗi | Không phân biệt hoa thường |
-| `search` | chuỗi | Tìm gần đúng, không phân biệt hoa thường |
-| `page`, `page_size` | số | Mặc định `1` và `50`, tối đa `500` |
+| `search` | chuỗi | Tìm gần đúng, không phân biệt hoa thường; `%` và `_` được hiểu đúng nghĩa đen |
+| `page`, `page_size` | số | Mặc định `1` và `50`, tối đa `500` (giá trị ngoài khoảng bị kẹp lại) |
+| `latest` | `true`/`false` | Chỉ `/statements`: chỉ giữ bản nhận mới nhất của mỗi sàn mỗi ngày (bản kéo lại/tải lên thay bản cũ) |
 
-Sai định dạng → `400` kèm tên tham số. Route có phân trang trả thêm khối `pagination` chuẩn.
+Sai định dạng (kể cả số không hợp lệ ở `page`, `page_size`, `days`, `minutes`) → `400` kèm tên tham số. Route có phân trang trả thêm khối `pagination` chuẩn.
 
 ## 3. Endpoint
 
@@ -36,7 +38,7 @@ Sai định dạng → `400` kèm tên tham số. Route có phân trang trả th
 | `GET /admin/trades` | Lệnh `TRADE`/`CLAWBACK` mới nhất trước, kèm người hưởng và tổng hoa hồng đã chia | `tenant_id`, `type`, `status`, `symbol`, `from`/`to` (theo `close_time`), `search` (ticket, tài khoản, email, tên), phân trang |
 | `GET /admin/withdrawals` | Lệnh rút của mọi người, kèm thành viên và trạng thái on-chain từ `payout_transactions` (`payout`, có thể `null`) | `tenant_id`, `status`, `from`/`to` (theo `requested_at`), `search` (tên, email, ví, tx hash, id), phân trang |
 | `GET /admin/withdrawals/summary` | Số lệnh và tổng tiền theo từng trạng thái | `tenant_id` |
-| `GET /admin/statements` | Sao kê ngày sàn gửi (PULL/UPLOAD), số dòng nhận/từ chối, lỗi | `tenant_id`, `status`, `from`/`to` (theo ngày sao kê), phân trang |
+| `GET /admin/statements` | Sao kê ngày sàn gửi (PULL/UPLOAD), số dòng nhận/từ chối, lỗi | `tenant_id`, `status`, `from`/`to` (theo ngày sao kê), `latest`, phân trang |
 | `GET /admin/analytics` | Dữ liệu cho trang tổng quan dạng **fact đã gom nhóm** (mục 4), để client tự lọc và cộng chính xác | `from`/`to` (mặc định 366 ngày gần nhất, tối đa 400) |
 | `GET /admin/agents` | F1 xếp hạng theo hoa hồng trong kỳ: số F2, số người có giao dịch, lệnh, lot, rebate, clawback của cả nhánh, hoa hồng kỳ này và kỳ trước cùng độ dài, R1/R2 đang hiệu lực (`null` nếu chưa đặt), hoa hồng từng ngày (`trend`), top 3 trader theo hoa hồng F1 nhận từ họ | `tenant_id`, `from`/`to` (mặc định 30 ngày) |
 | `GET /admin/activity?minutes=30` | Số lệnh nhận mỗi phút trong `minutes` phút gần nhất (theo `received_at`), dùng cho widget "đang hoạt động" | `minutes` (1–240) |
@@ -56,7 +58,13 @@ Ngày (`d`) là ngày theo giờ VN. `t` là mã sàn, `r` là cấp, `a` là id
 
 Kèm danh sách `tenants` (mã, tên) và `agents` (F1: id, sàn, tên, ngày tham gia).
 
-## 5. Kiểm thử
+Kích thước: khoảng mặc định 366 ngày trả một lần toàn bộ fact. Với vài sàn, vài trăm F1 và vài chục symbol là ổn; khi dữ liệu lớn hơn nhiều cần thu hẹp `from`/`to` hoặc thêm phân trang.
+
+## 5. Vận hành
+
+Migration `000005` tạo index thường (không `CONCURRENTLY`) trên `transactions` và `withdrawals`, nên khoá ghi các bảng này trong lúc build index. Chạy vào giờ thấp điểm.
+
+## 6. Kiểm thử
 
 - Unit: `cd services/admin-svc && go test ./...`
 - Postgres thật: `make test-pg PG_TEST_DSN=...` (biến `ADMIN_PG_TEST_DSN`). Test dựng một sàn có F0 > F1 > F2 (và một F2 chưa liên kết), agreement R1/R2, lệnh, clawback, hoa hồng, sao kê và lệnh rút, rồi so từng con số.

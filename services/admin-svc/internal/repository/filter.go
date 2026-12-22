@@ -24,8 +24,10 @@ type Filter struct {
 	Role     string
 	Symbol   string
 	Search   string
-	Limit    int
-	Offset   int
+	// Latest keeps only the newest statement receipt per tenant and day
+	Latest bool
+	Limit  int
+	Offset int
 }
 
 // where collects SQL conditions and their positional args.
@@ -43,15 +45,18 @@ func (w *where) add(format string, v any) {
 	w.conds = append(w.conds, fmt.Sprintf(format, w.arg(v)))
 }
 
+// likeEscaper makes %, _ and \ in a search term match literally.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 // search matches any of cols case-insensitively against one shared argument.
 func (w *where) search(term string, cols ...string) {
 	if term == "" {
 		return
 	}
-	p := w.arg("%" + strings.ToLower(term) + "%")
+	p := w.arg("%" + likeEscaper.Replace(strings.ToLower(term)) + "%")
 	parts := make([]string, len(cols))
 	for i, c := range cols {
-		parts[i] = fmt.Sprintf("LOWER(COALESCE(%s, '')) LIKE %s", c, p)
+		parts[i] = fmt.Sprintf(`LOWER(COALESCE(%s, '')) LIKE %s ESCAPE '\'`, c, p)
 	}
 	w.conds = append(w.conds, "("+strings.Join(parts, " OR ")+")")
 }

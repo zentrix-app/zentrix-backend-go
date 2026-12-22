@@ -22,6 +22,7 @@ func New(db database.DBTX) *Repository {
 	return &Repository{db: db}
 }
 
+// queryTenants windows every figure, commission included, by the trade's close_time.
 const queryTenants = `
 SELECT t.id, t.code, t.name, t.status, t.created_at,
        (t.sso_issuer <> '' AND t.sso_client_id <> '') AS sso_configured,
@@ -32,10 +33,12 @@ SELECT t.id, t.code, t.name, t.status, t.created_at,
        (SELECT MAX(received_at) FROM transactions x WHERE x.tenant_id = t.id),
        st.statement_date::text, st.status, st.source, st.received_at,
        w.trades, w.lots, w.rebate, w.clawback,
-       (SELECT COALESCE(SUM(ct.commission_amount), 0) FROM commission_transactions ct
-         WHERE ct.tenant_id = t.id AND ct.created_at >= $1),
-       (SELECT COALESCE(SUM(ct.commission_amount), 0) FROM commission_transactions ct
-         WHERE ct.tenant_id = t.id AND ct.created_at >= ` + monthStart + `),
+       (SELECT COALESCE(SUM(ct.commission_amount), 0) FROM transactions cx
+         JOIN commission_transactions ct ON ct.transaction_id = cx.id
+         WHERE cx.tenant_id = t.id AND cx.close_time >= $1),
+       (SELECT COALESCE(SUM(ct.commission_amount), 0) FROM transactions cx
+         JOIN commission_transactions ct ON ct.transaction_id = cx.id
+         WHERE cx.tenant_id = t.id AND cx.close_time >= ` + monthStart + `),
        (SELECT COUNT(*) FROM withdrawals wd WHERE wd.tenant_id = t.id AND wd.status = 'NEEDS_REVIEW'),
        wp.n, wp.amount
 FROM tenants t
