@@ -1,10 +1,12 @@
 -- =============================================================================
 -- Zentrix: Idempotent Role & Agreement Seed for `sim` Staging Accounts
 --
--- Non-destructive: contains NO DELETE statements and only touches `@sim.local`
--- users inside tenant_id = '00000000-0000-0000-0000-000000005101'.
--- Prerequisite: `minh@sim.local` and `lan@sim.local` have already logged in
--- once via broker-sim OIDC so their `users` and `tenant_users` rows exist.
+-- Non-destructive: contains NO DELETE statements and only touches the broker-sim
+-- clients inside tenant_id = '00000000-0000-0000-0000-000000005101'.
+-- Also moves accounts created with old @sim.local emails to real inboxes: auth-svc
+-- keeps the email of the first login, so changing it in broker-sim is not enough.
+-- Prerequisite: `sim-minh` and `sim-lan` have already logged in once via
+-- broker-sim OIDC so their `users` and `tenant_users` rows exist.
 -- =============================================================================
 
 BEGIN;
@@ -15,23 +17,38 @@ DECLARE
     v_f0_id     uuid;
     v_f1_id     uuid;
 BEGIN
-    SELECT tu.id INTO v_f0_id
-    FROM tenant_users tu
-    JOIN users u ON u.id = tu.user_id
-    WHERE tu.tenant_id = v_tenant_id AND LOWER(u.email) = 'minh@sim.local'
-    LIMIT 1;
+    SELECT id INTO v_f0_id FROM tenant_users
+    WHERE tenant_id = v_tenant_id AND external_user_uuid = 'sim-minh';
 
-    SELECT tu.id INTO v_f1_id
-    FROM tenant_users tu
-    JOIN users u ON u.id = tu.user_id
-    WHERE tu.tenant_id = v_tenant_id AND LOWER(u.email) = 'lan@sim.local'
-    LIMIT 1;
+    SELECT id INTO v_f1_id FROM tenant_users
+    WHERE tenant_id = v_tenant_id AND external_user_uuid = 'sim-lan';
 
     IF v_f0_id IS NULL OR v_f1_id IS NULL THEN
-        RAISE EXCEPTION 'minh@sim.local or lan@sim.local not found in tenant %; log in via OIDC first', v_tenant_id;
+        RAISE EXCEPTION 'sim-minh or sim-lan not found in tenant %; log in via OIDC first', v_tenant_id;
     END IF;
 
-    -- Promote minh@sim.local -> F0
+    -- Real inboxes, name = the part before @; fails on ux_users_email if another user already owns the address
+    UPDATE users u
+    SET email = m.email,
+        name = split_part(m.email, '@', 1),
+        email_verified = TRUE
+    FROM (VALUES
+        ('sim-minh', 'vanthang23032001@gmail.com'),
+        ('sim-lan',  'lqdat57@gmail.com'),
+        ('sim-hung', 'tramon110101@gmail.com'),
+        ('sim-mai',  'vanthang231101@gmail.com')
+    ) AS m(client_id, email)
+    JOIN tenant_users tu ON tu.tenant_id = v_tenant_id AND tu.external_user_uuid = m.client_id
+    WHERE u.id = tu.user_id;
+
+    UPDATE tenant_users tu
+    SET display_name = split_part(u.email, '@', 1)
+    FROM users u
+    WHERE u.id = tu.user_id
+      AND tu.tenant_id = v_tenant_id
+      AND tu.external_user_uuid IN ('sim-minh', 'sim-lan', 'sim-hung', 'sim-mai');
+
+    -- Promote sim-minh -> F0
     UPDATE tenant_users
     SET role = 'F0',
         referral_code = 'MINHF0',
@@ -41,7 +58,7 @@ BEGIN
         updated_at = NOW()
     WHERE id = v_f0_id;
 
-    -- Promote lan@sim.local -> F1 under F0
+    -- Promote sim-lan -> F1 under F0
     UPDATE tenant_users
     SET role = 'F1',
         referral_code = 'LANF1',
@@ -51,7 +68,7 @@ BEGIN
         updated_at = NOW()
     WHERE id = v_f1_id;
 
-    -- Attach remaining @sim.local F2 traders under F1
+    -- Attach sim-hung and sim-mai as F2 traders under F1
     UPDATE tenant_users tu
     SET role = 'F2',
         referral_code = NULL,
@@ -59,11 +76,8 @@ BEGIN
         tree_path = v_f0_id::text || '/' || v_f1_id::text || '/' || tu.id::text,
         linked_at = COALESCE(linked_at, NOW()),
         updated_at = NOW()
-    FROM users u
-    WHERE tu.user_id = u.id
-      AND tu.tenant_id = v_tenant_id
-      AND LOWER(u.email) LIKE '%@sim.local'
-      AND tu.id NOT IN (v_f0_id, v_f1_id);
+    WHERE tu.tenant_id = v_tenant_id
+      AND tu.external_user_uuid IN ('sim-hung', 'sim-mai');
 
     -- Ensure active R1 (70.00%) between F0 -> F1
     IF NOT EXISTS (

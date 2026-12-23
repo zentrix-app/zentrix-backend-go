@@ -1,16 +1,16 @@
 -- =============================================================================
 -- Zentrix Affiliate Platform: Seed 3 Demo Personas (F0, F1, F2) & Cleanup
 -- 
--- 1. F0: Nguyễn Văn Minh (Affiliate Leader / Master IB)
+-- 1. F0: vanthang23032001 (Affiliate Leader / Master IB)
 --    - TenantUser ID: 10000000-0000-0000-0000-000000000001
 --    - Referral Code: MINH888
 --    - External UUID: sim-minh
--- 2. F1: Trần Thị Lan   (Direct Sub-Affiliate / Branch IB)
+-- 2. F1: lqdat57   (Direct Sub-Affiliate / Branch IB)
 --    - TenantUser ID: 10000000-0000-0000-0000-000000000002
 --    - Referral Code: LAN2025
 --    - External UUID: sim-lan
 --    - Parent: F0 Minh (R1 = 70%)
--- 3. F2: Lê Văn Hùng    (Downline Trader / Sub-IB)
+-- 3. F2: tramon110101    (Downline Trader / Sub-IB)
 --    - TenantUser ID: 10000000-0000-0000-0000-000000000003
 --    - External UUID: sim-hung
 --    - Parent: F1 Lan (R2 = 40%)
@@ -63,9 +63,9 @@ ON CONFLICT ((LOWER(email))) DO UPDATE SET role = 'SUPER_ADMIN', status = 'ACTIV
 -- -----------------------------------------------------------------------------
 INSERT INTO users (id, name, email, email_verified, status, last_login_at)
 VALUES
-    (1, 'Nguyễn Văn Minh', 'minh.nguyen@gmail.com', true, 'ACTIVE', NOW() - INTERVAL '1 hour'),
-    (2, 'Trần Thị Lan', 'lan.tran@gmail.com', true, 'ACTIVE', NOW() - INTERVAL '2 hours'),
-    (3, 'Lê Văn Hùng', 'hung.le@gmail.com', true, 'ACTIVE', NOW() - INTERVAL '30 minutes')
+    (1, 'vanthang23032001', 'vanthang23032001@gmail.com', true, 'ACTIVE', NOW() - INTERVAL '1 hour'),
+    (2, 'lqdat57', 'lqdat57@gmail.com', true, 'ACTIVE', NOW() - INTERVAL '2 hours'),
+    (3, 'tramon110101', 'tramon110101@gmail.com', true, 'ACTIVE', NOW() - INTERVAL '30 minutes')
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name,
     email = EXCLUDED.email,
@@ -81,11 +81,11 @@ SELECT setval('users_id_seq', 3, true);
 INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, display_name, role, referral_code, parent_tenant_user_id, tree_path, linked_at, status)
 VALUES
     -- F0: Leader Minh
-    ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', 1, 'sim-minh', 'Nguyễn Văn Minh', 'F0', 'MINH888', NULL, '10000000-0000-0000-0000-000000000001', NOW() - INTERVAL '60 days', 'ACTIVE'),
+    ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', 1, 'sim-minh', 'vanthang23032001', 'F0', 'MINH888', NULL, '10000000-0000-0000-0000-000000000001', NOW() - INTERVAL '60 days', 'ACTIVE'),
     -- F1: Lan (Child of Minh)
-    ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', 2, 'sim-lan', 'Trần Thị Lan', 'F1', 'LAN2025', '10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002', NOW() - INTERVAL '45 days', 'ACTIVE'),
+    ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', 2, 'sim-lan', 'lqdat57', 'F1', 'LAN2025', '10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002', NOW() - INTERVAL '45 days', 'ACTIVE'),
     -- F2: Hùng (Child of Lan)
-    ('10000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000005101', 3, 'sim-hung', 'Lê Văn Hùng', 'F2', NULL, '10000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002/10000000-0000-0000-0000-000000000003', NOW() - INTERVAL '30 days', 'ACTIVE')
+    ('10000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000005101', 3, 'sim-hung', 'tramon110101', 'F2', NULL, '10000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002/10000000-0000-0000-0000-000000000003', NOW() - INTERVAL '30 days', 'ACTIVE')
 ON CONFLICT (id) DO UPDATE SET
     tenant_id = EXCLUDED.tenant_id,
     user_id = EXCLUDED.user_id,
@@ -192,10 +192,10 @@ INSERT INTO payout_transactions (
     withdrawal_id, tenant_id, tenant_user_id, recipient_email, to_address,
     amount, fee, receive_amount, tx_hash, status, broadcast_at, confirmed_block, updated_at
 ) VALUES
-    ('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', 'minh.nguyen@gmail.com', '0x71c8f69c6b1512afef75583b28a3baf8a9d68971', 5000.000000, 0.200000, 4999.800000, '0xe8a95d40df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88902', 'CONFIRMED', NOW() - INTERVAL '15 days', 1845120, NOW() - INTERVAL '15 days'),
-    ('40000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', 'minh.nguyen@gmail.com', '0x71c8f69c6b1512afef75583b28a3baf8a9d68971', 3500.000000, 0.200000, 3499.800000, '0x7a3d92ecf6b7c93848b57a1b3294318c4cbe8495029a1b183fbc3cf72ef13ea0', 'CONFIRMED', NOW() - INTERVAL '30 days', 1802110, NOW() - INTERVAL '30 days'),
-    ('40000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002', 'lan.tran@gmail.com', '0x8ba1f109551bd432803012645ac136ddd64dba72', 2100.000000, 0.200000, 2099.800000, '0x3b1c8340df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88903', 'CONFIRMED', NOW() - INTERVAL '10 days', 1862140, NOW() - INTERVAL '10 days'),
-    ('40000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003', 'hung.le@gmail.com', '0xdd870fa1b7c4700f2bd7f44238821c26f7392148', 500.000000, 0.200000, 499.800000, '0x9c4e8340df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88904', 'CONFIRMED', NOW() - INTERVAL '5 days', 1881590, NOW() - INTERVAL '5 days')
+    ('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', 'vanthang23032001@gmail.com', '0x71c8f69c6b1512afef75583b28a3baf8a9d68971', 5000.000000, 0.200000, 4999.800000, '0xe8a95d40df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88902', 'CONFIRMED', NOW() - INTERVAL '15 days', 1845120, NOW() - INTERVAL '15 days'),
+    ('40000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', 'vanthang23032001@gmail.com', '0x71c8f69c6b1512afef75583b28a3baf8a9d68971', 3500.000000, 0.200000, 3499.800000, '0x7a3d92ecf6b7c93848b57a1b3294318c4cbe8495029a1b183fbc3cf72ef13ea0', 'CONFIRMED', NOW() - INTERVAL '30 days', 1802110, NOW() - INTERVAL '30 days'),
+    ('40000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002', 'lqdat57@gmail.com', '0x8ba1f109551bd432803012645ac136ddd64dba72', 2100.000000, 0.200000, 2099.800000, '0x3b1c8340df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88903', 'CONFIRMED', NOW() - INTERVAL '10 days', 1862140, NOW() - INTERVAL '10 days'),
+    ('40000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003', 'tramon110101@gmail.com', '0xdd870fa1b7c4700f2bd7f44238821c26f7392148', 500.000000, 0.200000, 499.800000, '0x9c4e8340df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88904', 'CONFIRMED', NOW() - INTERVAL '5 days', 1881590, NOW() - INTERVAL '5 days')
 ON CONFLICT (withdrawal_id) DO NOTHING;
 
 -- -----------------------------------------------------------------------------
@@ -390,15 +390,15 @@ VALUES
     (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002',
      'system', 'Chào mừng thành viên F1', 'Chào mừng bạn gia nhập mạng lưới đối tác Zentrix với vai trò đại lý F1.', 'IN_APP', '{"kind": "system"}', 'READ', NOW() - INTERVAL '45 days', NOW() - INTERVAL '45 days'),
     (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002',
-     'agreement', 'Hợp đồng hoa hồng R1 (70%) đã kích hoạt', 'Trưởng nhánh F0 Nguyễn Văn Minh đã thiết lập tỷ lệ chia sẻ hoa hồng R1 = 70.00% cho bạn.', 'IN_APP', '{"kind": "agreement", "rate": "70.00"}', 'READ', NOW() - INTERVAL '45 days', NOW() - INTERVAL '45 days'),
+     'agreement', 'Hợp đồng hoa hồng R1 (70%) đã kích hoạt', 'Trưởng nhánh F0 vanthang23032001 đã thiết lập tỷ lệ chia sẻ hoa hồng R1 = 70.00% cho bạn.', 'IN_APP', '{"kind": "agreement", "rate": "70.00"}', 'READ', NOW() - INTERVAL '45 days', NOW() - INTERVAL '45 days'),
     (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002',
-     'broker.rebate-events', 'Hoa hồng phát sinh từ thành viên F2', 'Bạn vừa nhận được $252.00 hoa hồng nhánh từ lệnh giao dịch của trader Lê Văn Hùng.', 'IN_APP', '{"kind": "commission", "amount": "252.00"}', 'UNREAD', NOW() - INTERVAL '2 hours', NULL),
+     'broker.rebate-events', 'Hoa hồng phát sinh từ thành viên F2', 'Bạn vừa nhận được $252.00 hoa hồng nhánh từ lệnh giao dịch của trader tramon110101.', 'IN_APP', '{"kind": "commission", "amount": "252.00"}', 'UNREAD', NOW() - INTERVAL '2 hours', NULL),
     (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002',
      'withdrawals-status-updated', 'Rút tiền 2,099.80 USDT thành công', 'Lệnh rút tiền về ví BEP-20 của bạn đã được giải ngân thành công qua Smart Contract.', 'IN_APP', '{"kind": "withdrawal", "status": "CONFIRMED"}', 'READ', NOW() - INTERVAL '10 days', NOW() - INTERVAL '10 days'),
 
     -- F2 Hùng
     (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003',
-     'system', 'Chào mừng Trader tham gia Zentrix Cashback', 'Tài khoản F2 của bạn đã được kết nối dưới nhánh bảo trợ của Trần Thị Lan.', 'IN_APP', '{"kind": "system"}', 'READ', NOW() - INTERVAL '30 days', NOW() - INTERVAL '30 days'),
+     'system', 'Chào mừng Trader tham gia Zentrix Cashback', 'Tài khoản F2 của bạn đã được kết nối dưới nhánh bảo trợ của lqdat57.', 'IN_APP', '{"kind": "system"}', 'READ', NOW() - INTERVAL '30 days', NOW() - INTERVAL '30 days'),
     (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003',
      'broker', 'Tài khoản MT5-882190 đã kích hoạt', 'Tài khoản giao dịch MetaTrader 5 MT5-882190 đã sẵn sàng nhận hoàn phí tự động.', 'IN_APP', '{"kind": "broker"}', 'READ', NOW() - INTERVAL '30 days', NOW() - INTERVAL '30 days'),
     (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003',

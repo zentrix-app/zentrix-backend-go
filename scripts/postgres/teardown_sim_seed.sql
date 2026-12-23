@@ -3,7 +3,7 @@
 --
 -- Safe to run on shared databases: every DELETE is strictly scoped to
 --   tenant_id = '00000000-0000-0000-0000-000000005101' (code = 'sim')
--- and users with email LIKE '%@sim.local' who have no other tenant memberships.
+-- and the seeded broker-sim users (see section 4) who have no other tenant memberships.
 --
 -- Before running in Staging:
 --   1. Take a pg_dump snapshot.
@@ -71,12 +71,15 @@ WHERE tenant_id = '00000000-0000-0000-0000-000000005101';
 DELETE FROM outbox_messages
 WHERE convert_from(payload, 'UTF8') LIKE '%00000000-0000-0000-0000-000000005101%';
 
--- 4. Memberships & orphaned `@sim.local` users
+-- 4. Memberships & orphaned broker-sim users
 DELETE FROM tenant_users
 WHERE tenant_id = '00000000-0000-0000-0000-000000005101';
 
 DELETE FROM users u
-WHERE u.email LIKE '%@sim.local'
+WHERE (u.email LIKE '%@sim.local' OR LOWER(u.email) IN (
+      'vanthang23032001@gmail.com', 'lqdat57@gmail.com',
+      'tramon110101@gmail.com', 'vanthang231101@gmail.com'
+  ))
   AND NOT EXISTS (
       SELECT 1 FROM tenant_users tu WHERE tu.user_id = u.id
   );
