@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/shopspring/decimal"
@@ -25,8 +28,12 @@ const (
 	adminAlertSeverity    = "HIGH"
 	reasonTimeoutExceeded = "unconfirmed transaction exceeded the confirmation timeout"
 	reasonTxReverted      = "transaction failed or reverted on BNB Smart Chain"
+	reasonMismatch        = "payout request does not match the recorded withdrawal"
 	reasonSignFailed      = "failed to sign payout transaction"
-	reasonRejected        = "payout transaction rejected by the network"
+	reasonExpired         = "payout transaction was not mined before its deadline"
+	reasonPaidElsewhere   = "the vault has paid this withdrawal, but the tracked transaction does not show it"
+	reasonOtherChain      = "the payout was signed for another chain, so this server cannot check it"
+	reasonVaultUnknown    = "the payout reverted, but the vault it was signed for is not recorded"
 	reasonInvalidScale    = "withdrawal amount has more than 6 decimal places"
 	reasonAboveMax        = "withdrawal amount exceeds the per-payout limit"
 	reasonDailyLimit      = "daily payout limit reached, please retry after 00:00 UTC"
@@ -36,6 +43,9 @@ const (
 	staleSigning = 5 * time.Minute
 	// defaultReceiptTimeout bounds one RPC so a hanging hash cannot stall the whole poll cycle.
 	defaultReceiptTimeout = 5 * time.Second
+	// maxLegacyDeadline is the longest deadline any release signed for a vault payout; it applies to rows without a recorded one.
+	// Direct token transfers of older releases had no deadline: only their hash and the hot wallet's nonce settle those.
+	maxLegacyDeadline = 7 * 24 * time.Hour
 	// settleTimeout bounds the write after a broadcast, which must run even if the message ctx expired.
 	settleTimeout = 10 * time.Second
 )
@@ -46,7 +56,14 @@ type PayoutService interface {
 	CountActive(ctx context.Context) (int, error)
 	GetPayoutStatus(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error)
 	GetHotWalletBalance(ctx context.Context) (map[string]interface{}, error)
+	// CheckRefund tells whether a withdrawal in review may be refunded: only when its transfer is proven unpaid for good.
+	CheckRefund(ctx context.Context, withdrawalID uuid.UUID) (contracts.ChainCheck, error)
+	// CheckPayment tells whether txHash paid this withdrawal. For both checks contracts.ErrChainRead means the chain could not be read; any other error is a failure of our own.
+	CheckPayment(ctx context.Context, withdrawalID uuid.UUID, txHash string) (contracts.ChainCheck, error)
 }
+
+// errNotPayable rolls back the claim of a request whose withdrawal is missing or no longer waiting for payment.
+var errNotPayable = errors.New("withdrawal is not waiting for payment")
 
 // NotificationOutboxService keeps notifications out of the status-event queue so failing sends cannot stall it.
 const NotificationOutboxService = contracts.ServicePayout + "-notifications"
@@ -68,7 +85,12 @@ type Option func(*payoutService)
 
 // WithLimits rejects payouts the vault would revert, before any gas is spent.
 func WithLimits(l Limits) Option {
-	return func(s *payoutService) { s.limits = l }
+	return WithLimitsFunc(func() Limits { return l })
+}
+
+// WithLimitsFunc is WithLimits for limits that can change while the server runs.
+func WithLimitsFunc(current func() Limits) Option {
+	return func(s *payoutService) { s.limits = current }
 }
 
 // WithMetrics attaches Prometheus collectors to payoutService.
@@ -108,7 +130,7 @@ type payoutService struct {
 	requiredConfirmations int64
 	timeout               time.Duration
 	receiptTimeout        time.Duration
-	limits                Limits
+	limits                func() Limits
 	logger                logger.Logger
 	now                   func() time.Time
 
@@ -140,6 +162,7 @@ func NewPayoutService(
 		requiredConfirmations: requiredConfirmations,
 		timeout:               timeout,
 		receiptTimeout:        defaultReceiptTimeout,
+		limits:                func() Limits { return Limits{} },
 		logger:                log,
 		now:                   func() time.Time { return time.Now().UTC() },
 	}
@@ -162,7 +185,7 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 	var signed *blockchain.SignedTx
 	err := s.repo.WithinTransaction(ctx, func(ctx context.Context) error {
 		now := s.now()
-		p, err := s.repo.Claim(ctx, &entity.TrackedPayout{
+		claim := &entity.TrackedPayout{
 			WithdrawalID:   req.WithdrawalID,
 			TenantID:       req.TenantID,
 			TenantUserID:   req.TenantUserID,
@@ -172,7 +195,17 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 			Fee:            req.Fee,
 			ReceiveAmount:  req.ReceiveAmount,
 			UpdatedAt:      now,
-		})
+		}
+		recorded, err := s.repo.FindWithdrawal(ctx, req.WithdrawalID)
+		if err != nil && !errors.Is(err, repository.ErrWithdrawalNotFound) {
+			return fmt.Errorf("read recorded withdrawal: %w", err)
+		}
+		if recorded != nil {
+			// Track what was recorded, never what a forged request claims.
+			claim.TenantID, claim.TenantUserID, claim.ToAddress = recorded.TenantID, recorded.TenantUserID, recorded.WalletAddress
+			claim.Amount, claim.Fee, claim.ReceiveAmount = recorded.Amount, recorded.Fee, recorded.ReceiveAmount
+		}
+		p, err := s.repo.Claim(ctx, claim)
 		if err != nil {
 			return err
 		}
@@ -182,6 +215,11 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 		case p.TxHash != "":
 			// A previous attempt stopped after signing; the transfer may be on chain.
 			return s.markBroadcast(ctx, p, now)
+		case recorded == nil || recorded.Status != contracts.WithdrawalStatusPending:
+			return errNotPayable
+		case !recorded.Matches(req):
+			s.logger.Error("payout request differs from the recorded withdrawal", logger.String("withdrawal_id", req.WithdrawalID.String()))
+			return s.needsReview(ctx, p, entity.StatusSigning, reasonMismatch, now)
 		}
 
 		// Nothing is signed yet, so refusing here is a safe refund (user-spec §6).
@@ -194,6 +232,7 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 			return s.fail(ctx, p, []string{entity.StatusSigning}, nil, reason, now)
 		}
 
+		deadline := now.Add(s.payoutDeadline())
 		signStart := time.Now()
 		tx, err := s.chain.SignPayout(ctx, blockchain.PayoutRequest{
 			WithdrawalID: req.WithdrawalID,
@@ -201,19 +240,27 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 			GrossAmount:  req.Amount,
 			NetAmount:    req.ReceiveAmount,
 			Fee:          req.Fee,
-			Expiry:       big.NewInt(now.Add(s.payoutDeadline()).Unix()),
+			Expiry:       big.NewInt(deadline.Unix()),
 		})
 		s.observeRPC("sign_payout", signStart, err)
 		if err != nil {
 			s.logger.Error("sign payout failed", logger.String("withdrawal_id", req.WithdrawalID.String()), logger.Error(err))
 			return s.fail(ctx, p, []string{entity.StatusSigning}, nil, reasonSignFailed, now)
 		}
-		if err := s.repo.SetTxHash(ctx, p.WithdrawalID, tx.Hash, now); err != nil {
+		if err := s.repo.SetSigned(ctx, p.WithdrawalID, entity.SignedTransfer{
+			TxHash: tx.Hash, ExpiresAt: deadline, VaultAddress: tx.Vault.Address.Hex(), ChainID: tx.Vault.ChainID,
+		}, now); err != nil {
 			return err
 		}
 		signed = tx
 		return nil
 	})
+	if errors.Is(err, errNotPayable) {
+		s.logger.Error("payout request dropped", logger.String("withdrawal_id", req.WithdrawalID.String()), logger.Error(err))
+		return s.repo.WithinTransaction(ctx, func(ctx context.Context) error {
+			return s.alertAdmins(ctx, &entity.TrackedPayout{WithdrawalID: req.WithdrawalID, TenantID: req.TenantID, TenantUserID: req.TenantUserID}, err.Error())
+		})
+	}
 	if err != nil || signed == nil {
 		return err
 	}
@@ -231,11 +278,8 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 		if p.Status != entity.StatusSigning {
 			return nil
 		}
-		if errors.Is(berr, blockchain.ErrRejected) {
-			return s.fail(ctx, p, []string{entity.StatusSigning}, nil, reasonRejected, s.now())
-		}
 		if berr != nil {
-			// Unknown outcome: never refund here, track the hash until it is mined or times out.
+			// Even a "rejected" transaction may be relayed by another node: track the hash until it is mined or expired.
 			s.logger.Warn("broadcast outcome unknown, tracking tx hash",
 				logger.String("withdrawal_id", p.WithdrawalID.String()), logger.String("tx_hash", p.TxHash), logger.Error(berr))
 		}
@@ -250,16 +294,17 @@ func (s *payoutService) rejectReason(ctx context.Context, req *entity.Withdrawal
 			return reasonInvalidScale, nil
 		}
 	}
-	if s.limits.MaxPerPayout.IsPositive() && req.Amount.GreaterThan(s.limits.MaxPerPayout) {
-		return fmt.Sprintf("%s (%s USDT)", reasonAboveMax, s.limits.MaxPerPayout.StringFixed(amountScale)), nil
+	limits := s.limits()
+	if limits.MaxPerPayout.IsPositive() && req.Amount.GreaterThan(limits.MaxPerPayout) {
+		return fmt.Sprintf("%s (%s USDT)", reasonAboveMax, limits.MaxPerPayout.StringFixed(amountScale)), nil
 	}
-	if s.limits.Daily.IsPositive() {
+	if limits.Daily.IsPositive() {
 		dayStart := now.UTC().Truncate(24 * time.Hour)
 		spent, err := s.repo.SumSignedSince(ctx, dayStart)
 		if err != nil {
 			return "", fmt.Errorf("sum today's payouts: %w", err)
 		}
-		if spent.Add(req.Amount).GreaterThan(s.limits.Daily) {
+		if spent.Add(req.Amount).GreaterThan(limits.Daily) {
 			return reasonDailyLimit, nil
 		}
 	}
@@ -335,28 +380,48 @@ func (s *payoutService) checkNext(ctx context.Context, cycleStart time.Time) (bo
 			return s.markBroadcast(ctx, p, now)
 		}
 
+		if s.otherChain(p) {
+			return s.needsReview(ctx, p, contracts.WithdrawalStatusBroadcast, reasonOtherChain, now)
+		}
+
 		// The receipt wins over the timeout: a mined transfer is final however late we look.
-		rctx, cancel := context.WithTimeout(ctx, s.receiptTimeout)
-		rStart := time.Now()
-		r, rerr := s.chain.GetReceipt(rctx, p.TxHash)
-		cancel()
-		s.observeRPC("get_receipt", rStart, rerr)
+		r, rerr := s.getReceipt(ctx, p.TxHash)
 		if rerr == nil && r.Found {
 			if r.CurrentBlock-r.BlockNumber < s.requiredConfirmations {
 				// Mined but still confirming: wait for depth, never hand it to review.
 				return s.repo.Touch(ctx, p.WithdrawalID, now)
 			}
-			block := r.BlockNumber
-			if !r.Success {
-				return s.fail(ctx, p, []string{contracts.WithdrawalStatusBroadcast}, &block, reasonTxReverted, now)
+			if r.Success {
+				return s.confirm(ctx, p, r.BlockNumber, now)
 			}
-			return s.confirm(ctx, p, block, now)
 		}
 		if rerr != nil {
 			s.logger.Warn("get payout receipt failed", logger.String("tx_hash", p.TxHash), logger.Error(rerr))
 		}
-		if now.Sub(p.BroadcastAt) > s.timeout {
-			return s.needsReview(ctx, p, now)
+		reverted := rerr == nil && r.Found
+		timedOut := now.Sub(p.BroadcastAt) > s.timeout
+		vault, known := s.vaultOf(p)
+		if reverted && !known {
+			return s.needsReview(ctx, p, contracts.WithdrawalStatusBroadcast, reasonVaultUnknown, now)
+		}
+		if known && (reverted || now.After(s.deadline(p))) {
+			// A missing receipt may only be pruned, so the vault itself must say that it never paid.
+			paid, asOf, err := s.vaultPaid(ctx, vault, p.WithdrawalID)
+			switch {
+			case err != nil:
+				s.logger.Warn("read vault payment state failed", logger.String("withdrawal_id", p.WithdrawalID.String()), logger.Error(err))
+			case paid && timedOut:
+				return s.needsReview(ctx, p, contracts.WithdrawalStatusBroadcast, reasonPaidElsewhere, now)
+			case paid:
+			case reverted:
+				block := r.BlockNumber
+				return s.fail(ctx, p, []string{contracts.WithdrawalStatusBroadcast}, &block, reasonTxReverted, now)
+			case rerr == nil && asOf.After(s.deadline(p)):
+				return s.fail(ctx, p, []string{contracts.WithdrawalStatusBroadcast}, nil, reasonExpired, now)
+			}
+		}
+		if timedOut {
+			return s.needsReview(ctx, p, contracts.WithdrawalStatusBroadcast, reasonTimeoutExceeded, now)
 		}
 		return s.repo.Touch(ctx, p.WithdrawalID, now)
 	})
@@ -394,22 +459,29 @@ func (s *payoutService) confirm(ctx context.Context, p *entity.TrackedPayout, bl
 	})
 }
 
-// payoutDeadline is half the confirmation timeout, so a payout sent to review can no longer be mined.
+// payoutDeadline is half the confirmation timeout, so an unmined payout is settled before it would need review.
 func (s *payoutService) payoutDeadline() time.Duration {
 	return s.timeout / 2
 }
 
-func (s *payoutService) needsReview(ctx context.Context, p *entity.TrackedPayout, now time.Time) error {
-	reason := reasonTimeoutExceeded
+func (s *payoutService) needsReview(ctx context.Context, p *entity.TrackedPayout, from, reason string, now time.Time) error {
 	if err := s.repo.Transition(ctx, p.WithdrawalID, repository.Transition{
-		From: []string{contracts.WithdrawalStatusBroadcast}, Status: contracts.WithdrawalStatusNeedsReview, FailureReason: &reason, At: now,
+		From: []string{from}, Status: contracts.WithdrawalStatusNeedsReview, FailureReason: &reason, At: now,
 	}); err != nil {
 		return err
 	}
 	s.incTx("needs_review")
-	if err := s.emitStatus(ctx, p.WithdrawalID, contracts.WithdrawalStatusNeedsReview, &p.TxHash, nil, &reason); err != nil {
+	var txHash *string
+	if p.TxHash != "" {
+		txHash = &p.TxHash
+	}
+	if err := s.emitStatus(ctx, p.WithdrawalID, contracts.WithdrawalStatusNeedsReview, txHash, nil, &reason); err != nil {
 		return err
 	}
+	return s.alertAdmins(ctx, p, reason)
+}
+
+func (s *payoutService) alertAdmins(ctx context.Context, p *entity.TrackedPayout, reason string) error {
 	return s.emitNotification(ctx, p.WithdrawalID, contracts.NotificationEvent{
 		Channel:   contracts.ChannelAdminAlert,
 		Template:  contracts.TemplateAdminAlert,
@@ -462,6 +534,211 @@ func (s *payoutService) CountActive(ctx context.Context) (int, error) {
 
 func (s *payoutService) GetPayoutStatus(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error) {
 	return s.repo.FindByID(ctx, withdrawalID)
+}
+
+// deadline is when the vault starts refusing the payout; without a recorded one, assume the longest.
+func (s *payoutService) deadline(p *entity.TrackedPayout) time.Time {
+	if p.ExpiresAt != nil {
+		return *p.ExpiresAt
+	}
+	return p.BroadcastAt.Add(max(maxLegacyDeadline, s.timeout))
+}
+
+// getReceipt gives the read its own budget, so a hanging node leaves time for the checks after it.
+func (s *payoutService) getReceipt(ctx context.Context, txHash string) (blockchain.Receipt, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.receiptTimeout)
+	defer cancel()
+	started := time.Now()
+	r, err := s.chain.GetReceipt(ctx, txHash)
+	s.observeRPC("get_receipt", started, err)
+	if err != nil {
+		return r, fmt.Errorf("%w: read receipt: %w", contracts.ErrChainRead, err)
+	}
+	return r, nil
+}
+
+// otherChain reports a payout signed for a chain this server does not read.
+func (s *payoutService) otherChain(p *entity.TrackedPayout) bool {
+	return p.ChainID != 0 && p.ChainID != s.chain.Vault().ChainID
+}
+
+// vaultOf is the vault that can answer for this payout; false when it is not recorded or on another chain.
+func (s *payoutService) vaultOf(p *entity.TrackedPayout) (blockchain.Vault, bool) {
+	if p.TxHash == "" {
+		return s.chain.Vault(), true // nothing was signed, so no other vault can have paid
+	}
+	if p.ChainID == 0 || p.VaultAddress == "" || s.otherChain(p) {
+		return blockchain.Vault{}, false
+	}
+	return blockchain.Vault{ChainID: p.ChainID, Address: common.HexToAddress(p.VaultAddress)}, true
+}
+
+func (s *payoutService) vaultPaid(ctx context.Context, vault blockchain.Vault, id uuid.UUID) (bool, time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.receiptTimeout)
+	defer cancel()
+	started := time.Now()
+	paid, asOf, err := s.chain.VaultPaid(ctx, vault, id, s.requiredConfirmations)
+	s.observeRPC("vault_paid", started, err)
+	if err != nil {
+		return false, asOf, fmt.Errorf("%w: %w", contracts.ErrChainRead, err)
+	}
+	return paid, asOf, nil
+}
+
+var checkCanLand = contracts.ChainCheck{Code: contracts.ChainTransferCanLand, Reason: "the transfer can still land, wait until its deadline has passed"}
+
+var checkVaultUnverifiable = contracts.ChainCheck{
+	Code:        contracts.ChainVaultUnverifiable,
+	Reason:      "the vault this payout was signed for is not recorded or is on another chain, check it on a block explorer",
+	Overridable: true,
+}
+
+func refuse(code, reason string, overridable bool) contracts.ChainCheck {
+	return contracts.ChainCheck{Code: code, Reason: reason, Overridable: overridable}
+}
+
+// canLand uses only our own records, so it also holds while the chain is unreadable.
+func (s *payoutService) canLand(p *entity.TrackedPayout) bool {
+	switch p.Status {
+	case entity.StatusSigning, contracts.WithdrawalStatusBroadcast:
+		return true
+	case contracts.WithdrawalStatusNeedsReview:
+		return p.TxHash != "" && !s.now().After(s.deadline(p))
+	}
+	return false
+}
+
+func (s *payoutService) CheckRefund(ctx context.Context, withdrawalID uuid.UUID) (contracts.ChainCheck, error) {
+	paidOnChain := refuse(contracts.ChainTransferPaid, "the transfer succeeded on chain", false)
+	p, err := s.repo.FindByID(ctx, withdrawalID)
+	if errors.Is(err, repository.ErrPayoutNotFound) {
+		return refuse(contracts.ChainNoPayoutRecord, "payout has no record of this withdrawal, so its transfer cannot be checked", true), nil
+	}
+	if err != nil {
+		return contracts.ChainCheck{}, err
+	}
+	if p.Status == contracts.WithdrawalStatusConfirmed {
+		return paidOnChain, nil
+	}
+
+	canLand, reverted := s.canLand(p), false
+	if p.TxHash != "" && !s.otherChain(p) {
+		r, err := s.getReceipt(ctx, p.TxHash)
+		if err == nil && r.Found && r.Success {
+			return paidOnChain, nil
+		}
+		reverted = err == nil && r.Found && r.CurrentBlock-r.BlockNumber >= s.requiredConfirmations
+	}
+	if canLand && !reverted {
+		return checkCanLand, nil
+	}
+	vault, known := s.vaultOf(p)
+	if !known && s.otherChain(p) {
+		return checkVaultUnverifiable, nil
+	}
+	if !known {
+		return s.askConfiguredVault(ctx, withdrawalID), nil
+	}
+	// The vault's own record decides; a missing or unreadable receipt proves nothing.
+	paid, asOf, err := s.vaultPaid(ctx, vault, withdrawalID)
+	switch {
+	case err != nil:
+		return contracts.ChainCheck{}, err
+	case paid:
+		return paidOnChain, nil
+	case p.TxHash != "" && !reverted && !asOf.After(s.deadline(p)):
+		return checkCanLand, nil
+	}
+	return contracts.ChainCheck{}, nil
+}
+
+// askConfiguredVault judges a payout whose vault is not recorded: only "paid" is conclusive, as the payout id derives from the withdrawal.
+func (s *payoutService) askConfiguredVault(ctx context.Context, withdrawalID uuid.UUID) contracts.ChainCheck {
+	check := checkVaultUnverifiable
+	paid, _, err := s.vaultPaid(ctx, s.chain.Vault(), withdrawalID)
+	if err != nil {
+		check.Reason += "; the configured vault could not be read"
+		return check
+	}
+	check.VaultPaid = &paid
+	if paid {
+		check.Code, check.Reason, check.Overridable = contracts.ChainTransferPaid, "the configured vault says that this withdrawal is paid", false
+		return check
+	}
+	check.Reason += "; the configured vault says not paid, which proves nothing about another vault or a direct token transfer"
+	return check
+}
+
+func (s *payoutService) CheckPayment(ctx context.Context, withdrawalID uuid.UUID, txHash string) (contracts.ChainCheck, error) {
+	p, err := s.repo.FindByID(ctx, withdrawalID)
+	if err != nil && !errors.Is(err, repository.ErrPayoutNotFound) {
+		return contracts.ChainCheck{}, err
+	}
+	w, err := s.repo.FindWithdrawal(ctx, withdrawalID)
+	if err != nil {
+		return contracts.ChainCheck{}, err
+	}
+	canLand := p != nil && s.canLand(p)
+
+	check, err := s.checkPayment(ctx, p, w, withdrawalID, txHash)
+	switch {
+	case err == nil && !check.Overridable:
+		return check, nil
+	case canLand:
+		// Our own transfer may still pay, so an override now could confirm on top of a later payment.
+		return checkCanLand, nil
+	case p == nil:
+		return check, err
+	case err == nil && s.otherChain(p):
+		return checkVaultUnverifiable, nil
+	}
+	// Whoever overrides should know what the vault itself says.
+	if vault, known := s.vaultOf(p); known {
+		if paid, _, verr := s.vaultPaid(ctx, vault, withdrawalID); verr == nil {
+			check.VaultPaid = &paid
+			if err == nil && paid {
+				check.Reason += "; the vault says that this withdrawal is paid"
+			} else if err == nil {
+				check.Reason += "; the vault says that this withdrawal is not paid"
+			}
+		}
+	}
+	return check, err
+}
+
+// checkPayment judges txHash alone; p is nil when payout has no record of the withdrawal.
+func (s *payoutService) checkPayment(ctx context.Context, p *entity.TrackedPayout, w *entity.WithdrawalRecord, withdrawalID uuid.UUID, txHash string) (contracts.ChainCheck, error) {
+	r, err := s.getReceipt(ctx, txHash)
+	if err != nil {
+		return contracts.ChainCheck{}, err
+	}
+	// Only our vaults prove a payment: the current one, the one it was signed for, or whatever our own transaction called.
+	ours := func(v blockchain.Vault) bool {
+		if v == s.chain.Vault() {
+			return true
+		}
+		if p == nil || p.TxHash == "" {
+			return false
+		}
+		signed, known := s.vaultOf(p)
+		return known && v == signed || strings.EqualFold(p.TxHash, txHash)
+	}
+	// A vault pays a payout id once, so a transaction that paid another withdrawal never matches.
+	paid := slices.ContainsFunc(r.Payouts, func(e blockchain.PaidOut) bool {
+		return ours(e.Vault) && e.PayoutID == blockchain.PayoutID(withdrawalID) && strings.EqualFold(e.Recipient.Hex(), w.WalletAddress) &&
+			e.GrossAmount.Equal(w.Amount) && e.NetAmount.Equal(w.ReceiveAmount)
+	})
+	switch {
+	case !r.Found:
+		return refuse(contracts.ChainTransactionNotFound, "the transaction is not on chain", true), nil
+	case !r.Success:
+		return refuse(contracts.ChainTransactionFailed, "the transaction failed on chain", false), nil
+	case !paid:
+		return refuse(contracts.ChainPaymentMismatch, "the transaction did not pay this withdrawal from the vault", true), nil
+	case r.CurrentBlock-r.BlockNumber < s.requiredConfirmations:
+		return refuse(contracts.ChainTransactionNotFinal, "the transaction is not final yet, try again in a minute", false), nil
+	}
+	return contracts.ChainCheck{Block: r.BlockNumber}, nil
 }
 
 func (s *payoutService) incTx(status string) {

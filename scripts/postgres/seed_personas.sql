@@ -78,18 +78,19 @@ SELECT setval('users_id_seq', 3, true);
 -- -----------------------------------------------------------------------------
 -- 3. SEED TENANT USERS (HIERARCHY TREE: F0 -> F1 -> F2)
 -- -----------------------------------------------------------------------------
-INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role, referral_code, parent_tenant_user_id, tree_path, linked_at, status)
+INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, display_name, role, referral_code, parent_tenant_user_id, tree_path, linked_at, status)
 VALUES
     -- F0: Leader Minh
-    ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', 1, 'sim-minh', 'F0', 'MINH888', NULL, '10000000-0000-0000-0000-000000000001', NOW() - INTERVAL '60 days', 'ACTIVE'),
+    ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', 1, 'sim-minh', 'Nguyễn Văn Minh', 'F0', 'MINH888', NULL, '10000000-0000-0000-0000-000000000001', NOW() - INTERVAL '60 days', 'ACTIVE'),
     -- F1: Lan (Child of Minh)
-    ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', 2, 'sim-lan', 'F1', 'LAN2025', '10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002', NOW() - INTERVAL '45 days', 'ACTIVE'),
+    ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', 2, 'sim-lan', 'Trần Thị Lan', 'F1', 'LAN2025', '10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002', NOW() - INTERVAL '45 days', 'ACTIVE'),
     -- F2: Hùng (Child of Lan)
-    ('10000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000005101', 3, 'sim-hung', 'F2', NULL, '10000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002/10000000-0000-0000-0000-000000000003', NOW() - INTERVAL '30 days', 'ACTIVE')
+    ('10000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000005101', 3, 'sim-hung', 'Lê Văn Hùng', 'F2', NULL, '10000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002/10000000-0000-0000-0000-000000000003', NOW() - INTERVAL '30 days', 'ACTIVE')
 ON CONFLICT (id) DO UPDATE SET
     tenant_id = EXCLUDED.tenant_id,
     user_id = EXCLUDED.user_id,
     external_user_uuid = EXCLUDED.external_user_uuid,
+    display_name = EXCLUDED.display_name,
     role = EXCLUDED.role,
     referral_code = EXCLUDED.referral_code,
     parent_tenant_user_id = EXCLUDED.parent_tenant_user_id,

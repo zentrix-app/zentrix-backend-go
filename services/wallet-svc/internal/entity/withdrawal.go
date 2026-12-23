@@ -15,7 +15,20 @@ const (
 	WithdrawalStatusConfirmed   = contracts.WithdrawalStatusConfirmed
 	WithdrawalStatusFailed      = contracts.WithdrawalStatusFailed
 	WithdrawalStatusNeedsReview = contracts.WithdrawalStatusNeedsReview
+	// WithdrawalStatusPendingApproval is held in the ledger but was never handed to payout-svc.
+	WithdrawalStatusPendingApproval = "PENDING_APPROVAL"
 )
+
+// Withdrawal sources
+const (
+	WithdrawalSourceManual = "MANUAL"
+	WithdrawalSourceAuto   = "AUTO"
+)
+
+// InFlightWithdrawalStatuses still hold money in pending_balance.
+var InFlightWithdrawalStatuses = []string{
+	WithdrawalStatusPending, WithdrawalStatusPendingApproval, WithdrawalStatusBroadcast, WithdrawalStatusNeedsReview,
+}
 
 // Financial thresholds and network defaults for withdrawals
 const (
@@ -52,6 +65,11 @@ type Withdrawal struct {
 	CompletedAt     *time.Time      `json:"completed_at,omitempty"`
 	FailureReason   *string         `json:"failure_reason,omitempty"`
 	ReviewedBy      *uuid.UUID      `json:"reviewed_by,omitempty"`
-	CreatedAt       time.Time       `json:"created_at"`
-	UpdatedAt       time.Time       `json:"updated_at"`
+	ApprovedBy      *uuid.UUID      `json:"approved_by,omitempty"`
+	ApprovedAt      *time.Time      `json:"approved_at,omitempty"`
+	Source          string          `json:"source"` // MANUAL or AUTO
+	// RequestedByAdmin created it in the member's place, or last changed the auto-withdraw setting behind it.
+	RequestedByAdmin *uuid.UUID `json:"requested_by_admin,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }

@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,6 +36,14 @@ func (m *mockConfirmationPayoutService) GetPayoutStatus(ctx context.Context, wit
 
 func (m *mockConfirmationPayoutService) GetHotWalletBalance(ctx context.Context) (map[string]interface{}, error) {
 	return nil, nil
+}
+
+func (m *mockConfirmationPayoutService) CheckPayment(context.Context, uuid.UUID, string) (contracts.ChainCheck, error) {
+	return contracts.ChainCheck{}, nil
+}
+
+func (m *mockConfirmationPayoutService) CheckRefund(context.Context, uuid.UUID) (contracts.ChainCheck, error) {
+	return contracts.ChainCheck{}, nil
 }
 
 func (m *mockConfirmationPayoutService) CountActive(ctx context.Context) (int, error) {

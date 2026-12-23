@@ -39,6 +39,11 @@ type fakeChain struct {
 	signErr      error
 	broadcastErr error
 	receipts     map[string]blockchain.Receipt
+	vault        blockchain.Vault // the one configured now
+	vaultPaid    map[uuid.UUID]blockchain.Vault
+	receiptErr   error
+	vaultErr     error
+	vaultAsOf    time.Time // zero means now
 }
 
 func (c *fakeChain) SignTransfer(context.Context, string, decimal.Decimal) (*blockchain.SignedTx, error) {
@@ -52,8 +57,14 @@ func (c *fakeChain) SignTransfer(context.Context, string, decimal.Decimal) (*blo
 }
 
 func (c *fakeChain) SignPayout(ctx context.Context, req blockchain.PayoutRequest) (*blockchain.SignedTx, error) {
-	return c.SignTransfer(ctx, req.ToAddress, req.NetAmount)
+	tx, err := c.SignTransfer(ctx, req.ToAddress, req.NetAmount)
+	if tx != nil {
+		tx.Vault = c.Vault()
+	}
+	return tx, err
 }
+
+func (c *fakeChain) Vault() blockchain.Vault { return c.vault }
 
 func (c *fakeChain) Broadcast(context.Context, *blockchain.SignedTx) error {
 	c.mu.Lock()
@@ -72,7 +83,18 @@ func (c *fakeChain) GetReceipt(ctx context.Context, hash string) (blockchain.Rec
 		<-ctx.Done()
 		return blockchain.Receipt{}, ctx.Err()
 	}
-	return r, nil
+	return r, c.receiptErr
+}
+
+func (c *fakeChain) VaultPaid(_ context.Context, vault blockchain.Vault, id uuid.UUID, _ int64) (bool, time.Time, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	by, paid := c.vaultPaid[id]
+	paid = paid && by == vault
+	if c.vaultAsOf.IsZero() {
+		return paid, time.Now(), c.vaultErr
+	}
+	return paid, c.vaultAsOf, c.vaultErr
 }
 
 func (c *fakeChain) GetHotWalletBalance(context.Context) (decimal.Decimal, decimal.Decimal, error) {
@@ -125,14 +147,16 @@ func newEnv(t *testing.T) *env {
 			t.Fatal(err)
 		}
 	}
-	chain := &fakeChain{prefix: uuid.NewString()[:8], hang: map[string]bool{}, receipts: map[string]blockchain.Receipt{}}
+	chain := &fakeChain{prefix: uuid.NewString()[:8], hang: map[string]bool{}, receipts: map[string]blockchain.Receipt{}, vault: testVault, vaultPaid: map[uuid.UUID]blockchain.Vault{}}
 	svc := NewPayoutService(repository.NewPayoutRepository(pool), database.NewOutboxRepository(pool), chain,
 		Topics{Status: "status", Notification: "notif"}, 15, 2*time.Hour, logger.NewZapLogger(zap.NewNop())).(*payoutService)
 	return &env{t: t, pool: pool, chain: chain, svc: svc}
 }
 
-func newRequest(email string) *entity.WithdrawalRequestEvent {
-	return &entity.WithdrawalRequestEvent{
+// newRequest seeds the PENDING withdrawal wallet-svc records first and returns the matching request.
+func (e *env) newRequest(email string) *entity.WithdrawalRequestEvent {
+	e.t.Helper()
+	req := &entity.WithdrawalRequestEvent{
 		WithdrawalID:   uuid.New(),
 		TenantID:       uuid.New(),
 		TenantUserID:   uuid.New(),
@@ -143,6 +167,21 @@ func newRequest(email string) *entity.WithdrawalRequestEvent {
 		ReceiveAmount:  decimal.RequireFromString("399.8"),
 		Network:        contracts.NetworkBEP20,
 	}
+	exec := func(sql string, args ...any) {
+		e.t.Helper()
+		if _, err := e.pool.Exec(context.Background(), sql, args...); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	id := req.TenantUserID
+	exec(`INSERT INTO tenants (id, code, name) VALUES ($1::uuid, $1::uuid::text, 'pg')`, req.TenantID)
+	exec(`WITH u AS (INSERT INTO users (email) VALUES ($1::uuid::text || '@pg.test') RETURNING id)
+		INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role) SELECT $1::uuid, $2, id, $1::uuid::text, 'F2' FROM u`, id, req.TenantID)
+	exec(`INSERT INTO wallet_accounts (id, tenant_id, tenant_user_id, currency) VALUES ($1, $2, $1, 'USD')`, id, req.TenantID)
+	exec(`INSERT INTO user_wallets (id, tenant_id, tenant_user_id, wallet_address, status) VALUES ($1, $2, $1, $3, 'ACTIVE')`, id, req.TenantID, req.ToAddress)
+	exec(`INSERT INTO withdrawals (id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee, receive_amount, wallet_address, idempotency_key)
+		VALUES ($1::uuid, $2, $3, $3, $3, $4, $5, $6, $7, $1::uuid::text)`, req.WithdrawalID, req.TenantID, id, req.Amount, req.Fee, req.ReceiveAmount, req.ToAddress)
+	return req
 }
 
 func (e *env) payout(id uuid.UUID) *entity.TrackedPayout {
@@ -185,7 +224,7 @@ func (e *env) events(id uuid.UUID) []string {
 func (e *env) ageBroadcast(id uuid.UUID, age time.Duration) {
 	e.t.Helper()
 	if _, err := e.pool.Exec(context.Background(),
-		`UPDATE payout_transactions SET broadcast_at = now() - $2::interval, updated_at = now() - interval '1 minute' WHERE withdrawal_id = $1`,
+		`UPDATE payout_transactions SET broadcast_at = now() - $2::interval, expires_at = expires_at - $2::interval, updated_at = now() - interval '1 minute' WHERE withdrawal_id = $1`,
 		id, fmt.Sprintf("%d seconds", int(age.Seconds()))); err != nil {
 		e.t.Fatal(err)
 	}
@@ -201,7 +240,7 @@ func wantEvents(t *testing.T, got []string, want ...string) {
 
 func TestPG_RedeliveryNeverSignsTwice(t *testing.T) {
 	e := newEnv(t)
-	req := newRequest("u@x.io")
+	req := e.newRequest("u@x.io")
 	for i := 0; i < 3; i++ {
 		if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err != nil {
 			t.Fatal(err)
@@ -234,7 +273,7 @@ func (r *failLock) Lock(ctx context.Context, id uuid.UUID) (*entity.TrackedPayou
 func TestPG_LostWriteAfterBroadcastIsTrackedNotResent(t *testing.T) {
 	e := newEnv(t)
 	e.svc.repo = &failLock{PayoutRepository: e.svc.repo}
-	req := newRequest("u@x.io")
+	req := e.newRequest("u@x.io")
 
 	if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err == nil {
 		t.Fatal("want error so subscriber retries")
@@ -253,7 +292,7 @@ func TestPG_LostWriteAfterBroadcastIsTrackedNotResent(t *testing.T) {
 
 func TestPG_ConcurrentDeliveriesSendOnce(t *testing.T) {
 	e := newEnv(t)
-	req := newRequest("u@x.io")
+	req := e.newRequest("u@x.io")
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -275,7 +314,7 @@ func TestPG_FailureBeforeSubmissionRefundsWithoutRetry(t *testing.T) {
 	t.Run("sign error", func(t *testing.T) {
 		e := newEnv(t)
 		e.chain.signErr = errors.New("kms unavailable")
-		req := newRequest("u@x.io")
+		req := e.newRequest("u@x.io")
 		if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err != nil {
 			t.Fatalf("FAILED was published, so the message must not be retried: %v", err)
 		}
@@ -289,22 +328,129 @@ func TestPG_FailureBeforeSubmissionRefundsWithoutRetry(t *testing.T) {
 
 	t.Run("rejected by network", func(t *testing.T) {
 		e := newEnv(t)
-		e.chain.broadcastErr = fmt.Errorf("insufficient funds: %w", blockchain.ErrRejected)
-		req := newRequest("u@x.io")
+		e.chain.broadcastErr = errors.New("execution reverted")
+		req := e.newRequest("")
 		if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err != nil {
 			t.Fatal(err)
 		}
-		if p := e.payout(req.WithdrawalID); p.Status != contracts.WithdrawalStatusFailed || p.TxHash == "" {
-			t.Fatalf("payout = %+v", p)
+		e.svc.CheckPendingConfirmations(context.Background())
+		if p := e.payout(req.WithdrawalID); p.Status != contracts.WithdrawalStatusBroadcast || p.TxHash == "" || p.ExpiresAt == nil {
+			t.Fatalf("a signed transfer must stay tracked: %+v", p)
 		}
-		wantEvents(t, e.events(req.WithdrawalID), "status:FAILED")
+		// Another node relayed the very transaction the first one refused.
+		e.chain.mine(e.payout(req.WithdrawalID).TxHash, true)
+		e.svc.CheckPendingConfirmations(context.Background())
+		wantEvents(t, e.events(req.WithdrawalID), "status:BROADCAST", "status:CONFIRMED")
+	})
+}
+
+func TestPG_MissingReceiptRefundsOnlyOnceTheVaultProvesIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		age    time.Duration
+		change func(e *env, id uuid.UUID)
+		want   string
+	}{
+		"expired and unpaid":         {90 * time.Minute, func(*env, uuid.UUID) {}, contracts.WithdrawalStatusFailed},
+		"deadline not reached":       {30 * time.Minute, func(*env, uuid.UUID) {}, contracts.WithdrawalStatusBroadcast},
+		"final block before expiry":  {90 * time.Minute, func(e *env, _ uuid.UUID) { e.chain.vaultAsOf = time.Now().Add(-time.Hour) }, contracts.WithdrawalStatusBroadcast},
+		"vault unreadable":           {90 * time.Minute, func(e *env, _ uuid.UUID) { e.chain.vaultErr = errors.New("rpc down") }, contracts.WithdrawalStatusBroadcast},
+		"vault unreadable for long":  {3 * time.Hour, func(e *env, _ uuid.UUID) { e.chain.vaultErr = errors.New("rpc down") }, contracts.WithdrawalStatusNeedsReview},
+		"paid, receipt pruned":       {90 * time.Minute, func(e *env, id uuid.UUID) { e.chain.vaultPaid[id] = testVault }, contracts.WithdrawalStatusBroadcast},
+		"paid, receipt still pruned": {3 * time.Hour, func(e *env, id uuid.UUID) { e.chain.vaultPaid[id] = testVault }, contracts.WithdrawalStatusNeedsReview},
+		"receipt unreadable":         {90 * time.Minute, func(e *env, _ uuid.UUID) { e.chain.receiptErr = errors.New("rpc down") }, contracts.WithdrawalStatusBroadcast},
+		"receipt long unreadable":    {3 * time.Hour, func(e *env, _ uuid.UUID) { e.chain.receiptErr = errors.New("rpc down") }, contracts.WithdrawalStatusNeedsReview},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			p := e.broadcast("")
+			e.ageBroadcast(p.WithdrawalID, tc.age)
+			tc.change(e, p.WithdrawalID)
+			e.svc.CheckPendingConfirmations(context.Background())
+			if got := e.payout(p.WithdrawalID).Status; got != tc.want {
+				t.Fatalf("status = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// The configured vault may change while payouts of the previous one are unresolved.
+func TestPG_VaultChangeNeverRefundsAPaidPayout(t *testing.T) {
+	ctx := context.Background()
+	expect := func(e *env, id uuid.UUID, status, code string, overridable bool) {
+		e.t.Helper()
+		if got := e.payout(id).Status; got != status {
+			e.t.Fatalf("status = %s, want %s", got, status)
+		}
+		if check, err := e.svc.CheckRefund(ctx, id); err != nil || check.Code != code || check.Overridable != overridable {
+			e.t.Fatalf("refund check = %+v %v, want %q", check, err, code)
+		}
+	}
+	forget := func(e *env, id uuid.UUID) {
+		e.t.Helper()
+		if _, err := e.pool.Exec(ctx, `UPDATE payout_transactions SET vault_address = NULL, chain_id = NULL, expires_at = NULL WHERE withdrawal_id = $1`, id); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+
+	t.Run("paid by the previous vault, receipt pruned", func(t *testing.T) {
+		e := newEnv(t)
+		p := e.broadcast("")
+		if p.VaultAddress != testVault.Address.Hex() || p.ChainID != testVault.ChainID {
+			t.Fatalf("vault not recorded with the hash: %+v", p)
+		}
+		e.chain.vaultPaid[p.WithdrawalID] = testVault
+		e.chain.vault = otherVault
+		for _, rerr := range []error{errors.New("rpc down"), nil} {
+			e.chain.receiptErr = rerr
+			e.ageBroadcast(p.WithdrawalID, 90*time.Minute)
+			e.svc.CheckPendingConfirmations(ctx)
+			expect(e, p.WithdrawalID, contracts.WithdrawalStatusBroadcast, contracts.ChainTransferCanLand, false)
+		}
+		e.ageBroadcast(p.WithdrawalID, 2*time.Hour)
+		e.svc.CheckPendingConfirmations(ctx)
+		expect(e, p.WithdrawalID, contracts.WithdrawalStatusNeedsReview, contracts.ChainTransferPaid, false)
+	})
+	t.Run("unpaid by the previous vault", func(t *testing.T) {
+		e := newEnv(t)
+		p := e.broadcast("")
+		e.chain.vault = otherVault
+		e.ageBroadcast(p.WithdrawalID, 90*time.Minute)
+		e.svc.CheckPendingConfirmations(ctx)
+		expect(e, p.WithdrawalID, contracts.WithdrawalStatusFailed, "", false)
+	})
+	t.Run("another chain", func(t *testing.T) {
+		e := newEnv(t)
+		p := e.broadcast("")
+		e.chain.vault = blockchain.Vault{ChainID: 56, Address: testVault.Address}
+		e.ageBroadcast(p.WithdrawalID, time.Minute)
+		e.svc.CheckPendingConfirmations(ctx)
+		expect(e, p.WithdrawalID, contracts.WithdrawalStatusNeedsReview, contracts.ChainTransferCanLand, false)
+		e.ageBroadcast(p.WithdrawalID, 90*time.Minute)
+		expect(e, p.WithdrawalID, contracts.WithdrawalStatusNeedsReview, contracts.ChainVaultUnverifiable, true)
+	})
+	t.Run("signed before the vault was recorded", func(t *testing.T) {
+		e := newEnv(t)
+		mined, lost, reverted := e.broadcast(""), e.broadcast(""), e.broadcast("")
+		e.chain.mine(mined.TxHash, true)
+		e.chain.mine(reverted.TxHash, false)
+		for _, p := range []*entity.TrackedPayout{mined, lost, reverted} {
+			forget(e, p.WithdrawalID)
+			e.ageBroadcast(p.WithdrawalID, 3*time.Hour)
+		}
+		e.svc.CheckPendingConfirmations(ctx)
+		expect(e, mined.WithdrawalID, contracts.WithdrawalStatusConfirmed, contracts.ChainTransferPaid, false)
+		expect(e, reverted.WithdrawalID, contracts.WithdrawalStatusNeedsReview, contracts.ChainVaultUnverifiable, true)
+		// The timeout may have been longer when it was signed, so only the longest deadline ever used settles it.
+		expect(e, lost.WithdrawalID, contracts.WithdrawalStatusNeedsReview, contracts.ChainTransferCanLand, false)
+		e.ageBroadcast(lost.WithdrawalID, 7*24*time.Hour+time.Minute)
+		expect(e, lost.WithdrawalID, contracts.WithdrawalStatusNeedsReview, contracts.ChainVaultUnverifiable, true)
 	})
 }
 
 func TestPG_UnknownBroadcastOutcomeIsNeverRefunded(t *testing.T) {
 	e := newEnv(t)
 	e.chain.broadcastErr = errors.New("rpc timeout")
-	req := newRequest("u@x.io")
+	req := e.newRequest("u@x.io")
 	if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +462,7 @@ func TestPG_UnknownBroadcastOutcomeIsNeverRefunded(t *testing.T) {
 
 func (e *env) broadcast(email string) *entity.TrackedPayout {
 	e.t.Helper()
-	req := newRequest(email)
+	req := e.newRequest(email)
 	if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err != nil {
 		e.t.Fatal(err)
 	}
@@ -357,10 +503,10 @@ func TestPG_TimeoutAndRevert(t *testing.T) {
 
 	e.svc.CheckPendingConfirmations(context.Background())
 
-	if s := e.payout(stuck.WithdrawalID).Status; s != contracts.WithdrawalStatusNeedsReview {
+	if s := e.payout(stuck.WithdrawalID).Status; s != contracts.WithdrawalStatusFailed {
 		t.Fatalf("stuck = %s", s)
 	}
-	wantEvents(t, e.events(stuck.WithdrawalID), "notif:ADMIN_ALERT", "status:BROADCAST", "status:NEEDS_REVIEW")
+	wantEvents(t, e.events(stuck.WithdrawalID), "status:BROADCAST", "status:FAILED")
 
 	if s := e.payout(reverted.WithdrawalID).Status; s != contracts.WithdrawalStatusFailed {
 		t.Fatalf("reverted = %s", s)
@@ -407,7 +553,7 @@ func TestPG_PollerRecoversStaleSigning(t *testing.T) {
 	e := newEnv(t)
 	realRepo := e.svc.repo
 	e.svc.repo = failLockAlways{realRepo}
-	stale, fresh := newRequest("u@x.io"), newRequest("u@x.io")
+	stale, fresh := e.newRequest("u@x.io"), e.newRequest("u@x.io")
 	for _, req := range []*entity.WithdrawalRequestEvent{stale, fresh} {
 		if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err == nil {
 			t.Fatal("want error")
@@ -526,13 +672,13 @@ func TestPG_SignerLockSerializesReplicas(t *testing.T) {
 
 func TestPG_DailyLimitCountsSignedPayouts(t *testing.T) {
 	e := newEnv(t)
-	e.svc.limits = Limits{MaxPerPayout: decimal.NewFromInt(1000), Daily: decimal.NewFromInt(1000)}
+	e.svc.limits = func() Limits { return Limits{MaxPerPayout: decimal.NewFromInt(1000), Daily: decimal.NewFromInt(1000)} }
 	first := e.broadcast("")  // 400
 	second := e.broadcast("") // 800 total
 	if first.Status != contracts.WithdrawalStatusBroadcast || second.Status != contracts.WithdrawalStatusBroadcast {
 		t.Fatalf("statuses = %s, %s", first.Status, second.Status)
 	}
-	third := newRequest("")
+	third := e.newRequest("")
 	if err := e.svc.ProcessWithdrawalRequest(context.Background(), third); err != nil {
 		t.Fatal(err)
 	}
@@ -542,5 +688,51 @@ func TestPG_DailyLimitCountsSignedPayouts(t *testing.T) {
 	}
 	if signs, _ := e.chain.counts(); signs != 2 {
 		t.Fatalf("signed %d txs, want 2", signs)
+	}
+}
+
+// A forged or stale request must never move money that wallet-svc did not hold.
+func TestPG_RequestMustMatchTheRecordedWithdrawal(t *testing.T) {
+	e := newEnv(t)
+	for name, forge := range map[string]func(r *entity.WithdrawalRequestEvent){
+		"amount": func(r *entity.WithdrawalRequestEvent) {
+			r.Amount, r.ReceiveAmount = decimal.NewFromInt(900), decimal.RequireFromString("899.8")
+		},
+		"address": func(r *entity.WithdrawalRequestEvent) { r.ToAddress = "0x2222222222222222222222222222222222222222" },
+		"tenant":  func(r *entity.WithdrawalRequestEvent) { r.TenantID = uuid.New() },
+		"member":  func(r *entity.WithdrawalRequestEvent) { r.TenantUserID = uuid.New() },
+	} {
+		req := e.newRequest("")
+		tenant, address := req.TenantID, req.ToAddress
+		forge(req)
+		if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err != nil {
+			t.Fatal(name, err)
+		}
+		p := e.payout(req.WithdrawalID)
+		if p.Status != contracts.WithdrawalStatusNeedsReview || p.TxHash != "" || p.TenantID != tenant || p.ToAddress != address {
+			t.Fatalf("%s: payout = %+v", name, p)
+		}
+		wantEvents(t, e.events(req.WithdrawalID), "status:NEEDS_REVIEW", "notif:"+string(contracts.TemplateAdminAlert))
+		if check, err := e.svc.CheckRefund(context.Background(), req.WithdrawalID); check.Code != "" || err != nil {
+			t.Fatalf("%s: nothing was signed, so a refund is safe: %+v %v", name, check, err)
+		}
+	}
+	for _, status := range []string{"PENDING_APPROVAL", "FAILED", "CONFIRMED", ""} {
+		req := e.newRequest("")
+		if status == "" {
+			req.WithdrawalID = uuid.New()
+		} else if _, err := e.pool.Exec(context.Background(), `UPDATE withdrawals SET status = $2 WHERE id = $1`, req.WithdrawalID, status); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err != nil {
+			t.Fatal(status, err)
+		}
+		if _, err := e.svc.repo.FindByID(context.Background(), req.WithdrawalID); !errors.Is(err, repository.ErrPayoutNotFound) {
+			t.Fatalf("%q: claim must be rolled back, got %v", status, err)
+		}
+		wantEvents(t, e.events(req.WithdrawalID), "notif:"+string(contracts.TemplateAdminAlert))
+	}
+	if s, b := e.chain.counts(); s != 0 || b != 0 {
+		t.Fatalf("signs=%d broadcasts=%d, want none", s, b)
 	}
 }

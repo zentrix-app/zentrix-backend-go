@@ -27,11 +27,12 @@ func (m *MockTransactionManager) WithinTransaction(ctx context.Context, fn func(
 
 // MockTenantUserRepository is a mock implementation of repository.TenantUserRepository.
 type MockTenantUserRepository struct {
+	IsActiveFn                func(ctx context.Context, id uuid.UUID) (bool, error)
 	FindByIDFn                func(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error)
 	FindByExternalUUIDFn      func(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error)
 	FindByReferralCodeFn      func(ctx context.Context, tenantID uuid.UUID, referralCode string) (*entity.TenantUser, error)
 	CreateFn                  func(ctx context.Context, user *entity.TenantUser) error
-	UpdateFn                  func(ctx context.Context, user *entity.TenantUser) error
+	PlaceFn                   func(ctx context.Context, user *entity.TenantUser) error
 	FindByUserIDFn            func(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error)
 	FindF0ByTenantFn          func(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error)
 	FindChildrenFn            func(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
@@ -44,6 +45,13 @@ type MockTenantUserRepository struct {
 
 func NewMockTenantUserRepository(rows ...*entity.TenantUser) *MockTenantUserRepository {
 	return &MockTenantUserRepository{Rows: rows}
+}
+
+func (m *MockTenantUserRepository) IsActive(ctx context.Context, id uuid.UUID) (bool, error) {
+	if m.IsActiveFn != nil {
+		return m.IsActiveFn(ctx, id)
+	}
+	return true, nil
 }
 
 func (m *MockTenantUserRepository) FindByID(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error) {
@@ -91,9 +99,9 @@ func (m *MockTenantUserRepository) Create(ctx context.Context, user *entity.Tena
 	return nil
 }
 
-func (m *MockTenantUserRepository) Update(ctx context.Context, user *entity.TenantUser) error {
-	if m.UpdateFn != nil {
-		return m.UpdateFn(ctx, user)
+func (m *MockTenantUserRepository) Place(ctx context.Context, user *entity.TenantUser) error {
+	if m.PlaceFn != nil {
+		return m.PlaceFn(ctx, user)
 	}
 	for i, existing := range m.Rows {
 		if existing.ID == user.ID {
@@ -161,6 +169,15 @@ func (m *MockTenantUserRepository) FindChildrenByParentIDs(ctx context.Context, 
 	return out, nil
 }
 
+// LoadTotals keeps whatever totals the test put on its members.
+func (m *MockTenantUserRepository) LoadTotals(context.Context, ...*entity.TenantUser) error {
+	return nil
+}
+
+func (m *MockTenantUserRepository) LoadViewerIncome(context.Context, *entity.TenantUser, ...*entity.TenantUser) error {
+	return nil
+}
+
 func (m *MockTenantUserRepository) FindUnlinkedByTenant(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error) {
 	if m.FindUnlinkedByTenantFn != nil {
 		return m.FindUnlinkedByTenantFn(ctx, tenantID)
@@ -188,6 +205,46 @@ type MockWalletRepository struct {
 	mu      sync.Mutex
 	Wallets map[uuid.UUID]*entity.WalletAccount // keyed by wallet ID
 	Ledgers []*entity.WalletLedger
+
+	Adjustments []*entity.WalletAdjustment
+}
+
+func (m *MockWalletRepository) ListLedgerPage(ctx context.Context, walletAccountID uuid.UUID, limit, offset int) ([]entity.WalletLedger, int64, error) {
+	rows, err := m.ListLedgers(ctx, walletAccountID, limit, offset)
+	return rows, int64(len(rows)), err
+}
+
+func (m *MockWalletRepository) SetFreeze(_ context.Context, walletID uuid.UUID, f *repository.WalletFreeze) (*entity.WalletAccount, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, ok := m.Wallets[walletID]
+	if !ok {
+		return nil, repository.ErrWalletNotFound
+	}
+	w.Status, w.FrozenReason = entity.WalletStatusActive, nil
+	if f != nil {
+		w.Status, w.FrozenReason = entity.WalletStatusFrozen, &f.Reason
+	}
+	cp := *w
+	return &cp, nil
+}
+
+func (m *MockWalletRepository) FindAdjustment(_ context.Context, tenantID uuid.UUID, idempotencyKey string) (*entity.WalletAdjustment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, a := range m.Adjustments {
+		if a.TenantID == tenantID && a.IdempotencyKey == idempotencyKey {
+			return a, nil
+		}
+	}
+	return nil, nil
+}
+
+func (m *MockWalletRepository) CreateAdjustment(_ context.Context, a *entity.WalletAdjustment) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Adjustments = append(m.Adjustments, a)
+	return nil
 }
 
 // NewMockWalletRepository returns an in-memory wallet repository seeded with wallets.
@@ -482,6 +539,22 @@ func NewMockWalletOtpRepository(otps ...*entity.WalletOtp) *MockWalletOtpReposit
 	return &MockWalletOtpRepository{Otps: otps}
 }
 
+// UsageSince counts every stored code, as if they all belonged to one member.
+func (m *MockWalletOtpRepository) UsageSince(_ context.Context, _, _ uuid.UUID, since time.Time) (repository.OtpUsage, error) {
+	var u repository.OtpUsage
+	for _, o := range m.Otps {
+		if !o.CreatedAt.After(since) {
+			continue
+		}
+		u.Codes++
+		u.FailedAttempts += o.FailedAttempts
+		if u.LastSentAt == nil || o.CreatedAt.After(*u.LastSentAt) {
+			u.LastSentAt = &o.CreatedAt
+		}
+	}
+	return u, nil
+}
+
 func (m *MockWalletOtpRepository) FindLatestActive(ctx context.Context, userWalletID uuid.UUID) (*entity.WalletOtp, error) {
 	if m.FindLatestActiveFn != nil {
 		return m.FindLatestActiveFn(ctx, userWalletID)
@@ -519,6 +592,7 @@ func (m *MockWalletOtpRepository) Update(ctx context.Context, otp *entity.Wallet
 
 // MockWithdrawalRepository is a mock implementation of repository.WithdrawalRepository.
 type MockWithdrawalRepository struct {
+	SumUnapprovedSinceFn   func(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (decimal.Decimal, error)
 	FindByIDFn             func(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error)
 	FindByIDForUpdateFn    func(ctx context.Context, id uuid.UUID) (*entity.Withdrawal, error)
 	FindByIdempotencyKeyFn func(ctx context.Context, tenantID uuid.UUID, key string) (*entity.Withdrawal, error)
@@ -527,6 +601,17 @@ type MockWithdrawalRepository struct {
 	CountByTenantUserIDFn  func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (int64, error)
 	TransitionStatusFn     func(ctx context.Context, id uuid.UUID, from []string, t repository.WithdrawalTransition) error
 	RecordBroadcastFn      func(ctx context.Context, id uuid.UUID, txHash *string, broadcastAt time.Time) error
+}
+
+func (m *MockWithdrawalRepository) HasInFlight(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return false, nil
+}
+
+func (m *MockWithdrawalRepository) SumUnapprovedSince(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (decimal.Decimal, error) {
+	if m.SumUnapprovedSinceFn != nil {
+		return m.SumUnapprovedSinceFn(ctx, tenantID, tenantUserID, since)
+	}
+	return decimal.Zero, nil
 }
 
 func (m *MockWithdrawalRepository) ListByTenantUserID(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error) {
@@ -589,9 +674,9 @@ func (m *MockWithdrawalRepository) RecordBroadcast(ctx context.Context, id uuid.
 type MockTransactionRepository struct {
 	FindByIDFn                  func(ctx context.Context, id uuid.UUID) (*entity.Transaction, error)
 	FindByExternalIDFn          func(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
-	FindClawbackByOriginalIDFn  func(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) (*entity.Transaction, error)
+	ListClawbacksFn             func(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) ([]*entity.Transaction, error)
 	ListByTenantFn              func(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
-	ListByDownlinesFn           func(ctx context.Context, tenantID uuid.UUID, downlineUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	ListByDownlinesFn           func(ctx context.Context, tenantID, viewerID uuid.UUID, scopeUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
 	ListByTenantUserFn          func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
 	ListTradesFilteredFn        func(ctx context.Context, tenantID uuid.UUID, scopeUserIDs []uuid.UUID, allTenant bool, filter repository.TransactionListFilter, limit, offset int) ([]*repository.TransactionWithAccount, int64, error)
 	GetTradingAccountNumberFn   func(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
@@ -599,12 +684,12 @@ type MockTransactionRepository struct {
 	SumClawbackUsdFn            func(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
 	UpdateStatusFn              func(ctx context.Context, id uuid.UUID, status string) error
 	GetPeriodVolumeSumFn        func(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
-	GetPeriodVolumeSumByUsersFn func(ctx context.Context, tenantID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error)
+	GetPeriodVolumeSumByUsersFn func(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 }
 
-func (m *MockTransactionRepository) GetPeriodVolumeSumByUsers(ctx context.Context, tenantID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error) {
+func (m *MockTransactionRepository) GetPeriodVolumeSumByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error) {
 	if m.GetPeriodVolumeSumByUsersFn != nil {
-		return m.GetPeriodVolumeSumByUsersFn(ctx, tenantID, tenantUserIDs, from, to)
+		return m.GetPeriodVolumeSumByUsersFn(ctx, tenantID, viewerID, tenantUserIDs, from, to)
 	}
 	return decimal.Zero, nil
 }
@@ -623,11 +708,15 @@ func (m *MockTransactionRepository) FindByExternalID(ctx context.Context, tenant
 	return nil, repository.ErrTransactionNotFound
 }
 
-func (m *MockTransactionRepository) FindClawbackByOriginalID(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) (*entity.Transaction, error) {
-	if m.FindClawbackByOriginalIDFn != nil {
-		return m.FindClawbackByOriginalIDFn(ctx, tenantID, originalID)
+func (m *MockTransactionRepository) FindByExternalIDForUpdate(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error) {
+	return m.FindByExternalID(ctx, tenantID, externalID)
+}
+
+func (m *MockTransactionRepository) ListClawbacks(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) ([]*entity.Transaction, error) {
+	if m.ListClawbacksFn != nil {
+		return m.ListClawbacksFn(ctx, tenantID, originalID)
 	}
-	return nil, repository.ErrTransactionNotFound
+	return nil, nil
 }
 
 func (m *MockTransactionRepository) ListByTenant(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
@@ -637,9 +726,9 @@ func (m *MockTransactionRepository) ListByTenant(ctx context.Context, tenantID u
 	return nil, nil
 }
 
-func (m *MockTransactionRepository) ListByDownlines(ctx context.Context, tenantID uuid.UUID, downlineUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
+func (m *MockTransactionRepository) ListByDownlines(ctx context.Context, tenantID, viewerID uuid.UUID, scopeUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
 	if m.ListByDownlinesFn != nil {
-		return m.ListByDownlinesFn(ctx, tenantID, downlineUserIDs, limit, offset)
+		return m.ListByDownlinesFn(ctx, tenantID, viewerID, scopeUserIDs, limit, offset)
 	}
 	return nil, nil
 }
@@ -656,6 +745,10 @@ func (m *MockTransactionRepository) ListTradesFiltered(ctx context.Context, tena
 		return m.ListTradesFilteredFn(ctx, tenantID, scopeUserIDs, allTenant, filter, limit, offset)
 	}
 	return []*repository.TransactionWithAccount{}, 0, nil
+}
+
+func (m *MockTransactionRepository) GetBroker(context.Context, uuid.UUID) (code, name string, err error) {
+	return "mock", "Mock Broker", nil
 }
 
 func (m *MockTransactionRepository) GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error) {
@@ -720,6 +813,25 @@ func (m *MockCommissionRepository) FindByTransactionID(ctx context.Context, tran
 		return m.FindByTransactionIDFn(ctx, transactionID)
 	}
 	return nil, nil
+}
+
+// SumSlices derives its answer from FindByTransactionIDFn.
+func (m *MockCommissionRepository) SumSlices(ctx context.Context, transactionIDs, beneficiaryIDs []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) {
+	sums := map[uuid.UUID]decimal.Decimal{}
+	for _, id := range transactionIDs {
+		slices, err := m.FindByTransactionID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range slices {
+			for _, b := range beneficiaryIDs {
+				if c.BeneficiaryTenantUserID == b && c.Role != entity.RoleF0 {
+					sums[id] = sums[id].Add(c.CommissionAmount)
+				}
+			}
+		}
+	}
+	return sums, nil
 }
 
 func (m *MockCommissionRepository) FindOriginalCommissionTransactions(ctx context.Context, originalTxID uuid.UUID) ([]*entity.CommissionTransaction, error) {

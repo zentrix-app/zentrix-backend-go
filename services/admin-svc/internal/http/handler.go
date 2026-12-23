@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/admin-svc/internal/repository"
@@ -26,7 +27,7 @@ const (
 	maxActivity     = 240
 )
 
-// Handler serves read-only admin views of broker-sourced data.
+// Handler serves admin views of broker data and the billing, audit and feature flag APIs.
 type Handler struct {
 	repo *repository.Repository
 	log  logger.Logger
@@ -37,12 +38,29 @@ func NewHandler(repo *repository.Repository, log logger.Logger) *Handler {
 	return &Handler{repo: repo, log: log, now: time.Now}
 }
 
-var errBadParam = errors.New("bad query parameter")
+var (
+	errBadParam = errors.New("bad parameter")
+	errScope    = errors.New("tenant is outside your scope")
+)
+
+// inScope rejects a tenant the caller may not see.
+func inScope(c echo.Context, id uuid.UUID) error {
+	if !adminaccess.From(c).CanAccessTenant(id) {
+		return errScope
+	}
+	return nil
+}
 
 func (h *Handler) fail(c echo.Context, err error) error {
 	switch {
-	case errors.Is(err, errBadParam):
+	case errors.Is(err, errBadParam), errors.Is(err, errBadBody):
 		return response.Error(c, http.StatusBadRequest, err.Error(), err)
+	case errors.Is(err, errScope):
+		return response.Error(c, http.StatusForbidden, err.Error(), err)
+	case errors.Is(err, repository.ErrConflict):
+		return response.Error(c, http.StatusConflict, err.Error(), err)
+	case errors.Is(err, repository.ErrInvalid):
+		return response.Error(c, http.StatusUnprocessableEntity, err.Error(), err)
 	case errors.Is(err, repository.ErrNotFound):
 		return response.Error(c, http.StatusNotFound, "not found", err)
 	}
@@ -57,16 +75,21 @@ func badParam(name, value string) error {
 // filter parses tenant_id, from, to, status, type, role, symbol, search, latest, page and page_size.
 func (h *Handler) filter(c echo.Context) (repository.Filter, int, error) {
 	f := repository.Filter{
-		Status: strings.ToUpper(c.QueryParam("status")),
-		Type:   strings.ToUpper(c.QueryParam("type")),
-		Role:   strings.ToUpper(c.QueryParam("role")),
-		Symbol: strings.ToUpper(c.QueryParam("symbol")),
-		Search: strings.TrimSpace(c.QueryParam("search")),
+		// Nil access yields an empty allow list, so a route mounted without the middleware shows nothing
+		Tenants: adminaccess.From(c).TenantFilter(),
+		Status:  strings.ToUpper(c.QueryParam("status")),
+		Type:    strings.ToUpper(c.QueryParam("type")),
+		Role:    strings.ToUpper(c.QueryParam("role")),
+		Symbol:  strings.ToUpper(c.QueryParam("symbol")),
+		Search:  strings.TrimSpace(c.QueryParam("search")),
 	}
 	if v := c.QueryParam("tenant_id"); v != "" {
 		id, err := uuid.Parse(v)
 		if err != nil {
 			return f, 0, badParam("tenant_id", v)
+		}
+		if err := inScope(c, id); err != nil {
+			return f, 0, err
 		}
 		f.TenantID = &id
 	}
@@ -156,7 +179,11 @@ func (h *Handler) ListTenants(c echo.Context) error {
 	if err != nil {
 		return h.fail(c, err)
 	}
-	list, err := h.repo.ListTenants(c.Request().Context(), days, h.now())
+	f, _, err := h.filter(c)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	list, err := h.repo.ListTenants(c.Request().Context(), f.Scope(), days, h.now())
 	if err != nil {
 		return h.fail(c, err)
 	}
@@ -168,6 +195,9 @@ func (h *Handler) GetTenant(c echo.Context) error {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return h.fail(c, badParam("id", c.Param("id")))
+	}
+	if err := inScope(c, id); err != nil {
+		return h.fail(c, err)
 	}
 	days, err := intParam(c, "days", defaultWindowDays, 1, maxWindowDays)
 	if err != nil {
@@ -253,7 +283,7 @@ func (h *Handler) Analytics(c echo.Context) error {
 	if err != nil {
 		return h.fail(c, err)
 	}
-	a, err := h.repo.AnalyticsFacts(c.Request().Context(), from, to)
+	a, err := h.repo.AnalyticsFacts(c.Request().Context(), f.Scope(), from, to)
 	if err != nil {
 		return h.fail(c, err)
 	}
@@ -270,7 +300,7 @@ func (h *Handler) ListAgents(c echo.Context) error {
 	if err != nil {
 		return h.fail(c, err)
 	}
-	list, err := h.repo.ListAgents(c.Request().Context(), f.TenantID, from, to)
+	list, err := h.repo.ListAgents(c.Request().Context(), f.Scope(), from, to)
 	if err != nil {
 		return h.fail(c, err)
 	}
@@ -283,7 +313,11 @@ func (h *Handler) Activity(c echo.Context) error {
 	if err != nil {
 		return h.fail(c, err)
 	}
-	a, err := h.repo.Activity(c.Request().Context(), minutes, h.now())
+	f, _, err := h.filter(c)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	a, err := h.repo.Activity(c.Request().Context(), f.Scope(), minutes, h.now())
 	if err != nil {
 		return h.fail(c, err)
 	}

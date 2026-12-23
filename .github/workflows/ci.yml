@@ -41,7 +41,7 @@ jobs:
       pull-requests: read
     outputs:
       core: ${{ steps.filter.outputs.core }}
-      money_services: ${{ steps.filter.outputs.core == 'true' || steps.filter.outputs.migrations == 'true' || steps.filter.outputs.auth == 'true' || steps.filter.outputs.wallet == 'true' || steps.filter.outputs.payout == 'true' || steps.filter.outputs.admin == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v'))) }}
+      money_services: ${{ steps.filter.outputs.core == 'true' || steps.filter.outputs.migrations == 'true' || steps.filter.outputs.auth == 'true' || steps.filter.outputs.wallet == 'true' || steps.filter.outputs.payout == 'true' || steps.filter.outputs.admin == 'true' || steps.filter.outputs.ai == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v'))) }}
       full_run: ${{ steps.filter.outputs.core == 'true' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v'))) }}
     steps:
       - name: Checkout repository
@@ -68,6 +68,8 @@ jobs:
               - 'services/notification-svc/**'
             admin:
               - 'services/admin-svc/**'
+            ai:
+              - 'services/ai-svc/**'
             server:
               - 'cmd/server/**'
             migrate:
@@ -173,6 +175,15 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -205,6 +216,7 @@ jobs:
       - name: Run Real-Postgres Integration Tests (Race Detector)
         env:
           PG_TEST_DSN: "postgres://admin:adminpassword@localhost:5432/zentrix_test?sslmode=disable"
+          AUTH_REDIS_TEST_ADDR: "localhost:6379"
         run: |
           make test-pg PG_TEST_DSN="$PG_TEST_DSN" RACE_FLAG="-race"
 

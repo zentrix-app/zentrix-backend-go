@@ -132,6 +132,17 @@ func (m *MockUserRepository) Create(ctx context.Context, user *entity.User) erro
 	return nil
 }
 
+// RecordLogin updates only what the real query updates.
+func (m *MockUserRepository) RecordLogin(_ context.Context, id uint64, at time.Time, emailVerified bool) error {
+	for _, r := range m.Rows {
+		if r.ID == id {
+			r.LastLoginAt = &at
+			r.EmailVerified = r.EmailVerified || emailVerified
+		}
+	}
+	return nil
+}
+
 func (m *MockUserRepository) Update(ctx context.Context, user *entity.User) error {
 	if m.UpdateFn != nil {
 		return m.UpdateFn(ctx, user)
@@ -231,6 +242,33 @@ func (m *MockAdminRepository) Create(ctx context.Context, admin *entity.Admin) e
 	return nil
 }
 
+func (m *MockAdminRepository) unchanged(admin *entity.Admin) *entity.Admin {
+	for _, r := range m.Rows {
+		sameCutoff := r.SessionsRevokedAt == admin.SessionsRevokedAt ||
+			(r.SessionsRevokedAt != nil && admin.SessionsRevokedAt != nil && r.SessionsRevokedAt.Equal(*admin.SessionsRevokedAt))
+		if r.ID == admin.ID && r.Status == entity.AdminStatusActive && r.PasswordHash == admin.PasswordHash && sameCutoff {
+			return r
+		}
+	}
+	return nil
+}
+
+func (m *MockAdminRepository) TouchLogin(_ context.Context, admin *entity.Admin, at time.Time) error {
+	r := m.unchanged(admin)
+	if r == nil {
+		return repository.ErrAdminNotFound
+	}
+	r.LastLoginAt = &at
+	return nil
+}
+
+func (m *MockAdminRepository) ConfirmActive(_ context.Context, admin *entity.Admin) error {
+	if m.unchanged(admin) == nil {
+		return repository.ErrAdminNotFound
+	}
+	return nil
+}
+
 func (m *MockAdminRepository) Update(ctx context.Context, admin *entity.Admin) error {
 	if m.UpdateFn != nil {
 		return m.UpdateFn(ctx, admin)
@@ -304,6 +342,27 @@ func (m *MockTenantRepository) FindByID(ctx context.Context, id uuid.UUID) (*ent
 		}
 	}
 	return nil, repository.ErrTenantNotFound
+}
+
+func (m *MockTenantRepository) ConfirmUnchanged(_ context.Context, t *entity.Tenant) error {
+	for _, r := range m.Rows {
+		sameCutoff := (r.SessionsRevokedAt == nil && t.SessionsRevokedAt == nil) ||
+			(r.SessionsRevokedAt != nil && t.SessionsRevokedAt != nil && r.SessionsRevokedAt.Equal(*t.SessionsRevokedAt))
+		if r.ID == t.ID && r.Status == entity.TenantStatusActive && r.SsoIssuer == t.SsoIssuer && r.SsoClientID == t.SsoClientID && sameCutoff {
+			return nil
+		}
+	}
+	return repository.ErrTenantChanged
+}
+
+func (m *MockTenantRepository) ActiveSSOCodes(context.Context) ([]string, error) {
+	var codes []string
+	for _, r := range m.Rows {
+		if r.Status == entity.TenantStatusActive && r.SsoIssuer != "" && r.SsoClientID != "" {
+			codes = append(codes, strings.ToLower(r.Code))
+		}
+	}
+	return codes, nil
 }
 
 func (m *MockTenantRepository) Create(ctx context.Context, tenant *entity.Tenant) error {
@@ -405,6 +464,7 @@ func (m *MockTenantUserRepository) FindProfileByID(ctx context.Context, id uuid.
 		UserID:           tu.UserID,
 		ExternalUserUUID: tu.ExternalUserUUID,
 		Role:             tu.Role,
+		DisplayName:      tu.DisplayName,
 	}, nil
 }
 
@@ -446,7 +506,16 @@ func (m *MockTenantUserRepository) Create(ctx context.Context, tu *entity.Tenant
 	return nil
 }
 
-func (m *MockTenantUserRepository) CreateMembership(ctx context.Context, user *entity.User, membership *entity.TenantUser) error {
+func (m *MockTenantUserRepository) SetDisplayName(_ context.Context, id uuid.UUID, name string) error {
+	for _, r := range m.Rows {
+		if r.ID == id {
+			r.DisplayName = name
+		}
+	}
+	return nil
+}
+
+func (m *MockTenantUserRepository) CreateMembership(ctx context.Context, _ *entity.Tenant, user *entity.User, membership *entity.TenantUser) error {
 	if m.CreateMembershipFn != nil {
 		return m.CreateMembershipFn(ctx, user, membership)
 	}

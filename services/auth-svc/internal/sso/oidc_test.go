@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -39,7 +40,8 @@ type fakeIdP struct {
 	mu        sync.Mutex
 	challenge string
 	nonce     string
-	claims    jwt.MapClaims // overrides merged into the id_token
+	claims    jwt.MapClaims  // overrides merged into the id_token
+	metadata  map[string]any // overrides merged into the discovery document
 }
 
 func newFakeIdP(t *testing.T) *fakeIdP {
@@ -61,13 +63,15 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 func (i *fakeIdP) issuer() string { return i.server.URL }
 
 func (i *fakeIdP) discovery(w http.ResponseWriter, _ *http.Request) {
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	doc := map[string]any{
 		"issuer":                                i.issuer(),
 		"authorization_endpoint":                i.issuer() + "/authorize",
 		"token_endpoint":                        i.issuer() + "/token",
 		"jwks_uri":                              i.issuer() + "/jwks",
 		"id_token_signing_alg_values_supported": []string{"RS256"},
-	})
+	}
+	maps.Copy(doc, i.metadata)
+	_ = json.NewEncoder(w).Encode(doc)
 }
 
 func (i *fakeIdP) jwks(w http.ResponseWriter, _ *http.Request) {
@@ -165,7 +169,11 @@ func newTestClient(t *testing.T) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewClient(c, Config{AllowedRedirectURIs: []string{testRedirect}})
+	client, err := NewClient(c, Config{AllowedRedirectURIs: []string{testRedirect}, AllowPrivateHosts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
 }
 
 func testTenant(idp *fakeIdP) Tenant {
@@ -184,7 +192,7 @@ func TestLoginHappyPath(t *testing.T) {
 	}
 	state := idp.authorize(t, authURL)
 
-	ident, err := client.Exchange(ctx, tenant, testCode, state, ticket)
+	ident, err := client.Exchange(ctx, tenant, testCode, state, ticket, "")
 	if err != nil {
 		t.Fatalf("exchange: %v", err)
 	}
@@ -223,6 +231,23 @@ func TestExchangeRejections(t *testing.T) {
 		{
 			name:    "ticket issued for another tenant",
 			mutate:  func(_ *fakeIdP, _ *Client, tenant *Tenant, _, _ *string) { tenant.ID = "t-xm" },
+			wantErr: ErrInvalidTicket,
+		},
+		{
+			name:    "ticket issued under another issuer",
+			mutate:  func(_ *fakeIdP, _ *Client, tenant *Tenant, _, _ *string) { tenant.Issuer = newFakeIdP(t).issuer() },
+			wantErr: ErrInvalidTicket,
+		},
+		{
+			name:    "ticket issued under another client id",
+			mutate:  func(_ *fakeIdP, _ *Client, tenant *Tenant, _, _ *string) { tenant.ClientID = "other-client" },
+			wantErr: ErrInvalidTicket,
+		},
+		{
+			name: "ticket for a callback now reserved for another tenant",
+			mutate: func(_ *fakeIdP, client *Client, _ *Tenant, _, _ *string) {
+				client.redirects, _ = parseRedirects([]string{"xm=" + testRedirect})
+			},
 			wantErr: ErrInvalidTicket,
 		},
 		{
@@ -277,7 +302,7 @@ func TestExchangeRejections(t *testing.T) {
 			state := idp.authorize(t, authURL)
 
 			tc.mutate(idp, client, &tenant, &state, &ticket)
-			if _, err := client.Exchange(ctx, tenant, testCode, state, ticket); !errors.Is(err, tc.wantErr) {
+			if _, err := client.Exchange(ctx, tenant, testCode, state, ticket, ""); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("want %v, got %v", tc.wantErr, err)
 			}
 		})
@@ -288,6 +313,93 @@ func TestParseBoolClaim(t *testing.T) {
 	for raw, want := range map[string]bool{`true`: true, `"true"`: true, `false`: false, `"no"`: false, ``: false} {
 		if got := parseBoolClaim(json.RawMessage(raw)); got != want {
 			t.Errorf("%q: got %v", raw, got)
+		}
+	}
+}
+
+func TestAuthorizeRejectsUnsafeEndpoints(t *testing.T) {
+	const js = "javascript://broker.example/%0aalert(document.cookie)"
+	for _, endpoint := range []string{"authorization_endpoint", "token_endpoint", "jwks_uri"} {
+		for _, bad := range []string{js, "ftp://broker.example/x", "/relative", ""} {
+			idp := newFakeIdP(t)
+			idp.metadata = map[string]any{endpoint: bad}
+			if authURL, _, err := newTestClient(t).Authorize(context.Background(), testTenant(idp), testRedirect); err == nil {
+				t.Errorf("%s %q accepted: %s", endpoint, bad, authURL)
+			}
+		}
+	}
+	// Outside local even the issuer's own http endpoints are refused.
+	idp := newFakeIdP(t)
+	client := newTestClient(t)
+	client.private = false
+	if _, _, err := client.Authorize(context.Background(), testTenant(idp), testRedirect); err == nil {
+		t.Error("http endpoints accepted outside local")
+	}
+}
+
+func TestExchangeChecksResponseIssuer(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		advertised bool
+		iss        func(issuer string) string
+		ok         bool
+	}{
+		{"not advertised, absent", false, func(string) string { return "" }, true},
+		{"not advertised, right", false, func(i string) string { return i }, true},
+		{"not advertised, wrong", false, func(string) string { return "https://evil.example" }, false},
+		{"advertised, right", true, func(i string) string { return i }, true},
+		{"advertised, absent", true, func(string) string { return "" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			idp, client, ctx := newFakeIdP(t), newTestClient(t), context.Background()
+			idp.metadata = map[string]any{"authorization_response_iss_parameter_supported": tc.advertised}
+			authURL, ticket, err := client.Authorize(ctx, testTenant(idp), testRedirect)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.Exchange(ctx, testTenant(idp), testCode, idp.authorize(t, authURL), ticket, tc.iss(idp.issuer()))
+			if tc.ok != (err == nil) || (!tc.ok && !errors.Is(err, ErrIssuerMismatch)) {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
+
+func TestRedirectBinding(t *testing.T) {
+	r, err := parseRedirects([]string{"https://app.example/cb", "http://localhost:3000/cb", "XM=https://xm.example/cb?a=b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		code, uri string
+		want      bool
+	}{
+		{"sim", "https://app.example/cb", true},
+		{"sim", "http://localhost:3000/cb", true},
+		{"sim", "https://xm.example/cb?a=b", false},
+		{"xm", "https://xm.example/cb?a=b", true},
+		{"xm", "https://app.example/cb", false},
+		{"", "https://xm.example/cb?a=b", false},
+	} {
+		if got := r.allows(tc.code, tc.uri); got != tc.want {
+			t.Errorf("%s at %s = %v", tc.code, tc.uri, got)
+		}
+	}
+	c := &Client{redirects: r}
+	if got := c.SharedWith("sim", []string{"sim", "xm"}); got != nil {
+		t.Errorf("sim shares with %v", got)
+	}
+	if got := c.SharedWith("sim", []string{"exness", "sim", "xm"}); len(got) != 1 || got[0] != "exness" {
+		t.Errorf("sim shares with %v", got)
+	}
+	for _, bad := range [][]string{
+		{"https://app.example/cb", "xm=https://APP.example:443/xm/cb"},
+		{"a=https://app.example/a", "b=https://app.example/b"},
+		{"xm=javascript:alert(1)"},
+		{"not a url"},
+	} {
+		if _, err := parseRedirects(bad); err == nil {
+			t.Errorf("%v accepted", bad)
 		}
 	}
 }

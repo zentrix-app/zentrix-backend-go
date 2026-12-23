@@ -89,10 +89,10 @@ func TestMockTenantUserRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected custom error on Create override, got %v", err)
 	}
 
-	repo.UpdateFn = func(_ context.Context, user *entity.TenantUser) error {
+	repo.PlaceFn = func(_ context.Context, user *entity.TenantUser) error {
 		return customErr
 	}
-	if err := repo.Update(ctx, baseUser); !errors.Is(err, customErr) {
+	if err := repo.Place(ctx, baseUser); !errors.Is(err, customErr) {
 		t.Fatalf("expected custom error on Update override, got %v", err)
 	}
 
@@ -185,7 +185,7 @@ func TestMockTenantUserRepository_SliceBackedMutations(t *testing.T) {
 
 	updatedCode := "UPDATED102"
 	u2.ReferralCode = &updatedCode
-	if err := repo.Update(ctx, u2); err != nil {
+	if err := repo.Place(ctx, u2); err != nil {
 		t.Fatalf("Update failed: %v", err)
 	}
 	if u2Ref, err := repo.FindByReferralCode(ctx, tenantID, "updated102"); err != nil || u2Ref.ID != u2ID {

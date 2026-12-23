@@ -284,3 +284,26 @@ func TestParseRefreshToken(t *testing.T) {
 		t.Fatalf("token without jti err = %v, want ErrInvalidToken", err)
 	}
 }
+
+func TestIssuedAtIsExposed(t *testing.T) {
+	m := newTestManager(t)
+	id := uuid.NewString()
+	before := time.Now().Truncate(time.Second)
+	access, _ := m.GenerateAdminAccessToken(id, "OPERATOR")
+	refresh, _ := m.GenerateAdminRefreshToken(id, "OPERATOR")
+	caller, err := m.ExtractCaller(access)
+	if err != nil || caller.IssuedAt.Before(before) || caller.IssuedAt.After(time.Now()) {
+		t.Fatalf("access: %+v, %v", caller, err)
+	}
+	rc, err := m.ParseRefreshToken(refresh)
+	if err != nil || rc.IssuedAt.Before(before) || rc.IssuedAt.After(time.Now()) {
+		t.Fatalf("refresh: %+v, %v", rc, err)
+	}
+
+	noIAT := signRaw(t, jwt.SigningMethodRS256, testKey, jwt.MapClaims{
+		"admin_id": id, "token_type": TokenTypeAdminAccess, "iss": "zentrix-key", "exp": time.Now().Add(time.Minute).Unix(),
+	})
+	if caller, err := m.ExtractCaller(noIAT); err != nil || !caller.IssuedAt.IsZero() {
+		t.Fatalf("no iat: %+v, %v", caller, err)
+	}
+}

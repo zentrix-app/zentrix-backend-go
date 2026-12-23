@@ -7,36 +7,33 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
 const (
-	queryWithdrawalFindByID = `
-		SELECT id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
+	withdrawalColumns = `id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
 		       receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
 		       requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
-		       reviewed_by, created_at, updated_at
+		       reviewed_by, created_at, updated_at, approved_by, approved_at, source, requested_by_admin`
+
+	queryWithdrawalFindByID = `
+		SELECT ` + withdrawalColumns + `
 		FROM withdrawals
 		WHERE id = $1
 		LIMIT 1
 	`
 
 	queryWithdrawalFindByIDForUpdate = `
-		SELECT id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
-		       receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
-		       requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
-		       reviewed_by, created_at, updated_at
+		SELECT ` + withdrawalColumns + `
 		FROM withdrawals
 		WHERE id = $1
 		FOR UPDATE
 	`
 
 	queryWithdrawalFindByIdempotencyKey = `
-		SELECT id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
-		       receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
-		       requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
-		       reviewed_by, created_at, updated_at
+		SELECT ` + withdrawalColumns + `
 		FROM withdrawals
 		WHERE tenant_id = $1 AND idempotency_key = $2
 		LIMIT 1
@@ -47,8 +44,8 @@ const (
 			id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
 			receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
 			requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
-			reviewed_by, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+			reviewed_by, created_at, updated_at, source, requested_by_admin
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 		RETURNING requested_at, created_at, updated_at
 	`
 
@@ -60,6 +57,8 @@ const (
 		    confirmed_block = COALESCE($4, confirmed_block),
 		    completed_at = COALESCE($5, completed_at),
 		    reviewed_by = COALESCE($10, reviewed_by),
+		    approved_by = COALESCE($11, approved_by),
+		    approved_at = COALESCE($12, approved_at),
 		    updated_at = $6
 		WHERE id = $7 AND status = ANY($8)
 	`
@@ -71,10 +70,7 @@ const (
 	`
 
 	queryWithdrawalListByTenantUser = `
-		SELECT id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee,
-		       receive_amount, network, wallet_address, status, tx_hash, idempotency_key,
-		       requested_at, broadcast_at, confirmed_block, completed_at, failure_reason,
-		       reviewed_by, created_at, updated_at
+		SELECT ` + withdrawalColumns + `
 		FROM withdrawals
 		WHERE tenant_id = $1 AND tenant_user_id = $2
 		ORDER BY requested_at DESC
@@ -85,6 +81,16 @@ const (
 		SELECT COUNT(*)
 		FROM withdrawals
 		WHERE tenant_id = $1 AND tenant_user_id = $2
+	`
+
+	queryWithdrawalHasInFlight = `
+		SELECT EXISTS (SELECT 1 FROM withdrawals WHERE tenant_id = $1 AND tenant_user_id = $2 AND status = ANY($3))
+	`
+
+	queryWithdrawalSumUnapprovedSince = `
+		SELECT COALESCE(SUM(amount), 0)
+		FROM withdrawals
+		WHERE tenant_id = $1 AND tenant_user_id = $2 AND requested_at >= $3 AND status <> $4 AND approved_by IS NULL
 	`
 )
 
@@ -112,6 +118,10 @@ func scanWithdrawal(s rowScanner) (*entity.Withdrawal, error) {
 		&w.ReviewedBy,
 		&w.CreatedAt,
 		&w.UpdatedAt,
+		&w.ApprovedBy,
+		&w.ApprovedAt,
+		&w.Source,
+		&w.RequestedByAdmin,
 	); err != nil {
 		return nil, err
 	}
@@ -127,6 +137,8 @@ type WithdrawalTransition struct {
 	ConfirmedBlock     *int64
 	CompletedAt        *time.Time
 	ReviewedBy         *uuid.UUID
+	ApprovedBy         *uuid.UUID
+	ApprovedAt         *time.Time
 }
 
 type WithdrawalRepository interface {
@@ -139,6 +151,10 @@ type WithdrawalRepository interface {
 	ListByTenantUserID(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, error)
 	// CountByTenantUserID returns total withdrawal count for pagination metadata.
 	CountByTenantUserID(ctx context.Context, tenantID, tenantUserID uuid.UUID) (int64, error)
+	// HasInFlight reports a withdrawal that is not CONFIRMED or FAILED yet.
+	HasInFlight(ctx context.Context, tenantID, tenantUserID uuid.UUID) (bool, error)
+	// SumUnapprovedSince totals withdrawals requested since then, without FAILED ones and those an admin approved.
+	SumUnapprovedSince(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (decimal.Decimal, error)
 	// TransitionStatus applies t only if the current status is in from, else ErrWithdrawalStateConflict.
 	TransitionStatus(ctx context.Context, id uuid.UUID, from []string, t WithdrawalTransition) error
 	RecordBroadcast(ctx context.Context, id uuid.UUID, txHash *string, broadcastAt time.Time) error
@@ -201,6 +217,9 @@ func (r *withdrawalRepository) Create(ctx context.Context, w *entity.Withdrawal)
 		w.CreatedAt = now
 	}
 	w.UpdatedAt = now
+	if w.Source == "" {
+		w.Source = entity.WithdrawalSourceManual
+	}
 
 	return executor.QueryRow(ctx, queryWithdrawalCreate,
 		w.ID,
@@ -224,6 +243,8 @@ func (r *withdrawalRepository) Create(ctx context.Context, w *entity.Withdrawal)
 		w.ReviewedBy,
 		w.CreatedAt,
 		w.UpdatedAt,
+		w.Source,
+		w.RequestedByAdmin,
 	).Scan(&w.RequestedAt, &w.CreatedAt, &w.UpdatedAt)
 }
 
@@ -271,11 +292,25 @@ func (r *withdrawalRepository) CountByTenantUserID(ctx context.Context, tenantID
 	return total, nil
 }
 
+func (r *withdrawalRepository) HasInFlight(ctx context.Context, tenantID, tenantUserID uuid.UUID) (bool, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	var found bool
+	err := executor.QueryRow(ctx, queryWithdrawalHasInFlight, tenantID, tenantUserID, entity.InFlightWithdrawalStatuses).Scan(&found)
+	return found, err
+}
+
+func (r *withdrawalRepository) SumUnapprovedSince(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (decimal.Decimal, error) {
+	var total decimal.Decimal
+	err := database.ResolveExecutor(ctx, r.db, nil).
+		QueryRow(ctx, queryWithdrawalSumUnapprovedSince, tenantID, tenantUserID, since, entity.WithdrawalStatusFailed).Scan(&total)
+	return total, err
+}
+
 func (r *withdrawalRepository) TransitionStatus(ctx context.Context, id uuid.UUID, from []string, t WithdrawalTransition) error {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	tag, err := executor.Exec(ctx, queryWithdrawalTransitionStatus,
 		t.Status, t.TxHash, t.FailureReason, t.ConfirmedBlock, t.CompletedAt, time.Now().UTC(), id, from,
-		t.ClearFailureReason, t.ReviewedBy)
+		t.ClearFailureReason, t.ReviewedBy, t.ApprovedBy, t.ApprovedAt)
 	if err != nil {
 		return err
 	}

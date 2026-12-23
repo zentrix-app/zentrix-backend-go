@@ -9,9 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
 	coreConfig "github.com/zentrix-app/zentrix-backend-go/pkg/core/config"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
@@ -20,6 +21,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/useraccess"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/http"
@@ -27,6 +29,9 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/worker"
 )
+
+// vaultLimitsRefresh bounds how long a limit changed by the vault admin goes unnoticed.
+const vaultLimitsRefresh = time.Minute
 
 // Module is the payout bounded context: signing withdrawals and tracking on-chain confirmations.
 type Module struct {
@@ -40,6 +45,7 @@ type Module struct {
 	sub        messaging.Subscriber
 	jwtManager *security.JWTManager
 	payoutSvc  service.PayoutService
+	limits     *service.VaultLimits
 
 	payoutWorker *worker.PayoutWorker
 	outboxWorker *database.OutboxWorker
@@ -125,7 +131,8 @@ func New(opts ...Option) (*Module, error) {
 		logger.String("env", cfg.Environment),
 	)
 
-	limits := service.Limits{MaxPerPayout: cfg.Blockchain.MaxPayout(), Daily: cfg.Blockchain.DailyLimit()}
+	configured := service.Limits{MaxPerPayout: cfg.Blockchain.MaxPayout(), Daily: cfg.Blockchain.DailyLimit()}
+	limits := service.NewVaultLimits(configured, nil, appLogger)
 	var chainClient blockchain.ChainClient
 	if opt.chainClient != nil {
 		chainClient = opt.chainClient
@@ -144,10 +151,9 @@ func New(opts ...Option) (*Module, error) {
 		if err != nil {
 			return nil, fmt.Errorf("init bsc chain client: %w", err)
 		}
-		if bsc.VaultAddress() != (common.Address{}) {
-			if limits, err = clampToVault(bsc, limits, appLogger); err != nil {
-				return nil, err
-			}
+		limits = service.NewVaultLimits(configured, bsc.VaultLimits, appLogger)
+		if err := limits.Refresh(context.Background()); err != nil {
+			return nil, err
 		}
 		chainClient = bsc
 		appLogger.Info("using real BSC Chain Client",
@@ -223,7 +229,7 @@ func New(opts ...Option) (*Module, error) {
 		cfg.Blockchain.RequiredConfirmations,
 		cfg.Blockchain.TimeoutDuration(),
 		appLogger,
-		service.WithLimits(limits),
+		service.WithLimitsFunc(limits.Current),
 		service.WithMetrics(metrics),
 	)
 
@@ -238,6 +244,7 @@ func New(opts ...Option) (*Module, error) {
 		sub:          sub,
 		jwtManager:   jwtManager,
 		payoutSvc:    payoutSvc,
+		limits:       limits,
 		payoutWorker: worker.NewPayoutWorker(sub, payoutSvc, cfg.Events.Topics.Request, cfg.Events.GroupID, appLogger),
 		outboxWorker: database.NewOutboxWorker(contracts.ServicePayout, outboxRepo, pub, metrics, appLogger, time.Second),
 		notifyWorker: database.NewOutboxWorker(service.NotificationOutboxService, outboxRepo, pub, metrics, appLogger, time.Second),
@@ -245,28 +252,17 @@ func New(opts ...Option) (*Module, error) {
 	}, nil
 }
 
-// clampToVault lowers the configured caps to the vault's on-chain limits so no payout is signed to revert.
-func clampToVault(bsc *blockchain.BscChainClient, l service.Limits, log logger.Logger) (service.Limits, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	maxPayout, daily, err := bsc.VaultLimits(ctx)
-	if err != nil {
-		return l, fmt.Errorf("read vault payout limits: %w", err)
-	}
-	if !maxPayout.IsPositive() || !daily.IsPositive() {
-		return l, fmt.Errorf("vault reports non-positive payout limits (max %s, daily %s)", maxPayout, daily)
-	}
-	if maxPayout.LessThan(l.MaxPerPayout) {
-		log.Warn("configured max payout exceeds the vault limit, using the vault value",
-			logger.String("configured", l.MaxPerPayout.String()), logger.String("vault", maxPayout.String()))
-		l.MaxPerPayout = maxPayout
-	}
-	if daily.LessThan(l.Daily) {
-		log.Warn("configured daily payout limit exceeds the vault limit, using the vault value",
-			logger.String("configured", l.Daily.String()), logger.String("vault", daily.String()))
-		l.Daily = daily
-	}
-	return l, nil
+// MaxPayoutAmount is the largest gross withdrawal payout-svc will sign right now (config clamped to the vault).
+func (m *Module) MaxPayoutAmount() decimal.Decimal { return m.limits.Current().MaxPerPayout }
+
+// CheckRefund tells whether an admin may refund a withdrawal in review; see service.PayoutService.
+func (m *Module) CheckRefund(ctx context.Context, withdrawalID uuid.UUID) (contracts.ChainCheck, error) {
+	return m.payoutSvc.CheckRefund(ctx, withdrawalID)
+}
+
+// CheckPayment tells whether a transaction paid a withdrawal; see service.PayoutService.
+func (m *Module) CheckPayment(ctx context.Context, withdrawalID uuid.UUID, txHash string) (contracts.ChainCheck, error) {
+	return m.payoutSvc.CheckPayment(ctx, withdrawalID, txHash)
 }
 
 func (m *Module) Name() string { return "payout" }
@@ -281,7 +277,7 @@ func (m *Module) ServerConfig() app.Config {
 }
 
 func (m *Module) Mount(e *echo.Echo) {
-	http.SetupRoutes(e, m.payoutSvc, m.cfg.Blockchain.Mode, m.log, m.jwtManager)
+	http.SetupRoutes(e, m.payoutSvc, m.cfg.Blockchain.Mode, m.log, m.jwtManager, useraccess.Callers(m.pool))
 	e.GET("/metrics", m.metrics.Handler)
 }
 
@@ -299,6 +295,7 @@ func (m *Module) Start(ctx context.Context) error {
 	m.outboxWorker.Start(ctx)
 	m.notifyWorker.Start(ctx)
 	m.confWorker.Start(ctx)
+	m.limits.Start(ctx, vaultLimitsRefresh)
 	return nil
 }
 
@@ -307,6 +304,7 @@ func (m *Module) Stop(context.Context) error {
 	if m.stopConsume != nil {
 		m.stopConsume()
 	}
+	m.limits.Stop()
 	m.confWorker.Stop()
 	m.outboxWorker.Stop()
 	m.notifyWorker.Stop()

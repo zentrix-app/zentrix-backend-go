@@ -11,6 +11,8 @@ import (
 )
 
 type NotificationRepository interface {
+	// ReceivedAmount is what this member received from their own withdrawal; pgx.ErrNoRows when it is not theirs.
+	ReceivedAmount(ctx context.Context, tenantID, tenantUserID, withdrawalID uuid.UUID) (string, error)
 	Create(ctx context.Context, notif *entity.UserNotification) error
 	ListByUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.UserNotification, error)
 	MarkAsRead(ctx context.Context, tenantID, tenantUserID, id uuid.UUID) error
@@ -23,6 +25,14 @@ type notificationRepository struct {
 
 func NewNotificationRepository(db database.DBTX) NotificationRepository {
 	return &notificationRepository{db: db}
+}
+
+func (r *notificationRepository) ReceivedAmount(ctx context.Context, tenantID, tenantUserID, withdrawalID uuid.UUID) (string, error) {
+	var amount string
+	err := database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx,
+		`SELECT trim_scale(receive_amount)::text FROM withdrawals WHERE id = $1 AND tenant_id = $2 AND tenant_user_id = $3`,
+		withdrawalID, tenantID, tenantUserID).Scan(&amount)
+	return amount, err
 }
 
 func (r *notificationRepository) Create(ctx context.Context, n *entity.UserNotification) error {

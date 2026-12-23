@@ -108,8 +108,8 @@ func TestScanAdmin_Success(t *testing.T) {
 
 	scanner := &mockRowScanner{
 		scanFn: func(dest ...any) error {
-			if len(dest) != 9 {
-				t.Fatalf("expected 9 scan destinations, got %d", len(dest))
+			if len(dest) != 10 {
+				t.Fatalf("expected 10 scan destinations, got %d", len(dest))
 			}
 			*(dest[0].(*uuid.UUID)) = adminID
 			*(dest[1].(*string)) = "admin@zentrix.io"
@@ -120,6 +120,7 @@ func TestScanAdmin_Success(t *testing.T) {
 			*(dest[6].(**time.Time)) = &lastLogin
 			*(dest[7].(*time.Time)) = now
 			*(dest[8].(*time.Time)) = now
+			*(dest[9].(**time.Time)) = &lastLogin
 			return nil
 		},
 	}
@@ -136,6 +137,9 @@ func TestScanAdmin_Success(t *testing.T) {
 	}
 	if admin.TotpSecretEnc != "enc_totp_secret" || admin.Role != entity.AdminRoleSuperAdmin || admin.Status != entity.AdminStatusActive {
 		t.Errorf("admin auth fields mismatch: %+v", admin)
+	}
+	if admin.SessionsRevokedAt == nil || *admin.SessionsRevokedAt != lastLogin {
+		t.Errorf("admin SessionsRevokedAt mismatch: %v", admin.SessionsRevokedAt)
 	}
 	if admin.LastLoginAt == nil || *admin.LastLoginAt != lastLogin {
 		t.Errorf("admin LastLoginAt mismatch: %v", admin.LastLoginAt)
@@ -165,8 +169,8 @@ func TestScanTenant_Success(t *testing.T) {
 
 	scanner := &mockRowScanner{
 		scanFn: func(dest ...any) error {
-			if len(dest) != 9 {
-				t.Fatalf("expected 9 scan destinations, got %d", len(dest))
+			if len(dest) != 10 {
+				t.Fatalf("expected 10 scan destinations, got %d", len(dest))
 			}
 			*(dest[0].(*uuid.UUID)) = tenantID
 			*(dest[1].(*string)) = "exness"
@@ -177,6 +181,7 @@ func TestScanTenant_Success(t *testing.T) {
 			*(dest[6].(*string)) = "enc-client-secret"
 			*(dest[7].(*time.Time)) = now
 			*(dest[8].(*time.Time)) = now
+			*(dest[9].(**time.Time)) = &now
 			return nil
 		},
 	}
@@ -193,6 +198,9 @@ func TestScanTenant_Success(t *testing.T) {
 	}
 	if tenant.Status != entity.TenantStatusActive || tenant.SsoIssuer != "https://sso.exness.com" {
 		t.Errorf("tenant status/issuer mismatch: %+v", tenant)
+	}
+	if tenant.SessionsRevokedAt == nil || !tenant.SessionsRevokedAt.Equal(now) {
+		t.Errorf("tenant session cut-off mismatch: %+v", tenant)
 	}
 	if tenant.SsoClientID != "client-id-123" || tenant.SsoClientSecretEnc != "enc-client-secret" {
 		t.Errorf("tenant sso credentials mismatch: %+v", tenant)

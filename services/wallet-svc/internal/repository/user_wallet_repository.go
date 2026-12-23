@@ -92,6 +92,12 @@ const (
 		LIMIT 1
 	`
 
+	queryWalletOtpUsageSince = `
+		SELECT COUNT(*), COALESCE(SUM(o.failed_attempts), 0), MAX(o.created_at)
+		FROM wallet_otps o JOIN user_wallets w ON w.id = o.user_wallet_id
+		WHERE w.tenant_id = $1 AND w.tenant_user_id = $2 AND o.created_at > $3
+	`
+
 	queryWalletOtpCreate = `
 		INSERT INTO wallet_otps (id, user_wallet_id, otp_hash, expires_at, failed_attempts, used_at, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -136,7 +142,16 @@ type UserWalletRepository interface {
 	LockByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID) error
 }
 
+// OtpUsage sums up one member's codes over every address.
+type OtpUsage struct {
+	Codes          int
+	FailedAttempts int
+	LastSentAt     *time.Time
+}
+
 type WalletOtpRepository interface {
+	// UsageSince counts codes created after since; call it under LockByTenantUser.
+	UsageSince(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (OtpUsage, error)
 	FindLatestActive(ctx context.Context, userWalletID uuid.UUID) (*entity.WalletOtp, error)
 	Create(ctx context.Context, otp *entity.WalletOtp) error
 	Update(ctx context.Context, otp *entity.WalletOtp) error
@@ -286,6 +301,13 @@ type walletOtpRepository struct {
 
 func NewWalletOtpRepository(db database.DBTX) WalletOtpRepository {
 	return &walletOtpRepository{db: db}
+}
+
+func (r *walletOtpRepository) UsageSince(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (OtpUsage, error) {
+	var u OtpUsage
+	err := database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, queryWalletOtpUsageSince, tenantID, tenantUserID, since).
+		Scan(&u.Codes, &u.FailedAttempts, &u.LastSentAt)
+	return u, err
 }
 
 func (r *walletOtpRepository) FindLatestActive(ctx context.Context, userWalletID uuid.UUID) (*entity.WalletOtp, error) {

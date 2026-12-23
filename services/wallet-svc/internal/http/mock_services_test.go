@@ -8,20 +8,66 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	coremw "github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/testutil"
 )
 
 type mockWalletService struct {
+	service.WalletAdminService // unset methods panic
+
+	withdrawalTenant    uuid.UUID
+	settleErr           error
+	approved            int
 	getWalletFn         func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error)
 	listWithdrawalsFn   func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error)
 	requestWithdrawalFn func(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error)
 	confirmWithdrawalFn func(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error)
 	failWithdrawalFn    func(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error)
 	lastAdminID         uuid.UUID
+}
+
+func (m *mockWalletService) WithdrawalLimits() service.WithdrawalLimits {
+	return service.WithdrawalLimits{MinAmount: decimal.NewFromInt(10), MaxAmount: decimal.NewFromInt(200), ApprovalThreshold: decimal.NewFromInt(100), Fee: decimal.RequireFromString("0.2")}
+}
+
+func (m *mockWalletService) AutoApproveRemaining(context.Context, uuid.UUID, uuid.UUID) (*decimal.Decimal, error) {
+	return nil, nil
+}
+
+func (m *mockWalletService) GetWithdrawal(_ context.Context, id uuid.UUID) (*entity.Withdrawal, error) {
+	return &entity.Withdrawal{ID: id, TenantID: m.withdrawalTenant}, nil
+}
+
+func (m *mockWalletService) ApproveWithdrawal(_ context.Context, id, adminID uuid.UUID) (*entity.Withdrawal, error) {
+	m.approved++
+	m.lastAdminID = adminID
+	return &entity.Withdrawal{ID: id}, m.settleErr
+}
+
+func (m *mockWalletService) RejectWithdrawal(_ context.Context, id uuid.UUID, _ string, adminID uuid.UUID) (*entity.Withdrawal, error) {
+	m.lastAdminID = adminID
+	return &entity.Withdrawal{ID: id}, m.settleErr
+}
+
+func (m *mockWalletService) FreezeWallet(context.Context, uuid.UUID, uuid.UUID, string, uuid.UUID) (*entity.WalletAccount, error) {
+	return &entity.WalletAccount{}, m.settleErr
+}
+
+func (m *mockWalletService) UnfreezeWallet(context.Context, uuid.UUID, uuid.UUID, string, uuid.UUID) (*entity.WalletAccount, error) {
+	return &entity.WalletAccount{}, m.settleErr
+}
+
+func (m *mockWalletService) AdjustWallet(context.Context, service.AdjustWalletCommand) (*entity.WalletAdjustment, *entity.WalletAccount, error) {
+	return &entity.WalletAdjustment{}, &entity.WalletAccount{}, m.settleErr
+}
+
+func (m *mockWalletService) ListLedger(context.Context, uuid.UUID, uuid.UUID, int, int) ([]entity.WalletLedger, int64, error) {
+	return []entity.WalletLedger{}, 0, nil
 }
 
 func (m *mockWalletService) GetWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error) {
@@ -67,12 +113,12 @@ func (m *mockWalletService) BroadcastWithdrawal(ctx context.Context, withdrawalI
 	return nil
 }
 
-func (m *mockWalletService) AdminConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string, adminID uuid.UUID) (*entity.Withdrawal, error) {
+func (m *mockWalletService) AdminConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string, adminID uuid.UUID, _ bool) (*entity.Withdrawal, error) {
 	m.lastAdminID = adminID
 	return m.ConfirmWithdrawal(ctx, withdrawalID, blockNumber, txHash)
 }
 
-func (m *mockWalletService) AdminFailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string, adminID uuid.UUID) (*entity.Withdrawal, error) {
+func (m *mockWalletService) AdminFailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string, adminID uuid.UUID, _ bool) (*entity.Withdrawal, error) {
 	m.lastAdminID = adminID
 	return m.FailWithdrawal(ctx, withdrawalID, reason)
 }
@@ -182,7 +228,7 @@ func (m *mockTreeService) GetMembership(ctx context.Context, tenantID, tenantUse
 	return &entity.TenantUser{ID: tenantUserID, TenantID: tenantID, Role: entity.RoleF2}, nil
 }
 
-func (m *mockTreeService) CreateF0(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string) (*entity.TenantUser, error) {
+func (m *mockTreeService) CreateF0(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string, _ bool) (*entity.TenantUser, error) {
 	if m.createF0Fn != nil {
 		return m.createF0Fn(ctx, tenantID, userID, externalUUID, referralCode)
 	}
@@ -203,14 +249,14 @@ func (m *mockTreeService) GetDownline(ctx context.Context, tenantID uuid.UUID, v
 	return &entity.TenantUser{ID: viewerTenantUserID, TenantID: tenantID}, []*entity.TenantUser{}, nil
 }
 
-func (m *mockTreeService) GetUnlinked(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error) {
+func (m *mockTreeService) GetUnlinked(ctx context.Context, f0 *entity.TenantUser) ([]*entity.TenantUser, error) {
 	if m.getUnlinkedFn != nil {
-		return m.getUnlinkedFn(ctx, tenantID)
+		return m.getUnlinkedFn(ctx, f0.TenantID)
 	}
 	return []*entity.TenantUser{}, nil
 }
 
-func (m *mockTreeService) RegisterTrader(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error) {
+func (m *mockTreeService) RegisterTrader(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, _ bool) (*entity.TenantUser, error) {
 	if m.registerTraderFn != nil {
 		return m.registerTraderFn(ctx, tenantID, userID, externalUUID)
 	}
@@ -228,6 +274,51 @@ func newTestContext(method, path string, body io.Reader) (echo.Context, *httptes
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 	return c, rec
+}
+
+// newAdminContext is newTestContext called by a super admin.
+func newAdminContext(method, path string, body io.Reader) (echo.Context, *httptest.ResponseRecorder) {
+	c, rec := newTestContext(method, path, body)
+	asAdmin(c, uuid.New())
+	return c, rec
+}
+
+// asAdmin sets a super admin caller whose actions can be audited.
+func asAdmin(c echo.Context, adminID uuid.UUID) {
+	asScopedAdmin(c, &adminaccess.Access{AdminID: adminID, Role: adminaccess.RoleSuperAdmin})
+}
+
+func asScopedAdmin(c echo.Context, access *adminaccess.Access) {
+	c.Set(coremw.LocalsCaller, &security.CallerClaims{IsAdmin: true, AdminID: access.AdminID.String()})
+	adminaccess.Set(c, access)
+	c.Set(localsAdminGuard, testGuard(access, nil))
+}
+
+// testGuard gives admin callers a fixed access and, when audits is set, collects audit entries.
+func testGuard(access *adminaccess.Access, audits *[]adminaccess.Entry) AdminGuard {
+	return AdminGuard{
+		Access: func(next echo.HandlerFunc) echo.HandlerFunc {
+			return func(c echo.Context) error {
+				if caller, _ := c.Get(coremw.LocalsCaller).(*security.CallerClaims); caller != nil && caller.IsAdmin {
+					// jwttest admin tokens carry a non-UUID id.
+					caller.AdminID = access.AdminID.String()
+					adminaccess.Set(c, access)
+				}
+				return next(c)
+			}
+		},
+		Tx: &testutil.MockTransactionManager{},
+		Audit: func(_ context.Context, e adminaccess.Entry) error {
+			if audits != nil {
+				*audits = append(*audits, e)
+			}
+			return nil
+		},
+	}
+}
+
+func superAdminGuard() AdminGuard {
+	return testGuard(&adminaccess.Access{AdminID: uuid.New(), Role: adminaccess.RoleSuperAdmin}, nil)
 }
 
 // asMember sets a non-admin caller whose token names the given membership.

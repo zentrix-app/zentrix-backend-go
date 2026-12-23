@@ -1,4 +1,4 @@
-// Package module wires admin-svc: read-only admin views over the broker data the other modules store.
+// Package module wires admin-svc: admin views over broker data, plus plans, subscriptions, invoices, audit log and feature flags.
 package module
 
 import (
@@ -15,10 +15,11 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/admin-svc/internal/repository"
 )
 
-// Module serves /api/v1/admin/*; it has no workers and never writes.
+// Module serves /api/v1/admin/*; it has no workers. It writes only billing and flag tables plus the audit log.
 type Module struct {
 	handler    *http.Handler
 	jwtManager *security.JWTManager
+	db         database.DBTX
 }
 
 var _ app.Module = (*Module)(nil)
@@ -30,7 +31,7 @@ type options struct {
 	logger logger.Logger
 }
 
-// WithDatabase injects the shared pool; the module only runs SELECTs on it.
+// WithDatabase injects the shared pool; it must be able to open transactions, as *pgxpool.Pool can.
 func WithDatabase(db database.DBTX) Option {
 	return func(o *options) { o.db = db }
 }
@@ -50,16 +51,20 @@ func New(opts ...Option) (*Module, error) {
 	if o.logger == nil {
 		return nil, errors.New("admin module needs a logger")
 	}
+	db, ok := o.db.(repository.DB)
+	if !ok {
+		return nil, errors.New("admin module needs a database that can open transactions")
+	}
 	jwtManager, err := security.NewVerifierFromEnv()
 	if err != nil {
 		return nil, fmt.Errorf("init jwt verifier: %w", err)
 	}
-	return &Module{handler: http.NewHandler(repository.New(o.db), o.logger), jwtManager: jwtManager}, nil
+	return &Module{handler: http.NewHandler(repository.New(db), o.logger), jwtManager: jwtManager, db: db}, nil
 }
 
 func (m *Module) Name() string { return "admin" }
 
-func (m *Module) Mount(e *echo.Echo) { http.SetupRoutes(e, m.handler, m.jwtManager) }
+func (m *Module) Mount(e *echo.Echo) { http.SetupRoutes(e, m.handler, m.jwtManager, m.db) }
 
 func (m *Module) Start(context.Context) error { return nil }
 

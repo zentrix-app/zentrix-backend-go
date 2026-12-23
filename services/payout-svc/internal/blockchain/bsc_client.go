@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 )
@@ -23,9 +25,6 @@ import (
 var (
 	// transferMethodID is the first 4 bytes of Keccak256("transfer(address,uint256)")
 	transferMethodID = []byte{0xa9, 0x05, 0x9c, 0xbb}
-
-	// balanceOfMethodID is the first 4 bytes of Keccak256("balanceOf(address)")
-	balanceOfMethodID = []byte{0x70, 0xa0, 0x82, 0x31}
 
 	// allocateAndClaimMethodID is the first 4 bytes of Keccak256("allocateAndClaim(bytes32,address,uint256,uint256,uint256,uint256,uint256)")
 	allocateAndClaimMethodID = []byte{0x98, 0x9c, 0x11, 0xa7}
@@ -40,14 +39,14 @@ var (
 	maxPayoutAmountMethodID  = methodID("maxPayoutAmount()")
 	dailyPayoutLimitMethodID = methodID("dailyPayoutLimit()")
 
+	isPaidMethodID = methodID("isPaid(bytes32)")
+	paidOutTopic   = crypto.Keccak256Hash([]byte("PaidOut(bytes32,address,uint256,uint256,uint256,uint256)"))
+
 	// minBscGasPrice is 3 gwei (standard minimum gas price on BSC)
 	minBscGasPrice = big.NewInt(3000000000)
 
 	// defaultMaxBscGasPrice caps suggested gas price at 50 gwei unless overridden.
 	defaultMaxBscGasPrice = big.NewInt(50000000000)
-
-	// defaultBscGasLimit is 100,000 for standard BEP-20 transfer
-	defaultBscGasLimit uint64 = 100000
 
 	// defaultVaultGasLimit is 300,000 for allocateAndClaim execution on ZentrixRebateVault
 	defaultVaultGasLimit uint64 = 300000
@@ -73,6 +72,7 @@ type EVMClient interface {
 	BalanceAt(ctx context.Context, account common.Address, blockNumber *big.Int) (*big.Int, error)
 	CallContract(ctx context.Context, msg ethereum.CallMsg, blockNumber *big.Int) ([]byte, error)
 	ChainID(ctx context.Context) (*big.Int, error)
+	HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error)
 }
 
 // BscConfig holds the connection and contract parameters for BSC.
@@ -151,12 +151,15 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 	}
 	usdtAddr := common.HexToAddress(cfg.USDTContractAddress)
 
-	var vaultAddr common.Address
-	if cfg.VaultContractAddress != "" {
-		if !common.IsHexAddress(cfg.VaultContractAddress) {
-			return nil, fmt.Errorf("invalid vault contract address: %s", cfg.VaultContractAddress)
-		}
-		vaultAddr = common.HexToAddress(cfg.VaultContractAddress)
+	if cfg.VaultContractAddress == "" {
+		return nil, errors.New("VAULT_CONTRACT_ADDRESS is required in bsc mode")
+	}
+	if !common.IsHexAddress(cfg.VaultContractAddress) {
+		return nil, fmt.Errorf("invalid vault contract address: %s", cfg.VaultContractAddress)
+	}
+	vaultAddr := common.HexToAddress(cfg.VaultContractAddress)
+	if vaultAddr == (common.Address{}) {
+		return nil, errors.New("VAULT_CONTRACT_ADDRESS must not be the zero address")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), startupRPCTimeout)
@@ -167,17 +170,13 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		return nil, err
 	}
 
-	tokenAddr := usdtAddr
-	if vaultAddr != (common.Address{}) {
-		vaultToken, err := callAddress(ctx, client, vaultAddr, tokenMethodID)
-		if err != nil {
-			return nil, fmt.Errorf("read vault token(): %w", err)
-		}
-		if vaultToken != usdtAddr {
-			log.Warn("configured usdt contract differs from the vault token, using the vault token",
-				logger.String("configured", usdtAddr.Hex()), logger.String("vault_token", vaultToken.Hex()))
-		}
-		tokenAddr = vaultToken
+	tokenAddr, err := callAddress(ctx, client, vaultAddr, tokenMethodID)
+	if err != nil {
+		return nil, fmt.Errorf("read vault token(): %w", err)
+	}
+	if tokenAddr != usdtAddr {
+		log.Warn("configured usdt contract differs from the vault token, using the vault token",
+			logger.String("configured", usdtAddr.Hex()), logger.String("vault_token", tokenAddr.Hex()))
 	}
 
 	decimals, err := resolveDecimals(ctx, client, tokenAddr, cfg.USDTDecimals)
@@ -187,11 +186,7 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 
 	gasLimit := cfg.GasLimit
 	if gasLimit == 0 {
-		if vaultAddr != (common.Address{}) {
-			gasLimit = defaultVaultGasLimit
-		} else {
-			gasLimit = defaultBscGasLimit
-		}
+		gasLimit = defaultVaultGasLimit
 	}
 
 	maxGasPrice := cfg.MaxGasPrice
@@ -295,16 +290,20 @@ func (c *BscChainClient) HotWalletAddress() common.Address {
 	return c.fromAddr
 }
 
-// VaultAddress returns the configured ZentrixRebateVault contract address, or zero address if direct transfer mode.
+// VaultAddress returns the configured ZentrixRebateVault contract address.
 func (c *BscChainClient) VaultAddress() common.Address {
 	return c.vaultAddr
 }
 
-// SignPayout signs a payout transaction. When VaultContractAddress is set, it calls allocateAndClaim
-// on the ZentrixRebateVault contract (Option 1A Automated Push); otherwise it falls back to a direct BEP-20 transfer.
+// Vault identifies the configured vault on the chain the RPC node serves.
+func (c *BscChainClient) Vault() Vault {
+	return Vault{ChainID: c.chainID.Int64(), Address: c.vaultAddr}
+}
+
+// SignPayout signs a call to allocateAndClaim on the ZentrixRebateVault contract (Option 1A Automated Push).
 func (c *BscChainClient) SignPayout(ctx context.Context, req PayoutRequest) (*SignedTx, error) {
 	if c.vaultAddr == (common.Address{}) {
-		return c.SignTransfer(ctx, req.ToAddress, req.NetAmount)
+		return nil, errors.New("vault contract is not configured")
 	}
 
 	if !common.IsHexAddress(req.ToAddress) {
@@ -315,7 +314,7 @@ func (c *BscChainClient) SignPayout(ctx context.Context, req PayoutRequest) (*Si
 	}
 
 	recipient := common.HexToAddress(req.ToAddress)
-	payoutID := crypto.Keccak256Hash(req.WithdrawalID[:])
+	payoutID := PayoutID(req.WithdrawalID)
 
 	// Calculate standard fee units based on token decimals: feeUnit = 10^decimals / 20 ($0.05)
 	feeUnit := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(c.decimals)), nil)
@@ -381,8 +380,9 @@ func (c *BscChainClient) SignPayout(ctx context.Context, req PayoutRequest) (*Si
 	}
 
 	return &SignedTx{
-		Hash: signedTx.Hash().Hex(),
-		Raw:  raw,
+		Hash:  signedTx.Hash().Hex(),
+		Raw:   raw,
+		Vault: c.Vault(),
 	}, nil
 }
 
@@ -468,6 +468,9 @@ func (c *BscChainClient) Broadcast(ctx context.Context, tx *SignedTx) error {
 	if err := signedTx.UnmarshalBinary(tx.Raw); err != nil {
 		return fmt.Errorf("unmarshal transaction binary: %w", err)
 	}
+	if to := signedTx.To(); to == nil || *to != c.vaultAddr || signedTx.ChainId().Cmp(c.chainID) != 0 {
+		return errors.New("transaction was signed for another vault or chain")
+	}
 
 	err := c.client.SendTransaction(ctx, &signedTx)
 	if err != nil {
@@ -477,14 +480,6 @@ func (c *BscChainClient) Broadcast(ctx context.Context, tx *SignedTx) error {
 			strings.Contains(errLower, "transaction already in pool") {
 			c.logger.Info("transaction already known in pool", logger.String("tx_hash", tx.Hash))
 			return nil
-		}
-
-		if strings.Contains(errLower, "execution reverted") ||
-			strings.Contains(errLower, "invalid sender") ||
-			strings.Contains(errLower, "insufficient funds for gas") ||
-			strings.Contains(errLower, "gas limit exceeded") {
-			c.logger.Error("transaction rejected by network", logger.String("tx_hash", tx.Hash), logger.Error(err))
-			return ErrRejected
 		}
 
 		return err
@@ -518,49 +513,64 @@ func (c *BscChainClient) GetReceipt(ctx context.Context, txHash string) (Receipt
 		Success:      receipt.Status == types.ReceiptStatusSuccessful,
 		BlockNumber:  receipt.BlockNumber.Int64(),
 		CurrentBlock: int64(currentBlock),
+		Payouts:      c.paidOut(receipt.Logs),
 	}, nil
 }
 
-// GetHotWalletBalance queries native gas (BNB) and USDT balance (Vault availableToAllocate if configured, else token balanceOf).
+// paidOut reads every PaidOut event with its emitter; anyone can emit one, so the emitter decides what it proves.
+func (c *BscChainClient) paidOut(logs []*types.Log) []PaidOut {
+	var out []PaidOut
+	for _, l := range logs {
+		if l == nil || l.Removed || len(l.Topics) != 3 || l.Topics[0] != paidOutTopic || len(l.Data) < 64 {
+			continue
+		}
+		out = append(out, PaidOut{
+			Vault:       Vault{ChainID: c.chainID.Int64(), Address: l.Address},
+			PayoutID:    l.Topics[1],
+			Recipient:   common.BytesToAddress(l.Topics[2].Bytes()),
+			GrossAmount: BigIntToDecimal(new(big.Int).SetBytes(l.Data[:32]), c.decimals),
+			NetAmount:   BigIntToDecimal(new(big.Int).SetBytes(l.Data[32:64]), c.decimals),
+		})
+	}
+	return out
+}
+
+// VaultPaid reads isPaid at one fixed block, so a lagging node fails instead of answering for an older state.
+func (c *BscChainClient) VaultPaid(ctx context.Context, vault Vault, withdrawalID uuid.UUID, confirmations int64) (bool, time.Time, error) {
+	if vault.Address == (common.Address{}) || vault.ChainID != c.chainID.Int64() {
+		return false, time.Time{}, fmt.Errorf("vault %s on chain %d cannot be read from chain %s", vault.Address.Hex(), vault.ChainID, c.chainID)
+	}
+	head, err := c.client.BlockNumber(ctx)
+	if err != nil {
+		return false, time.Time{}, fmt.Errorf("get current block number: %w", err)
+	}
+	number := new(big.Int).Sub(new(big.Int).SetUint64(head), big.NewInt(confirmations))
+	header, err := c.client.HeaderByNumber(ctx, number)
+	if err != nil {
+		return false, time.Time{}, fmt.Errorf("get block %s: %w", number, err)
+	}
+	payoutID := PayoutID(withdrawalID)
+	out, err := c.client.CallContract(ctx, ethereum.CallMsg{To: &vault.Address, Data: append(slices.Clone(isPaidMethodID), payoutID[:]...)}, number)
+	if err != nil {
+		return false, time.Time{}, fmt.Errorf("read vault isPaid() at block %s: %w", number, err)
+	}
+	if len(out) != 32 {
+		return false, time.Time{}, fmt.Errorf("vault isPaid() returned %d bytes", len(out))
+	}
+	return new(big.Int).SetBytes(out).Sign() != 0, time.Unix(int64(header.Time), 0).UTC(), nil
+}
+
+// GetHotWalletBalance returns the relayer's native gas and the USDT the vault can still pay; a failed vault read is an error, never zero.
 func (c *BscChainClient) GetHotWalletBalance(ctx context.Context) (decimal.Decimal, decimal.Decimal, error) {
 	bnbWei, err := c.client.BalanceAt(ctx, c.fromAddr, nil)
 	if err != nil {
 		return decimal.Zero, decimal.Zero, fmt.Errorf("get BNB native balance: %w", err)
 	}
-	nativeGas := BigIntToDecimal(bnbWei, 18)
-
-	// If Vault is configured, query available balance directly from the Vault contract
-	if c.vaultAddr != (common.Address{}) {
-		msg := ethereum.CallMsg{
-			To:   &c.vaultAddr,
-			Data: availableToAllocateMethodID,
-		}
-		result, err := c.client.CallContract(ctx, msg, nil)
-		if err == nil && len(result) >= 32 {
-			vaultWei := new(big.Int).SetBytes(result)
-			return nativeGas, BigIntToDecimal(vaultWei, c.decimals), nil
-		}
-		c.logger.Warn("query vault availableToAllocate failed, falling back to hot wallet USDT balance", logger.Error(err))
-	}
-
-	data := make([]byte, 36)
-	copy(data[0:4], balanceOfMethodID)
-	copy(data[4+12:36], c.fromAddr.Bytes())
-
-	msg := ethereum.CallMsg{
-		To:   &c.usdtAddr,
-		Data: data,
-	}
-
-	result, err := c.client.CallContract(ctx, msg, nil)
+	available, err := callUint(ctx, c.client, c.vaultAddr, availableToAllocateMethodID)
 	if err != nil {
-		return nativeGas, decimal.Zero, fmt.Errorf("query USDT balance: %w", err)
+		return decimal.Zero, decimal.Zero, fmt.Errorf("read vault availableToAllocate(): %w", err)
 	}
-
-	usdtWei := new(big.Int).SetBytes(result)
-	usdtBalance := BigIntToDecimal(usdtWei, c.decimals)
-
-	return nativeGas, usdtBalance, nil
+	return BigIntToDecimal(bnbWei, 18), BigIntToDecimal(available, c.decimals), nil
 }
 
 // packAllocateAndClaim encodes arguments for allocateAndClaim(bytes32,address,uint256,uint256,uint256,uint256,uint256)

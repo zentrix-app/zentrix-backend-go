@@ -3,7 +3,7 @@ package docs
 
 import "github.com/swaggo/swag"
 
-const docTemplate = `{
+const docTemplatewallet = `{
     "schemes": {{ marshal .Schemes }},
     "swagger": "2.0",
     "info": {
@@ -15,6 +15,283 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/accounts/{tenantId}/{tenantUserId}/adjust": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Signed correction, once per idempotency_key; a negative amount cannot make Available negative.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Wallet Admin"
+                ],
+                "summary": "Adjust Available Balance (Super Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Adjustment",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdjustWalletRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Wallet adjusted",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "Idempotency key used by another adjustment",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "Available would become negative",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/accounts/{tenantId}/{tenantUserId}/freeze": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Blocks new withdrawals; commissions, clawbacks and running withdrawals are unaffected.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Wallet Admin"
+                ],
+                "summary": "Freeze Wallet (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Wallet frozen",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "Already frozen",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/accounts/{tenantId}/{tenantUserId}/ledger": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Newest first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Wallet Admin"
+                ],
+                "summary": "List Wallet Ledger (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (1-indexed, default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Items per page (default 20, max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Ledger retrieved",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponsePaginationModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/accounts/{tenantId}/{tenantUserId}/unfreeze": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Wallet Admin"
+                ],
+                "summary": "Unfreeze Wallet (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Wallet unfrozen",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "Not frozen",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
         "/agreements/history/{tenantId}/{parentTenantUserId}": {
             "get": {
                 "security": [
@@ -382,6 +659,18 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "403": {
+                        "description": "Not the member",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "429": {
+                        "description": "A code was just sent, or the 24-hour limit is reached",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
                 }
             }
@@ -424,6 +713,18 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not the member",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "429": {
+                        "description": "Too many wrong codes in 24 hours",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -477,6 +778,108 @@ const docTemplate = `{
                 }
             }
         },
+        "/trades": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer. rebateUsd is the gross rebate for F0, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Trades"
+                ],
+                "summary": "List Own Trades (Paginated)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number (1-indexed, default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Items per page (default 20, max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination limit (legacy, default 20, max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination offset (legacy, default 0)",
+                        "name": "offset",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by type (TRADE or CLAWBACK)",
+                        "name": "type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by status (PENDING, PROCESSED, FAILED)",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by trading symbol (e.g. XAUUSD)",
+                        "name": "symbol",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search by ticket / external_transaction_id",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter close_time \u003e= from (RFC3339 or YYYY-MM-DD)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter close_time \u003c to (RFC3339 or YYYY-MM-DD)",
+                        "name": "to",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Trades retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponsePaginationModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/dto.TradeListItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/trades/clawback": {
             "post": {
                 "security": [
@@ -515,6 +918,24 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin only",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "The id already belongs to a different transaction",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -563,6 +984,140 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "403": {
+                        "description": "Super admin only",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "The id already belongs to a different transaction",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/trades/{tenantId}/{tenantUserId}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns paginated and optionally filtered trade/clawback history scoped to the viewer. rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Trades"
+                ],
+                "summary": "List Trades (Paginated)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (1-indexed, default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Items per page (default 20, max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination limit (legacy, default 20, max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination offset (legacy, default 0)",
+                        "name": "offset",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by type (TRADE or CLAWBACK)",
+                        "name": "type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by status (PENDING, PROCESSED, FAILED)",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by trading symbol (e.g. XAUUSD)",
+                        "name": "symbol",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search by ticket / external_transaction_id",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter close_time \u003e= from (RFC3339 or YYYY-MM-DD)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter close_time \u003c to (RFC3339 or YYYY-MM-DD)",
+                        "name": "to",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Trades retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponsePaginationModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/dto.TradeListItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
                     }
                 }
             }
@@ -574,7 +1129,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Admin endpoint to make a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.",
+                "description": "Super admin only: makes a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.",
                 "consumes": [
                     "application/json"
                 ],
@@ -605,6 +1160,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -664,7 +1225,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns the caller's own role, referral code and upline link in the tenant tree. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.",
+                "description": "Returns the caller's own role, referral code and link time in the tenant tree; the upline is never shown. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.",
                 "produces": [
                     "application/json"
                 ],
@@ -753,6 +1314,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "404": {
+                        "description": "No membership in this tenant (only a super admin may create one)",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
                 }
             }
@@ -834,6 +1401,18 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
+                        "description": "Page number (1-indexed, default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Items per page (default 20, max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
                         "description": "Pagination limit (default 20, max 100)",
                         "name": "limit",
                         "in": "query"
@@ -849,6 +1428,31 @@ const docTemplate = `{
                     "200": {
                         "description": "Withdrawals retrieved",
                         "schema": {
+                            "$ref": "#/definitions/response.ResponsePaginationModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/withdrawals/limits": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "max_amount is the lower of the wallet setting and what the payout vault accepts right now; approval_threshold 0 means no manual approval. Users also get auto_approve_remaining, what they can still withdraw before the total of the last 24 hours needs an admin (null when approval is off).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Withdrawals"
+                ],
+                "summary": "Get Withdrawal Limits",
+                "responses": {
+                    "200": {
+                        "description": "Withdrawal limits retrieved",
+                        "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
@@ -862,7 +1466,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee 0.2 USDT).",
+                "description": "Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee 0.2 USDT). When the user's total of the last 24 hours exceeds the approval threshold it waits in PENDING_APPROVAL.",
                 "consumes": [
                     "application/json"
                 ],
@@ -893,6 +1497,82 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member, or an operator",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "Above the maximum, wallet frozen, member suspended, negative balance or withdrawals disabled",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/withdrawals/{id}/approve": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "PENDING_APPROVAL to PENDING; only now is it handed to payout.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Withdrawals"
+                ],
+                "summary": "Approve Withdrawal (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Withdrawal UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Withdrawal approved",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope, or this admin created the withdrawal or its auto-withdraw setting",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Withdrawal not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "Not waiting for approval",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "Above the maximum, wallet frozen, negative balance or withdrawals disabled",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -949,7 +1629,25 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Admin identity required",
+                        "description": "Tenant outside the admin's scope, or override without super admin",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "Not in review, or the transaction did not pay this withdrawal",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "503": {
+                        "description": "The blockchain or the payout record cannot be read",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -964,6 +1662,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "Refunds a NEEDS_REVIEW withdrawal once the chain shows its transfer can never land. override_chain_check (super admin only) skips the check, but never after a transfer that succeeded.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1006,7 +1705,101 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Admin identity required",
+                        "description": "Tenant outside the admin's scope, or override without super admin",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "Not in review, or the transfer succeeded or can still land",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "503": {
+                        "description": "The blockchain or the payout record cannot be read",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/withdrawals/{id}/reject": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "PENDING_APPROVAL to FAILED with a full refund.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Withdrawals"
+                ],
+                "summary": "Reject and Refund Withdrawal (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Withdrawal UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Withdrawal rejected and refunded",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Reason missing or too long",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Withdrawal not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "Not waiting for approval",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1016,6 +1809,32 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "dto.AdjustWalletRequest": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "-12.5"
+                },
+                "idempotency_key": {
+                    "type": "string",
+                    "example": "adj-1042"
+                },
+                "reason": {
+                    "type": "string",
+                    "example": "Duplicate commission, ticket 1042"
+                }
+            }
+        },
+        "dto.AdminReasonRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "example": "Suspicious login from a new country"
+                }
+            }
+        },
         "dto.ClawbackTradeRequest": {
             "type": "object",
             "properties": {
@@ -1052,6 +1871,10 @@ const docTemplate = `{
                     "type": "integer",
                     "example": 38192011
                 },
+                "override_chain_check": {
+                    "description": "OverrideChainCheck confirms despite a refusal that allows it or an unreadable chain; super admin only.",
+                    "type": "boolean"
+                },
                 "tx_hash": {
                     "type": "string",
                     "example": "0xabc123...def"
@@ -1082,6 +1905,10 @@ const docTemplate = `{
         "dto.FailWithdrawalRequest": {
             "type": "object",
             "properties": {
+                "override_chain_check": {
+                    "description": "OverrideChainCheck refunds despite a refusal that allows it or an unreadable chain; super admin only.",
+                    "type": "boolean"
+                },
                 "reason": {
                     "type": "string",
                     "example": "Gas price spike / onchain revert"
@@ -1247,16 +2074,44 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.TradeListItem": {
+            "type": "object",
+            "properties": {
+                "closeTime": {
+                    "type": "string"
+                },
+                "lots": {
+                    "type": "number"
+                },
+                "rebateUsd": {
+                    "type": "number"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
+                },
+                "ticket": {
+                    "type": "string"
+                },
+                "tradingAccountNumber": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.TreeMeResponse": {
             "type": "object",
             "properties": {
                 "linked_at": {
                     "type": "string",
                     "example": "2026-10-24T09:30:00Z"
-                },
-                "parent_tenant_user_id": {
-                    "type": "string",
-                    "example": "a1b2c3d4-e5f6-a7b8-c9d0-e1f2a3b4c5d6"
                 },
                 "referral_code": {
                     "type": "string",
@@ -1315,7 +2170,72 @@ const docTemplate = `{
                 }
             }
         },
+        "response.FieldError": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.Pagination": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                },
+                "total_items": {
+                    "type": "integer"
+                },
+                "total_pages": {
+                    "type": "integer"
+                }
+            }
+        },
         "response.ResponseModel": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "Code is a stable, machine-readable reason; only some refusals have one.",
+                    "type": "string"
+                },
+                "data": {},
+                "error": {
+                    "type": "string"
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/response.FieldError"
+                    }
+                },
+                "message": {
+                    "type": "string"
+                },
+                "status_code": {
+                    "type": "integer"
+                },
+                "success": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "response.ResponsePaginationModel": {
             "type": "object",
             "properties": {
                 "data": {},
@@ -1325,8 +2245,14 @@ const docTemplate = `{
                 "message": {
                     "type": "string"
                 },
+                "pagination": {
+                    "$ref": "#/definitions/response.Pagination"
+                },
                 "status_code": {
                     "type": "integer"
+                },
+                "success": {
+                    "type": "boolean"
                 }
             }
         }
@@ -1341,20 +2267,20 @@ const docTemplate = `{
     }
 }`
 
-// SwaggerInfo holds exported Swagger Info so clients can modify it
-var SwaggerInfo = &swag.Spec{
+// SwaggerInfowallet holds exported Swagger Info so clients can modify it
+var SwaggerInfowallet = &swag.Spec{
 	Version:          "1.0",
 	Host:             "",
 	BasePath:         "/api/v1/wallet",
 	Schemes:          []string{},
 	Title:            "Zentrix Wallet & Affiliate Service API",
 	Description:      "Microservice Quản lý Sổ cái, Cây Affiliate F0/F1/F2, Giao kèo hoa hồng R1/R2 và Rút tiền BEP-20.",
-	InfoInstanceName: "swagger",
-	SwaggerTemplate:  docTemplate,
+	InfoInstanceName: "wallet",
+	SwaggerTemplate:  docTemplatewallet,
 	LeftDelim:        "{{",
 	RightDelim:       "}}",
 }
 
 func init() {
-	swag.Register(SwaggerInfo.InstanceName(), SwaggerInfo)
+	swag.Register(SwaggerInfowallet.InstanceName(), SwaggerInfowallet)
 }

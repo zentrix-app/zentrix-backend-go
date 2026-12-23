@@ -9,8 +9,6 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/service"
 )
 
-const issuer = "Zentrix"
-
 func main() {
 	if len(os.Args) != 2 || os.Args[1] == "" {
 		fmt.Fprintln(os.Stderr, "usage: DATA_ENCRYPTION_KEY=... admin-totp-secret <admin-email>")
@@ -34,6 +32,6 @@ func main() {
 	}
 
 	fmt.Fprintln(os.Stderr, "scan into the authenticator app:")
-	fmt.Fprintln(os.Stderr, security.TOTPProvisioningURI(issuer, os.Args[1], secret))
+	fmt.Fprintln(os.Stderr, security.TOTPProvisioningURI(service.TOTPIssuer, os.Args[1], secret))
 	fmt.Println(enc)
 }

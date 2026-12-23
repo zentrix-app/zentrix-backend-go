@@ -69,7 +69,7 @@ func TestPG_ConcurrentFirstLoginCreatesOneAccount(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			user, _, err := svc.resolveSSOUser(context.Background(), tenantID, identity, true)
+			user, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: tenantID}, identity, true)
 			errs[i] = err
 			if err == nil {
 				ids[i] = user.ID
@@ -98,14 +98,14 @@ func TestPG_CreateMembershipRollsBackNewUser(t *testing.T) {
 	svc, pool, tenantID := pgService(t)
 	ctx := context.Background()
 	sub := "sub-" + uuid.NewString()
-	if _, _, err := svc.resolveSSOUser(ctx, tenantID, &sso.Identity{Subject: sub, Email: uniqueEmail(), EmailVerified: true}, true); err != nil {
+	if _, _, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: sub, Email: uniqueEmail(), EmailVerified: true}, true); err != nil {
 		t.Fatal(err)
 	}
 
 	// Same sub, new email: the user insert succeeds, the membership insert hits 23505.
 	email := uniqueEmail()
 	user := &entity.User{Email: email, Status: entity.UserStatusActive}
-	err := svc.tenantUserRepo.CreateMembership(ctx, user, &entity.TenantUser{
+	err := svc.tenantUserRepo.CreateMembership(ctx, &entity.Tenant{ID: tenantID}, user, &entity.TenantUser{
 		TenantID: tenantID, ExternalUserUUID: sub, Role: entity.RoleF2, Status: entity.TenantUserStatusActive,
 	})
 	if !errors.Is(err, repository.ErrDuplicate) {
@@ -120,10 +120,10 @@ func TestPG_SecondSubForSameUserConflicts(t *testing.T) {
 	svc, pool, tenantID := pgService(t)
 	ctx := context.Background()
 	email := uniqueEmail()
-	if _, _, err := svc.resolveSSOUser(ctx, tenantID, &sso.Identity{Subject: "sub-a-" + email, Email: email, EmailVerified: true}, true); err != nil {
+	if _, _, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: "sub-a-" + email, Email: email, EmailVerified: true}, true); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := svc.resolveSSOUser(ctx, tenantID, &sso.Identity{Subject: "sub-b-" + email, Email: email, EmailVerified: true}, true)
+	_, _, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: "sub-b-" + email, Email: email, EmailVerified: true}, true)
 	if !errors.Is(err, ErrSSOConflict) {
 		t.Fatalf("want ErrSSOConflict, got %v", err)
 	}
@@ -135,7 +135,7 @@ func TestPG_SecondSubForSameUserConflicts(t *testing.T) {
 func TestPG_Lookups(t *testing.T) {
 	svc, _, tenantID := pgService(t)
 	ctx := context.Background()
-	user, membership, err := svc.resolveSSOUser(ctx, tenantID, &sso.Identity{Subject: "sub-" + uuid.NewString(), Email: uniqueEmail(), EmailVerified: true}, true)
+	user, membership, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: "sub-" + uuid.NewString(), Email: uniqueEmail(), EmailVerified: true}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

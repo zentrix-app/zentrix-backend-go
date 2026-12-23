@@ -20,12 +20,16 @@ type Config struct {
 	Withdrawal  WithdrawalConfig `yaml:"withdrawal"`
 }
 
-// defaultMaxWithdrawal matches the deployed vault's maxPayoutAmount (zentrix-contract/docs/testnet.md).
-const defaultMaxWithdrawal = "1000"
+const (
+	defaultMaxWithdrawal     = "1000"
+	defaultApprovalThreshold = "100"
+)
 
 type WithdrawalConfig struct {
-	// MaxAmount caps one withdrawal (gross USDT); it must not exceed the vault's maxPayoutAmount.
+	// MaxAmount caps one withdrawal (gross USDT); the vault's live maxPayoutAmount lowers it further.
 	MaxAmount string `yaml:"max_amount"`
+	// ApprovalThreshold: a larger withdrawal waits for an admin; "0" disables manual approval.
+	ApprovalThreshold string `yaml:"approval_threshold"`
 }
 
 // Max returns the parsed per-withdrawal cap, falling back to the default when unset or invalid.
@@ -35,6 +39,23 @@ func (c WithdrawalConfig) Max() decimal.Decimal {
 		return decimal.RequireFromString(defaultMaxWithdrawal)
 	}
 	return d
+}
+
+// Threshold returns the parsed approval threshold, falling back to the default when unset or invalid.
+func (c WithdrawalConfig) Threshold() decimal.Decimal {
+	d, err := parseNonNegativeDecimal(c.ApprovalThreshold)
+	if err != nil {
+		return decimal.RequireFromString(defaultApprovalThreshold)
+	}
+	return d
+}
+
+func parseNonNegativeDecimal(raw string) (decimal.Decimal, error) {
+	d, err := decimal.NewFromString(raw)
+	if err == nil && d.IsNegative() {
+		err = strconv.ErrRange
+	}
+	return d, err
 }
 
 func parsePositiveDecimal(raw string) (decimal.Decimal, error) {
@@ -129,6 +150,11 @@ func LoadConfig() *Config {
 	config.Withdrawal.MaxAmount = getEnv("WITHDRAWAL_MAX_AMOUNT", defaultString(config.Withdrawal.MaxAmount, defaultMaxWithdrawal))
 	if _, err := parsePositiveDecimal(config.Withdrawal.MaxAmount); err != nil {
 		log.Fatalf("WITHDRAWAL_MAX_AMOUNT must be a positive decimal, got %q", config.Withdrawal.MaxAmount)
+	}
+
+	config.Withdrawal.ApprovalThreshold = getEnv("WITHDRAWAL_APPROVAL_THRESHOLD", defaultString(config.Withdrawal.ApprovalThreshold, defaultApprovalThreshold))
+	if _, err := parseNonNegativeDecimal(config.Withdrawal.ApprovalThreshold); err != nil {
+		log.Fatalf("WITHDRAWAL_APPROVAL_THRESHOLD must be a decimal of at least 0, got %q", config.Withdrawal.ApprovalThreshold)
 	}
 
 	publicKey, err := security.LoadPEM(os.Getenv("AUTH_JWT_PUBLIC_KEY"), os.Getenv("AUTH_JWT_PUBLIC_KEY_FILE"))

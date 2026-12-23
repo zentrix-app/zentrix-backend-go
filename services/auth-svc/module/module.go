@@ -15,6 +15,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/useraccess"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
@@ -152,11 +153,18 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		}
 		return nil, err
 	}
-	ssoClient := sso.NewClient(ticketCipher, sso.Config{
+	ssoClient, err := sso.NewClient(ticketCipher, sso.Config{
 		AllowedRedirectURIs: cfg.Auth.SSO.AllowedRedirectURIs,
 		TicketTTL:           time.Duration(cfg.Auth.SSO.TicketTTLMinute) * time.Minute,
 		HTTPTimeout:         time.Duration(cfg.Auth.SSO.HTTPTimeoutSecond) * time.Second,
+		AllowPrivateHosts:   cfg.IsLocal(),
 	})
+	if err != nil {
+		if dbOwned {
+			_ = database.CloseDatabase(db)
+		}
+		return nil, fmt.Errorf("AUTH_SSO_REDIRECT_URIS: %w", err)
+	}
 
 	tokenStore := opt.tokenStore
 	if tokenStore == nil {
@@ -177,6 +185,13 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		service.WithAllowMissingAdminTOTP(cfg.IsLocal()),
 		service.WithMetrics(metrics),
 	)
+	adminOps, err := service.NewAdminOps(authService, db, cfg.IsLocal())
+	if err != nil {
+		if dbOwned {
+			_ = database.CloseDatabase(db)
+		}
+		return nil, err
+	}
 
 	return &Module{
 		cfg:        cfg,
@@ -185,7 +200,10 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		db:         db,
 		dbOwned:    dbOwned,
 		jwtManager: jwtManager,
-		handlers:   http.Handlers{AuthHandler: http.NewAuthHandler(appLogger, authService)},
+		handlers: http.Handlers{
+			AuthHandler:  http.NewAuthHandler(appLogger, authService),
+			AdminHandler: http.NewAdminHandler(adminOps, db),
+		},
 	}, nil
 }
 
@@ -235,7 +253,7 @@ func (m *Module) ServerConfig() app.Config {
 }
 
 func (m *Module) Mount(e *echo.Echo) {
-	http.SetupRoutes(e, m.handlers, m.metrics, m.jwtManager)
+	http.SetupRoutes(e, m.handlers, m.metrics, m.jwtManager, useraccess.Middleware(m.db))
 }
 
 // Start is a no-op: auth has no background workers.

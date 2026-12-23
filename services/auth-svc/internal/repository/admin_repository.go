@@ -14,13 +14,13 @@ import (
 
 const (
 	queryAdminFindByEmail = `
-		SELECT id, email, password_hash, totp_secret_enc, role, status, last_login_at, created_at, updated_at
+		SELECT id, email, password_hash, totp_secret_enc, role, status, last_login_at, created_at, updated_at, sessions_revoked_at
 		FROM admins
 		WHERE LOWER(email) = LOWER($1) AND status = 'ACTIVE'
 		LIMIT 1
 	`
 	queryAdminFindByID = `
-		SELECT id, email, password_hash, totp_secret_enc, role, status, last_login_at, created_at, updated_at
+		SELECT id, email, password_hash, totp_secret_enc, role, status, last_login_at, created_at, updated_at, sessions_revoked_at
 		FROM admins
 		WHERE id = $1 AND status = 'ACTIVE'
 		LIMIT 1
@@ -29,6 +29,16 @@ const (
 		INSERT INTO admins (id, email, password_hash, totp_secret_enc, role, status, last_login_at, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING created_at, updated_at
+	`
+	// The guards make a login or refresh lose against a reset, password change or disable that committed first.
+	queryAdminTouchLogin = `
+		UPDATE admins SET last_login_at = $4, updated_at = $4
+		WHERE id = $1 AND status = 'ACTIVE' AND password_hash = $2 AND sessions_revoked_at IS NOT DISTINCT FROM $3
+	`
+	// FOR SHARE waits for a running reset or disable, then sees its result.
+	queryAdminConfirm = `
+		SELECT 1 FROM admins
+		WHERE id = $1 AND status = 'ACTIVE' AND password_hash = $2 AND sessions_revoked_at IS NOT DISTINCT FROM $3 FOR SHARE
 	`
 	queryAdminUpdate = `
 		UPDATE admins
@@ -43,6 +53,10 @@ type AdminRepository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*entity.Admin, error)
 	Create(ctx context.Context, admin *entity.Admin) error
 	Update(ctx context.Context, admin *entity.Admin) error
+	// TouchLogin records a login, or returns ErrAdminNotFound when admin's credentials, status or sessions changed since it was read.
+	TouchLogin(ctx context.Context, admin *entity.Admin, at time.Time) error
+	// ConfirmActive makes the same check as TouchLogin without writing.
+	ConfirmActive(ctx context.Context, admin *entity.Admin) error
 }
 
 type adminRepository struct {
@@ -108,6 +122,26 @@ func (r *adminRepository) Create(ctx context.Context, admin *entity.Admin) error
 		return err
 	}
 	return nil
+}
+
+func (r *adminRepository) TouchLogin(ctx context.Context, admin *entity.Admin, at time.Time) error {
+	cmd, err := database.ResolveExecutor(ctx, r.db, nil).Exec(ctx, queryAdminTouchLogin, admin.ID, admin.PasswordHash, admin.SessionsRevokedAt, at)
+	if err != nil {
+		return err
+	}
+	if cmd.RowsAffected() == 0 {
+		return ErrAdminNotFound
+	}
+	return nil
+}
+
+func (r *adminRepository) ConfirmActive(ctx context.Context, admin *entity.Admin) error {
+	var one int
+	err := database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, queryAdminConfirm, admin.ID, admin.PasswordHash, admin.SessionsRevokedAt).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrAdminNotFound
+	}
+	return err
 }
 
 func (r *adminRepository) Update(ctx context.Context, admin *entity.Admin) error {

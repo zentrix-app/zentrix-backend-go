@@ -68,6 +68,7 @@ func (w *TradeIngestionWorker) Handle(ctx context.Context, key string, payload [
 		_, _, err = w.affiliateSvc.ProcessTrade(ctx, service.IngestTradeCommand{
 			TenantID:              ev.TenantID,
 			TenantUserID:          t.TenantUserID,
+			AllowLateClaim:        true,
 			TradingAccountID:      t.TradingAccountID,
 			ExternalTransactionID: t.Ticket,
 			Symbol:                t.Symbol,

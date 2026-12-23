@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	coremw "github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
@@ -21,7 +23,8 @@ import (
 // User access tokens are scoped to one tenant membership (tenant_id +
 // tenant_user_id claims, see security.UserTokenClaims). The ownership checks
 // below require every tenant / tenant user named in a request to be the
-// caller's own, then confirm it against the database. Admins bypass them.
+// caller's own, then confirm it against the database. An admin may name any
+// tenant in their scope (adminaccess), and the tenant user must belong to it.
 //
 // Every check fails closed: a request without an authenticated caller is
 // rejected, never passed through.
@@ -53,6 +56,38 @@ func RequireAdmin() echo.MiddlewareFunc {
 	}
 }
 
+// RequireMember refuses admins: only the member who receives the emailed code may add a payout address.
+func RequireMember() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			caller := authenticatedCaller(c)
+			if caller == nil {
+				return response.Unauthorized(c, "Authentication required")
+			}
+			if caller.IsAdmin {
+				return response.Forbidden(c, "only the member can do this")
+			}
+			return next(c)
+		}
+	}
+}
+
+// MemberOrSuperAdmin refuses operators on routes that act in a member's place; the admin UI does not use these.
+func MemberOrSuperAdmin() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			caller := authenticatedCaller(c)
+			if caller == nil {
+				return response.Unauthorized(c, "Authentication required")
+			}
+			if caller.IsAdmin && !adminaccess.From(c).IsSuperAdmin() {
+				return response.Forbidden(c, "super admin access required")
+			}
+			return next(c)
+		}
+	}
+}
+
 // ValidateTenantUserParam verifies that the caller owns the tenant user identified by route param
 // (and the :tenantId param, when the route has one).
 func ValidateTenantUserParam(repo repository.TenantUserRepository, paramName string) echo.MiddlewareFunc {
@@ -63,6 +98,9 @@ func ValidateTenantUserParam(repo repository.TenantUserRepository, paramName str
 				return response.Unauthorized(c, "Authentication required")
 			}
 			if caller.IsAdmin {
+				if d := checkAdminTarget(c, repo, c.Param("tenantId"), c.Param(paramName)); d != nil {
+					return d.send(c)
+				}
 				return next(c)
 			}
 
@@ -98,10 +136,6 @@ func ValidateTenantUserBody(repo repository.TenantUserRepository, fieldName stri
 			if caller == nil {
 				return response.Unauthorized(c, "Authentication required")
 			}
-			if caller.IsAdmin {
-				return next(c)
-			}
-
 			bodyBytes, err := io.ReadAll(c.Request().Body)
 			if err != nil {
 				return response.BadRequest(c, "invalid request body")
@@ -116,6 +150,14 @@ func ValidateTenantUserBody(repo repository.TenantUserRepository, fieldName stri
 			folded, ok := foldKeys(payload)
 			if !ok {
 				return response.BadRequest(c, "duplicate keys in request body")
+			}
+			if caller.IsAdmin {
+				rawTenant, _ := folded[foldKey("tenant_id")].(string)
+				rawID, _ := folded[foldKey(fieldName)].(string)
+				if d := checkAdminTarget(c, repo, rawTenant, rawID); d != nil {
+					return d.send(c)
+				}
+				return next(c)
 			}
 
 			if raw, exists := folded[foldKey("tenant_id")]; exists {
@@ -147,7 +189,7 @@ func ValidateTenantUserBody(repo repository.TenantUserRepository, fieldName stri
 
 // ValidateRegisterTrader lets a regular user register only their own membership:
 // tenant_id, user_id and external_uuid must all match the membership in the token.
-// Admins may register any trader (e.g. before the trader's first login).
+// The handler checks an admin's tenant scope, and only a super admin may add someone who never signed in.
 func ValidateRegisterTrader(repo repository.TenantUserRepository) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
@@ -237,6 +279,31 @@ func (d *denial) send(c echo.Context) error {
 	return response.Error(c, d.status, d.message, nil)
 }
 
+var outOfScope = &denial{http.StatusForbidden, "access denied: tenant outside your scope"}
+
+// checkAdminTarget requires the tenant in the admin's scope and the tenant user to belong to that tenant.
+func checkAdminTarget(c echo.Context, repo repository.TenantUserRepository, rawTenant, rawTenantUser string) *denial {
+	tenantID, err := uuid.Parse(rawTenant)
+	if err != nil {
+		return &denial{http.StatusBadRequest, "invalid tenant id"}
+	}
+	tenantUserID, err := uuid.Parse(rawTenantUser)
+	if err != nil {
+		return &denial{http.StatusBadRequest, "invalid tenant user id"}
+	}
+	if !adminaccess.From(c).CanAccessTenant(tenantID) {
+		return outOfScope
+	}
+	tu, err := repo.FindByID(c.Request().Context(), tenantUserID)
+	if err != nil && !errors.Is(err, repository.ErrTenantUserNotFound) {
+		return &denial{http.StatusInternalServerError, "load tenant user failed"}
+	}
+	if err != nil || tu.TenantID != tenantID {
+		return &denial{http.StatusNotFound, "tenant user not found"}
+	}
+	return nil
+}
+
 func checkOwnTenant(caller *security.CallerClaims, raw any) *denial {
 	s, _ := raw.(string)
 	tenantID, err := uuid.Parse(s)
@@ -265,7 +332,7 @@ func checkOwnTenantUser(ctx context.Context, repo repository.TenantUserRepositor
 //   - R1 (/:tenantId/:f0Id/:f1Id): only the two parties, the F0 and that F1.
 //   - R2 (/:tenantId/:f1Id):       the F1 that set it and the F1's own F0.
 //
-// F2s and unrelated users are refused ("giấu tuyến trên"). Admins bypass.
+// F2s and unrelated users are refused ("giấu tuyến trên"). Admins need the tenant in their scope.
 func ValidateAgreementViewer(repo repository.TenantUserRepository) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
@@ -274,6 +341,13 @@ func ValidateAgreementViewer(repo repository.TenantUserRepository) echo.Middlewa
 				return response.Unauthorized(c, "Authentication required")
 			}
 			if caller.IsAdmin {
+				tenantID, err := uuid.Parse(c.Param("tenantId"))
+				if err != nil {
+					return response.BadRequest(c, "invalid tenantId")
+				}
+				if !adminaccess.From(c).CanAccessTenant(tenantID) {
+					return outOfScope.send(c)
+				}
 				return next(c)
 			}
 

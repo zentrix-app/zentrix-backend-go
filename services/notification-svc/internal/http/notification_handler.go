@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
@@ -273,6 +274,9 @@ func (h *NotificationHandler) ListNotifications(c echo.Context) error {
 		tenantUserID, errU = uuid.Parse(c.QueryParam("tenantUserId"))
 		if errT != nil || errU != nil || tenantID == uuid.Nil || tenantUserID == uuid.Nil {
 			return response.BadRequest(c, "tenantId and tenantUserId are required for admin callers")
+		}
+		if !adminaccess.From(c).CanAccessTenant(tenantID) {
+			return response.Forbidden(c, "access denied: tenant outside your scope")
 		}
 	} else {
 		var ok bool

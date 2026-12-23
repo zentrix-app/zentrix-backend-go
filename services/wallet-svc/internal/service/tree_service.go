@@ -24,15 +24,19 @@ var (
 	ErrTenantHasF0            = errors.New("this tenant already has an F0")
 	ErrPromoteLinkedUser      = errors.New("cannot make F0: user already has an upline or downline in the tree")
 	ErrIdentityMismatch       = errors.New("user_id and external_uuid belong to different memberships in this tenant")
+	ErrF0InputRequired        = errors.New("tenant_id, user_id and referral_code are required")
+	ErrExternalUUIDRequired   = errors.New("external_uuid is required when the user has never logged in to this broker")
+	ErrReferralCodeTaken      = errors.New("referral code is already used in this tenant")
 	ErrMembershipNotFound     = errors.New("tenant membership not found")
 )
 
 type TreeService interface {
-	CreateF0(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string) (*entity.TenantUser, error)
+	CreateF0(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string, mayCreate bool) (*entity.TenantUser, error)
 	LinkReferral(ctx context.Context, tenantID uuid.UUID, tenantUserID uuid.UUID, referralCode string) (*entity.TenantUser, error)
 	GetDownline(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error)
-	GetUnlinked(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
-	RegisterTrader(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error)
+	// GetUnlinked lists the members without an upline, for their F0.
+	GetUnlinked(ctx context.Context, f0 *entity.TenantUser) ([]*entity.TenantUser, error)
+	RegisterTrader(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, mayCreate bool) (*entity.TenantUser, error)
 	GetMembership(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.TenantUser, error)
 }
 
@@ -61,18 +65,19 @@ func NewTreeService(
 // membership is promoted instead of inserting a second one. Only a membership that
 // is still outside the tree (no upline, no downline) can be promoted, so making
 // someone F0 never rewires an existing branch. Without a membership, a new one is
-// created as before (admin pre-provisioning).
+// created only when mayCreate is set (super admin pre-provisioning).
 func (s *treeService) CreateF0(
 	ctx context.Context,
 	tenantID uuid.UUID,
 	userID uint64,
 	externalUUID string,
 	referralCode string,
+	mayCreate bool,
 ) (*entity.TenantUser, error) {
 	code := strings.ToUpper(strings.TrimSpace(referralCode))
 	externalUUID = strings.TrimSpace(externalUUID)
 	if tenantID == uuid.Nil || userID == 0 || code == "" {
-		return nil, errors.New("tenant_id, user_id and referral_code are required")
+		return nil, ErrF0InputRequired
 	}
 
 	var f0 *entity.TenantUser
@@ -84,11 +89,17 @@ func (s *treeService) CreateF0(
 
 		now := time.Now().UTC()
 		if existing == nil {
+			if !mayCreate {
+				return ErrMembershipNotFound
+			}
 			if err := s.ensureNoF0(txCtx, tenantID); err != nil {
 				return err
 			}
+			if err := s.ensureCodeFree(txCtx, tenantID, code, uuid.Nil); err != nil {
+				return err
+			}
 			if externalUUID == "" {
-				return errors.New("external_uuid is required when the user has never logged in to this broker")
+				return ErrExternalUUIDRequired
 			}
 			id := uuid.New()
 			f0 = &entity.TenantUser{
@@ -125,12 +136,22 @@ func (s *treeService) CreateF0(
 		if err := s.ensureNoF0(txCtx, tenantID); err != nil {
 			return err
 		}
+		if err := s.ensureCodeFree(txCtx, tenantID, code, existing.ID); err != nil {
+			return err
+		}
 
+		if err := s.tenantUserRepo.LoadTotals(txCtx, existing); err != nil {
+			return err
+		}
 		existing.Role = entity.RoleF0
 		existing.ReferralCode = &code
 		existing.TreePath = existing.ID.String()
 		existing.UpdatedAt = now
-		if err := s.tenantUserRepo.Update(txCtx, existing); err != nil {
+		err = s.tenantUserRepo.Place(txCtx, existing)
+		if errors.Is(err, repository.ErrMemberAlreadyPlaced) {
+			return ErrPromoteLinkedUser
+		}
+		if err != nil {
 			return fmt.Errorf("promote to F0 failed: %w", err)
 		}
 		f0 = existing
@@ -153,6 +174,18 @@ func (s *treeService) ensureNoF0(ctx context.Context, tenantID uuid.UUID) error 
 		return nil
 	}
 	return err
+}
+
+// ensureCodeFree gives a readable error; the unique index still decides a race.
+func (s *treeService) ensureCodeFree(ctx context.Context, tenantID uuid.UUID, code string, self uuid.UUID) error {
+	owner, err := s.tenantUserRepo.FindByReferralCode(ctx, tenantID, code)
+	if errors.Is(err, repository.ErrTenantUserNotFound) || (err == nil && owner.ID == self) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ErrReferralCodeTaken
 }
 
 // findMembership looks the user up in the tenant by user_id and, when given,
@@ -182,16 +215,26 @@ func (s *treeService) findMembership(ctx context.Context, tenantID uuid.UUID, us
 	}
 }
 
-// RegisterTrader registers a user in a tenant in unlinked F2 status before referral entry.
+// RegisterTrader returns the user's membership; only with mayCreate does it add a missing one, as an unlinked F2.
 func (s *treeService) RegisterTrader(
 	ctx context.Context,
 	tenantID uuid.UUID,
 	userID uint64,
 	externalUUID string,
+	mayCreate bool,
 ) (*entity.TenantUser, error) {
 	existing, err := s.tenantUserRepo.FindByExternalUUID(ctx, tenantID, externalUUID)
 	if err == nil && existing != nil {
+		if err := s.tenantUserRepo.LoadTotals(ctx, existing); err != nil {
+			return nil, err
+		}
 		return existing, nil
+	}
+	if err != nil && !errors.Is(err, repository.ErrTenantUserNotFound) {
+		return nil, err
+	}
+	if !mayCreate {
+		return nil, ErrMembershipNotFound
 	}
 
 	id := uuid.New()
@@ -234,6 +277,10 @@ func (s *treeService) LinkReferral(
 			return err
 		}
 
+		if user.TenantID != tenantID {
+			return repository.ErrTenantUserNotFound
+		}
+
 		// Rule 1: Cannot change upline ("Không thể đổi tuyến")
 		if user.ParentTenantUserID != nil || user.LinkedAt != nil {
 			return ErrCannotChangeUpline
@@ -241,8 +288,11 @@ func (s *treeService) LinkReferral(
 
 		// Rule 2: Cannot link to self
 		parent, err := s.tenantUserRepo.FindByReferralCode(txCtx, tenantID, code)
-		if err != nil {
+		if errors.Is(err, repository.ErrTenantUserNotFound) {
 			return ErrInvalidReferralCode
+		}
+		if err != nil {
+			return err
 		}
 		if parent.ID == user.ID {
 			return ErrCannotLinkSelf
@@ -258,6 +308,9 @@ func (s *treeService) LinkReferral(
 			return ErrCircularTreeDependency
 		}
 
+		if err := s.tenantUserRepo.LoadTotals(txCtx, user); err != nil {
+			return err
+		}
 		now := time.Now().UTC()
 		user.ParentTenantUserID = &parent.ID
 		user.TreePath = parent.TreePath + entity.TreePathSeparator + user.ID.String()
@@ -275,7 +328,11 @@ func (s *treeService) LinkReferral(
 			user.ReferralCode = nil // F2 does not have referral code per Section 2
 		}
 
-		if err := s.tenantUserRepo.Update(txCtx, user); err != nil {
+		err = s.tenantUserRepo.Place(txCtx, user)
+		if errors.Is(err, repository.ErrMemberAlreadyPlaced) {
+			return ErrCannotChangeUpline
+		}
+		if err != nil {
 			return err
 		}
 		updatedUser = user
@@ -324,55 +381,82 @@ func (s *treeService) GetDownline(
 		result = append(result, f2s...)
 	}
 
-	s.enrichDownlineRates(ctx, tenantID, viewer, result)
+	if err := s.tenantUserRepo.LoadTotals(ctx, append([]*entity.TenantUser{viewer}, result...)...); err != nil {
+		return nil, nil, err
+	}
+	if viewer.Role == entity.RoleF1 && !isAdminViewer(ctx) {
+		viewer.TotalLots = viewer.BranchLots
+		for _, node := range result {
+			node.TotalLots = node.BranchLots
+		}
+	}
+	if viewer.Role == entity.RoleF0 {
+		if err := s.tenantUserRepo.LoadViewerIncome(ctx, viewer, directChildren...); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := s.enrichDownlineRates(ctx, tenantID, viewer, result); err != nil {
+		return nil, nil, err
+	}
 
 	return viewer, result, nil
 }
 
-// enrichDownlineRates populates active R1/R2 agreement rates onto downline nodes when available.
+// enrichDownlineRates sets the current R1/R2 on downline nodes; nil means that no deal was made.
 func (s *treeService) enrichDownlineRates(
 	ctx context.Context,
 	tenantID uuid.UUID,
 	viewer *entity.TenantUser,
 	nodes []*entity.TenantUser,
-) {
+) error {
 	if s.agreementRepo == nil || viewer == nil {
-		return
+		return nil
 	}
 
 	r2ByF1 := make(map[uuid.UUID]*decimal.Decimal)
-	lookupR2 := func(f1ID uuid.UUID) *decimal.Decimal {
+	rateOf := func(ag *entity.CommissionAgreement, err error) (*decimal.Decimal, error) {
+		if errors.Is(err, repository.ErrAgreementNotFound) || (err == nil && ag == nil) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("find current rate: %w", err)
+		}
+		return &ag.Rate, nil
+	}
+	lookupR2 := func(f1ID uuid.UUID) (*decimal.Decimal, error) {
 		if rate, cached := r2ByF1[f1ID]; cached {
-			return rate
+			return rate, nil
 		}
-		var ratePtr *decimal.Decimal
-		if ag, err := s.agreementRepo.FindCurrentR2(ctx, tenantID, f1ID); err == nil && ag != nil {
-			rate := ag.Rate
-			ratePtr = &rate
+		rate, err := rateOf(s.agreementRepo.FindCurrentR2(ctx, tenantID, f1ID))
+		if err == nil {
+			r2ByF1[f1ID] = rate
 		}
-		r2ByF1[f1ID] = ratePtr
-		return ratePtr
+		return rate, err
 	}
 
+	var err error
 	if viewer.Role == entity.RoleF1 {
-		viewer.RebateRate = lookupR2(viewer.ID)
+		if viewer.RebateRate, err = lookupR2(viewer.ID); err != nil {
+			return err
+		}
 	}
 
 	for _, node := range nodes {
 		switch node.Role {
 		case entity.RoleF1:
 			if viewer.Role == entity.RoleF0 {
-				if ag, err := s.agreementRepo.FindCurrentR1(ctx, tenantID, viewer.ID, node.ID); err == nil && ag != nil {
-					rate := ag.Rate
-					node.RebateRate = &rate
-				}
+				node.RebateRate, err = rateOf(s.agreementRepo.FindCurrentR1(ctx, tenantID, viewer.ID, node.ID))
 			}
 		case entity.RoleF2:
 			if node.ParentTenantUserID != nil {
-				node.RebateRate = lookupR2(*node.ParentTenantUserID)
+				node.RebateRate, err = lookupR2(*node.ParentTenantUserID)
 			}
 		}
+		if err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // GetMembership returns the caller's own tenant_user row; a row of another tenant counts as missing.
@@ -390,6 +474,16 @@ func (s *treeService) GetMembership(ctx context.Context, tenantID, tenantUserID 
 	return tu, nil
 }
 
-func (s *treeService) GetUnlinked(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error) {
-	return s.tenantUserRepo.FindUnlinkedByTenant(ctx, tenantID)
+func (s *treeService) GetUnlinked(ctx context.Context, f0 *entity.TenantUser) ([]*entity.TenantUser, error) {
+	if f0.Role != entity.RoleF0 {
+		return nil, ErrTradeAccessDenied
+	}
+	users, err := s.tenantUserRepo.FindUnlinkedByTenant(ctx, f0.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.tenantUserRepo.LoadTotals(ctx, users...); err != nil {
+		return nil, err
+	}
+	return users, s.tenantUserRepo.LoadViewerIncome(ctx, f0, users...)
 }

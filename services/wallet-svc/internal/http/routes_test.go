@@ -33,7 +33,7 @@ func setupTestRouter(t *testing.T) (*echo.Echo, *jwttest.Pair, *testutil.MockTen
 		WithdrawalHandler: NewWithdrawalHandler(log, &mockWalletService{}),
 	}
 
-	SetupRoutes(e, handlers, nil, keys.Verifier, tenantUserRepo)
+	SetupRoutes(e, handlers, nil, keys.Verifier, tenantUserRepo, superAdminGuard())
 	return e, keys, tenantUserRepo
 }
 
@@ -168,4 +168,42 @@ func TestRoutes_TenantUserOwnershipEnforcement(t *testing.T) {
 			t.Fatalf("expected 403 Forbidden, got %d", rec.Code)
 		}
 	})
+}
+
+func TestRoutes_AdminMoneyActionsRequireJSON(t *testing.T) {
+	e, keys, tenantUserRepo := setupTestRouter(t)
+	tenantID, memberID := uuid.New(), uuid.New()
+	tenantUserRepo.FindByIDFn = func(context.Context, uuid.UUID) (*entity.TenantUser, error) {
+		return &entity.TenantUser{ID: memberID, TenantID: tenantID}, nil
+	}
+	withdrawal := "/withdrawals/" + uuid.NewString()
+	account := "/accounts/" + tenantID.String() + "/" + memberID.String()
+	for _, path := range []string{
+		withdrawal + "/approve", withdrawal + "/reject", withdrawal + "/confirm", withdrawal + "/fail",
+		account + "/freeze", account + "/unfreeze", account + "/adjust",
+	} {
+		for contentType, refused := range map[string]bool{
+			"":                                  true,
+			"text/plain":                        true,
+			"text/plain; x=application/json":    true,
+			"application/x-www-form-urlencoded": true,
+			"multipart/form-data; boundary=x":   true,
+			"application/json":                  false,
+			"Application/JSON; charset=utf-8":   false,
+		} {
+			// An empty body must not slip past the check either.
+			for _, body := range []string{"", `{"reason":"x"}`} {
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/wallet"+path, bytes.NewBufferString(body))
+				if contentType != "" {
+					req.Header.Set(echo.HeaderContentType, contentType)
+				}
+				req.Header.Set("Authorization", "Bearer "+keys.AdminToken(t))
+				rec := httptest.NewRecorder()
+				e.ServeHTTP(rec, req)
+				if got := rec.Code == http.StatusUnsupportedMediaType; got != refused {
+					t.Errorf("%s with %q, body %q: status %d", path, contentType, body, rec.Code)
+				}
+			}
+		}
+	}
 }

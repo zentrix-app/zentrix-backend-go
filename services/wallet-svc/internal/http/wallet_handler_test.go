@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 	"net/http"
 	"os"
 	"testing"
@@ -142,7 +143,7 @@ func TestWalletHandler_RegisterPayoutWallet(t *testing.T) {
 	t.Run("service error returns 400", func(t *testing.T) {
 		payoutSvc := &mockPayoutWalletService{
 			registerWalletFn: func(ctx context.Context, tenantID, tenantUserID uuid.UUID, walletAddress string) (*entity.UserWallet, string, error) {
-				return nil, "", errors.New("wallet already exists")
+				return nil, "", service.ErrInvalidWalletAddress
 			},
 		}
 		h := NewWalletHandler(log, &mockWalletService{}, payoutSvc)
@@ -263,7 +264,7 @@ func TestWalletHandler_VerifyPayoutWalletOtp(t *testing.T) {
 	t.Run("service error returns 400", func(t *testing.T) {
 		payoutSvc := &mockPayoutWalletService{
 			verifyWalletOtpFn: func(ctx context.Context, tenantID, tenantUserID, userWalletID uuid.UUID, otpCode string) (*entity.UserWallet, error) {
-				return nil, errors.New("invalid or expired OTP")
+				return nil, service.ErrInvalidOtp
 			},
 		}
 		h := NewWalletHandler(log, &mockWalletService{}, payoutSvc)

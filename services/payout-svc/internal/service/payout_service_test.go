@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
@@ -17,12 +18,21 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/testutil"
 )
 
+var (
+	testVault  = blockchain.Vault{ChainID: 97, Address: common.HexToAddress("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")}
+	otherVault = blockchain.Vault{ChainID: 97, Address: common.HexToAddress("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")}
+)
+
 type mockChainClient struct {
+	vaultFn      func(ctx context.Context, vault blockchain.Vault) (bool, time.Time, error)
 	signFn       func(ctx context.Context, toAddress string, amount decimal.Decimal) (*blockchain.SignedTx, error)
 	broadcastFn  func(ctx context.Context, tx *blockchain.SignedTx) error
 	getReceiptFn func(ctx context.Context, txHash string) (blockchain.Receipt, error)
 	balanceFn    func(ctx context.Context) (decimal.Decimal, decimal.Decimal, error)
 	lastPayout   *blockchain.PayoutRequest
+	vaultPaid    bool
+	vaultAsOf    time.Time
+	vaultErr     error
 }
 
 func (m *mockChainClient) SignTransfer(ctx context.Context, toAddress string, amount decimal.Decimal) (*blockchain.SignedTx, error) {
@@ -34,11 +44,14 @@ func (m *mockChainClient) SignTransfer(ctx context.Context, toAddress string, am
 
 func (m *mockChainClient) SignPayout(ctx context.Context, req blockchain.PayoutRequest) (*blockchain.SignedTx, error) {
 	m.lastPayout = &req
-	if m.signFn != nil {
-		return m.signFn(ctx, req.ToAddress, req.NetAmount)
+	tx, err := m.SignTransfer(ctx, req.ToAddress, req.NetAmount)
+	if tx != nil {
+		tx.Vault = m.Vault()
 	}
-	return &blockchain.SignedTx{Hash: "0x1234567890abcdef"}, nil
+	return tx, err
 }
+
+func (m *mockChainClient) Vault() blockchain.Vault { return testVault }
 
 func (m *mockChainClient) Broadcast(ctx context.Context, tx *blockchain.SignedTx) error {
 	if m.broadcastFn != nil {
@@ -52,6 +65,13 @@ func (m *mockChainClient) GetReceipt(ctx context.Context, txHash string) (blockc
 		return m.getReceiptFn(ctx, txHash)
 	}
 	return blockchain.Receipt{Found: true, Success: true, BlockNumber: 100, CurrentBlock: 120}, nil
+}
+
+func (m *mockChainClient) VaultPaid(ctx context.Context, vault blockchain.Vault, _ uuid.UUID, _ int64) (bool, time.Time, error) {
+	if m.vaultFn != nil {
+		return m.vaultFn(ctx, vault)
+	}
+	return m.vaultPaid, m.vaultAsOf, m.vaultErr
 }
 
 func (m *mockChainClient) GetHotWalletBalance(ctx context.Context) (decimal.Decimal, decimal.Decimal, error) {
@@ -106,7 +126,7 @@ func TestPayoutService_ProcessWithdrawalRequest_Success(t *testing.T) {
 	svc := newTestPayoutService(repo, chain, outbox)
 
 	req := makeWithdrawalRequest()
-	err := svc.ProcessWithdrawalRequest(context.Background(), req)
+	err := svc.ProcessWithdrawalRequest(context.Background(), repo.Request(req))
 	if err != nil {
 		t.Fatalf("expected nil error, got %v", err)
 	}
@@ -136,7 +156,7 @@ func TestPayoutService_ProcessWithdrawalRequest_DeadlineBeforeReview(t *testing.
 	svc := newTestPayoutService(repo, chain, &mockOutboxRepository{})
 
 	before := time.Now()
-	if err := svc.ProcessWithdrawalRequest(context.Background(), makeWithdrawalRequest()); err != nil {
+	if err := svc.ProcessWithdrawalRequest(context.Background(), repo.Request(makeWithdrawalRequest())); err != nil {
 		t.Fatalf("expected nil error, got %v", err)
 	}
 	if chain.lastPayout == nil || chain.lastPayout.Expiry == nil {
@@ -170,7 +190,7 @@ func TestPayoutService_ProcessWithdrawalRequest_DuplicateReplay(t *testing.T) {
 		return nil, errors.New("should not sign again")
 	}
 
-	err := svc.ProcessWithdrawalRequest(context.Background(), req)
+	err := svc.ProcessWithdrawalRequest(context.Background(), repo.Request(req))
 	if err != nil {
 		t.Fatalf("expected nil error on duplicate delivery, got %v", err)
 	}
@@ -200,7 +220,7 @@ func TestPayoutService_ProcessWithdrawalRequest_ResumeAfterSign(t *testing.T) {
 		return nil, errors.New("should not sign again")
 	}
 
-	err := svc.ProcessWithdrawalRequest(context.Background(), req)
+	err := svc.ProcessWithdrawalRequest(context.Background(), repo.Request(req))
 	if err != nil {
 		t.Fatalf("expected nil error, got %v", err)
 	}
@@ -225,7 +245,7 @@ func TestPayoutService_ProcessWithdrawalRequest_SignError(t *testing.T) {
 	svc := newTestPayoutService(repo, chain, outbox)
 
 	req := makeWithdrawalRequest()
-	err := svc.ProcessWithdrawalRequest(context.Background(), req)
+	err := svc.ProcessWithdrawalRequest(context.Background(), repo.Request(req))
 	if err != nil {
 		t.Fatalf("expected nil error (sign failure handled cleanly), got %v", err)
 	}
@@ -243,24 +263,21 @@ func TestPayoutService_ProcessWithdrawalRequest_NetworkRejected(t *testing.T) {
 	repo := testutil.NewMockPayoutRepository()
 	chain := &mockChainClient{
 		broadcastFn: func(ctx context.Context, tx *blockchain.SignedTx) error {
-			return blockchain.ErrRejected
+			return errors.New("insufficient funds for gas * price + value")
 		},
 	}
 	outbox := &mockOutboxRepository{}
 	svc := newTestPayoutService(repo, chain, outbox)
 
 	req := makeWithdrawalRequest()
-	err := svc.ProcessWithdrawalRequest(context.Background(), req)
+	err := svc.ProcessWithdrawalRequest(context.Background(), repo.Request(req))
 	if err != nil {
 		t.Fatalf("expected nil error (failure handled internally), got %v", err)
 	}
 
 	p, _ := repo.FindByID(context.Background(), req.WithdrawalID)
-	if p.Status != contracts.WithdrawalStatusFailed {
-		t.Errorf("expected status FAILED, got %s", p.Status)
-	}
-	if p.FailureReason == nil || *p.FailureReason != reasonRejected {
-		t.Errorf("expected failure reason %s", reasonRejected)
+	if p.Status != contracts.WithdrawalStatusBroadcast || p.ExpiresAt == nil || p.ExpiresAt.Unix() != chain.lastPayout.Expiry.Int64() {
+		t.Errorf("a signed payout must be tracked until its signed deadline, got %+v", p)
 	}
 }
 
@@ -275,7 +292,7 @@ func TestPayoutService_ProcessWithdrawalRequest_BroadcastUnknownError(t *testing
 	svc := newTestPayoutService(repo, chain, outbox)
 
 	req := makeWithdrawalRequest()
-	err := svc.ProcessWithdrawalRequest(context.Background(), req)
+	err := svc.ProcessWithdrawalRequest(context.Background(), repo.Request(req))
 	if err != nil {
 		t.Fatalf("expected nil error, got %v", err)
 	}
@@ -385,6 +402,8 @@ func TestPayoutService_CheckPendingConfirmations_RevertedOnChain(t *testing.T) {
 		WithdrawalID: wID,
 		Status:       contracts.WithdrawalStatusBroadcast,
 		TxHash:       "0xrevertedhash",
+		VaultAddress: testVault.Address.Hex(),
+		ChainID:      testVault.ChainID,
 		UpdatedAt:    time.Now().UTC().Add(-time.Minute),
 	})
 

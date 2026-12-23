@@ -21,7 +21,7 @@ import (
 
 const (
 	advisoryLockKey int64         = 0x617574685F737663 // matches existing advisory lock
-	defaultTimeout  time.Duration = 2 * time.Minute
+	defaultTimeout  time.Duration = 30 * time.Minute   // retries and backfills on a live database
 )
 
 type fileConfig struct {

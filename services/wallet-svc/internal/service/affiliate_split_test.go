@@ -36,6 +36,7 @@ func (f *affiliateFixture) amount(tu *entity.TenantUser) decimal.Decimal {
 }
 
 func (f *affiliateFixture) tradeAmount(trader *entity.TenantUser, ticket string, closeTime time.Time, amount, currency string) error {
+	f.own(&trader.ID)
 	_, _, err := f.svc.ProcessTrade(context.Background(), IngestTradeCommand{
 		TenantID: exnessID, TenantUserID: &trader.ID, TradingAccountID: f.accountID,
 		ExternalTransactionID: ticket, Symbol: "XAUUSD", Lots: dec("2"),

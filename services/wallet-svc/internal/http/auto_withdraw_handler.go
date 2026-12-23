@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,8 +10,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -80,12 +83,28 @@ func (h *AutoWithdrawHandler) UpdateConfig(ctx echo.Context) error {
 		walletID = &id
 	}
 
-	cfg, err := h.svc.UpdateConfig(ctx.Request().Context(), service.UpdateAutoWithdrawCommand{
+	cmd := service.UpdateAutoWithdrawCommand{
 		TenantID:     tID,
 		TenantUserID: tuID,
 		Enabled:      body.Enabled,
 		Threshold:    threshold,
 		UserWalletID: walletID,
+		AdminID:      actingAdmin(ctx),
+	}
+	var cfg *entity.AutoWithdrawConfig
+	err = withAudit(ctx, func(txCtx context.Context) (adminaccess.Entry, error) {
+		var err error
+		if cfg, err = h.svc.UpdateConfig(txCtx, cmd); err != nil {
+			return adminaccess.Entry{}, err
+		}
+		return adminaccess.Entry{
+			Action:     "auto_withdraw.update",
+			Category:   adminaccess.CategoryWallet,
+			TenantID:   &tID,
+			TargetType: "auto_withdraw_config",
+			TargetID:   tuID.String(),
+			NewValue:   map[string]any{"enabled": cfg.Enabled, "threshold": cfg.Threshold, "user_wallet_id": cfg.UserWalletID},
+		}, nil
 	})
 	if err != nil {
 		switch {

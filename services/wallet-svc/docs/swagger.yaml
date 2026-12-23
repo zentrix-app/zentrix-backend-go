@@ -1,5 +1,23 @@
 basePath: /api/v1/wallet
 definitions:
+  dto.AdjustWalletRequest:
+    properties:
+      amount:
+        example: "-12.5"
+        type: string
+      idempotency_key:
+        example: adj-1042
+        type: string
+      reason:
+        example: Duplicate commission, ticket 1042
+        type: string
+    type: object
+  dto.AdminReasonRequest:
+    properties:
+      reason:
+        example: Suspicious login from a new country
+        type: string
+    type: object
   dto.ClawbackTradeRequest:
     properties:
       close_time:
@@ -26,6 +44,10 @@ definitions:
       block_number:
         example: 38192011
         type: integer
+      override_chain_check:
+        description: OverrideChainCheck confirms despite a refusal that allows it
+          or an unreadable chain; super admin only.
+        type: boolean
       tx_hash:
         example: 0xabc123...def
         type: string
@@ -47,6 +69,10 @@ definitions:
     type: object
   dto.FailWithdrawalRequest:
     properties:
+      override_chain_check:
+        description: OverrideChainCheck refunds despite a refusal that allows it or
+          an unreadable chain; super admin only.
+        type: boolean
       reason:
         example: Gas price spike / onchain revert
         type: string
@@ -165,13 +191,31 @@ definitions:
         example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
         type: string
     type: object
+  dto.TradeListItem:
+    properties:
+      closeTime:
+        type: string
+      lots:
+        type: number
+      rebateUsd:
+        type: number
+      status:
+        type: string
+      symbol:
+        type: string
+      tenant_user_id:
+        type: string
+      ticket:
+        type: string
+      tradingAccountNumber:
+        type: string
+      type:
+        type: string
+    type: object
   dto.TreeMeResponse:
     properties:
       linked_at:
         example: "2026-10-24T09:30:00Z"
-        type: string
-      parent_tenant_user_id:
-        example: a1b2c3d4-e5f6-a7b8-c9d0-e1f2a3b4c5d6
         type: string
       referral_code:
         example: REF-C2D3E4F5
@@ -214,15 +258,63 @@ definitions:
         example: ready
         type: string
     type: object
+  response.FieldError:
+    properties:
+      field:
+        type: string
+      message:
+        type: string
+    type: object
+  response.Pagination:
+    properties:
+      limit:
+        type: integer
+      offset:
+        type: integer
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+      total_items:
+        type: integer
+      total_pages:
+        type: integer
+    type: object
   response.ResponseModel:
+    properties:
+      code:
+        description: Code is a stable, machine-readable reason; only some refusals
+          have one.
+        type: string
+      data: {}
+      error:
+        type: string
+      errors:
+        items:
+          $ref: '#/definitions/response.FieldError'
+        type: array
+      message:
+        type: string
+      status_code:
+        type: integer
+      success:
+        type: boolean
+    type: object
+  response.ResponsePaginationModel:
     properties:
       data: {}
       error:
         type: string
       message:
         type: string
+      pagination:
+        $ref: '#/definitions/response.Pagination'
       status_code:
         type: integer
+      success:
+        type: boolean
     type: object
 info:
   contact: {}
@@ -231,6 +323,187 @@ info:
   title: Zentrix Wallet & Affiliate Service API
   version: "1.0"
 paths:
+  /accounts/{tenantId}/{tenantUserId}/adjust:
+    post:
+      consumes:
+      - application/json
+      description: Signed correction, once per idempotency_key; a negative amount
+        cannot make Available negative.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Tenant User UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      - description: Adjustment
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AdjustWalletRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Wallet adjusted
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: Idempotency key used by another adjustment
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Available would become negative
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Adjust Available Balance (Super Admin)
+      tags:
+      - Wallet Admin
+  /accounts/{tenantId}/{tenantUserId}/freeze:
+    post:
+      consumes:
+      - application/json
+      description: Blocks new withdrawals; commissions, clawbacks and running withdrawals
+        are unaffected.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Tenant User UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      - description: Reason
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AdminReasonRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Wallet frozen
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Tenant outside the admin's scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: Already frozen
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Freeze Wallet (Admin)
+      tags:
+      - Wallet Admin
+  /accounts/{tenantId}/{tenantUserId}/ledger:
+    get:
+      description: Newest first.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Tenant User UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      - description: Page number (1-indexed, default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Items per page (default 20, max 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Ledger retrieved
+          schema:
+            $ref: '#/definitions/response.ResponsePaginationModel'
+        "403":
+          description: Tenant outside the admin's scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List Wallet Ledger (Admin)
+      tags:
+      - Wallet Admin
+  /accounts/{tenantId}/{tenantUserId}/unfreeze:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Tenant User UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      - description: Reason
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AdminReasonRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Wallet unfrozen
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Tenant outside the admin's scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: Not frozen
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Unfreeze Wallet (Admin)
+      tags:
+      - Wallet Admin
   /agreements/history/{tenantId}/{parentTenantUserId}:
     get:
       parameters:
@@ -458,6 +731,14 @@ paths:
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not the member
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "429":
+          description: A code was just sent, or the 24-hour limit is reached
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
       summary: Register EVM Payout Wallet (BEP-20)
@@ -515,11 +796,159 @@ paths:
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not the member
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "429":
+          description: Too many wrong codes in 24 hours
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
       summary: Verify Payout Wallet OTP
       tags:
       - Wallet
+  /trades:
+    get:
+      description: Returns paginated and optionally filtered trade/clawback history
+        for the authenticated viewer. rebateUsd is the gross rebate for F0, the branch's
+        share for F1 and the own share for F2 (0 while a trade has no commission).
+      parameters:
+      - description: Page number (1-indexed, default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Items per page (default 20, max 100)
+        in: query
+        name: page_size
+        type: integer
+      - description: Pagination limit (legacy, default 20, max 100)
+        in: query
+        name: limit
+        type: integer
+      - description: Pagination offset (legacy, default 0)
+        in: query
+        name: offset
+        type: integer
+      - description: Filter by type (TRADE or CLAWBACK)
+        in: query
+        name: type
+        type: string
+      - description: Filter by status (PENDING, PROCESSED, FAILED)
+        in: query
+        name: status
+        type: string
+      - description: Filter by trading symbol (e.g. XAUUSD)
+        in: query
+        name: symbol
+        type: string
+      - description: Search by ticket / external_transaction_id
+        in: query
+        name: search
+        type: string
+      - description: Filter close_time >= from (RFC3339 or YYYY-MM-DD)
+        in: query
+        name: from
+        type: string
+      - description: Filter close_time < to (RFC3339 or YYYY-MM-DD)
+        in: query
+        name: to
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Trades retrieved
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/dto.TradeListItem'
+                  type: array
+              type: object
+      security:
+      - BearerAuth: []
+      summary: List Own Trades (Paginated)
+      tags:
+      - Trades
+  /trades/{tenantId}/{tenantUserId}:
+    get:
+      description: Returns paginated and optionally filtered trade/clawback history
+        scoped to the viewer. rebateUsd is the gross rebate for F0 and admins, the
+        branch's share for F1 and the own share for F2 (0 while a trade has no commission).
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Tenant User UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      - description: Page number (1-indexed, default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Items per page (default 20, max 100)
+        in: query
+        name: page_size
+        type: integer
+      - description: Pagination limit (legacy, default 20, max 100)
+        in: query
+        name: limit
+        type: integer
+      - description: Pagination offset (legacy, default 0)
+        in: query
+        name: offset
+        type: integer
+      - description: Filter by type (TRADE or CLAWBACK)
+        in: query
+        name: type
+        type: string
+      - description: Filter by status (PENDING, PROCESSED, FAILED)
+        in: query
+        name: status
+        type: string
+      - description: Filter by trading symbol (e.g. XAUUSD)
+        in: query
+        name: symbol
+        type: string
+      - description: Search by ticket / external_transaction_id
+        in: query
+        name: search
+        type: string
+      - description: Filter close_time >= from (RFC3339 or YYYY-MM-DD)
+        in: query
+        name: from
+        type: string
+      - description: Filter close_time < to (RFC3339 or YYYY-MM-DD)
+        in: query
+        name: to
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Trades retrieved
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/dto.TradeListItem'
+                  type: array
+              type: object
+      security:
+      - BearerAuth: []
+      summary: List Trades (Paginated)
+      tags:
+      - Trades
   /trades/clawback:
     post:
       consumes:
@@ -542,6 +971,18 @@ paths:
             $ref: '#/definitions/response.ResponseModel'
         "400":
           description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin only
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: The id already belongs to a different transaction
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -571,6 +1012,18 @@ paths:
             $ref: '#/definitions/response.ResponseModel'
         "400":
           description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin only
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: The id already belongs to a different transaction
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -613,9 +1066,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Admin endpoint to make a user the top-level IB of a tenant. A user
-        who already logged in via SSO (unlinked, no downline) is promoted; external_uuid
-        is then optional.
+      description: 'Super admin only: makes a user the top-level IB of a tenant. A
+        user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid
+        is then optional.'
       parameters:
       - description: F0 Creation Payload
         in: body
@@ -632,6 +1085,10 @@ paths:
             $ref: '#/definitions/response.ResponseModel'
         "400":
           description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -669,9 +1126,9 @@ paths:
       - Tree & Referrals
   /tree/me:
     get:
-      description: Returns the caller's own role, referral code and upline link in
-        the tenant tree. Identity comes only from the token (tenant_id, tenant_user_id);
-        tokens without tenant claims are rejected.
+      description: Returns the caller's own role, referral code and link time in the
+        tenant tree; the upline is never shown. Identity comes only from the token
+        (tenant_id, tenant_user_id); tokens without tenant claims are rejected.
       produces:
       - application/json
       responses:
@@ -724,6 +1181,11 @@ paths:
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: No membership in this tenant (only a super admin may create
+            one)
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
       summary: Register Trader in Tenant
@@ -742,6 +1204,14 @@ paths:
         in: query
         name: tenantUserId
         type: string
+      - description: Page number (1-indexed, default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Items per page (default 20, max 100)
+        in: query
+        name: page_size
+        type: integer
       - description: Pagination limit (default 20, max 100)
         in: query
         name: limit
@@ -756,10 +1226,53 @@ paths:
         "200":
           description: Withdrawals retrieved
           schema:
-            $ref: '#/definitions/response.ResponseModel'
+            $ref: '#/definitions/response.ResponsePaginationModel'
       security:
       - BearerAuth: []
       summary: List User Withdrawals
+      tags:
+      - Withdrawals
+  /withdrawals/{id}/approve:
+    post:
+      description: PENDING_APPROVAL to PENDING; only now is it handed to payout.
+      parameters:
+      - description: Withdrawal UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Withdrawal approved
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Tenant outside the admin's scope, or this admin created the
+            withdrawal or its auto-withdraw setting
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Withdrawal not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: Not waiting for approval
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Above the maximum, wallet frozen, negative balance or withdrawals
+            disabled
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Approve Withdrawal (Admin)
       tags:
       - Withdrawals
   /withdrawals/{id}/confirm:
@@ -790,7 +1303,20 @@ paths:
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "403":
-          description: Admin identity required
+          description: Tenant outside the admin's scope, or override without super
+            admin
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: Not in review, or the transaction did not pay this withdrawal
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: The blockchain or the payout record cannot be read
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -802,6 +1328,9 @@ paths:
     post:
       consumes:
       - application/json
+      description: Refunds a NEEDS_REVIEW withdrawal once the chain shows its transfer
+        can never land. override_chain_check (super admin only) skips the check, but
+        never after a transfer that succeeded.
       parameters:
       - description: Withdrawal UUID
         in: path
@@ -826,7 +1355,20 @@ paths:
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "403":
-          description: Admin identity required
+          description: Tenant outside the admin's scope, or override without super
+            admin
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: Not in review, or the transfer succeeded or can still land
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: The blockchain or the payout record cannot be read
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -834,12 +1376,80 @@ paths:
       summary: Fail and Refund Withdrawal (Admin)
       tags:
       - Withdrawals
+  /withdrawals/{id}/reject:
+    post:
+      consumes:
+      - application/json
+      description: PENDING_APPROVAL to FAILED with a full refund.
+      parameters:
+      - description: Withdrawal UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Reason
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AdminReasonRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Withdrawal rejected and refunded
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Reason missing or too long
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Tenant outside the admin's scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Withdrawal not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: Not waiting for approval
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Reject and Refund Withdrawal (Admin)
+      tags:
+      - Withdrawals
+  /withdrawals/limits:
+    get:
+      description: max_amount is the lower of the wallet setting and what the payout
+        vault accepts right now; approval_threshold 0 means no manual approval. Users
+        also get auto_approve_remaining, what they can still withdraw before the total
+        of the last 24 hours needs an admin (null when approval is off).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Withdrawal limits retrieved
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get Withdrawal Limits
+      tags:
+      - Withdrawals
   /withdrawals/request:
     post:
       consumes:
       - application/json
       description: Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee
-        0.2 USDT).
+        0.2 USDT). When the user's total of the last 24 hours exceeds the approval
+        threshold it waits in PENDING_APPROVAL.
       parameters:
       - description: Withdrawal Request Payload
         in: body
@@ -856,6 +1466,15 @@ paths:
             $ref: '#/definitions/response.ResponseModel'
         "400":
           description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Another member, or an operator
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Above the maximum, wallet frozen, member suspended, negative
+            balance or withdrawals disabled
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:

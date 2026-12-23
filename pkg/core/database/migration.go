@@ -8,17 +8,33 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"path"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
 var migrationNamePattern = regexp.MustCompile(`^([0-9]{6})_([a-z0-9][a-z0-9_]*)\.up\.sql$`)
+
+const (
+	// noTransactionDirective, as the first line of a file, runs its statements outside a transaction: for
+	// CREATE INDEX CONCURRENTLY and for DO blocks that COMMIT per batch. Such a file must be safe to run again.
+	noTransactionDirective = "-- migrate:no-transaction"
+	// nextStatementDirective, on its own line, separates the statements of a no-transaction file.
+	nextStatementDirective = "\n-- migrate:next\n"
+
+	// migrationLockTimeout bounds how long requests queue behind a waiting ALTER. It must stay above
+	// deadlock_timeout (1s by default), otherwise an autovacuum on the table is never cancelled for us.
+	migrationLockTimeout = 2 * time.Second
+	migrationMaxAttempts = 30
+	migrationMaxBackoff  = 5 * time.Second
+)
 
 // MigrationItem holds details for an individual SQL migration
 type MigrationItem struct {
@@ -45,11 +61,18 @@ func RunMigrationsFS(ctx context.Context, db *sql.DB, files fs.FS, sqlDir string
 	}
 	defer conn.Close()
 
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, advisoryLockKey); err != nil {
-		return fmt.Errorf("migration: acquire advisory lock: %w", err)
+	if err := acquireMigrationLock(ctx, conn, advisoryLockKey); err != nil {
+		return err
 	}
 	defer func() {
 		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, advisoryLockKey)
+	}()
+
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf(`SET lock_timeout = %d`, migrationLockTimeout.Milliseconds())); err != nil {
+		return fmt.Errorf("migration: set lock timeout: %w", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), `RESET lock_timeout`)
 	}()
 
 	if _, err := conn.ExecContext(ctx, `
@@ -74,7 +97,7 @@ func RunMigrationsFS(ctx context.Context, db *sql.DB, files fs.FS, sqlDir string
 			}
 			continue
 		}
-		if err := applyMigration(ctx, conn, item); err != nil {
+		if err := applyWithRetry(ctx, conn, item); err != nil {
 			return err
 		}
 	}
@@ -111,7 +134,82 @@ func appliedMigrations(ctx context.Context, conn *sql.Conn) (map[int64]string, e
 	return applied, rows.Err()
 }
 
+// acquireMigrationLock polls: a session blocked in pg_advisory_lock keeps a snapshot that CREATE INDEX CONCURRENTLY waits for.
+func acquireMigrationLock(ctx context.Context, conn *sql.Conn, key int64) error {
+	for {
+		var ok bool
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&ok); err != nil {
+			return fmt.Errorf("migration: acquire advisory lock: %w", err)
+		}
+		if ok {
+			return nil
+		}
+		if err := sleepContext(ctx, 500*time.Millisecond); err != nil {
+			return fmt.Errorf("migration: acquire advisory lock: %w", err)
+		}
+	}
+}
+
+// applyWithRetry runs one file again when it lost a lock to live traffic; nothing of a failed transaction remains.
+func applyWithRetry(ctx context.Context, conn *sql.Conn, item MigrationItem) error {
+	for attempt := 1; ; attempt++ {
+		started := time.Now()
+		err := applyMigration(ctx, conn, item)
+		if err == nil {
+			log.Printf("migration %06d %s: applied in %s (attempt %d)", item.Version, item.Name, time.Since(started).Round(time.Millisecond), attempt)
+			return nil
+		}
+		if attempt == migrationMaxAttempts || (!IsDeadlock(err) && PgErrorCode(err) != CodeLockNotAvailable) {
+			return err
+		}
+		log.Printf("migration %06d %s: attempt %d lost a lock, retrying: %v", item.Version, item.Name, attempt, err)
+		if err := sleepContext(ctx, min(time.Duration(attempt)*250*time.Millisecond, migrationMaxBackoff)); err != nil {
+			return fmt.Errorf("migration %06d: %w", item.Version, err)
+		}
+	}
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+// noTransactionStatements returns the statements of a no-transaction file; ok is false for an ordinary file.
+func noTransactionStatements(body string) (statements []string, ok bool) {
+	rest, ok := strings.CutPrefix(body, noTransactionDirective+"\n")
+	if !ok {
+		return nil, false
+	}
+	return strings.Split(rest, nextStatementDirective), true
+}
+
+func recordMigration(ctx context.Context, db interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, item MigrationItem,
+) error {
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO schema_migrations (version, name, checksum) VALUES ($1, $2, $3)`,
+		item.Version, item.Name, item.Checksum,
+	); err != nil {
+		return fmt.Errorf("migration %06d: record: %w", item.Version, err)
+	}
+	return nil
+}
+
 func applyMigration(ctx context.Context, conn *sql.Conn, item MigrationItem) error {
+	if statements, ok := noTransactionStatements(item.SQL); ok {
+		for _, statement := range statements {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("migration %06d: execute: %w", item.Version, err)
+			}
+		}
+		return recordMigration(ctx, conn, item)
+	}
+
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("migration %06d: begin: %w", item.Version, err)
@@ -121,11 +219,8 @@ func applyMigration(ctx context.Context, conn *sql.Conn, item MigrationItem) err
 	if _, err := tx.ExecContext(ctx, item.SQL); err != nil {
 		return fmt.Errorf("migration %06d: execute: %w", item.Version, err)
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO schema_migrations (version, name, checksum) VALUES ($1, $2, $3)`,
-		item.Version, item.Name, item.Checksum,
-	); err != nil {
-		return fmt.Errorf("migration %06d: record: %w", item.Version, err)
+	if err := recordMigration(ctx, tx, item); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

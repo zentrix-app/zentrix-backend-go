@@ -390,3 +390,19 @@ func TestStatusFor(t *testing.T) {
 		assert.Equal(t, http.StatusInternalServerError, StatusFor(nil, errors.New("some error")))
 	})
 }
+
+func TestErrorWithCode(t *testing.T) {
+	e := echo.New()
+	e.GET("/coded", func(c echo.Context) error {
+		return ErrorWithCode(c, http.StatusConflict, "transfer_paid", "already paid", nil)
+	})
+	e.GET("/plain", func(c echo.Context) error { return Error(c, http.StatusConflict, "conflict", nil) })
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		assert.Equal(t, http.StatusConflict, rec.Code)
+		return rec.Body.String()
+	}
+	assert.Contains(t, get("/coded"), `"code":"transfer_paid"`)
+	assert.NotContains(t, get("/plain"), `"code"`)
+}

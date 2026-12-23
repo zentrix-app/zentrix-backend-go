@@ -7,18 +7,17 @@ import (
 )
 
 // memberColumns aggregates only the members already chosen in the page CTE.
-const memberColumns = `
-SELECT tu.id, tu.tenant_id, t.code, u.id, u.name, u.email, tu.role, tu.status, tu.referral_code,
-       tu.parent_tenant_user_id, pu.name, tu.linked_at, tu.created_at,
+var memberColumns = `
+SELECT tu.id, tu.tenant_id, t.code, u.id, ` + memberName("tu") + `, u.email, tu.role, tu.status, tu.referral_code,
+       tu.parent_tenant_user_id, ` + memberName("ptu") + `, tu.linked_at, tu.created_at,
        COALESCE(acc.numbers, '{}'), COALESCE(tr.trades, 0), COALESCE(tr.lots, 0), COALESCE(tr.month_lots, 0), COALESCE(tr.rebate, 0),
        COALESCE(cm.commission, 0), COALESCE(wa.available_balance, 0), COALESCE(wa.pending_balance, 0),
-       COALESCE(wa.total_withdrawn, 0), tr.last_at
+       COALESCE(wa.total_withdrawn, 0), tr.last_at, wa.status, wa.frozen_reason
 FROM page p
 JOIN tenant_users tu ON tu.id = p.id
 JOIN tenants t ON t.id = tu.tenant_id
 JOIN users u ON u.id = tu.user_id
 LEFT JOIN tenant_users ptu ON ptu.id = tu.parent_tenant_user_id
-LEFT JOIN users pu ON pu.id = ptu.user_id
 LEFT JOIN LATERAL (
   SELECT ARRAY_AGG(account_number ORDER BY created_at) AS numbers
   FROM trading_accounts ta WHERE ta.tenant_user_id = tu.id) acc ON TRUE
@@ -37,16 +36,14 @@ ORDER BY p.code, p.role, p.created_at, p.id`
 // ListMembers returns tenant users with their accounts, earnings and wallet; Search matches name, email, referral code or account.
 func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64, error) {
 	var w where
-	if f.TenantID != nil {
-		w.add("tu.tenant_id = %s", *f.TenantID)
-	}
+	w.scope("tu.tenant_id", f)
 	if f.Role != "" {
 		w.add("tu.role = %s", f.Role)
 	}
 	if f.Status != "" {
 		w.add("tu.status = %s", f.Status)
 	}
-	w.search(f.Search, "u.name", "u.email", "tu.referral_code",
+	w.search(f.Search, memberName("tu"), "u.email", "tu.referral_code",
 		"(SELECT STRING_AGG(account_number, ' ') FROM trading_accounts ta2 WHERE ta2.tenant_user_id = tu.id)")
 	base := " FROM tenant_users tu JOIN users u ON u.id = tu.user_id JOIN tenants t ON t.id = tu.tenant_id " + w.sql()
 	var total int64
@@ -64,7 +61,8 @@ func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64
 		err := row.Scan(&m.TenantUserID, &m.TenantID, &m.TenantCode, &m.UserID, &m.Name, &m.Email, &m.Role,
 			&m.Status, &m.ReferralCode, &m.ParentTenantUserID, &m.ParentName, &m.LinkedAt, &m.CreatedAt,
 			&m.Accounts, &m.Trades, &m.Lots, &m.MonthLots, &m.RebateUSD, &m.CommissionUSD,
-			&m.AvailableBalance, &m.PendingBalance, &m.TotalWithdrawn, &m.LastTradeAt)
+			&m.AvailableBalance, &m.PendingBalance, &m.TotalWithdrawn, &m.LastTradeAt,
+			&m.WalletStatus, &m.FrozenReason)
 		return m, err
 	})
 	return list, total, err
@@ -85,9 +83,7 @@ ORDER BY ta.created_at DESC, ta.id`
 // ListUnownedAccounts returns MT accounts the broker reported that no member has linked yet.
 func (r *Repository) ListUnownedAccounts(ctx context.Context, f Filter) ([]UnownedAccount, int64, error) {
 	w := where{conds: []string{"ta.tenant_user_id IS NULL"}}
-	if f.TenantID != nil {
-		w.add("ta.tenant_id = %s", *f.TenantID)
-	}
+	w.scope("ta.tenant_id", f)
 	w.search(f.Search, "ta.account_number", "ta.external_client_id")
 	base := " FROM trading_accounts ta " + w.sql()
 	var total int64

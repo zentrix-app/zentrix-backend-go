@@ -3,7 +3,7 @@ package docs
 
 import "github.com/swaggo/swag"
 
-const docTemplate = `{
+const docTemplatenotification = `{
     "schemes": {{ marshal .Schemes }},
     "swagger": "2.0",
     "info": {
@@ -49,6 +49,11 @@ const docTemplate = `{
         },
         "/notifications/preview": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Render and preview HTML and plain text email content or Telegram HTML for a given template and dataset.",
                 "consumes": [
                     "application/json"
@@ -114,16 +119,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/notifications/test-send": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Dispatch a test notification via Email (SMTP or Mock) or Telegram (Bot API or Mock).",
                 "consumes": [
                     "application/json"
@@ -189,12 +194,7 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         }
     },
@@ -203,11 +203,17 @@ const docTemplate = `{
             "type": "string",
             "enum": [
                 "EMAIL",
-                "TELEGRAM"
+                "TELEGRAM",
+                "DISCORD",
+                "WEBHOOK",
+                "ADMIN_ALERT"
             ],
             "x-enum-varnames": [
                 "ChannelEmail",
-                "ChannelTelegram"
+                "ChannelTelegram",
+                "ChannelDiscord",
+                "ChannelWebhook",
+                "ChannelAdminAlert"
             ]
         },
         "contracts.TemplateID": {
@@ -346,6 +352,17 @@ const docTemplate = `{
                 }
             }
         },
+        "response.FieldError": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
         "response.ResponseModel": {
             "type": "object",
             "properties": {
@@ -353,11 +370,20 @@ const docTemplate = `{
                 "error": {
                     "type": "string"
                 },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/response.FieldError"
+                    }
+                },
                 "message": {
                     "type": "string"
                 },
                 "status_code": {
                     "type": "integer"
+                },
+                "success": {
+                    "type": "boolean"
                 }
             }
         }
@@ -372,8 +398,8 @@ const docTemplate = `{
     }
 }`
 
-// SwaggerInfo holds exported Swagger Info so clients can modify it
-var SwaggerInfo = &swag.Spec{
+// SwaggerInfonotification holds exported Swagger Info so clients can modify it
+var SwaggerInfonotification = &swag.Spec{
 	Version:          "1.0",
 	Host:             "",
 	BasePath:         "/api/v1",
@@ -381,11 +407,11 @@ var SwaggerInfo = &swag.Spec{
 	Title:            "Zentrix Notification & Alert Service API",
 	Description:      "Microservice Gửi OTP Email, Biên lai rút tiền on-chain & Alert cảnh báo cho hệ thống Zentrix Affiliate.",
 	InfoInstanceName: "notification",
-	SwaggerTemplate:  docTemplate,
+	SwaggerTemplate:  docTemplatenotification,
 	LeftDelim:        "{{",
 	RightDelim:       "}}",
 }
 
 func init() {
-	swag.Register(SwaggerInfo.InstanceName(), SwaggerInfo)
+	swag.Register(SwaggerInfonotification.InstanceName(), SwaggerInfonotification)
 }

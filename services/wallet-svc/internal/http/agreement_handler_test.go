@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 	"net/http"
 	"testing"
 
@@ -90,7 +92,7 @@ func TestAgreementHandler_SetR1(t *testing.T) {
 	t.Run("service error returns 400", func(t *testing.T) {
 		agreementSvc := &mockAgreementService{
 			setR1Fn: func(ctx context.Context, tenantID, f0TenantUserID, f1TenantUserID uuid.UUID, rate decimal.Decimal) (*entity.CommissionAgreement, error) {
-				return nil, errors.New("rate out of bounds [0.00, 1.00]")
+				return nil, service.ErrInvalidAgreementRate
 			},
 		}
 		h := NewAgreementHandler(log, agreementSvc)
@@ -184,7 +186,7 @@ func TestAgreementHandler_SetR2(t *testing.T) {
 	t.Run("service error returns 400", func(t *testing.T) {
 		agreementSvc := &mockAgreementService{
 			setR2Fn: func(ctx context.Context, tenantID, f1TenantUserID uuid.UUID, rate decimal.Decimal) (*entity.CommissionAgreement, error) {
-				return nil, errors.New("f1 user must have active R1 agreement")
+				return nil, service.ErrNotF1IB
 			},
 		}
 		h := NewAgreementHandler(log, agreementSvc)
@@ -266,7 +268,7 @@ func TestAgreementHandler_GetCurrentR1(t *testing.T) {
 	t.Run("not found returns 404", func(t *testing.T) {
 		agreementSvc := &mockAgreementService{
 			getCurrentR1Fn: func(ctx context.Context, tenantID, f0TenantUserID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error) {
-				return nil, errors.New("agreement not found")
+				return nil, repository.ErrAgreementNotFound
 			},
 		}
 		h := NewAgreementHandler(log, agreementSvc)
@@ -333,7 +335,7 @@ func TestAgreementHandler_GetCurrentR2(t *testing.T) {
 	t.Run("not found returns 404", func(t *testing.T) {
 		agreementSvc := &mockAgreementService{
 			getCurrentR2Fn: func(ctx context.Context, tenantID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error) {
-				return nil, errors.New("agreement not found")
+				return nil, repository.ErrAgreementNotFound
 			},
 		}
 		h := NewAgreementHandler(log, agreementSvc)

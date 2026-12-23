@@ -18,8 +18,8 @@ type Handlers struct {
 
 // SetupRoutes registers notification routes. test-send and preview are admin-only:
 // test-send dispatches emails/alerts to arbitrary addresses/chats (anti-spam protection),
-// and preview allows administrative inspection of rendered templates.
-func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvider string, log logger.Logger, jwtManager *security.JWTManager) {
+// and preview allows administrative inspection of rendered templates. access is useraccess.Callers.
+func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvider string, log logger.Logger, jwtManager *security.JWTManager, access echo.MiddlewareFunc) {
 	e.GET("/swagger/notification", func(c echo.Context) error {
 		return c.Redirect(http.StatusMovedPermanently, "/swagger/notification/index.html")
 	})
@@ -33,11 +33,11 @@ func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvid
 	notifications := v1.Group("/notifications")
 
 	admin := middleware.RequireAdminToken(jwtManager)
-	notifications.POST("/test-send", handler.SendTestNotification, admin)
-	notifications.POST("/preview", handler.PreviewTemplate, admin)
+	notifications.POST("/test-send", handler.SendTestNotification, admin, access)
+	notifications.POST("/preview", handler.PreviewTemplate, admin, access)
 
 	userAuth := middleware.RequireAuth(jwtManager)
-	notifications.GET("", handler.ListNotifications, userAuth)
-	notifications.PATCH("/:id/read", handler.MarkAsRead, userAuth)
-	notifications.POST("/read-all", handler.MarkAllAsRead, userAuth)
+	notifications.GET("", handler.ListNotifications, userAuth, access)
+	notifications.PATCH("/:id/read", handler.MarkAsRead, userAuth, access)
+	notifications.POST("/read-all", handler.MarkAllAsRead, userAuth, access)
 }

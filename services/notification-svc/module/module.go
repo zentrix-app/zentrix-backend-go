@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	nethttp "net/http"
 	"strings"
 	"time"
 
@@ -15,7 +16,9 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/useraccess"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/idempotency"
@@ -30,6 +33,7 @@ type Module struct {
 	cfg         *config.Config
 	log         logger.Logger
 	jwtManager  *security.JWTManager
+	access      echo.MiddlewareFunc
 	notifSvc    service.NotificationService
 	sub         messaging.Subscriber
 	subOwned    bool
@@ -206,7 +210,9 @@ func New(opts ...Option) (*Module, error) {
 		appLogger,
 	)
 	notifSvc.SetAdminAlertConfig(webhookSender, cfg.AlertWebhook.FallbackEmail)
+	access := denyCallers
 	if opt.db != nil {
+		access = useraccess.Callers(opt.db)
 		repo := repository.NewNotificationRepository(opt.db)
 		notifSvc.SetRepository(repo)
 		appLogger.Info("wired notification repository with database")
@@ -226,12 +232,20 @@ func New(opts ...Option) (*Module, error) {
 		cfg:         cfg,
 		log:         appLogger,
 		jwtManager:  jwtManager,
+		access:      access,
 		notifSvc:    notifSvc,
 		sub:         sub,
 		subOwned:    subOwned,
 		dedup:       dedup,
 		notifWorker: worker.NewNotificationWorker(sub, notifSvc, cfg.Events.Topic, cfg.Events.GroupID, appLogger),
 	}, nil
+}
+
+// denyCallers is used without a database, where neither an admin's scope nor a member's status can be checked.
+func denyCallers(echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		return response.Error(c, nethttp.StatusServiceUnavailable, "notifications need a database", nil)
+	}
 }
 
 func (m *Module) Name() string { return "notification" }
@@ -247,7 +261,7 @@ func (m *Module) ServerConfig() app.Config {
 }
 
 func (m *Module) Mount(e *echo.Echo) {
-	http.SetupRoutes(e, m.notifSvc, m.cfg.Email.Provider, m.log, m.jwtManager)
+	http.SetupRoutes(e, m.notifSvc, m.cfg.Email.Provider, m.log, m.jwtManager, m.access)
 }
 
 func (m *Module) Start(ctx context.Context) error {

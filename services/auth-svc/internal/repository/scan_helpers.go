@@ -38,6 +38,7 @@ func scanAdmin(s rowScanner) (*entity.Admin, error) {
 		&admin.LastLoginAt,
 		&admin.CreatedAt,
 		&admin.UpdatedAt,
+		&admin.SessionsRevokedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -56,6 +57,7 @@ func scanTenant(s rowScanner) (*entity.Tenant, error) {
 		&tenant.SsoClientSecretEnc,
 		&tenant.CreatedAt,
 		&tenant.UpdatedAt,
+		&tenant.SessionsRevokedAt,
 	); err != nil {
 		return nil, err
 	}

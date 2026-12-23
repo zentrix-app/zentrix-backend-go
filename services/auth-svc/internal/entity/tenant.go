@@ -35,6 +35,8 @@ type Tenant struct {
 	SsoClientSecretEnc string    `json:"-"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
+	// SessionsRevokedAt refuses member refresh tokens issued up to that second.
+	SessionsRevokedAt *time.Time `json:"-"`
 }
 
 // TenantUser maps a broker identity (tenant + OIDC "sub") to a Zentrix user.
@@ -46,6 +48,7 @@ type TenantUser struct {
 	UserID           uint64    `json:"user_id"`
 	ExternalUserUUID string    `json:"external_user_uuid"`
 	Role             string    `json:"role"`
+	DisplayName      string    `json:"-"`
 	TreePath         string    `json:"-"`
 	Status           string    `json:"status"`
 	CreatedAt        time.Time `json:"created_at"`
@@ -59,6 +62,7 @@ type TenantUserProfile struct {
 	UserID             uint64     `json:"user_id"`
 	ExternalUserUUID   string     `json:"external_user_uuid"`
 	Role               string     `json:"role"`
+	DisplayName        string     `json:"-"`
 	ReferralCode       *string    `json:"referral_code,omitempty"`
 	ParentTenantUserID *uuid.UUID `json:"parent_tenant_user_id,omitempty"`
 	ParentReferralCode *string    `json:"parent_referral_code,omitempty"`

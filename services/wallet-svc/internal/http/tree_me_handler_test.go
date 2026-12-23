@@ -105,7 +105,7 @@ func TestTreeHandler_GetMyNode(t *testing.T) {
 		data := decodeTreeMe(t, rec)
 		want := map[string]any{
 			"tenant_id": tenantID.String(), "tenant_user_id": tuID.String(), "role": "F1",
-			"referral_code": code, "parent_tenant_user_id": parentID.String(), "linked_at": "2026-10-24T02:30:00Z",
+			"referral_code": code, "linked_at": "2026-10-24T02:30:00Z",
 		}
 		if len(data) != len(want) {
 			t.Fatalf("data keys %v, want %v", data, want)
@@ -122,7 +122,7 @@ func TestTreeHandler_GetMyNode(t *testing.T) {
 			return &entity.TenantUser{ID: tuID, TenantID: tenantID, Role: entity.RoleF2, ReferralCode: &code}, nil
 		}}
 		data := decodeTreeMe(t, run(member, svc))
-		for _, k := range []string{"referral_code", "parent_tenant_user_id", "linked_at"} {
+		for _, k := range []string{"referral_code", "linked_at"} {
 			v, ok := data[k]
 			if !ok || v != nil {
 				t.Fatalf("%s must be present and null, got %v (present=%v)", k, v, ok)

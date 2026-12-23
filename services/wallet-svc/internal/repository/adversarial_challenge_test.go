@@ -484,8 +484,8 @@ func TestAdversarial_ScanWithdrawal_AllNullableFieldsNull(t *testing.T) {
 	now := time.Now().UTC()
 	scanner := &mockRowScanner{
 		scanFn: func(dest ...any) error {
-			if len(dest) != 21 {
-				t.Fatalf("expected 21 destinations, got %d", len(dest))
+			if len(dest) != 25 {
+				t.Fatalf("expected 25 destinations, got %d", len(dest))
 			}
 			*(dest[0].(*uuid.UUID)) = uuid.New()
 			*(dest[1].(*uuid.UUID)) = uuid.New()

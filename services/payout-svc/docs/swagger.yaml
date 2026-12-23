@@ -39,8 +39,14 @@ definitions:
         type: number
       broadcast_at:
         type: string
+      chain_id:
+        type: integer
       confirmed_block:
         type: integer
+      expires_at:
+        description: ExpiresAt is the deadline signed into the transfer; nil when
+          unsigned or signed before it was recorded.
+        type: string
       failure_reason:
         type: string
       fee:
@@ -61,18 +67,39 @@ definitions:
         type: string
       updated_at:
         type: string
+      vault_address:
+        description: VaultAddress and ChainID are what the transfer was signed for;
+          empty when unsigned or signed before they were recorded.
+        type: string
       withdrawal_id:
+        type: string
+    type: object
+  response.FieldError:
+    properties:
+      field:
+        type: string
+      message:
         type: string
     type: object
   response.ResponseModel:
     properties:
+      code:
+        description: Code is a stable, machine-readable reason; only some refusals
+          have one.
+        type: string
       data: {}
       error:
         type: string
+      errors:
+        items:
+          $ref: '#/definitions/response.FieldError'
+        type: array
       message:
         type: string
       status_code:
         type: integer
+      success:
+        type: boolean
     type: object
 info:
   contact: {}
@@ -134,6 +161,10 @@ paths:
           description: Authentication required
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Tenant outside the admin's scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "404":
           description: Payout transaction not found
           schema:
@@ -165,6 +196,10 @@ paths:
               type: object
         "401":
           description: Admin token required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Access to every tenant required
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "500":

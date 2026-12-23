@@ -42,6 +42,11 @@
         },
         "/notifications/preview": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Render and preview HTML and plain text email content or Telegram HTML for a given template and dataset.",
                 "consumes": [
                     "application/json"
@@ -107,16 +112,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/notifications/test-send": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Dispatch a test notification via Email (SMTP or Mock) or Telegram (Bot API or Mock).",
                 "consumes": [
                     "application/json"
@@ -182,12 +187,7 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         }
     },
@@ -196,11 +196,17 @@
             "type": "string",
             "enum": [
                 "EMAIL",
-                "TELEGRAM"
+                "TELEGRAM",
+                "DISCORD",
+                "WEBHOOK",
+                "ADMIN_ALERT"
             ],
             "x-enum-varnames": [
                 "ChannelEmail",
-                "ChannelTelegram"
+                "ChannelTelegram",
+                "ChannelDiscord",
+                "ChannelWebhook",
+                "ChannelAdminAlert"
             ]
         },
         "contracts.TemplateID": {
@@ -339,6 +345,17 @@
                 }
             }
         },
+        "response.FieldError": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
         "response.ResponseModel": {
             "type": "object",
             "properties": {
@@ -346,11 +363,20 @@
                 "error": {
                     "type": "string"
                 },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/response.FieldError"
+                    }
+                },
                 "message": {
                     "type": "string"
                 },
                 "status_code": {
                     "type": "integer"
+                },
+                "success": {
+                    "type": "boolean"
                 }
             }
         }

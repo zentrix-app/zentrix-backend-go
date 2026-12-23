@@ -19,6 +19,8 @@ type MockPayoutRepository struct {
 	mu       sync.RWMutex
 	signerMu sync.Mutex
 	payouts  map[uuid.UUID]*entity.TrackedPayout
+	// withdrawals are wallet-svc's records, seeded with Request.
+	withdrawals map[uuid.UUID]*entity.WithdrawalRecord
 	// SignerLockCalls counts WithSignerLock entries.
 	SignerLockCalls int
 
@@ -32,11 +34,13 @@ type MockPayoutRepository struct {
 	FailCountActive   error
 	FailSumSigned     error
 	FailTx            error
+	FailWithdrawal    error
 }
 
 func NewMockPayoutRepository() *MockPayoutRepository {
 	return &MockPayoutRepository{
-		payouts: make(map[uuid.UUID]*entity.TrackedPayout),
+		payouts:     make(map[uuid.UUID]*entity.TrackedPayout),
+		withdrawals: make(map[uuid.UUID]*entity.WithdrawalRecord),
 	}
 }
 
@@ -96,7 +100,7 @@ func (m *MockPayoutRepository) Lock(ctx context.Context, withdrawalID uuid.UUID)
 	return &cp, nil
 }
 
-func (m *MockPayoutRepository) SetTxHash(ctx context.Context, withdrawalID uuid.UUID, txHash string, at time.Time) error {
+func (m *MockPayoutRepository) SetSigned(ctx context.Context, withdrawalID uuid.UUID, tx entity.SignedTransfer, at time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -111,7 +115,7 @@ func (m *MockPayoutRepository) SetTxHash(ctx context.Context, withdrawalID uuid.
 	if p.Status != entity.StatusSigning || p.TxHash != "" {
 		return repository.ErrStateConflict
 	}
-	p.TxHash = txHash
+	p.TxHash, p.ExpiresAt, p.VaultAddress, p.ChainID = tx.TxHash, &tx.ExpiresAt, tx.VaultAddress, tx.ChainID
 	p.UpdatedAt = at
 	return nil
 }
@@ -213,6 +217,31 @@ func (m *MockPayoutRepository) FindByID(ctx context.Context, withdrawalID uuid.U
 	}
 	cp := *p
 	return &cp, nil
+}
+
+func (m *MockPayoutRepository) FindWithdrawal(_ context.Context, id uuid.UUID) (*entity.WithdrawalRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.FailWithdrawal != nil {
+		return nil, m.FailWithdrawal
+	}
+	w, ok := m.withdrawals[id]
+	if !ok {
+		return nil, repository.ErrWithdrawalNotFound
+	}
+	cp := *w
+	return &cp, nil
+}
+
+// Request seeds the PENDING withdrawal that wallet-svc records before sending req, and returns req.
+func (m *MockPayoutRepository) Request(req *entity.WithdrawalRequestEvent) *entity.WithdrawalRequestEvent {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.withdrawals[req.WithdrawalID] = &entity.WithdrawalRecord{
+		TenantID: req.TenantID, TenantUserID: req.TenantUserID, Amount: req.Amount, Fee: req.Fee,
+		ReceiveAmount: req.ReceiveAmount, WalletAddress: req.ToAddress, Status: "PENDING",
+	}
+	return req
 }
 
 func (m *MockPayoutRepository) CountActive(ctx context.Context) (int, error) {

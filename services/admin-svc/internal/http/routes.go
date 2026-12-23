@@ -2,13 +2,15 @@ package http
 
 import (
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 )
 
-// SetupRoutes mounts the read-only admin API; every route needs an admin access token.
-func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager) {
-	g := e.Group("/api/v1/admin", middleware.RequireAdminToken(jwtManager))
+// SetupRoutes mounts the admin API; every route needs an admin token and loads the admin's live scope from db.
+func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager, db database.DBTX) {
+	g := e.Group("/api/v1/admin", middleware.RequireAdminToken(jwtManager), adminaccess.Middleware(db))
 	g.GET("/tenants", h.ListTenants)
 	g.GET("/tenants/:id", h.GetTenant)
 	g.GET("/members", h.ListMembers)
@@ -20,4 +22,27 @@ func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager) {
 	g.GET("/analytics", h.Analytics)
 	g.GET("/agents", h.ListAgents)
 	g.GET("/activity", h.Activity)
+
+	g.GET("/audit-logs", h.ListAuditLogs)
+	g.GET("/plans", h.ListPlans)
+	g.GET("/subscriptions", h.ListSubscriptions)
+	g.GET("/usage", h.ListUsage)
+	g.GET("/invoices", h.ListInvoices)
+	g.GET("/invoices/:id", h.GetInvoice)
+	g.GET("/feature-flags", h.ListFlags)
+
+	super := adminaccess.RequireSuperAdmin()
+	g.POST("/plans", h.CreatePlan, super)
+	g.PATCH("/plans/:id", h.UpdatePlan, super)
+	g.DELETE("/plans/:id", h.DeletePlan, super)
+	g.PUT("/subscriptions/:tenantId", h.PutSubscription, super)
+	g.DELETE("/subscriptions/:tenantId", h.DeleteSubscription, super)
+	g.GET("/billing/overview", h.BillingOverview, super)
+	g.POST("/invoices/generate", h.GenerateInvoices, super)
+	g.POST("/invoices/:id/send", h.SendInvoice, super)
+	g.POST("/invoices/:id/void", h.VoidInvoice, super)
+	g.POST("/invoices/:id/payments", h.AddPayment, super)
+	g.PATCH("/feature-flags/:key", h.PatchFlag, super)
+	g.PUT("/feature-flags/:key/overrides/:tenantId", h.PutFlagOverride, super)
+	g.DELETE("/feature-flags/:key/overrides/:tenantId", h.DeleteFlagOverride, super)
 }

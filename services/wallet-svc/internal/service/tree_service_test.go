@@ -29,7 +29,7 @@ func TestCreateF0PromotesMembershipFromFirstSSOLogin(t *testing.T) {
 	minh := unlinked(1001, "exn-minh")
 	svc, repo := newTree(minh)
 
-	f0, err := svc.CreateF0(context.Background(), exnessID, 1001, "", " minh888 ")
+	f0, err := svc.CreateF0(context.Background(), exnessID, 1001, "", " minh888 ", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,14 +44,14 @@ func TestCreateF0PromotesMembershipFromFirstSSOLogin(t *testing.T) {
 func TestCreateF0WithMatchingExternalUUID(t *testing.T) {
 	minh := unlinked(1001, "exn-minh")
 	svc, _ := newTree(minh)
-	if _, err := svc.CreateF0(context.Background(), exnessID, 1001, "exn-minh", "MINH888"); err != nil {
+	if _, err := svc.CreateF0(context.Background(), exnessID, 1001, "exn-minh", "MINH888", true); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestCreateF0WithoutMembershipCreatesOne(t *testing.T) {
 	svc, repo := newTree()
-	f0, err := svc.CreateF0(context.Background(), exnessID, 1001, "exn-minh", "MINH888")
+	f0, err := svc.CreateF0(context.Background(), exnessID, 1001, "exn-minh", "MINH888", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,8 +60,21 @@ func TestCreateF0WithoutMembershipCreatesOne(t *testing.T) {
 	}
 
 	fresh, _ := newTree()
-	if _, err := fresh.CreateF0(context.Background(), exnessID, 1001, "", "MINH888"); err == nil {
+	if _, err := fresh.CreateF0(context.Background(), exnessID, 1001, "", "MINH888", true); err == nil {
 		t.Fatal("creating a brand-new membership needs external_uuid")
+	}
+}
+
+func TestOnlySuperAdminMayCreateAMembership(t *testing.T) {
+	svc, repo := newTree()
+	if _, err := svc.CreateF0(context.Background(), exnessID, 1001, "made-up", "EVIL", false); !errors.Is(err, ErrMembershipNotFound) {
+		t.Fatalf("CreateF0: %v", err)
+	}
+	if _, err := svc.RegisterTrader(context.Background(), exnessID, 1001, "made-up", false); !errors.Is(err, ErrMembershipNotFound) {
+		t.Fatalf("RegisterTrader: %v", err)
+	}
+	if repo.CreateCount != 0 {
+		t.Fatal("no membership may be created")
 	}
 }
 
@@ -98,7 +111,7 @@ func TestCreateF0Rejections(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, repo := newTree(f0, linkedF1, withChild, child, other)
-			_, err := svc.CreateF0(context.Background(), exnessID, tc.userID, tc.ext, "CODE1")
+			_, err := svc.CreateF0(context.Background(), exnessID, tc.userID, tc.ext, "CODE1", true)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("want %v, got %v", tc.want, err)
 			}
@@ -202,5 +215,35 @@ func TestGetDownlineEnrichesRebateRates(t *testing.T) {
 	}
 	if downlines[1].RebateRate == nil || !downlines[1].RebateRate.Equal(decimal.NewFromInt(40)) {
 		t.Fatalf("expected F2 rebate_rate 40, got %v", downlines[1].RebateRate)
+	}
+}
+
+func TestGetDownline_UnreadableRateIsNoMissingDeal(t *testing.T) {
+	tenant, down := uuid.New(), errors.New("db down")
+	f0 := &entity.TenantUser{ID: uuid.New(), TenantID: tenant, Role: entity.RoleF0}
+	f1 := &entity.TenantUser{ID: uuid.New(), TenantID: tenant, Role: entity.RoleF1, ParentTenantUserID: &f0.ID}
+	f2 := &entity.TenantUser{ID: uuid.New(), TenantID: tenant, Role: entity.RoleF2, ParentTenantUserID: &f1.ID}
+	r1 := func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (*entity.CommissionAgreement, error) {
+		return nil, down
+	}
+	r2 := func(context.Context, uuid.UUID, uuid.UUID) (*entity.CommissionAgreement, error) { return nil, down }
+	for name, tc := range map[string]struct {
+		viewer *entity.TenantUser
+		deals  *testutil.MockAgreementRepository
+		want   error
+	}{
+		"no deal":       {f0, &testutil.MockAgreementRepository{}, nil},
+		"R1 for the F0": {f0, &testutil.MockAgreementRepository{FindCurrentR1Fn: r1}, down},
+		"R2 for the F0": {f0, &testutil.MockAgreementRepository{FindCurrentR2Fn: r2}, down},
+		"R2 for the F1": {f1, &testutil.MockAgreementRepository{FindCurrentR2Fn: r2}, down},
+	} {
+		svc := NewTreeService(nil, testutil.NewMockTenantUserRepository(f0, f1, f2), tc.deals)
+		if _, _, err := svc.GetDownline(context.Background(), tenant, tc.viewer.ID); !errors.Is(err, tc.want) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	svc := NewTreeService(nil, testutil.NewMockTenantUserRepository(f0, f1, f2), nil)
+	if _, err := svc.GetUnlinked(context.Background(), f1); err == nil {
+		t.Error("the unlinked list is for an F0 only")
 	}
 }

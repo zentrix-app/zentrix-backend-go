@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 )
@@ -123,7 +124,7 @@ JOIN trading_accounts ta ON ta.id = x.trading_account_id
 JOIN tenant_users b ON b.id = ct.beneficiary_tenant_user_id
 LEFT JOIN tenant_users tr ON tr.id = x.tenant_user_id
 LEFT JOIN tenant_users tp ON tp.id = tr.parent_tenant_user_id
-WHERE x.close_time >= $1 AND x.close_time < $2
+WHERE x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("x.tenant_id", 3) + `
 GROUP BY 1, 2, 3, 4, 5, 6`
 
 	queryTradeFacts = `
@@ -134,7 +135,7 @@ JOIN tenants t ON t.id = x.tenant_id
 JOIN trading_accounts ta ON ta.id = x.trading_account_id
 LEFT JOIN tenant_users tr ON tr.id = x.tenant_user_id
 LEFT JOIN tenant_users tp ON tp.id = tr.parent_tenant_user_id
-WHERE x.type = 'TRADE' AND x.close_time >= $1 AND x.close_time < $2
+WHERE x.type = 'TRADE' AND x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("x.tenant_id", 3) + `
 GROUP BY 1, 2, 3, 4, 5, 6`
 
 	queryMemberFacts = `
@@ -142,7 +143,7 @@ SELECT ` + sprintf(dayOf, "tu.created_at") + `, t.code, tu.role, ` + sprintf(age
 FROM tenant_users tu
 JOIN tenants t ON t.id = tu.tenant_id
 LEFT JOIN tenant_users tp ON tp.id = tu.parent_tenant_user_id
-WHERE tu.created_at >= $1 AND tu.created_at < $2
+WHERE tu.created_at >= $1 AND tu.created_at < $2 AND ` + inScope("tu.tenant_id", 3) + `
 GROUP BY 1, 2, 3, 4`
 
 	queryMemberTotals = `
@@ -151,6 +152,7 @@ SELECT t.code, tu.role, ` + sprintf(agentOf, "tu", "tp") + `, COUNT(*),
 FROM tenant_users tu
 JOIN tenants t ON t.id = tu.tenant_id
 LEFT JOIN tenant_users tp ON tp.id = tu.parent_tenant_user_id
+WHERE ` + inScope("tu.tenant_id", 1) + `
 GROUP BY 1, 2, 3`
 
 	queryWithdrawalFacts = `
@@ -161,7 +163,7 @@ FROM withdrawals w
 JOIN tenants t ON t.id = w.tenant_id
 JOIN tenant_users tu ON tu.id = w.tenant_user_id
 LEFT JOIN tenant_users tp ON tp.id = tu.parent_tenant_user_id
-WHERE w.status <> 'FAILED' AND w.requested_at >= $1 AND w.requested_at < $2
+WHERE w.status <> 'FAILED' AND w.requested_at >= $1 AND w.requested_at < $2 AND ` + inScope("w.tenant_id", 5) + `
 GROUP BY 1, 2, 3, 4, 5`
 
 	// One row per tenant and day: the latest statement received for it.
@@ -171,26 +173,27 @@ FROM broker_statements s
 JOIN tenants t ON t.id = s.tenant_id
 WHERE s.statement_date >= ($1::timestamptz AT TIME ZONE '` + ReportTimeZone + `')::date
   AND s.statement_date < ($2::timestamptz AT TIME ZONE '` + ReportTimeZone + `')::date
+  AND ` + inScope("s.tenant_id", 3) + `
 ORDER BY s.tenant_id, s.statement_date, s.received_at DESC`
 
 	queryFactAgents = `
-SELECT tu.id::text, t.code, u.name, tu.created_at
-FROM tenant_users tu JOIN tenants t ON t.id = tu.tenant_id JOIN users u ON u.id = tu.user_id
-WHERE tu.role = 'F1' ORDER BY t.code, u.name`
+SELECT tu.id::text, t.code, ` + memberName("tu") + `, tu.created_at
+FROM tenant_users tu JOIN tenants t ON t.id = tu.tenant_id
+WHERE tu.role = 'F1' AND ` + inScope("tu.tenant_id", 1) + ` ORDER BY t.code, 3`
 )
 
-// AnalyticsFacts loads the grouped facts for [from, to).
-func (r *Repository) AnalyticsFacts(ctx context.Context, from, to time.Time) (*AnalyticsFacts, error) {
+// AnalyticsFacts loads the grouped facts for [from, to) of the tenants in scope (nil = all).
+func (r *Repository) AnalyticsFacts(ctx context.Context, scope []uuid.UUID, from, to time.Time) (*AnalyticsFacts, error) {
 	f := &AnalyticsFacts{From: from, To: to, TimeZone: ReportTimeZone, LargeWithdrawalUSDT: LargeWithdrawalUSDT}
 	var err error
-	window := []any{from, to}
-	if f.Tenants, err = collect(ctx, r, `SELECT code, name FROM tenants ORDER BY created_at`, nil, func(row pgx.CollectableRow) (FactTenant, error) {
+	window := []any{from, to, scope}
+	if f.Tenants, err = collect(ctx, r, `SELECT code, name FROM tenants WHERE `+inScope("id", 1)+` ORDER BY created_at`, []any{scope}, func(row pgx.CollectableRow) (FactTenant, error) {
 		var t FactTenant
 		return t, row.Scan(&t.Code, &t.Name)
 	}); err != nil {
 		return nil, err
 	}
-	if f.Agents, err = collect(ctx, r, queryFactAgents, nil, func(row pgx.CollectableRow) (FactAgent, error) {
+	if f.Agents, err = collect(ctx, r, queryFactAgents, []any{scope}, func(row pgx.CollectableRow) (FactAgent, error) {
 		var a FactAgent
 		return a, row.Scan(&a.ID, &a.Tenant, &a.Name, &a.JoinedAt)
 	}); err != nil {
@@ -214,13 +217,13 @@ func (r *Repository) AnalyticsFacts(ctx context.Context, from, to time.Time) (*A
 	}); err != nil {
 		return nil, err
 	}
-	if f.MemberTotals, err = collect(ctx, r, queryMemberTotals, nil, func(row pgx.CollectableRow) (MemberTotal, error) {
+	if f.MemberTotals, err = collect(ctx, r, queryMemberTotals, []any{scope}, func(row pgx.CollectableRow) (MemberTotal, error) {
 		var m MemberTotal
 		return m, row.Scan(&m.Tenant, &m.Tier, &m.Agent, &m.Count, &m.Linked)
 	}); err != nil {
 		return nil, err
 	}
-	wdArgs := []any{from, to, LargeWithdrawalUSDT, int(FastWithdrawal.Seconds())}
+	wdArgs := []any{from, to, LargeWithdrawalUSDT, int(FastWithdrawal.Seconds()), scope}
 	if f.Withdrawals, err = collect(ctx, r, queryWithdrawalFacts, wdArgs, func(row pgx.CollectableRow) (WithdrawalFact, error) {
 		var w WithdrawalFact
 		return w, row.Scan(&w.Day, &w.Tenant, &w.Tier, &w.Agent, &w.Large, &w.Count, &w.Amount, &w.Confirmed, &w.Fast)
@@ -236,7 +239,7 @@ func (r *Repository) AnalyticsFacts(ctx context.Context, from, to time.Time) (*A
 
 // collect runs one query and maps every row; it never returns a nil slice.
 func collect[T any](ctx context.Context, r *Repository, sql string, args []any, fn pgx.RowToFunc[T]) ([]T, error) {
-	rows, err := r.db.Query(ctx, sql, args...)
+	rows, err := r.q(ctx).Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}

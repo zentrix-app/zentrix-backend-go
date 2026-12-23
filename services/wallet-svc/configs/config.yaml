@@ -25,5 +25,7 @@ auth:
   jwtKeyId: "zentrix-key"
 
 withdrawal:
-  # Gross USDT cap per withdrawal; must not exceed the vault's maxPayoutAmount (env WITHDRAWAL_MAX_AMOUNT).
+  # Gross USDT cap per withdrawal; the vault's live maxPayoutAmount lowers it further (env WITHDRAWAL_MAX_AMOUNT).
   max_amount: "1000"
+  # Above this total per user in 24h a withdrawal waits for an admin, "0" disables this (env WITHDRAWAL_APPROVAL_THRESHOLD).
+  approval_threshold: "100"

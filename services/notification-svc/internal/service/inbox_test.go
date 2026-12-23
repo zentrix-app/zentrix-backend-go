@@ -17,6 +17,14 @@ type recordingRepo struct {
 	mu        sync.Mutex
 	created   []*entity.UserNotification
 	createErr error
+	received  map[[3]uuid.UUID]string // tenant, member, withdrawal
+}
+
+func (r *recordingRepo) ReceivedAmount(_ context.Context, tenantID, tenantUserID, withdrawalID uuid.UUID) (string, error) {
+	if amount, ok := r.received[[3]uuid.UUID{tenantID, tenantUserID, withdrawalID}]; ok {
+		return amount, nil
+	}
+	return "", errors.New("no rows")
 }
 
 func (r *recordingRepo) Create(_ context.Context, n *entity.UserNotification) error {
@@ -145,5 +153,62 @@ func TestInbox_CreateErrorDoesNotFailDelivery(t *testing.T) {
 	}
 	if len(mockEmail.GetSentMails()) != 1 {
 		t.Fatal("email must be sent once")
+	}
+}
+
+func TestInbox_PayoutBodyNamesTheMembersOwnWithdrawal(t *testing.T) {
+	tenant, alice, bob := uuid.New(), uuid.New(), uuid.New()
+	withdrawal := uuid.MustParse("11111111-2222-3333-4444-5555abcdef01")
+	repo := &recordingRepo{received: map[[3]uuid.UUID]string{{tenant, alice, withdrawal}: "99.8"}}
+	svc, mockEmail := newInboxService(repo)
+	send := func(tenantID, member uuid.UUID, withdrawalID string) {
+		t.Helper()
+		if err := svc.ProcessNotification(context.Background(), &contracts.NotificationEvent{
+			ID: uuid.NewString(), Channel: contracts.ChannelEmail, Template: contracts.TemplatePayoutReceipt, Recipient: "a@example.com",
+			Data: map[string]any{
+				"tenant_id": tenantID.String(), "tenant_user_id": member.String(), "withdrawal_id": withdrawalID,
+				"message": "free text", "amount": "100.000000", "fee": "0.200000", "receive_amount": "777", "wallet_address": "0xabc", "tx_hash": "0x1",
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(tenant, alice, withdrawal.String())
+	if len(repo.created) != 1 {
+		t.Fatalf("got %d rows, want 1", len(repo.created))
+	}
+	row := repo.created[0]
+	if row.TenantUserID != alice || row.Message != "Bạn đã nhận 99.8 USDT. Mã lệnh: #WD-ABCDEF01" || row.Message == row.Title {
+		t.Fatalf("row = %+v", row)
+	}
+	send(tenant, bob, withdrawal.String())
+	send(uuid.New(), alice, withdrawal.String())
+	send(tenant, alice, "")
+	if len(repo.created) != 1 {
+		t.Fatalf("a withdrawal of someone else reached an inbox: %+v", repo.created[1])
+	}
+	if len(mockEmail.GetSentMails()) != 4 {
+		t.Fatal("the inbox must not stop the email")
+	}
+}
+
+func TestInbox_BodyNeverRepeatsTheTitle(t *testing.T) {
+	repo := &recordingRepo{}
+	svc, _ := newInboxService(repo)
+	for _, subject := range []string{"Bảo trì hệ thống", ""} {
+		if err := svc.ProcessNotification(context.Background(), &contracts.NotificationEvent{
+			ID: uuid.NewString(), Channel: contracts.ChannelEmail, Template: "CUSTOM", Subject: subject, Recipient: "a@example.com",
+			Data: map[string]any{"tenant_id": uuid.NewString(), "tenant_user_id": uuid.NewString()},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, row := range repo.created {
+		if row.Title == "" || row.Message != "" {
+			t.Fatalf("row = %+v", row)
+		}
+	}
+	if len(repo.created) != 2 {
+		t.Fatalf("got %d rows, want 2", len(repo.created))
 	}
 }

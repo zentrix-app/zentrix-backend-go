@@ -1,0 +1,49 @@
+package service
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+)
+
+const (
+	adminMaxFailedAttempts = 5
+	// adminLockoutDuration counts from the latest counted attempt; refused attempts do not extend it.
+	adminLockoutDuration = 15 * time.Minute
+)
+
+func loginAttemptKey(email string) string {
+	return "login:" + strings.ToLower(strings.TrimSpace(email))
+}
+
+func passwordAttemptKey(adminID uuid.UUID) string { return "password:" + adminID.String() }
+
+// reserveAttempt counts an attempt before any credential is checked, so parallel guesses cannot exceed the limit.
+// A failed attempt simply keeps its reservation; an unavailable store refuses the attempt.
+func (s *authService) reserveAttempt(ctx context.Context, key string) error {
+	retryAfter, err := s.getTokenStore().ReserveAttempt(ctx, key, adminMaxFailedAttempts, adminLockoutDuration)
+	if err != nil {
+		s.logger.Error("reserve admin attempt failed", logger.Error(err))
+		return ErrInternal
+	}
+	if retryAfter > 0 {
+		return &ThrottledError{RetryAfter: retryAfter}
+	}
+	return nil
+}
+
+// releaseAttempt gives one reservation back when the credentials were not judged wrong.
+func (s *authService) releaseAttempt(ctx context.Context, key string) {
+	if err := s.getTokenStore().ReleaseAttempt(context.WithoutCancel(ctx), key); err != nil {
+		s.logger.Warn("release admin attempt failed", logger.Error(err))
+	}
+}
+
+func (s *authService) clearAttempts(ctx context.Context, key string) {
+	if err := s.getTokenStore().ClearAttempts(context.WithoutCancel(ctx), key); err != nil {
+		s.logger.Warn("clear admin attempts failed", logger.Error(err))
+	}
+}

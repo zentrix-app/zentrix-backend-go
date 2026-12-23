@@ -31,8 +31,8 @@ func TestScanWalletAccount_Success(t *testing.T) {
 
 	scanner := &mockRowScanner{
 		scanFn: func(dest ...any) error {
-			if len(dest) != 11 {
-				t.Fatalf("expected 11 scan destinations, got %d", len(dest))
+			if len(dest) != 12 {
+				t.Fatalf("expected 12 scan destinations, got %d", len(dest))
 			}
 			*(dest[0].(*uuid.UUID)) = expectedID
 			*(dest[1].(*uuid.UUID)) = expectedTenantID
@@ -152,8 +152,8 @@ func TestScanWithdrawal_Success(t *testing.T) {
 	expectedUserWalletID := uuid.New()
 	scanner := &mockRowScanner{
 		scanFn: func(dest ...any) error {
-			if len(dest) != 21 {
-				t.Fatalf("expected 21 scan destinations, got %d", len(dest))
+			if len(dest) != 25 {
+				t.Fatalf("expected 25 scan destinations, got %d", len(dest))
 			}
 			*(dest[0].(*uuid.UUID)) = expectedID
 			*(dest[1].(*uuid.UUID)) = expectedTenantID

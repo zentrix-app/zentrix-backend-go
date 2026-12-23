@@ -35,10 +35,15 @@ type TenantUser struct {
 	UpdatedAt          time.Time  `json:"updated_at"`
 
 	// Enriched display fields
-	UserName        string           `json:"user_name,omitempty"`
-	UserEmail       string           `json:"user_email,omitempty"`
-	AccountNumber   string           `json:"account_number,omitempty"`
-	RebateRate      *decimal.Decimal `json:"rebate_rate,omitempty"`
-	TotalLots       decimal.Decimal  `json:"total_lots"`
-	TotalCommission decimal.Decimal  `json:"total_commission"`
+	UserName      string           `json:"user_name,omitempty"`
+	UserEmail     string           `json:"user_email,omitempty"`
+	AccountNumber string           `json:"account_number,omitempty"`
+	RebateRate    *decimal.Decimal `json:"rebate_rate,omitempty"`
+	TotalLots     decimal.Decimal  `json:"total_lots"`
+	// BranchLots is TotalLots as an F1 may see it: a trader counts only from its link time on.
+	BranchLots      decimal.Decimal `json:"-"`
+	TotalCommission decimal.Decimal `json:"total_commission"`
+	// BranchRebate and ViewerCommission are set only on nodes shown to their F0.
+	BranchRebate     *decimal.Decimal `json:"branch_rebate,omitempty"`
+	ViewerCommission *decimal.Decimal `json:"viewer_commission,omitempty"`
 }

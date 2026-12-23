@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/featureflag"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
@@ -21,6 +22,8 @@ type UpdateAutoWithdrawCommand struct {
 	Enabled      bool
 	Threshold    decimal.Decimal
 	UserWalletID *uuid.UUID
+	// AdminID is set when an admin changes the setting in the member's place.
+	AdminID *uuid.UUID
 }
 
 type AutoWithdrawService interface {
@@ -31,21 +34,21 @@ type AutoWithdrawService interface {
 type autoWithdrawService struct {
 	repo           repository.AutoWithdrawRepository
 	userWalletRepo repository.UserWalletRepository
-	maxThreshold   decimal.Decimal
+	maxThreshold   func() decimal.Decimal
+	flags          FlagFunc
 }
 
 func NewAutoWithdrawService(
 	repo repository.AutoWithdrawRepository,
 	userWalletRepo repository.UserWalletRepository,
-	maxThreshold decimal.Decimal,
+	maxThreshold func() decimal.Decimal,
+	flags FlagFunc,
 ) AutoWithdrawService {
-	if !maxThreshold.IsPositive() {
-		maxThreshold = DefaultMaxWithdrawal
-	}
 	return &autoWithdrawService{
 		repo:           repo,
 		userWalletRepo: userWalletRepo,
 		maxThreshold:   maxThreshold,
+		flags:          flags,
 	}
 }
 
@@ -54,15 +57,38 @@ func (s *autoWithdrawService) GetConfig(ctx context.Context, tenantID, tenantUse
 	if err != nil {
 		return nil, err
 	}
-	if cfg != nil {
-		return cfg, nil
+	if cfg == nil {
+		cfg = &entity.AutoWithdrawConfig{
+			TenantID:     tenantID,
+			TenantUserID: tenantUserID,
+			Enabled:      false,
+			Threshold:    entity.DefaultAutoWithdrawThreshold,
+		}
 	}
-	return &entity.AutoWithdrawConfig{
-		TenantID:     tenantID,
-		TenantUserID: tenantUserID,
-		Enabled:      false,
-		Threshold:    entity.DefaultAutoWithdrawThreshold,
-	}, nil
+	return s.withAvailability(ctx, cfg)
+}
+
+// withAvailability reports whether the platform would run this config at all.
+func (s *autoWithdrawService) withAvailability(ctx context.Context, cfg *entity.AutoWithdrawConfig) (*entity.AutoWithdrawConfig, error) {
+	on, err := autoWithdrawAvailable(ctx, s.flags, cfg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Available = on
+	return cfg, nil
+}
+
+// autoWithdrawAvailable needs both flags: auto withdrawals are withdrawals too.
+func autoWithdrawAvailable(ctx context.Context, flags FlagFunc, tenantID uuid.UUID) (bool, error) {
+	if flags == nil {
+		return true, nil
+	}
+	for _, key := range []string{featureflag.AutoWithdraw, featureflag.Withdrawals} {
+		if on, err := flags(ctx, key, tenantID); err != nil || !on {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func (s *autoWithdrawService) UpdateConfig(ctx context.Context, cmd UpdateAutoWithdrawCommand) (*entity.AutoWithdrawConfig, error) {
@@ -72,8 +98,9 @@ func (s *autoWithdrawService) UpdateConfig(ctx context.Context, cmd UpdateAutoWi
 	if !cmd.Threshold.Equal(cmd.Threshold.Truncate(withdrawalAmountDecimalPlaces)) {
 		return nil, ErrWithdrawalPrecision
 	}
-	if cmd.Threshold.GreaterThan(s.maxThreshold) {
-		return nil, fmt.Errorf("%w of %s USDT", ErrWithdrawalAboveMax, s.maxThreshold.String())
+	// Only when enabling: a threshold saved before the cap dropped must not block switching off.
+	if maxThreshold := s.maxThreshold(); cmd.Enabled && cmd.Threshold.GreaterThan(maxThreshold) {
+		return nil, fmt.Errorf("%w of %s USDT", ErrWithdrawalAboveMax, maxThreshold.String())
 	}
 
 	walletID := cmd.UserWalletID
@@ -102,11 +129,16 @@ func (s *autoWithdrawService) UpdateConfig(ctx context.Context, cmd UpdateAutoWi
 		walletID = nil
 	}
 
-	return s.repo.Upsert(ctx, &entity.AutoWithdrawConfig{
-		TenantID:     cmd.TenantID,
-		TenantUserID: cmd.TenantUserID,
-		Enabled:      cmd.Enabled,
-		Threshold:    cmd.Threshold,
-		UserWalletID: walletID,
+	saved, err := s.repo.Upsert(ctx, &entity.AutoWithdrawConfig{
+		TenantID:       cmd.TenantID,
+		TenantUserID:   cmd.TenantUserID,
+		Enabled:        cmd.Enabled,
+		Threshold:      cmd.Threshold,
+		UserWalletID:   walletID,
+		UpdatedByAdmin: cmd.AdminID,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return s.withAvailability(ctx, saved)
 }

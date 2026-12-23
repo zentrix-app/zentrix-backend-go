@@ -36,12 +36,12 @@ func member(t *testing.T, pool *pgxpool.Pool, tenant uuid.UUID, role, name strin
 	t.Helper()
 	var uid int64
 	if err := pool.QueryRow(context.Background(), `INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id`,
-		name, uuid.NewString()+"@sim.local").Scan(&uid); err != nil {
+		"shared "+name, uuid.NewString()+"@sim.local").Scan(&uid); err != nil {
 		t.Fatal(err)
 	}
 	id := uuid.New()
-	mustExec(t, pool, `INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role, parent_tenant_user_id, referral_code)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, id, tenant, uid, id.String(), role, parent, ref)
+	mustExec(t, pool, `INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role, parent_tenant_user_id, referral_code, display_name)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, tenant, uid, id.String(), role, parent, ref, name)
 	return id
 }
 
@@ -154,7 +154,7 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 	eq(t, "window clawback", tenant.Window.ClawbackUSD, "10")
 	eq(t, "window commission", tenant.Window.CommissionUSD, "37.8")
 	eq(t, "in-progress withdrawals", tenant.WithdrawalsInProgressAmount, "0")
-	all, err := repo.ListTenants(ctx, 30, now)
+	all, err := repo.ListTenants(ctx, nil, 30, now)
 	if err != nil || len(all) == 0 {
 		t.Fatalf("list tenants: %v %d", err, len(all))
 	}
@@ -219,7 +219,7 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 	}
 
 	from, to := now.AddDate(0, 0, -7), now.Add(time.Minute)
-	facts, err := repo.AnalyticsFacts(ctx, from, to)
+	facts, err := repo.AnalyticsFacts(ctx, nil, from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 		t.Errorf("statement days = %+v", stmt)
 	}
 
-	agents, err := repo.ListAgents(ctx, &s.tenant, from, to)
+	agents, err := repo.ListAgents(ctx, []uuid.UUID{s.tenant}, from, to)
 	if err != nil || len(agents) != 1 || agents[0].TenantUserID != s.f1 || agents[0].Traders != 1 || agents[0].ActiveTraders != 1 {
 		t.Fatalf("agents = %+v %v", agents, err)
 	}
@@ -306,7 +306,7 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 		t.Fatalf("agent trend len=%d top=%+v", len(agents[0].Trend), agents[0].TopTraders)
 	}
 
-	act, err := repo.Activity(ctx, 120, now)
+	act, err := repo.Activity(ctx, nil, 120, now)
 	if err != nil || len(act.Buckets) != 120 || act.Trades < 2 {
 		t.Fatalf("activity = %+v %v", act, err)
 	}

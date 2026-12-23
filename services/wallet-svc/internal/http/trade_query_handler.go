@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -43,7 +44,7 @@ func (h *TradeQueryHandler) GetTradeDetail(c echo.Context) error {
 		return response.BadRequest(c, "missing ticket")
 	}
 
-	detail, err := h.tradeQuerySvc.GetTradeDetail(c.Request().Context(), tenantID, tenantUserID, ticket)
+	detail, err := h.tradeQuerySvc.GetTradeDetail(viewerContext(c), tenantID, tenantUserID, ticket)
 	if err != nil {
 		if errors.Is(err, service.ErrTradeNotFound) {
 			return response.NotFound(c, "trade not found")
@@ -73,7 +74,7 @@ func (h *TradeQueryHandler) GetTradeDetailByTicket(c echo.Context) error {
 		return err
 	}
 
-	detail, err := h.tradeQuerySvc.GetTradeDetail(c.Request().Context(), tenantID, tenantUserID, ticket)
+	detail, err := h.tradeQuerySvc.GetTradeDetail(viewerContext(c), tenantID, tenantUserID, ticket)
 	if err != nil {
 		if errors.Is(err, service.ErrTradeNotFound) {
 			return response.NotFound(c, "trade not found")
@@ -93,7 +94,7 @@ func (h *TradeQueryHandler) GetTradeDetailByTicket(c echo.Context) error {
 
 // ListTrades handles GET /api/v1/wallet/trades/:tenantId/:tenantUserId
 // @Summary List Trades (Paginated)
-// @Description Returns paginated and optionally filtered trade/clawback history scoped to the viewer.
+// @Description Returns paginated and optionally filtered trade/clawback history scoped to the viewer. rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
 // @Tags Trades
 // @Produce json
 // @Security BearerAuth
@@ -127,7 +128,7 @@ func (h *TradeQueryHandler) ListTrades(c echo.Context) error {
 
 // ListTradesDefault handles GET /api/v1/wallet/trades (viewer from resolveQueryViewer).
 // @Summary List Own Trades (Paginated)
-// @Description Returns paginated and optionally filtered trade/clawback history for the authenticated viewer.
+// @Description Returns paginated and optionally filtered trade/clawback history for the authenticated viewer. rebateUsd is the gross rebate for F0, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
 // @Tags Trades
 // @Produce json
 // @Security BearerAuth
@@ -177,7 +178,7 @@ func (h *TradeQueryHandler) listTrades(c echo.Context, tenantID, tenantUserID uu
 		To:       to,
 	}
 
-	trades, pagination, err := h.tradeQuerySvc.ListTrades(c.Request().Context(), tenantID, tenantUserID, query)
+	trades, pagination, err := h.tradeQuerySvc.ListTrades(viewerContext(c), tenantID, tenantUserID, query)
 	if err != nil {
 		if handled, rErr := writeViewerError(c, err); handled {
 			return rErr
@@ -212,7 +213,7 @@ func (h *TradeQueryHandler) GetOverviewAnalytics(c echo.Context) error {
 		return response.BadRequest(c, "invalid tenantUserId")
 	}
 
-	overview, err := h.tradeQuerySvc.GetOverviewAnalytics(c.Request().Context(), tenantID, tenantUserID)
+	overview, err := h.tradeQuerySvc.GetOverviewAnalytics(viewerContext(c), tenantID, tenantUserID)
 	if err != nil {
 		if handled, rErr := writeViewerError(c, err); handled {
 			return rErr
@@ -231,7 +232,7 @@ func (h *TradeQueryHandler) GetOverviewAnalyticsDefault(c echo.Context) error {
 		return err
 	}
 
-	overview, err := h.tradeQuerySvc.GetOverviewAnalytics(c.Request().Context(), tenantID, tenantUserID)
+	overview, err := h.tradeQuerySvc.GetOverviewAnalytics(viewerContext(c), tenantID, tenantUserID)
 	if err != nil {
 		if handled, rErr := writeViewerError(c, err); handled {
 			return rErr
@@ -241,6 +242,15 @@ func (h *TradeQueryHandler) GetOverviewAnalyticsDefault(c echo.Context) error {
 	}
 
 	return response.Success(c, http.StatusOK, "overview analytics retrieved", overview)
+}
+
+// viewerContext tells the service when an admin is reading through a member's scope.
+func viewerContext(c echo.Context) context.Context {
+	ctx := c.Request().Context()
+	if caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims); caller != nil && caller.IsAdmin {
+		return service.WithAdminViewer(ctx)
+	}
+	return ctx
 }
 
 // resolveQueryViewer: non-admins always view as themselves; only admins may pick a viewer via query params.
@@ -261,5 +271,6 @@ func resolveQueryViewer(c echo.Context) (tenantID, tenantUserID uuid.UUID, handl
 	if tErr != nil || tuErr != nil || tenantID == uuid.Nil || tenantUserID == uuid.Nil {
 		return uuid.Nil, uuid.Nil, true, response.BadRequest(c, "tenantId and tenantUserId query params are required")
 	}
-	return tenantID, tenantUserID, false, nil
+	denied, err := denyOutOfScope(c, tenantID)
+	return tenantID, tenantUserID, denied, err
 }

@@ -3,7 +3,7 @@ package docs
 
 import "github.com/swaggo/swag"
 
-const docTemplate = `{
+const docTemplatepayout = `{
     "schemes": {{ marshal .Schemes }},
     "swagger": "2.0",
     "info": {
@@ -93,6 +93,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "403": {
+                        "description": "Access to every tenant required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "500": {
                         "description": "Internal server error",
                         "schema": {
@@ -154,6 +160,12 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Authentication required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -230,8 +242,15 @@ const docTemplate = `{
                 "broadcast_at": {
                     "type": "string"
                 },
+                "chain_id": {
+                    "type": "integer"
+                },
                 "confirmed_block": {
                     "type": "integer"
+                },
+                "expires_at": {
+                    "description": "ExpiresAt is the deadline signed into the transfer; nil when unsigned or signed before it was recorded.",
+                    "type": "string"
                 },
                 "failure_reason": {
                     "type": "string"
@@ -263,7 +282,22 @@ const docTemplate = `{
                 "updated_at": {
                     "type": "string"
                 },
+                "vault_address": {
+                    "description": "VaultAddress and ChainID are what the transfer was signed for; empty when unsigned or signed before they were recorded.",
+                    "type": "string"
+                },
                 "withdrawal_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.FieldError": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string"
+                },
+                "message": {
                     "type": "string"
                 }
             }
@@ -271,15 +305,28 @@ const docTemplate = `{
         "response.ResponseModel": {
             "type": "object",
             "properties": {
+                "code": {
+                    "description": "Code is a stable, machine-readable reason; only some refusals have one.",
+                    "type": "string"
+                },
                 "data": {},
                 "error": {
                     "type": "string"
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/response.FieldError"
+                    }
                 },
                 "message": {
                     "type": "string"
                 },
                 "status_code": {
                     "type": "integer"
+                },
+                "success": {
+                    "type": "boolean"
                 }
             }
         }
@@ -294,8 +341,8 @@ const docTemplate = `{
     }
 }`
 
-// SwaggerInfo holds exported Swagger Info so clients can modify it
-var SwaggerInfo = &swag.Spec{
+// SwaggerInfopayout holds exported Swagger Info so clients can modify it
+var SwaggerInfopayout = &swag.Spec{
 	Version:          "1.0",
 	Host:             "",
 	BasePath:         "/api/v1",
@@ -303,11 +350,11 @@ var SwaggerInfo = &swag.Spec{
 	Title:            "Zentrix Blockchain Payout Service API",
 	Description:      "Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT và Đối soát xác nhận 15 block BNB Smart Chain.",
 	InfoInstanceName: "payout",
-	SwaggerTemplate:  docTemplate,
+	SwaggerTemplate:  docTemplatepayout,
 	LeftDelim:        "{{",
 	RightDelim:       "}}",
 }
 
 func init() {
-	swag.Register(SwaggerInfo.InstanceName(), SwaggerInfo)
+	swag.Register(SwaggerInfopayout.InstanceName(), SwaggerInfopayout)
 }

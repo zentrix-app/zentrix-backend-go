@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,7 +73,7 @@ func newOverviewFixture(t *testing.T) *overviewFixture {
 			}
 			return out, nil
 		},
-		ListByDownlinesFn: func(_ context.Context, _ uuid.UUID, ids []uuid.UUID, _, _ int) ([]*entity.Transaction, error) {
+		ListByDownlinesFn: func(_ context.Context, _, _ uuid.UUID, ids []uuid.UUID, _, _ int) ([]*entity.Transaction, error) {
 			f.listUserIDs = ids
 			var out []*entity.Transaction
 			for _, tx := range tenantWide {
@@ -108,7 +110,7 @@ func newOverviewFixture(t *testing.T) *overviewFixture {
 			f.tenantVolumeCalls++
 			return decimal.NewFromInt(500), nil
 		},
-		GetPeriodVolumeSumByUsersFn: func(_ context.Context, _ uuid.UUID, ids []uuid.UUID, _, _ time.Time) (decimal.Decimal, error) {
+		GetPeriodVolumeSumByUsersFn: func(_ context.Context, _, _ uuid.UUID, ids []uuid.UUID, _, _ time.Time) (decimal.Decimal, error) {
 			f.volumeUserIDs = ids
 			return decimal.NewFromInt(5), nil
 		},
@@ -273,5 +275,231 @@ func TestListTrades_IncludesTenantUserIDAndPagination(t *testing.T) {
 	}
 	if pg.Page != 1 || pg.PageSize != 10 || pg.TotalItems != 1 || pg.TotalPages != 1 {
 		t.Fatalf("unexpected pagination: %+v", pg)
+	}
+}
+
+// P=1000, R1=70%, R2=40%: F0 keeps 300, F1 keeps 420, F2 gets 280.
+func TestTrades_NeverRevealUplineIncome(t *testing.T) {
+	tenantID := uuid.New()
+	f0 := &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, Role: entity.RoleF0}
+	f1 := &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, Role: entity.RoleF1, ParentTenantUserID: &f0.ID}
+	f2 := &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, Role: entity.RoleF2, ParentTenantUserID: &f1.ID, TreePath: f0.ID.String() + "/" + f1.ID.String()}
+	trade := func(ticket, kind, status string, usd int64) *entity.Transaction {
+		return &entity.Transaction{ID: uuid.New(), TenantID: tenantID, TenantUserID: &f2.ID, ExternalTransactionID: ticket, Type: kind, Status: status, RebateUsd: decimal.NewFromInt(usd)}
+	}
+	paid := trade("paid", entity.TransactionTypeTrade, entity.TransactionStatusProcessed, 1000)
+	recalled := trade("recalled", entity.TransactionTypeClawback, entity.TransactionStatusProcessed, -500)
+	pending := trade("pending", entity.TransactionTypeTrade, entity.TransactionStatusPending, 1000)
+	failed := trade("failed", entity.TransactionTypeTrade, entity.TransactionStatusFailed, 1000)
+	split := func(tx *entity.Transaction, a0, a1, a2 int64) (out []*entity.CommissionTransaction) {
+		for _, s := range []struct {
+			u      *entity.TenantUser
+			amount int64
+		}{{f0, a0}, {f1, a1}, {f2, a2}} {
+			out = append(out, &entity.CommissionTransaction{TransactionID: tx.ID, BeneficiaryTenantUserID: s.u.ID, Role: s.u.Role, BaseAmount: tx.RebateUsd, CommissionAmount: decimal.NewFromInt(s.amount)})
+		}
+		return out
+	}
+	slices := map[uuid.UUID][]*entity.CommissionTransaction{paid.ID: split(paid, 300, 420, 280), recalled.ID: split(recalled, -150, -210, -140)}
+	txRepo := &testutil.MockTransactionRepository{
+		ListTradesFilteredFn: func(context.Context, uuid.UUID, []uuid.UUID, bool, repository.TransactionListFilter, int, int) (rows []*repository.TransactionWithAccount, n int64, err error) {
+			for _, tx := range []*entity.Transaction{paid, recalled, pending, failed} {
+				rows = append(rows, &repository.TransactionWithAccount{Transaction: tx})
+			}
+			return rows, int64(len(rows)), nil
+		},
+		FindByExternalIDFn: func(context.Context, uuid.UUID, string) (*entity.Transaction, error) { return paid, nil },
+	}
+	commRepo := &testutil.MockCommissionRepository{FindByTransactionIDFn: func(_ context.Context, id uuid.UUID) ([]*entity.CommissionTransaction, error) { return slices[id], nil }}
+	members := testutil.NewMockTenantUserRepository(f0, f1, f2)
+	svc := NewTradeQueryService(txRepo, commRepo, members, testutil.NewMockWalletRepository())
+	ctx := context.Background()
+
+	for name, tc := range map[string]struct {
+		ctx    context.Context
+		viewer *entity.TenantUser
+		want   [4]int64
+	}{
+		"F0":          {ctx, f0, [4]int64{1000, -500, 1000, 1000}},
+		"F1":          {ctx, f1, [4]int64{700, -350, 0, 0}},
+		"F2":          {ctx, f2, [4]int64{280, -140, 0, 0}},
+		"admin as F2": {WithAdminViewer(ctx), f2, [4]int64{1000, -500, 1000, 1000}},
+	} {
+		items, _, err := svc.ListTrades(tc.ctx, tenantID, tc.viewer.ID, dto.TradeListQuery{Limit: 10})
+		if err != nil || len(items) != len(tc.want) {
+			t.Fatalf("%s: %d items, %v", name, len(items), err)
+		}
+		for i, want := range tc.want {
+			if !items[i].RebateUSD.Equal(decimal.NewFromInt(want)) {
+				t.Errorf("%s sees %s on %s, want %d", name, items[i].RebateUSD, items[i].Ticket, want)
+			}
+		}
+	}
+
+	// Percentages in an F1's detail are of the branch amount: of P they would add up to R1.
+	detail, err := svc.GetTradeDetail(ctx, tenantID, f1.ID, "paid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := decimal.Zero
+	for _, r := range detail.Recipients {
+		total = total.Add(r.SharePercent)
+	}
+	if len(detail.Recipients) != 2 || !total.Equal(decimal.NewFromInt(100)) || detail.Commission != nil || detail.SplitRates != nil {
+		t.Fatalf("F1 detail reveals the F0 cut: %+v", detail)
+	}
+
+	members.IsActiveFn = func(context.Context, uuid.UUID) (bool, error) { return false, nil }
+	if _, _, err := svc.ListTrades(ctx, tenantID, f2.ID, dto.TradeListQuery{}); !errors.Is(err, ErrTradeAccessDenied) {
+		t.Fatalf("inactive viewer list: %v", err)
+	}
+	if _, err := svc.GetTradeDetail(ctx, tenantID, f2.ID, "paid"); !errors.Is(err, ErrTradeAccessDenied) {
+		t.Fatalf("inactive viewer detail: %v", err)
+	}
+	if _, err := svc.GetOverviewAnalytics(ctx, tenantID, f2.ID); !errors.Is(err, ErrTradeAccessDenied) {
+		t.Fatalf("inactive viewer overview: %v", err)
+	}
+	if _, err := svc.GetTradeDetail(WithAdminViewer(ctx), tenantID, f2.ID, "paid"); err != nil {
+		t.Fatalf("an admin may still inspect an inactive member: %v", err)
+	}
+}
+
+func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
+	down := errors.New("db down")
+	sum := func(when bool) (decimal.Decimal, error) {
+		if when {
+			return decimal.Zero, down
+		}
+		return decimal.Zero, nil
+	}
+	older := func(from time.Time) bool { return time.Since(from) > 40*24*time.Hour }
+	type repos struct {
+		tx     *testutil.MockTransactionRepository
+		comm   *testutil.MockCommissionRepository
+		member *testutil.MockTenantUserRepository
+		wallet *testutil.MockWalletRepository
+	}
+	for name, tc := range map[string]struct {
+		role   string
+		breaks func(r repos)
+	}{
+		"wallet": {"F2", func(r repos) {
+			r.wallet.FindByTenantUserFn = func(context.Context, uuid.UUID, uuid.UUID, string) (*entity.WalletAccount, error) { return nil, down }
+		}},
+		"recent trades": {"F0", func(r repos) {
+			r.tx.ListByTenantFn = func(context.Context, uuid.UUID, int, int) ([]*entity.Transaction, error) { return nil, down }
+		}},
+		"accumulated commission": {"F2", func(r repos) {
+			r.comm.GetAccumulatedCommissionFn = func(context.Context, uuid.UUID, uuid.UUID) (decimal.Decimal, error) { return sum(true) }
+		}},
+		"volume": {"F0", func(r repos) {
+			r.tx.GetPeriodVolumeSumFn = func(_ context.Context, _ uuid.UUID, from, _ time.Time) (decimal.Decimal, error) {
+				return sum(!older(from))
+			}
+		}},
+		"previous volume": {"F0", func(r repos) {
+			r.tx.GetPeriodVolumeSumFn = func(_ context.Context, _ uuid.UUID, from, _ time.Time) (decimal.Decimal, error) {
+				return sum(older(from))
+			}
+		}},
+		"period commission": {"F2", func(r repos) {
+			r.comm.GetPeriodCommissionSumFn = func(_ context.Context, _, _ uuid.UUID, from, _ time.Time) (decimal.Decimal, error) {
+				return sum(!older(from))
+			}
+		}},
+		"previous commission": {"F2", func(r repos) {
+			r.comm.GetPeriodCommissionSumFn = func(_ context.Context, _, _ uuid.UUID, from, _ time.Time) (decimal.Decimal, error) {
+				return sum(older(from))
+			}
+		}},
+		"daily commission": {"F2", func(r repos) {
+			r.comm.GetDailyCommissionSumsFn = func(context.Context, uuid.UUID, uuid.UUID, time.Time) (map[string]decimal.Decimal, error) {
+				return nil, down
+			}
+		}},
+		"top agents": {"F0", func(r repos) {
+			r.comm.GetTopAgentsFn = func(context.Context, uuid.UUID, uuid.UUID) ([]dto.TopAgentDTO, error) { return nil, down }
+		}},
+		"top traders": {"F1", func(r repos) {
+			r.comm.GetTopTradersFn = func(context.Context, uuid.UUID, uuid.UUID) ([]dto.TopTraderDTO, error) { return nil, down }
+		}},
+		"F0 split": {"F0", func(r repos) {
+			r.comm.GetCommissionSplitF0Fn = func(context.Context, uuid.UUID) (*dto.CommissionSplitDTO, error) { return nil, down }
+		}},
+		"F1 split": {"F1", func(r repos) {
+			r.comm.GetCommissionSplitF1Fn = func(context.Context, uuid.UUID, uuid.UUID) (*dto.CommissionSplitDTO, error) { return nil, down }
+		}},
+		"unlinked count": {"F0", func(r repos) {
+			r.comm.GetUnlinkedCountFn = func(context.Context, uuid.UUID) (int, error) { return 0, down }
+		}},
+		"nothing": {"F0", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			viewer := &entity.TenantUser{ID: uuid.New(), TenantID: uuid.New(), Role: tc.role}
+			r := repos{&testutil.MockTransactionRepository{}, &testutil.MockCommissionRepository{}, testutil.NewMockTenantUserRepository(viewer), testutil.NewMockWalletRepository()}
+			if tc.breaks != nil {
+				tc.breaks(r)
+			}
+			_, err := NewTradeQueryService(r.tx, r.comm, r.member, r.wallet).GetOverviewAnalytics(context.Background(), viewer.TenantID, viewer.ID)
+			if (tc.breaks != nil) != errors.Is(err, down) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
+
+func TestGetOverviewAnalytics_OmitsWhatItCannotCompute(t *testing.T) {
+	viewer := &entity.TenantUser{ID: uuid.New(), TenantID: uuid.New(), Role: entity.RoleF2}
+	previous := decimal.Zero
+	comm := &testutil.MockCommissionRepository{GetPeriodCommissionSumFn: func(_ context.Context, _, _ uuid.UUID, from, _ time.Time) (decimal.Decimal, error) {
+		if time.Since(from) > 40*24*time.Hour {
+			return previous, nil
+		}
+		return decimal.NewFromInt(30), nil
+	}}
+	wallets := &testutil.MockWalletRepository{FindByTenantUserFn: func(context.Context, uuid.UUID, uuid.UUID, string) (*entity.WalletAccount, error) {
+		return &entity.WalletAccount{AvailableBalance: decimal.NewFromInt(77)}, nil
+	}}
+	svc := NewTradeQueryService(&testutil.MockTransactionRepository{}, comm, testutil.NewMockTenantUserRepository(viewer), wallets)
+	out, err := svc.GetOverviewAnalytics(context.Background(), viewer.TenantID, viewer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.Metrics.AccumulatedCommission.IsZero() || !out.Metrics.AvailableBalance.Equal(decimal.NewFromInt(77)) {
+		t.Fatalf("the balance is not the commission: %+v", out.Metrics)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"totalVolumeChangePercent", "actualProfitChangePercent", "changePct"} {
+		if strings.Contains(string(raw), key) {
+			t.Errorf("%s has no base to compare with: %s", key, raw)
+		}
+	}
+	previous = decimal.NewFromInt(20)
+	if out, err = svc.GetOverviewAnalytics(context.Background(), viewer.TenantID, viewer.ID); err != nil || out.Metrics.ActualProfitChangePct == nil || !out.Metrics.ActualProfitChangePct.Equal(decimal.NewFromInt(50)) {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestLinkedInMonth_UsesVietnamTime(t *testing.T) {
+	at := func(s string) time.Time {
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	var members []*entity.TenantUser
+	for _, s := range []string{"2026-11-30T16:59:59Z", "2026-11-30T17:00:00Z", "2026-12-31T16:59:59Z", "2026-12-31T17:00:00Z", "2025-12-10T00:00:00Z"} {
+		linked := at(s)
+		members = append(members, &entity.TenantUser{LinkedAt: &linked})
+	}
+	members = append(members, &entity.TenantUser{})
+	for now, want := range map[string]int{"2026-12-15T00:00:00Z": 2, "2026-11-30T17:00:00Z": 2, "2026-11-30T16:00:00Z": 1, "2026-10-01T00:00:00Z": 0} {
+		if got := linkedInMonth(members, at(now)); got != want {
+			t.Errorf("at %s: %d, want %d", now, got, want)
+		}
 	}
 }

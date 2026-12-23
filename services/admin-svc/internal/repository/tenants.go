@@ -10,26 +10,48 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 )
 
-// ErrNotFound is returned when a single row lookup finds nothing.
-var ErrNotFound = errors.New("not found")
+var (
+	// ErrNotFound is returned when a single row lookup finds nothing.
+	ErrNotFound = errors.New("not found")
+	// ErrConflict means the row's current state does not allow the change.
+	ErrConflict = errors.New("conflict")
+	// ErrInvalid means the input is well formed but breaks a business rule.
+	ErrInvalid = errors.New("invalid")
+)
 
-// Repository reads broker-sourced data across every tenant; it never writes.
-type Repository struct {
-	db database.DBTX
+// DB is a pool that can also open transactions, as *pgxpool.Pool does.
+type DB interface {
+	database.DBTX
+	database.Transactor
 }
 
-func New(db database.DBTX) *Repository {
+// Repository reads broker-sourced data and owns plans, subscriptions, invoices and feature flags.
+type Repository struct {
+	db DB
+}
+
+func New(db DB) *Repository {
 	return &Repository{db: db}
 }
 
+// q is the transaction in ctx when there is one, else the pool.
+func (r *Repository) q(ctx context.Context) database.DBTX {
+	return database.ResolveExecutor(ctx, r.db, nil)
+}
+
+// inTx runs fn in one transaction, so a write and its audit entry commit together.
+func (r *Repository) inTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return database.WithinTransaction(ctx, r.db, fn)
+}
+
 // queryTenants windows every figure, commission included, by the trade's close_time.
-const queryTenants = `
+var queryTenants = `
 SELECT t.id, t.code, t.name, t.status, t.created_at,
        (t.sso_issuer <> '' AND t.sso_client_id <> '') AS sso_configured,
        m.f0, m.f1, m.f2, m.total, m.unlinked,
        a.total, a.unowned,
        (SELECT COUNT(*) FROM broker_clients bc WHERE bc.tenant_id = t.id AND bc.is_partner),
-       f0.id, f0.external_user_uuid, f0u.name, f0u.email, f0.referral_code, COALESCE(f0.linked_at, f0.created_at),
+       f0.id, f0.external_user_uuid, ` + memberName("f0") + `, f0u.email, f0.referral_code, COALESCE(f0.linked_at, f0.created_at),
        (SELECT MAX(received_at) FROM transactions x WHERE x.tenant_id = t.id),
        st.statement_date::text, st.status, st.source, st.received_at,
        w.trades, w.lots, w.rebate, w.clawback,
@@ -40,6 +62,7 @@ SELECT t.id, t.code, t.name, t.status, t.created_at,
          JOIN commission_transactions ct ON ct.transaction_id = cx.id
          WHERE cx.tenant_id = t.id AND cx.close_time >= ` + monthStart + `),
        (SELECT COUNT(*) FROM withdrawals wd WHERE wd.tenant_id = t.id AND wd.status = 'NEEDS_REVIEW'),
+       (SELECT COUNT(*) FROM withdrawals wd WHERE wd.tenant_id = t.id AND wd.status = 'PENDING_APPROVAL'),
        wp.n, wp.amount
 FROM tenants t
 CROSS JOIN LATERAL (
@@ -66,9 +89,9 @@ LEFT JOIN LATERAL (
   WHERE bs.tenant_id = t.id ORDER BY statement_date DESC, received_at DESC LIMIT 1) st ON TRUE
 `
 
-// ListTenants returns every tenant; window sums cover the last days days.
-func (r *Repository) ListTenants(ctx context.Context, days int, now time.Time) ([]Tenant, error) {
-	return r.tenants(ctx, queryTenants+" ORDER BY t.created_at", days, now)
+// ListTenants returns the tenants in scope (nil = all); window sums cover the last days days.
+func (r *Repository) ListTenants(ctx context.Context, scope []uuid.UUID, days int, now time.Time) ([]Tenant, error) {
+	return r.tenants(ctx, queryTenants+" WHERE "+inScope("t.id", 2)+" ORDER BY t.created_at", days, now, scope)
 }
 
 func (r *Repository) GetTenant(ctx context.Context, id uuid.UUID, days int, now time.Time) (*Tenant, error) {
@@ -101,7 +124,8 @@ func (r *Repository) tenants(ctx context.Context, sql string, days int, now time
 			&f0ID, &f0Client, &f0Name, &f0Email, &f0Ref, &f0Since, &t.LastTradeReceivedAt,
 			&stDate, &stStatus, &stSource, &stAt,
 			&t.Window.Trades, &t.Window.Lots, &t.Window.RebateUSD, &t.Window.ClawbackUSD, &t.Window.CommissionUSD,
-			&t.Window.MonthCommissionUSD, &t.WithdrawalsInReview, &t.WithdrawalsInProgress, &t.WithdrawalsInProgressAmount)
+			&t.Window.MonthCommissionUSD, &t.WithdrawalsInReview, &t.WithdrawalsPendingApproval,
+			&t.WithdrawalsInProgress, &t.WithdrawalsInProgressAmount)
 		if f0ID != nil && f0Since != nil {
 			t.F0 = &TenantF0{TenantUserID: *f0ID, ClientID: deref(f0Client), Name: deref(f0Name), Email: deref(f0Email),
 				ReferralCode: f0Ref, Since: *f0Since}

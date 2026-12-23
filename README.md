@@ -74,7 +74,7 @@ Dự án được cấu trúc theo mô hình **Go Workspaces (`go.work`)** gồm
 - `services/notification-svc`: Module gửi thông báo email / OTP và in-app notification inbox qua in-process event.
 - `services/admin-svc`: Module chỉ đọc cho trang quản trị (`/api/v1/admin/*`, chỉ admin): sàn, thành viên, lệnh, rút tiền, sao kê, analytics, F1 và hoạt động gần nhất. Xem [`docs/api/admin-read-api.md`](docs/api/admin-read-api.md).
 - `cmd/migrate`: Công cụ CLI thực thi database migration độc lập (`bin/migrate`).
-- `migrations`: Bộ mã nguồn SQL migration có checksum (`000001_init.up.sql` với 17 bảng baseline, `000002_user_notifications.up.sql` thêm `user_notifications` — tổng cộng 18 bảng, `000003_outbox_lease.up.sql` bổ sung cột `locked_until` + index lease cho `outbox_messages`, `000004_auto_withdraw_configs.up.sql` thêm bảng cấu hình tự rút, và `000005_admin_read_indexes.up.sql` thêm index cho API đọc của admin).
+- `migrations`: Bộ mã nguồn SQL migration có checksum (`000001_init.up.sql` với 17 bảng baseline, `000002_user_notifications.up.sql` thêm `user_notifications` — tổng cộng 18 bảng, `000003_outbox_lease.up.sql` bổ sung cột `locked_until` + index lease cho `outbox_messages`, `000004_auto_withdraw_configs.up.sql` thêm bảng cấu hình tự rút, `000005_admin_read_indexes.up.sql` thêm index cho API đọc của admin, và `000006` đến `000026` thêm phần vận hành admin, xem [mục 14c của `schema.md`](docs/database/schema.md)).
 
 *(Ghi chú: Tầng tích hợp sàn giao dịch và giả lập trước đây — `broker-svc` và `broker-sim` — đã được tách sang repository `zentrix-broker` độc lập. Mỗi service trong `services/` vẫn giữ entrypoint `cmd/main.go` độc lập phục vụ nhu cầu debug hoặc cô lập lỗi module trong môi trường dev).*
 

@@ -51,8 +51,8 @@ const tradeSums = `COUNT(*) FILTER (WHERE x.type = 'TRADE'),
        COALESCE(SUM(x.rebate_usd) FILTER (WHERE x.type = 'TRADE'), 0),
        COALESCE(SUM(-x.rebate_usd) FILTER (WHERE x.type = 'CLAWBACK'), 0)`
 
-const queryAgents = `
-SELECT f1.id, f1.tenant_id, t.code, u.name, u.email, f1.referral_code, f1.created_at,
+var queryAgents = `
+SELECT f1.id, f1.tenant_id, t.code, ` + memberName("f1") + `, u.email, f1.referral_code, f1.created_at,
        (SELECT COUNT(*) FROM tenant_users c WHERE c.parent_tenant_user_id = f1.id),
        COUNT(DISTINCT x.tenant_user_id) FILTER (WHERE x.type = 'TRADE' AND x.tenant_user_id <> f1.id),
        ` + tradeSums + `,
@@ -75,43 +75,36 @@ JOIN tenants t ON t.id = f1.tenant_id
 JOIN users u ON u.id = f1.user_id
 LEFT JOIN tenant_users d ON d.tenant_id = f1.tenant_id AND (d.id = f1.id OR d.parent_tenant_user_id = f1.id)
 LEFT JOIN transactions x ON x.tenant_user_id = d.id AND x.close_time >= $1 AND x.close_time < $2
-WHERE f1.role = 'F1' %s
-GROUP BY f1.id, t.code, u.name, u.email
-ORDER BY 14 DESC, 11 DESC, u.name`
+WHERE f1.role = 'F1' AND ` + inScope("f1.tenant_id", 4) + `
+GROUP BY f1.id, t.code, u.email
+ORDER BY 14 DESC, 11 DESC, 4`
 
 // Commission each F1 earned per day of trade close in [from, to).
-const queryAgentTrend = `
+var queryAgentTrend = `
 SELECT ct.beneficiary_tenant_user_id, ((x.close_time AT TIME ZONE '` + ReportTimeZone + `')::date)::text, SUM(ct.commission_amount)
 FROM commission_transactions ct
 JOIN tenant_users f1 ON f1.id = ct.beneficiary_tenant_user_id AND f1.role = 'F1'
 JOIN transactions x ON x.id = ct.transaction_id
-WHERE x.close_time >= $1 AND x.close_time < $2
+WHERE x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("ct.tenant_id", 3) + `
 GROUP BY 1, 2`
 
 // Top traders per F1 by the commission the F1 earned from them in [from, to).
-const queryAgentTraders = `
+var queryAgentTraders = `
 SELECT f1_id, trader_id, name, commission FROM (
-  SELECT ct.beneficiary_tenant_user_id AS f1_id, x.tenant_user_id AS trader_id, u.name, SUM(ct.commission_amount) AS commission,
-         ROW_NUMBER() OVER (PARTITION BY ct.beneficiary_tenant_user_id ORDER BY SUM(ct.commission_amount) DESC, u.name) AS rank
+  SELECT ct.beneficiary_tenant_user_id AS f1_id, x.tenant_user_id AS trader_id, ` + memberName("tr") + ` AS name, SUM(ct.commission_amount) AS commission,
+         ROW_NUMBER() OVER (PARTITION BY ct.beneficiary_tenant_user_id ORDER BY SUM(ct.commission_amount) DESC, ` + memberName("tr") + `) AS rank
   FROM commission_transactions ct
   JOIN tenant_users f1 ON f1.id = ct.beneficiary_tenant_user_id AND f1.role = 'F1'
   JOIN transactions x ON x.id = ct.transaction_id
   JOIN tenant_users tr ON tr.id = x.tenant_user_id
-  JOIN users u ON u.id = tr.user_id
-  WHERE x.close_time >= $1 AND x.close_time < $2
+  WHERE x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("ct.tenant_id", 4) + `
   GROUP BY 1, 2, 3) ranked
 WHERE rank <= $3
 ORDER BY f1_id, rank`
 
 // ListAgents ranks F1 agents by commission earned in [from, to); the previous window of equal length feeds the change.
-func (r *Repository) ListAgents(ctx context.Context, tenantID *uuid.UUID, from, to time.Time) ([]Agent, error) {
-	args := []any{from, to, from.Add(-to.Sub(from))}
-	cond := ""
-	if tenantID != nil {
-		args = append(args, *tenantID)
-		cond = "AND f1.tenant_id = $4"
-	}
-	rows, err := r.db.Query(ctx, fmt.Sprintf(queryAgents, cond), args...)
+func (r *Repository) ListAgents(ctx context.Context, scope []uuid.UUID, from, to time.Time) ([]Agent, error) {
+	rows, err := r.db.Query(ctx, queryAgents, from, to, from.Add(-to.Sub(from)), scope)
 	if err != nil {
 		return nil, err
 	}
@@ -129,10 +122,10 @@ func (r *Repository) ListAgents(ctx context.Context, tenantID *uuid.UUID, from, 
 	for i := range agents {
 		index[agents[i].TenantUserID] = &agents[i]
 	}
-	if err := r.agentTrends(ctx, index, from, to); err != nil {
+	if err := r.agentTrends(ctx, index, scope, from, to); err != nil {
 		return nil, err
 	}
-	rows, err = r.db.Query(ctx, queryAgentTraders, from, to, agentTopTraders)
+	rows, err = r.db.Query(ctx, queryAgentTraders, from, to, agentTopTraders, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +144,7 @@ func (r *Repository) ListAgents(ctx context.Context, tenantID *uuid.UUID, from, 
 }
 
 // agentTrends fills one point per calendar day of [from, to) for every agent.
-func (r *Repository) agentTrends(ctx context.Context, index map[uuid.UUID]*Agent, from, to time.Time) error {
+func (r *Repository) agentTrends(ctx context.Context, index map[uuid.UUID]*Agent, scope []uuid.UUID, from, to time.Time) error {
 	days := calendarDays(from, to)
 	pos := make(map[string]int, len(days))
 	for i, d := range days {
@@ -160,7 +153,7 @@ func (r *Repository) agentTrends(ctx context.Context, index map[uuid.UUID]*Agent
 	for _, a := range index {
 		a.Trend = make([]decimal.Decimal, len(days))
 	}
-	rows, err := r.db.Query(ctx, queryAgentTrend, from, to)
+	rows, err := r.db.Query(ctx, queryAgentTrend, from, to, scope)
 	if err != nil {
 		return err
 	}
@@ -205,17 +198,17 @@ type Activity struct {
 	Buckets        []ActivityBucket `json:"buckets"`
 }
 
-// Activity reports broker trades received per minute over the last minutes.
-func (r *Repository) Activity(ctx context.Context, minutes int, now time.Time) (*Activity, error) {
+// Activity reports broker trades received per minute over the last minutes for the tenants in scope (nil = all).
+func (r *Repository) Activity(ctx context.Context, scope []uuid.UUID, minutes int, now time.Time) (*Activity, error) {
 	end := now.Truncate(time.Minute).Add(time.Minute)
 	since := end.Add(-time.Duration(minutes) * time.Minute)
 	a := &Activity{WindowMinutes: minutes}
-	if err := r.db.QueryRow(ctx, `SELECT COUNT(*), COUNT(DISTINCT trading_account_id) FROM transactions WHERE received_at >= $1`, since).
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*), COUNT(DISTINCT trading_account_id) FROM transactions WHERE received_at >= $1 AND `+inScope("tenant_id", 2), since, scope).
 		Scan(&a.Trades, &a.ActiveAccounts); err != nil {
 		return nil, err
 	}
 	rows, err := r.db.Query(ctx, `SELECT date_trunc('minute', received_at), COUNT(*) FROM transactions
-		WHERE received_at >= $1 GROUP BY 1`, since)
+		WHERE received_at >= $1 AND `+inScope("tenant_id", 2)+` GROUP BY 1`, since, scope)
 	if err != nil {
 		return nil, err
 	}

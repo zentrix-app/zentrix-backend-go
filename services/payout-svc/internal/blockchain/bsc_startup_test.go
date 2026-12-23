@@ -25,7 +25,7 @@ func chainIDIs(id int64) func(context.Context) (*big.Int, error) {
 func TestNewClient_ChainID(t *testing.T) {
 	privHex, _ := testKeyAndAddress(t)
 	cfg := func(id *big.Int) BscConfig {
-		return BscConfig{HotWalletPrivateKey: privHex, USDTContractAddress: startupUSDT, ChainID: id}
+		return BscConfig{HotWalletPrivateKey: privHex, USDTContractAddress: startupUSDT, VaultContractAddress: startupVault, ChainID: id}
 	}
 
 	c, err := NewBscChainClientWithEVM(&mockEVMClient{chainIDFn: chainIDIs(97)}, cfg(nil), nil)
@@ -54,7 +54,7 @@ func TestNewClient_ChainID(t *testing.T) {
 func TestNewClient_Decimals(t *testing.T) {
 	privHex, _ := testKeyAndAddress(t)
 	cfg := func(dec int32) BscConfig {
-		return BscConfig{HotWalletPrivateKey: privHex, USDTContractAddress: startupUSDT, USDTDecimals: dec}
+		return BscConfig{HotWalletPrivateKey: privHex, USDTContractAddress: startupUSDT, VaultContractAddress: startupVault, USDTDecimals: dec}
 	}
 
 	c, err := NewBscChainClientWithEVM(&mockEVMClient{decimals: 6}, cfg(0), nil)
@@ -102,6 +102,22 @@ func TestNewClient_VaultTokenDrivesDecimals(t *testing.T) {
 	}
 	if decimalsTarget != vaultToken || c.usdtAddr != vaultToken {
 		t.Fatalf("decimals read from %s, token %s; want vault token %s", decimalsTarget.Hex(), c.usdtAddr.Hex(), vaultToken.Hex())
+	}
+}
+
+func TestNewClient_RefusesToStartWithoutVault(t *testing.T) {
+	privHex, _ := testKeyAndAddress(t)
+	for _, vault := range []string{"", "0x0000000000000000000000000000000000000000", "not-an-address"} {
+		_, err := NewBscChainClientWithEVM(&mockEVMClient{}, BscConfig{
+			HotWalletPrivateKey: privHex, USDTContractAddress: startupUSDT, VaultContractAddress: vault,
+		}, nil)
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "vault") {
+			t.Fatalf("vault %q: err = %v", vault, err)
+		}
+	}
+	// Even a client built some other way never falls back to a plain transfer.
+	if tx, err := (&BscChainClient{}).SignPayout(context.Background(), PayoutRequest{ToAddress: startupUSDT, NetAmount: decimal.NewFromInt(1)}); err == nil {
+		t.Fatalf("signed %+v without a vault", tx)
 	}
 }
 

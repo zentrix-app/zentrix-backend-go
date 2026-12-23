@@ -25,7 +25,8 @@ const (
 	`
 	queryTenantUserFindProfileByID = `
 		SELECT 
-			tu.id, tu.tenant_id, tu.user_id, tu.external_user_uuid, tu.role, 
+			tu.id, tu.tenant_id, tu.user_id, tu.external_user_uuid, tu.role,
+			COALESCE(tu.display_name, ''),
 			tu.referral_code, tu.parent_tenant_user_id, tu.linked_at,
 			p.referral_code AS parent_referral_code
 		FROM tenant_users tu
@@ -33,9 +34,13 @@ const (
 		WHERE tu.id = $1
 	`
 	queryTenantUserCreate = `
-		INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role, tree_path, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role, tree_path, status, created_at, updated_at, display_name)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''))
 		RETURNING created_at, updated_at
+	`
+	queryTenantUserSetDisplayName = `
+		UPDATE tenant_users SET display_name = $2, updated_at = NOW()
+		WHERE id = $1 AND display_name IS DISTINCT FROM $2
 	`
 )
 
@@ -44,8 +49,11 @@ type TenantUserRepository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error)
 	FindByExternalUUID(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error)
 	FindProfileByID(ctx context.Context, id uuid.UUID) (*entity.TenantUserProfile, error)
-	// CreateMembership inserts the user (when user.ID == 0) and the tenant membership in one transaction.
-	CreateMembership(ctx context.Context, user *entity.User, membership *entity.TenantUser) error
+	// SetDisplayName stores the name this tenant's provider gave the member.
+	SetDisplayName(ctx context.Context, id uuid.UUID, name string) error
+	// CreateMembership inserts the user (when user.ID == 0) and the membership in one transaction, or returns
+	// ErrTenantChanged when tenant no longer has the SSO settings the identity was verified with.
+	CreateMembership(ctx context.Context, tenant *entity.Tenant, user *entity.User, membership *entity.TenantUser) error
 }
 
 type tenantUserRepository struct {
@@ -82,6 +90,7 @@ func (r *tenantUserRepository) FindProfileByID(ctx context.Context, id uuid.UUID
 		&p.UserID,
 		&p.ExternalUserUUID,
 		&p.Role,
+		&p.DisplayName,
 		&p.ReferralCode,
 		&p.ParentTenantUserID,
 		&p.LinkedAt,
@@ -95,9 +104,17 @@ func (r *tenantUserRepository) FindProfileByID(ctx context.Context, id uuid.UUID
 	return &p, nil
 }
 
-func (r *tenantUserRepository) CreateMembership(ctx context.Context, user *entity.User, membership *entity.TenantUser) error {
+func (r *tenantUserRepository) SetDisplayName(ctx context.Context, id uuid.UUID, name string) error {
+	_, err := database.ResolveExecutor(ctx, r.pool, nil).Exec(ctx, queryTenantUserSetDisplayName, id, name)
+	return err
+}
+
+func (r *tenantUserRepository) CreateMembership(ctx context.Context, tenant *entity.Tenant, user *entity.User, membership *entity.TenantUser) error {
 	err := database.WithinTransaction(ctx, r.pool, func(txCtx context.Context) error {
 		tx := database.ResolveExecutor(txCtx, r.pool, nil)
+		if err := confirmTenant(txCtx, tx, tenant); err != nil {
+			return err
+		}
 		if user.ID == 0 {
 			now := time.Now().UTC()
 			if user.CreatedAt.IsZero() {
@@ -136,6 +153,7 @@ func (r *tenantUserRepository) CreateMembership(ctx context.Context, user *entit
 			membership.Status,
 			membership.CreatedAt,
 			membership.UpdatedAt,
+			membership.DisplayName,
 		).Scan(&membership.CreatedAt, &membership.UpdatedAt)
 	})
 	if database.IsUniqueViolation(err) {

@@ -71,6 +71,7 @@ func (h *AuthHandler) Login(ctx echo.Context) error {
 // @Success 200 {object} response.ResponseModel "Admin login success"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 429 {object} response.ResponseModel "Too many failed attempts, see Retry-After"
 // @Router /auth/admin/login [post]
 func (h *AuthHandler) AdminLogin(ctx echo.Context) error {
 	var req dto.AdminLoginRequest
@@ -104,6 +105,7 @@ func (h *AuthHandler) AdminLogin(ctx echo.Context) error {
 // @Param request body dto.SSOAuthorizeRequest true "Tenant and frontend callback URL"
 // @Success 200 {object} response.ResponseModel "Authorization URL created"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 409 {object} response.ResponseModel "Active brokers share the callback address"
 // @Router /auth/sso/authorize [post]
 func (h *AuthHandler) SSOAuthorize(ctx echo.Context) error {
 	var req dto.SSOAuthorizeRequest
@@ -135,6 +137,7 @@ func (h *AuthHandler) SSOAuthorize(ctx echo.Context) error {
 // @Success 200 {object} response.ResponseModel "SSO login success"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "SSO verification failed"
+// @Failure 409 {object} response.ResponseModel "Active brokers share the callback address"
 // @Router /auth/sso/callback [post]
 func (h *AuthHandler) SSOLogin(ctx echo.Context) error {
 	var req dto.SSOLoginRequest
@@ -258,6 +261,11 @@ func (h *AuthHandler) GetProfile(ctx echo.Context) error {
 }
 
 func mapAuthError(ctx echo.Context, err error) error {
+	var throttled *service.ThrottledError
+	if errors.As(err, &throttled) {
+		ctx.Response().Header().Set(echo.HeaderRetryAfter, strconv.Itoa(throttled.Seconds()))
+		return response.Error(ctx, http.StatusTooManyRequests, throttled.Error(), err)
+	}
 	switch {
 	case errors.Is(err, service.ErrInvalidCredentials),
 		errors.Is(err, service.ErrUserNotFound),
@@ -271,7 +279,8 @@ func mapAuthError(ctx echo.Context, err error) error {
 		return response.Error(ctx, http.StatusForbidden, err.Error(), err)
 	case errors.Is(err, service.ErrLegacyLoginDisabled):
 		return response.Error(ctx, http.StatusGone, err.Error(), err)
-	case errors.Is(err, service.ErrSSOConflict):
+	case errors.Is(err, service.ErrSSOConflict),
+		errors.Is(err, service.ErrSSORedirectShared):
 		return response.Error(ctx, http.StatusConflict, err.Error(), err)
 	case errors.Is(err, service.ErrSSOProviderError):
 		return response.Error(ctx, http.StatusBadGateway, err.Error(), err)

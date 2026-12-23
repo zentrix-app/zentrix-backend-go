@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
@@ -73,7 +74,14 @@ func newHarness(t *testing.T) *harness {
 	ok := func(c echo.Context) error { return c.NoContent(http.StatusOK) }
 
 	app := echo.New()
-	api := app.Group("/api", AuthMiddleware(verifier))
+	api := app.Group("/api", AuthMiddleware(verifier), func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if caller := authenticatedCaller(c); caller != nil && caller.IsAdmin {
+				adminaccess.Set(c, &adminaccess.Access{Role: "OPERATOR", TenantIDs: []uuid.UUID{exness}})
+			}
+			return next(c)
+		}
+	})
 	api.POST("/admin-only", ok, RequireAdmin())
 	api.GET("/balances/:tenantId/:tenantUserId", ok, ValidateTenantUserParam(repo, "tenantUserId"))
 	api.POST("/withdrawals", ok, ValidateTenantUserBody(repo, "tenant_user_id"))
@@ -137,13 +145,18 @@ func TestOwnershipChecks(t *testing.T) {
 		{"read balance with wrong tenant in URL", "GET", "/api/balances/" + xm.String() + "/" + hung.ID.String(), hungTok, "", 403},
 		{"read another trader balance in same tenant", "GET", "/api/balances/" + exness.String() + "/" + lan.ID.String(), hungTok, "", 403},
 		{"read own balance on another broker using that broker's token", "GET", "/api/balances/" + xm.String() + "/" + hungXM.ID.String(), hungXMTok, "", 200},
-		{"admin can read any balance", "GET", "/api/balances/" + exness.String() + "/" + hung.ID.String(), adminTok, "", 200},
+		{"operator outside its tenants", "GET", "/api/balances/" + xm.String() + "/" + hungXM.ID.String(), adminTok, "", 403},
+		{"operator pairs its tenant with a foreign user", "GET", "/api/balances/" + exness.String() + "/" + hungXM.ID.String(), adminTok, "", 404},
+		{"admin can read any balance in scope", "GET", "/api/balances/" + exness.String() + "/" + hung.ID.String(), adminTok, "", 200},
 
 		// Write withdrawal: own membership in body vs impersonating another user
 		{"request withdrawal for own account", "POST", "/api/withdrawals", hungTok, `{"tenant_user_id":"` + hung.ID.String() + `"}`, 200},
 		{"request withdrawal naming another user", "POST", "/api/withdrawals", hungTok, `{"tenant_user_id":"` + lan.ID.String() + `"}`, 403},
 		{"request withdrawal with mismatched tenant_id", "POST", "/api/withdrawals", hungTok, `{"tenant_id":"` + xm.String() + `","tenant_user_id":"` + hung.ID.String() + `"}`, 403},
-		{"admin can trigger withdrawal for any user", "POST", "/api/withdrawals", adminTok, `{"tenant_user_id":"` + hung.ID.String() + `"}`, 200},
+		{"admin can trigger withdrawal for any user", "POST", "/api/withdrawals", adminTok, `{"tenant_id":"` + exness.String() + `","tenant_user_id":"` + hung.ID.String() + `"}`, 200},
+		{"admin must name the tenant", "POST", "/api/withdrawals", adminTok, `{"tenant_user_id":"` + hung.ID.String() + `"}`, 400},
+		{"operator body outside its tenants", "POST", "/api/withdrawals", adminTok, `{"tenant_id":"` + xm.String() + `","tenant_user_id":"` + hungXM.ID.String() + `"}`, 403},
+		{"operator body pairs its tenant with a foreign user", "POST", "/api/withdrawals", adminTok, `{"tenant_id":"` + exness.String() + `","tenant_user_id":"` + hungXM.ID.String() + `"}`, 404},
 
 		// Case-variant keys: encoding/json binds them case-insensitively, last one wins
 		{"case-variant duplicate tenant_user_id rejected", "POST", "/api/withdrawals", hungTok,
@@ -158,8 +171,8 @@ func TestOwnershipChecks(t *testing.T) {
 			`{"TENANT_USER_ID":"` + lan.ID.String() + `"}`, 403},
 		{"uppercase-only own tenant_user_id accepted", "POST", "/api/withdrawals", hungTok,
 			`{"TENANT_USER_ID":"` + hung.ID.String() + `"}`, 200},
-		{"admin body is not inspected", "POST", "/api/withdrawals", adminTok,
-			`{"tenant_user_id":"` + hung.ID.String() + `","TENANT_USER_ID":"` + lan.ID.String() + `"}`, 200},
+		{"admin duplicate keys rejected", "POST", "/api/withdrawals", adminTok,
+			`{"tenant_user_id":"` + hung.ID.String() + `","TENANT_USER_ID":"` + lan.ID.String() + `"}`, 400},
 
 		// Register trader: must be own user_id + own external_uuid
 		{"register own broker identity", "POST", "/api/register-trader", hungTok,
@@ -182,6 +195,7 @@ func TestOwnershipChecks(t *testing.T) {
 		{"F1 sees own R2", "GET", "/api/agreements/r2/" + exness.String() + "/" + lan.ID.String(), h.userToken(t, lan), "", 200},
 		{"upline F0 sees F1's R2", "GET", "/api/agreements/r2/" + exness.String() + "/" + lan.ID.String(), h.userToken(t, minh), "", 200},
 		{"F2 denied viewing R2 above them", "GET", "/api/agreements/r2/" + exness.String() + "/" + lan.ID.String(), hungTok, "", 403},
+		{"operator denied R1 outside its tenants", "GET", "/api/agreements/r1/" + xm.String() + "/" + minh.ID.String() + "/" + lan.ID.String(), adminTok, "", 403},
 		{"admin can view any R2", "GET", "/api/agreements/r2/" + exness.String() + "/" + lan.ID.String(), adminTok, "", 200},
 	}
 

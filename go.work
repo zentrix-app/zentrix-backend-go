@@ -6,6 +6,7 @@ use (
 	./migrations
 	./pkg/core
 	./services/admin-svc
+	./services/ai-svc
 	./services/auth-svc
 	./services/notification-svc
 	./services/payout-svc

@@ -19,6 +19,8 @@ import (
 
 // mockWalletService records calls made from the subscriber goroutine.
 type mockWalletService struct {
+	service.WalletService // methods the worker never calls
+
 	mu              sync.Mutex
 	confirmedID     uuid.UUID
 	confirmedBlock  int64
@@ -74,11 +76,11 @@ func (m *mockWalletService) FailWithdrawal(ctx context.Context, withdrawalID uui
 	return &entity.Withdrawal{ID: withdrawalID, Status: entity.WithdrawalStatusFailed}, nil
 }
 
-func (m *mockWalletService) AdminConfirmWithdrawal(context.Context, uuid.UUID, int64, string, uuid.UUID) (*entity.Withdrawal, error) {
+func (m *mockWalletService) AdminConfirmWithdrawal(context.Context, uuid.UUID, int64, string, uuid.UUID, bool) (*entity.Withdrawal, error) {
 	return nil, nil
 }
 
-func (m *mockWalletService) AdminFailWithdrawal(context.Context, uuid.UUID, string, uuid.UUID) (*entity.Withdrawal, error) {
+func (m *mockWalletService) AdminFailWithdrawal(context.Context, uuid.UUID, string, uuid.UUID, bool) (*entity.Withdrawal, error) {
 	return nil, nil
 }
 

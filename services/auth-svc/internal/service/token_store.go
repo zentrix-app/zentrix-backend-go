@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -18,9 +19,13 @@ const (
 
 	// DefaultTokenRevokePrefix is the Redis key prefix for revoked tokens.
 	DefaultTokenRevokePrefix = "auth:revoked:"
+
+	attemptPrefix = "auth:attempts:"
+	// maxTrackedAttempts is when the in-memory store drops expired counters.
+	maxTrackedAttempts = 1000
 )
 
-// TokenStore records used or revoked one-time keys: refresh token jti values and TOTP steps.
+// TokenStore records used or revoked one-time keys (refresh token jti values, TOTP steps) and counts admin attempts.
 type TokenStore interface {
 	// Revoke marks a key as revoked for the given TTL.
 	Revoke(ctx context.Context, key string, ttl time.Duration) error
@@ -28,6 +33,13 @@ type TokenStore interface {
 	IsRevoked(ctx context.Context, key string) (bool, error)
 	// Claim atomically revokes key and reports whether this call was the first to do so.
 	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
+
+	// ReserveAttempt atomically counts one attempt, or returns a positive wait when limit is already reached.
+	ReserveAttempt(ctx context.Context, key string, limit int, window time.Duration) (retryAfter time.Duration, err error)
+	// ReleaseAttempt gives one attempt back.
+	ReleaseAttempt(ctx context.Context, key string) error
+	// ClearAttempts forgets every attempt of key.
+	ClearAttempts(ctx context.Context, key string) error
 }
 
 // HashToken calculates the SHA-256 hex digest of a token string to avoid storing raw JWTs.
@@ -40,12 +52,19 @@ func HashToken(token string) string {
 type InMemoryTokenStore struct {
 	mu     sync.RWMutex
 	tokens map[string]time.Time
+	tries  map[string]attemptCount
+}
+
+type attemptCount struct {
+	n       int
+	expires time.Time
 }
 
 // NewInMemoryTokenStore creates a new in-memory token store.
 func NewInMemoryTokenStore() *InMemoryTokenStore {
 	return &InMemoryTokenStore{
 		tokens: make(map[string]time.Time),
+		tries:  make(map[string]attemptCount),
 	}
 }
 
@@ -105,6 +124,42 @@ func (s *InMemoryTokenStore) Claim(ctx context.Context, token string, ttl time.D
 	}
 	s.tokens[hash] = now.Add(ttl)
 	return true, nil
+}
+
+// ReserveAttempt counts the attempt under one lock.
+func (s *InMemoryTokenStore) ReserveAttempt(_ context.Context, key string, limit int, window time.Duration) (time.Duration, error) {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.tries) > maxTrackedAttempts {
+		maps.DeleteFunc(s.tries, func(_ string, a attemptCount) bool { return !now.Before(a.expires) })
+	}
+	a := s.tries[key]
+	if !now.Before(a.expires) {
+		a.n = 0
+	}
+	if a.n >= limit {
+		return a.expires.Sub(now), nil
+	}
+	s.tries[key] = attemptCount{n: a.n + 1, expires: now.Add(window)}
+	return 0, nil
+}
+
+func (s *InMemoryTokenStore) ReleaseAttempt(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a, ok := s.tries[key]; ok && a.n > 0 {
+		a.n--
+		s.tries[key] = a
+	}
+	return nil
+}
+
+func (s *InMemoryTokenStore) ClearAttempts(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.tries, key)
+	return nil
 }
 
 // RedisTokenStore implements TokenStore backed by a Redis key-value store.
@@ -171,6 +226,46 @@ func (s *RedisTokenStore) Claim(ctx context.Context, token string, ttl time.Dura
 	return s.client.SetNX(ctx, key, "1", ttl).Result()
 }
 
+// reserveScript returns 0 after counting the attempt, or the milliseconds to wait.
+var reserveScript = redis.NewScript(`
+if tonumber(redis.call('GET', KEYS[1]) or '0') >= tonumber(ARGV[1]) then
+	return math.max(redis.call('PTTL', KEYS[1]), 1)
+end
+redis.call('INCR', KEYS[1])
+redis.call('PEXPIRE', KEYS[1], ARGV[2])
+return 0`)
+
+var releaseScript = redis.NewScript(`
+if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then
+	redis.call('DECR', KEYS[1])
+end
+return 0`)
+
+func attemptKey(key string) string { return attemptPrefix + HashToken(key) }
+
+// ReserveAttempt runs as one script, so every server shares the same count.
+func (s *RedisTokenStore) ReserveAttempt(ctx context.Context, key string, limit int, window time.Duration) (time.Duration, error) {
+	if s.client == nil {
+		return 0, fmt.Errorf("redis client is nil")
+	}
+	ms, err := reserveScript.Run(ctx, s.client, []string{attemptKey(key)}, limit, window.Milliseconds()).Int64()
+	return time.Duration(ms) * time.Millisecond, err
+}
+
+func (s *RedisTokenStore) ReleaseAttempt(ctx context.Context, key string) error {
+	if s.client == nil {
+		return fmt.Errorf("redis client is nil")
+	}
+	return releaseScript.Run(ctx, s.client, []string{attemptKey(key)}).Err()
+}
+
+func (s *RedisTokenStore) ClearAttempts(ctx context.Context, key string) error {
+	if s.client == nil {
+		return fmt.Errorf("redis client is nil")
+	}
+	return s.client.Del(ctx, attemptKey(key)).Err()
+}
+
 // FallbackTokenStore treats Redis as the source of truth and fails closed on Redis errors.
 type FallbackTokenStore struct {
 	redis  *RedisTokenStore
@@ -234,6 +329,28 @@ func (s *FallbackTokenStore) Claim(ctx context.Context, token string, ttl time.D
 	}
 	_ = s.mem.Revoke(ctx, token, ttl)
 	return claimed, nil
+}
+
+// ReserveAttempt never falls back to memory: a per-server count would weaken the limit.
+func (s *FallbackTokenStore) ReserveAttempt(ctx context.Context, key string, limit int, window time.Duration) (time.Duration, error) {
+	if s.redis == nil {
+		return s.mem.ReserveAttempt(ctx, key, limit, window)
+	}
+	return s.redis.ReserveAttempt(ctx, key, limit, window)
+}
+
+func (s *FallbackTokenStore) ReleaseAttempt(ctx context.Context, key string) error {
+	if s.redis == nil {
+		return s.mem.ReleaseAttempt(ctx, key)
+	}
+	return s.redis.ReleaseAttempt(ctx, key)
+}
+
+func (s *FallbackTokenStore) ClearAttempts(ctx context.Context, key string) error {
+	if s.redis == nil {
+		return s.mem.ClearAttempts(ctx, key)
+	}
+	return s.redis.ClearAttempts(ctx, key)
 }
 
 func (s *FallbackTokenStore) warn(msg string, err error) {

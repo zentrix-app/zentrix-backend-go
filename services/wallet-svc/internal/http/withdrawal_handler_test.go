@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"net/http"
 	"testing"
 
@@ -97,7 +98,7 @@ func TestWithdrawalHandler_RequestWithdrawal(t *testing.T) {
 	t.Run("service error returns 400", func(t *testing.T) {
 		walletSvc := &mockWalletService{
 			requestWithdrawalFn: func(ctx context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error) {
-				return nil, errors.New("insufficient available balance")
+				return nil, repository.ErrInsufficientBalance
 			},
 		}
 		h := NewWithdrawalHandler(log, walletSvc)
@@ -141,6 +142,39 @@ func TestWithdrawalHandler_RequestWithdrawal(t *testing.T) {
 	})
 }
 
+const validConfirmBody = `{"block_number":123,"tx_hash":"0x60e5a0990b60e5a0990b60e5a0990b60e5a0990b60e5a0990b60e5a0990babcd"}`
+
+func TestWithdrawalHandler_ConfirmRequiresOnChainDetails(t *testing.T) {
+	hash := "0x60e5a0990b60e5a0990b60e5a0990b60e5a0990b60e5a0990b60e5a0990babcd"
+	for name, body := range map[string]string{
+		"empty body":    `{}`,
+		"missing hash":  `{"block_number":123}`,
+		"short hash":    `{"block_number":123,"tx_hash":"0xabc"}`,
+		"missing block": `{"tx_hash":"` + hash + `"}`,
+		"zero block":    `{"block_number":0,"tx_hash":"` + hash + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			called := false
+			h := NewWithdrawalHandler(newTestLogger(), &mockWalletService{
+				confirmWithdrawalFn: func(context.Context, uuid.UUID, int64, string) (*entity.Withdrawal, error) {
+					called = true
+					return &entity.Withdrawal{}, nil
+				},
+			})
+			c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+			c.SetParamNames("id")
+			c.SetParamValues(uuid.NewString())
+			asAdmin(c, uuid.New())
+			if err := h.ConfirmWithdrawal(c); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusBadRequest || called {
+				t.Errorf("expected 400 without settling, got %d (settled %v)", rec.Code, called)
+			}
+		})
+	}
+}
+
 func TestWithdrawalHandler_ConfirmWithdrawal(t *testing.T) {
 	log := newTestLogger()
 	validID := uuid.New()
@@ -148,7 +182,7 @@ func TestWithdrawalHandler_ConfirmWithdrawal(t *testing.T) {
 
 	t.Run("invalid withdrawal id param", func(t *testing.T) {
 		h := NewWithdrawalHandler(log, &mockWalletService{})
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(`{"block_number":123,"tx_hash":"0xabc"}`))
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(validConfirmBody))
 		c.SetParamNames("id")
 		c.SetParamValues("bad-uuid")
 
@@ -181,7 +215,7 @@ func TestWithdrawalHandler_ConfirmWithdrawal(t *testing.T) {
 			},
 		}
 		h := NewWithdrawalHandler(log, walletSvc)
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(`{"block_number":123,"tx_hash":"0xabc"}`))
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(validConfirmBody))
 		c.SetParamNames("id")
 		c.SetParamValues(validID.String())
 		asAdmin(c, adminID)
@@ -196,7 +230,7 @@ func TestWithdrawalHandler_ConfirmWithdrawal(t *testing.T) {
 
 	t.Run("success returns 200", func(t *testing.T) {
 		h := NewWithdrawalHandler(log, &mockWalletService{})
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(`{"block_number":123,"tx_hash":"0xabc"}`))
+		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(validConfirmBody))
 		c.SetParamNames("id")
 		c.SetParamValues(validID.String())
 		asAdmin(c, adminID)
@@ -279,10 +313,6 @@ func TestWithdrawalHandler_FailWithdrawal(t *testing.T) {
 	})
 }
 
-func asAdmin(c echo.Context, adminID uuid.UUID) {
-	c.Set(coremw.LocalsCaller, &security.CallerClaims{IsAdmin: true, AdminID: adminID.String()})
-}
-
 func TestWithdrawalHandler_SettleRecordsReviewer(t *testing.T) {
 	log := newTestLogger()
 	validID, adminID := uuid.New(), uuid.New()
@@ -292,7 +322,7 @@ func TestWithdrawalHandler_SettleRecordsReviewer(t *testing.T) {
 		body string
 		call func(*WithdrawalHandler, echo.Context) error
 	}{
-		{"confirm", `{"block_number":123,"tx_hash":"0xabc"}`, (*WithdrawalHandler).ConfirmWithdrawal},
+		{"confirm", validConfirmBody, (*WithdrawalHandler).ConfirmWithdrawal},
 		{"fail", `{"reason":"tx never mined"}`, (*WithdrawalHandler).FailWithdrawal},
 	} {
 		t.Run(tc.name+" without admin identity is forbidden", func(t *testing.T) {

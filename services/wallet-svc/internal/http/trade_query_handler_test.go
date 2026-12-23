@@ -227,7 +227,9 @@ func TestTradeQueryHandler_QueryViewerScoping(t *testing.T) {
 				req := httptest.NewRequest(http.MethodGet, "/x"+tc.query, nil)
 				rec := httptest.NewRecorder()
 				c := echo.New().NewContext(req, rec)
-				if tc.caller != nil {
+				if tc.caller == admin {
+					asAdmin(c, uuid.New())
+				} else if tc.caller != nil {
 					c.Set(coremw.LocalsCaller, tc.caller)
 				}
 				if err := call(h, c); err != nil {
@@ -302,7 +304,7 @@ func TestRoutes_ListTradesWithoutPathParams(t *testing.T) {
 		AgreementHandler:  NewAgreementHandler(log, &mockAgreementService{}),
 		WalletHandler:     NewWalletHandler(log, &mockWalletService{}, &mockPayoutWalletService{}),
 		WithdrawalHandler: NewWithdrawalHandler(log, &mockWalletService{}),
-	}, nil, keys.Verifier, &testutil.MockTenantUserRepository{})
+	}, nil, keys.Verifier, &testutil.MockTenantUserRepository{}, superAdminGuard())
 
 	tenantID, tuID := uuid.New(), uuid.New()
 	tok, err := keys.Signer.GenerateAccessToken(security.UserTokenClaims{UserID: 9, TenantID: tenantID, TenantUserID: tuID, Role: "F2"})

@@ -19,6 +19,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/netguard"
 	"golang.org/x/oauth2"
 )
 
@@ -32,6 +33,7 @@ var (
 	ErrRedirectNotAllowed = errors.New("redirect_uri is not allowed")
 	ErrInvalidTicket      = errors.New("invalid or expired login ticket")
 	ErrStateMismatch      = errors.New("state does not match login ticket")
+	ErrIssuerMismatch     = errors.New("authorization response came from another issuer")
 	ErrTenantNotSSO       = errors.New("tenant has no SSO configuration")
 	ErrTokenExchange      = errors.New("authorization code exchange failed")
 	ErrInvalidIDToken     = errors.New("invalid id_token")
@@ -39,6 +41,7 @@ var (
 
 // Tenant is the per-broker OIDC client configuration (secret already decrypted).
 type Tenant struct {
+	Code         string
 	ID           string
 	Issuer       string
 	ClientID     string
@@ -55,47 +58,59 @@ type Identity struct {
 
 // Config configures the SSO client.
 type Config struct {
-	// AllowedRedirectURIs is the exact-match allowlist of frontend callback URLs.
+	// AllowedRedirectURIs is the exact-match allowlist of frontend callback URLs, each optionally bound as "code=url".
 	AllowedRedirectURIs []string
 	TicketTTL           time.Duration
 	HTTPTimeout         time.Duration
+	// AllowPrivateHosts permits http and internal brokers; only for local/development.
+	AllowPrivateHosts bool
 }
 
 // Client performs broker OIDC logins. Safe for concurrent use.
 type Client struct {
 	cipher     *security.Cipher
-	allowed    map[string]struct{}
+	redirects  redirects
 	ticketTTL  time.Duration
 	httpClient *http.Client
+	private    bool
 	now        func() time.Time
 
 	mu        sync.Mutex
-	providers map[string]*oidc.Provider
+	providers map[string]*provider
 }
 
-func NewClient(cipher *security.Cipher, cfg Config) *Client {
+type provider struct {
+	*oidc.Provider
+	// sendsIss is true when the broker promises an iss parameter on every authorization response (RFC 9207).
+	sendsIss bool
+}
+
+func NewClient(cipher *security.Cipher, cfg Config) (*Client, error) {
 	if cfg.TicketTTL <= 0 {
 		cfg.TicketTTL = 10 * time.Minute
 	}
 	if cfg.HTTPTimeout <= 0 {
 		cfg.HTTPTimeout = 10 * time.Second
 	}
-	allowed := make(map[string]struct{}, len(cfg.AllowedRedirectURIs))
-	for _, uri := range cfg.AllowedRedirectURIs {
-		allowed[uri] = struct{}{}
+	allowed, err := parseRedirects(cfg.AllowedRedirectURIs)
+	if err != nil {
+		return nil, err
 	}
 	return &Client{
 		cipher:     cipher,
-		allowed:    allowed,
+		redirects:  allowed,
 		ticketTTL:  cfg.TicketTTL,
-		httpClient: &http.Client{Timeout: cfg.HTTPTimeout},
+		httpClient: netguard.NewHTTPClient(cfg.HTTPTimeout, cfg.AllowPrivateHosts),
+		private:    cfg.AllowPrivateHosts,
 		now:        time.Now,
-		providers:  make(map[string]*oidc.Provider),
-	}
+		providers:  make(map[string]*provider),
+	}, nil
 }
 
 type loginTicket struct {
 	TenantID    string `json:"tid"`
+	Issuer      string `json:"iss"`
+	ClientID    string `json:"cid"`
 	State       string `json:"st"`
 	Nonce       string `json:"nn"`
 	Verifier    string `json:"cv"`
@@ -106,7 +121,7 @@ type loginTicket struct {
 // Authorize builds the broker authorization URL and the login ticket the
 // frontend must send back together with the code and state.
 func (c *Client) Authorize(ctx context.Context, tenant Tenant, redirectURI string) (authURL, ticket string, err error) {
-	if _, ok := c.allowed[redirectURI]; !ok {
+	if !c.redirects.allows(tenant.Code, redirectURI) {
 		return "", "", ErrRedirectNotAllowed
 	}
 	if tenant.Issuer == "" || tenant.ClientID == "" {
@@ -119,6 +134,8 @@ func (c *Client) Authorize(ctx context.Context, tenant Tenant, redirectURI strin
 
 	t := loginTicket{
 		TenantID:    tenant.ID,
+		Issuer:      tenant.Issuer,
+		ClientID:    tenant.ClientID,
 		State:       randomToken(),
 		Nonce:       randomToken(),
 		Verifier:    oauth2.GenerateVerifier(),
@@ -143,13 +160,15 @@ func (c *Client) Authorize(ctx context.Context, tenant Tenant, redirectURI strin
 }
 
 // Exchange redeems the authorization code and returns the identity from the
-// verified id_token (signature, issuer, audience, expiry and nonce).
-func (c *Client) Exchange(ctx context.Context, tenant Tenant, code, state, ticket string) (*Identity, error) {
+// verified id_token (signature, issuer, audience, expiry and nonce). iss is the
+// authorization response parameter of the same name, empty when the broker sent none.
+func (c *Client) Exchange(ctx context.Context, tenant Tenant, code, state, ticket, iss string) (*Identity, error) {
 	t, err := c.openTicket(ticket)
 	if err != nil {
 		return nil, err
 	}
-	if t.TenantID != tenant.ID {
+	// A login started under other SSO settings or a callback no longer allowed must start again.
+	if t.TenantID != tenant.ID || t.Issuer != tenant.Issuer || t.ClientID != tenant.ClientID || !c.redirects.allows(tenant.Code, t.RedirectURI) {
 		return nil, ErrInvalidTicket
 	}
 	if state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(t.State)) != 1 {
@@ -162,6 +181,9 @@ func (c *Client) Exchange(ctx context.Context, tenant Tenant, code, state, ticke
 	provider, err := c.provider(ctx, tenant.Issuer)
 	if err != nil {
 		return nil, err
+	}
+	if (iss != "" || provider.sendsIss) && iss != tenant.Issuer {
+		return nil, fmt.Errorf("%w: got %q", ErrIssuerMismatch, iss)
 	}
 
 	httpCtx := oidc.ClientContext(ctx, c.httpClient)
@@ -217,7 +239,7 @@ func (c *Client) openTicket(ticket string) (*loginTicket, error) {
 	return &t, nil
 }
 
-func (c *Client) oauthConfig(provider *oidc.Provider, tenant Tenant, redirectURI string) *oauth2.Config {
+func (c *Client) oauthConfig(provider *provider, tenant Tenant, redirectURI string) *oauth2.Config {
 	return &oauth2.Config{
 		ClientID:     tenant.ClientID,
 		ClientSecret: tenant.ClientSecret,
@@ -229,7 +251,7 @@ func (c *Client) oauthConfig(provider *oidc.Provider, tenant Tenant, redirectURI
 
 // provider returns a cached provider per issuer. The cache matters because
 // each provider keeps its own JWKS cache.
-func (c *Client) provider(ctx context.Context, issuer string) (*oidc.Provider, error) {
+func (c *Client) provider(ctx context.Context, issuer string) (*provider, error) {
 	c.mu.Lock()
 	p, ok := c.providers[issuer]
 	c.mu.Unlock()
@@ -240,10 +262,26 @@ func (c *Client) provider(ctx context.Context, issuer string) (*oidc.Provider, e
 	// The provider keeps this context for later JWKS refreshes, so it must not
 	// be the request context (which is cancelled when the request ends).
 	discoveryCtx := oidc.ClientContext(context.WithoutCancel(ctx), c.httpClient)
-	p, err := oidc.NewProvider(discoveryCtx, issuer)
+	discovered, err := oidc.NewProvider(discoveryCtx, issuer)
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery for %s: %w", issuer, err)
 	}
+	var meta struct {
+		AuthURL  string `json:"authorization_endpoint"`
+		TokenURL string `json:"token_endpoint"`
+		JWKSURL  string `json:"jwks_uri"`
+		SendsIss bool   `json:"authorization_response_iss_parameter_supported"`
+	}
+	if err := discovered.Claims(&meta); err != nil {
+		return nil, fmt.Errorf("oidc discovery for %s: %w", issuer, err)
+	}
+	// AuthURL is opened by the user's browser, so a javascript: or http: URL must stop here.
+	for name, raw := range map[string]string{"authorization_endpoint": meta.AuthURL, "token_endpoint": meta.TokenURL, "jwks_uri": meta.JWKSURL} {
+		if _, err := netguard.CheckURL(raw, c.private); err != nil {
+			return nil, fmt.Errorf("oidc discovery for %s: %s %w", issuer, name, err)
+		}
+	}
+	p = &provider{Provider: discovered, sendsIss: meta.SendsIss}
 
 	c.mu.Lock()
 	c.providers[issuer] = p

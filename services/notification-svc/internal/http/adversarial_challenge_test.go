@@ -16,6 +16,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
@@ -32,7 +33,7 @@ func setupAdversarialApp(t *testing.T) (*echo.Echo, *jwttest.Pair, *sender.MockE
 	mockTelegram := sender.NewMockTelegramSender(log)
 	notifSvc := service.NewNotificationService(mockEmail, mockTelegram, nil, "123456789", log)
 
-	SetupRoutes(e, notifSvc, "mock", log, pair.Verifier)
+	SetupRoutes(e, notifSvc, "mock", log, pair.Verifier, accessAs(&adminaccess.Access{Role: adminaccess.RoleSuperAdmin}))
 	return e, pair, mockEmail, mockTelegram
 }
 

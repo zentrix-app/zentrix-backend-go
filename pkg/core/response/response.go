@@ -14,12 +14,14 @@ const (
 )
 
 type ResponseModel struct {
-	Success    bool         `json:"success"`
-	StatusCode int          `json:"status_code"`
-	Message    string       `json:"message"`
-	Error      *string      `json:"error,omitempty"`
-	Errors     []FieldError `json:"errors,omitempty"`
-	Data       any          `json:"data,omitempty"`
+	Success    bool   `json:"success"`
+	StatusCode int    `json:"status_code"`
+	Message    string `json:"message"`
+	// Code is a stable, machine-readable reason; only some refusals have one.
+	Code   string       `json:"code,omitempty"`
+	Error  *string      `json:"error,omitempty"`
+	Errors []FieldError `json:"errors,omitempty"`
+	Data   any          `json:"data,omitempty"`
 }
 
 type FieldError struct {
@@ -138,6 +140,11 @@ func NoContent(c echo.Context) error {
 }
 
 func Error(c echo.Context, statusCode int, message string, err error) error {
+	return ErrorWithCode(c, statusCode, "", message, err)
+}
+
+// ErrorWithCode is Error with a stable code that clients can branch on instead of the message.
+func ErrorWithCode(c echo.Context, statusCode int, code, message string, err error) error {
 	var errStr *string
 	if err != nil {
 		c.Set(ErrorLocalsKey, err)
@@ -151,6 +158,7 @@ func Error(c echo.Context, statusCode int, message string, err error) error {
 		Success:    false,
 		StatusCode: statusCode,
 		Message:    message,
+		Code:       code,
 		Error:      errStr,
 		Data:       nil,
 	})

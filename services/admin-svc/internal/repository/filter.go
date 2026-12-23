@@ -17,17 +17,37 @@ const monthStart = `(date_trunc('month', now() AT TIME ZONE '` + ReportTimeZone 
 // Filter narrows an admin list; zero fields mean "no filter".
 type Filter struct {
 	TenantID *uuid.UUID
-	From     *time.Time
-	To       *time.Time // exclusive
-	Status   string
-	Type     string
-	Role     string
-	Symbol   string
-	Search   string
+	// Tenants is the caller's allow list; nil means every tenant, empty means none
+	Tenants []uuid.UUID
+	From    *time.Time
+	To      *time.Time // exclusive
+	Status  string
+	Type    string
+	Role    string
+	Symbol  string
+	Search  string
 	// Latest keeps only the newest statement receipt per tenant and day
 	Latest bool
 	Limit  int
 	Offset int
+}
+
+// Scope is the tenants a query may touch: the requested one, else the allow list.
+func (f Filter) Scope() []uuid.UUID {
+	if f.TenantID != nil {
+		return []uuid.UUID{*f.TenantID}
+	}
+	return f.Tenants
+}
+
+// inScope is the condition limiting col to the uuid[] in placeholder n; a NULL array matches every tenant.
+func inScope(col string, n int) string {
+	return fmt.Sprintf("($%[2]d::uuid[] IS NULL OR %[1]s = ANY($%[2]d::uuid[]))", col, n)
+}
+
+// memberName is the name this tenant's own identity provider gave the tenant_users row; users.name may come from another tenant.
+func memberName(alias string) string {
+	return fmt.Sprintf("COALESCE(NULLIF(%[1]s.display_name, ''), %[1]s.external_user_uuid)", alias)
 }
 
 // where collects SQL conditions and their positional args.
@@ -43,6 +63,13 @@ func (w *where) arg(v any) string {
 
 func (w *where) add(format string, v any) {
 	w.conds = append(w.conds, fmt.Sprintf(format, w.arg(v)))
+}
+
+// scope limits col to the tenants the filter allows.
+func (w *where) scope(col string, f Filter) {
+	if ids := f.Scope(); ids != nil {
+		w.add(col+" = ANY(%s)", ids)
+	}
 }
 
 // likeEscaper makes %, _ and \ in a search term match literally.

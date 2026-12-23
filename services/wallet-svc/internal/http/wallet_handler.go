@@ -1,6 +1,7 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 	"os"
 
@@ -56,6 +57,10 @@ func (h *WalletHandler) GetBalance(ctx echo.Context) error {
 		return response.InternalError(ctx, "get wallet balance failed", err)
 	}
 
+	if _, isAdmin := reviewerID(ctx); !isAdmin {
+		wallet.FrozenReason = nil
+	}
+
 	return response.Success(ctx, http.StatusOK, "wallet balance retrieved", wallet)
 }
 
@@ -69,6 +74,8 @@ func (h *WalletHandler) GetBalance(ctx echo.Context) error {
 // @Param request body dto.RegisterPayoutWalletRequest true "Payout Wallet Payload"
 // @Success 201 {object} response.ResponseModel "Wallet registered, OTP sent"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 403 {object} response.ResponseModel "Not the member"
+// @Failure 429 {object} response.ResponseModel "A code was just sent, or the 24-hour limit is reached"
 // @Router /payout-wallets [post]
 func (h *WalletHandler) RegisterPayoutWallet(ctx echo.Context) error {
 	var body dto.RegisterPayoutWalletRequest
@@ -90,7 +97,7 @@ func (h *WalletHandler) RegisterPayoutWallet(ctx echo.Context) error {
 
 	wallet, otpCode, err := h.payoutWalletSvc.RegisterWallet(ctx.Request().Context(), tID, tuID, body.WalletAddress)
 	if err != nil {
-		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
+		return otpError(ctx, err)
 	}
 
 	respData := echo.Map{
@@ -113,6 +120,8 @@ func (h *WalletHandler) RegisterPayoutWallet(ctx echo.Context) error {
 // @Param request body dto.VerifyPayoutWalletOtpRequest true "OTP Verification Payload"
 // @Success 200 {object} response.ResponseModel "Wallet verified and activated"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 403 {object} response.ResponseModel "Not the member"
+// @Failure 429 {object} response.ResponseModel "Too many wrong codes in 24 hours"
 // @Router /payout-wallets/verify-otp [post]
 func (h *WalletHandler) VerifyPayoutWalletOtp(ctx echo.Context) error {
 	var body dto.VerifyPayoutWalletOtpRequest
@@ -138,7 +147,7 @@ func (h *WalletHandler) VerifyPayoutWalletOtp(ctx echo.Context) error {
 
 	wallet, err := h.payoutWalletSvc.VerifyWalletOtp(ctx.Request().Context(), tID, tuID, uwID, body.OtpCode)
 	if err != nil {
-		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
+		return otpError(ctx, err)
 	}
 
 	return response.Success(ctx, http.StatusOK, "payout wallet verified and activated", wallet)
@@ -170,4 +179,12 @@ func (h *WalletHandler) ListPayoutWallets(ctx echo.Context) error {
 	}
 
 	return response.Success(ctx, http.StatusOK, "payout wallets retrieved", wallets)
+}
+
+func otpError(ctx echo.Context, err error) error {
+	status := http.StatusBadRequest
+	if errors.Is(err, service.ErrOtpCooldown) || errors.Is(err, service.ErrOtpDailyLimit) {
+		status = http.StatusTooManyRequests
+	}
+	return requestError(ctx, status, err)
 }

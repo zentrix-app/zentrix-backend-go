@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"time"
 
@@ -43,82 +42,7 @@ type authService struct {
 	logger         logger.Logger
 	// allowMissingAdminTOTP lets admins without an enrolled secret log in (local/development only).
 	allowMissingAdminTOTP bool
-	loginLimiter          *adminLoginLimiter
 	loginTotal            *prometheus.CounterVec
-}
-
-const (
-	adminMaxFailedAttempts = 5
-	adminLockoutDuration   = 15 * time.Minute
-)
-
-type adminAttempt struct {
-	failures    int
-	lockedUntil time.Time
-	lastSeen    time.Time
-}
-
-type adminLoginLimiter struct {
-	mu       sync.Mutex
-	attempts map[string]adminAttempt
-}
-
-func newAdminLoginLimiter() *adminLoginLimiter {
-	return &adminLoginLimiter{attempts: make(map[string]adminAttempt)}
-}
-
-func (l *adminLoginLimiter) isBlocked(email string, now time.Time) bool {
-	if l == nil || email == "" {
-		return false
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	a, ok := l.attempts[email]
-	if !ok {
-		return false
-	}
-	if !a.lockedUntil.IsZero() && now.Before(a.lockedUntil) {
-		return true
-	}
-	if !a.lockedUntil.IsZero() && !now.Before(a.lockedUntil) {
-		delete(l.attempts, email)
-	}
-	return false
-}
-
-func (l *adminLoginLimiter) recordFailure(email string, now time.Time) {
-	if l == nil || email == "" {
-		return
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.attempts) > 1000 {
-		for k, v := range l.attempts {
-			if now.Sub(v.lastSeen) > adminLockoutDuration {
-				delete(l.attempts, k)
-			}
-		}
-	}
-	a := l.attempts[email]
-	if now.Sub(a.lastSeen) > adminLockoutDuration {
-		a.failures = 0
-		a.lockedUntil = time.Time{}
-	}
-	a.failures++
-	a.lastSeen = now
-	if a.failures >= adminMaxFailedAttempts {
-		a.lockedUntil = now.Add(adminLockoutDuration)
-	}
-	l.attempts[email] = a
-}
-
-func (l *adminLoginLimiter) reset(email string) {
-	if l == nil || email == "" {
-		return
-	}
-	l.mu.Lock()
-	delete(l.attempts, email)
-	l.mu.Unlock()
 }
 
 // Option configures optional AuthService behaviour.
@@ -190,7 +114,6 @@ func NewAuthService(
 		secretCipher:   secretCipher,
 		jwtManager:     jwtManager,
 		logger:         log,
-		loginLimiter:   newAdminLoginLimiter(),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -217,6 +140,10 @@ func (s *authService) Logout(ctx context.Context, req *dto.LogoutRequest) error 
 		s.logger.Error("logout: revoke refresh token failed", logger.Error(err))
 		return ErrInternal
 	}
+	if err := s.revokeSession(ctx, claims); err != nil {
+		s.logger.Error("logout: revoke session failed", logger.Error(err))
+		return ErrInternal
+	}
 	return nil
 }
 
@@ -232,44 +159,54 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 		return nil, ErrBadRequest
 	}
 	now := time.Now().UTC()
-	emailKey := strings.ToLower(strings.TrimSpace(req.Email))
-	if s.loginLimiter.isBlocked(emailKey, now) {
-		s.logger.Warn("admin login temporarily throttled due to repeated failures", logger.String("email", emailKey))
-		s.incLogin("admin", "throttled")
-		return nil, ErrInvalidCredentials
+	key := loginAttemptKey(req.Email)
+	if err := s.reserveAttempt(ctx, key); err != nil {
+		var throttled *ThrottledError
+		if errors.As(err, &throttled) {
+			s.logger.Warn("admin login throttled due to repeated failures", logger.String("email", req.Email))
+			s.incLogin("admin", "throttled")
+			return nil, err
+		}
+		s.incLogin("admin", "error")
+		return nil, err
 	}
 
 	admin, err := s.adminRepo.FindByEmail(ctx, req.Email)
 	if err != nil {
 		if errors.Is(err, repository.ErrAdminNotFound) {
 			_ = bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(req.Password))
-			s.loginLimiter.recordFailure(emailKey, now)
 			s.incLogin("admin", "failed")
 			return nil, ErrInvalidCredentials
 		}
+		s.releaseAttempt(ctx, key)
 		s.logger.Error("find admin by email failed", logger.Error(err))
 		s.incLogin("admin", "error")
 		return nil, ErrDBError
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)); err != nil {
-		s.loginLimiter.recordFailure(emailKey, now)
 		s.incLogin("admin", "failed")
 		return nil, ErrInvalidCredentials
 	}
 	if err := s.verifyAdminTOTP(ctx, admin, req.TotpCode); err != nil {
-		s.loginLimiter.recordFailure(emailKey, now)
+		if !errors.Is(err, ErrInvalidCredentials) {
+			s.releaseAttempt(ctx, key)
+		}
 		s.incLogin("admin", "failed")
 		return nil, err
 	}
 	if admin.Status != entity.AdminStatusActive {
+		s.releaseAttempt(ctx, key)
 		s.incLogin("admin", "locked")
 		return nil, ErrAccountLocked
 	}
-	s.loginLimiter.reset(emailKey)
+	s.clearAttempts(ctx, key)
 
-	admin.LastLoginAt = &now
-	_ = s.adminRepo.Update(ctx, admin)
+	if err := waitPastSessionCutoff(ctx, admin.SessionsRevokedAt); err != nil {
+		s.logger.Error("admin login could not get past the session cut-off", logger.Error(err))
+		s.incLogin("admin", "error")
+		return nil, ErrInternal
+	}
 
 	accessToken, err := s.jwtManager.GenerateAdminAccessToken(admin.ID.String(), admin.Role)
 	if err != nil {
@@ -282,6 +219,17 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 		s.logger.Error("generate admin refresh token failed", logger.Error(err))
 		s.incLogin("admin", "error")
 		return nil, ErrInternal
+	}
+
+	// Runs after signing, so a reset or disable that commits later also cuts off these tokens.
+	if err := s.adminRepo.TouchLogin(ctx, admin, now); err != nil {
+		if errors.Is(err, repository.ErrAdminNotFound) {
+			s.incLogin("admin", "failed")
+			return nil, ErrInvalidCredentials
+		}
+		s.logger.Error("record admin login failed", logger.Error(err))
+		s.incLogin("admin", "error")
+		return nil, ErrDBError
 	}
 
 	s.incLogin("admin", "success")
@@ -312,7 +260,6 @@ func (s *authService) GetProfile(ctx context.Context, userID uint, tenantUserID 
 	res := &dto.GetProfileResponse{
 		ID:            user.ID,
 		Email:         user.Email,
-		Name:          user.Name,
 		EmailVerified: user.EmailVerified,
 		Status:        user.Status,
 	}
@@ -321,6 +268,8 @@ func (s *authService) GetProfile(ctx context.Context, userID uint, tenantUserID 
 		profile, err := s.tenantUserRepo.FindProfileByID(ctx, *tenantUserID[0])
 		if err == nil && profile != nil {
 			res.Role = profile.Role
+			// Never users.name: another broker may have supplied it.
+			res.Name = profile.DisplayName
 			res.TenantID = &profile.TenantID
 			res.TenantUserID = &profile.ID
 			if profile.ReferralCode != nil {

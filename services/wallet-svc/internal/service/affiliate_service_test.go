@@ -50,6 +50,10 @@ func (m *memTxs) FindByExternalID(_ context.Context, tenantID uuid.UUID, ext str
 	return nil, repository.ErrTransactionNotFound
 }
 
+func (m *memTxs) FindByExternalIDForUpdate(ctx context.Context, tenantID uuid.UUID, ext string) (*entity.Transaction, error) {
+	return m.FindByExternalID(ctx, tenantID, ext)
+}
+
 func (m *memTxs) Create(_ context.Context, t *entity.Transaction) error {
 	m.rows = append(m.rows, t)
 	return nil
@@ -89,6 +93,16 @@ func (m *memComms) FindOriginalCommissionTransactions(ctx context.Context, txID 
 	return m.FindByTransactionID(ctx, txID)
 }
 
+// memAccounts knows the owner of each trading account; an unknown one is unowned in the test tenant.
+type memAccounts map[uuid.UUID]*repository.TradingAccountOwner
+
+func (m memAccounts) FindOwner(_ context.Context, id uuid.UUID) (*repository.TradingAccountOwner, error) {
+	if o, ok := m[id]; ok {
+		return o, nil
+	}
+	return &repository.TradingAccountOwner{TenantID: exnessID}, nil
+}
+
 type affiliateFixture struct {
 	svc             *affiliateService
 	txs             *memTxs
@@ -117,6 +131,7 @@ func newAffiliateFixture() *affiliateFixture {
 		txRepo:         txs,
 		commRepo:       &memComms{},
 		walletRepo:     wallets,
+		accountRepo:    memAccounts{},
 	}
 	return &affiliateFixture{svc, txs, wallets, minh, lan, hung, unlinked, uuid.New()}
 }
@@ -129,11 +144,17 @@ func (f *affiliateFixture) balance(tu *entity.TenantUser) string {
 	return w.AvailableBalance.String()
 }
 
+// own makes tuID the owner of the fixture's trading account; nil leaves it unmatched.
+func (f *affiliateFixture) own(tuID *uuid.UUID) {
+	f.svc.accountRepo.(memAccounts)[f.accountID] = &repository.TradingAccountOwner{TenantID: exnessID, TenantUserID: tuID}
+}
+
 func (f *affiliateFixture) trade(trader *entity.TenantUser, ticket string, closeTime time.Time) error {
 	var tuID *uuid.UUID
 	if trader != nil {
 		tuID = &trader.ID
 	}
+	f.own(tuID)
 	_, _, err := f.svc.ProcessTrade(context.Background(), IngestTradeCommand{
 		TenantID: exnessID, TenantUserID: tuID, TradingAccountID: f.accountID,
 		ExternalTransactionID: ticket, Symbol: "XAUUSD", Lots: decimal.RequireFromString("125"),
@@ -250,5 +271,39 @@ func TestClawbackBeforeItsTradeIsRetried(t *testing.T) {
 	err := f.clawback("CB-1", "not-yet-ingested", "10")
 	if !errors.Is(err, ErrOriginalTradeNotFound) || IsPermanent(err) {
 		t.Fatalf("want transient ErrOriginalTradeNotFound, got %v", err)
+	}
+}
+
+func TestTradeMustMatchTheAccountOwner(t *testing.T) {
+	f := newAffiliateFixture()
+	ingest := func(owner *repository.TradingAccountOwner, member *uuid.UUID, lateClaim bool) error {
+		f.svc.accountRepo.(memAccounts)[f.accountID] = owner
+		_, _, err := f.svc.ProcessTrade(context.Background(), IngestTradeCommand{
+			TenantID: exnessID, TenantUserID: member, TradingAccountID: f.accountID, AllowLateClaim: lateClaim,
+			ExternalTransactionID: uuid.NewString(), CloseTime: time.Now(), RebateAmount: decimal.NewFromInt(1), RebateCurrency: "USD",
+		})
+		return err
+	}
+	owned := &repository.TradingAccountOwner{TenantID: exnessID, TenantUserID: &f.hung.ID}
+	unowned := &repository.TradingAccountOwner{TenantID: exnessID}
+	for name, tc := range map[string]struct {
+		owner     *repository.TradingAccountOwner
+		member    *uuid.UUID
+		lateClaim bool
+		ok        bool
+	}{
+		"owner":                     {owned, &f.hung.ID, false, true},
+		"nobody on unowned":         {unowned, nil, false, true},
+		"broker event before claim": {owned, nil, true, true},
+		"owner left out":            {owned, nil, false, false},
+		"someone else":              {owned, &f.lan.ID, true, false},
+		"member on unowned":         {unowned, &f.hung.ID, true, false},
+		"other tenant":              {&repository.TradingAccountOwner{TenantID: uuid.New(), TenantUserID: &f.hung.ID}, &f.hung.ID, true, false},
+		"other tenant, no member":   {&repository.TradingAccountOwner{TenantID: uuid.New()}, nil, true, false},
+	} {
+		err := ingest(tc.owner, tc.member, tc.lateClaim)
+		if tc.ok && err != nil || !tc.ok && (!errors.Is(err, ErrTradingAccountMismatch) || !IsPermanent(err)) {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }

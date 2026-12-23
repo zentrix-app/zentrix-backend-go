@@ -53,7 +53,7 @@ func TestResolveExistingMembershipUsesSubNotEmail(t *testing.T) {
 	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
 	// The broker now reports a different email: the account is still found by sub.
-	user, membership, err := svc.resolveSSOUser(context.Background(), exness,
+	user, membership, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
 		&sso.Identity{Subject: "exn-8f3a21", Email: "new@gmail.com", EmailVerified: true, Name: "Hùng"}, true)
 	if err != nil {
 		t.Fatal(err)
@@ -68,8 +68,11 @@ func TestResolveExistingMembershipUsesSubNotEmail(t *testing.T) {
 	if savedUser.Email != "hung@gmail.com" {
 		t.Fatal("email must not be overwritten from the broker")
 	}
-	if savedUser.Name != "Hùng" || savedUser.LastLoginAt == nil {
-		t.Fatal("name and last login must be refreshed")
+	if savedUser.Name != "" || savedUser.LastLoginAt == nil {
+		t.Fatal("last login must be refreshed and the shared name left alone")
+	}
+	if saved, _ := tenantUserRepo.FindByID(context.Background(), tu.ID); saved.DisplayName != "Hùng" {
+		t.Fatal("the provider's name belongs to its own membership")
 	}
 	if tenantUserRepo.CreateMembershipCount != 0 || userRepo.CreateCount != 0 {
 		t.Fatal("must not create anything for a known identity")
@@ -83,7 +86,7 @@ func TestResolveFirstLoginProvisionsUnlinkedF2(t *testing.T) {
 	tenantUserRepo.UserRepo = userRepo
 	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
-	user, membership, err := svc.resolveSSOUser(context.Background(), exness,
+	user, membership, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
 		&sso.Identity{Subject: "exn-new", Email: "lan@gmail.com", EmailVerified: true, Name: "Lan"}, true)
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +118,7 @@ func TestResolveLinksVerifiedEmailFromAnotherBroker(t *testing.T) {
 	tenantRepo := testutil.NewMockTenantRepository()
 	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
-	user, membership, err := svc.resolveSSOUser(context.Background(), exness,
+	user, membership, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
 		&sso.Identity{Subject: "exn-8f3a21", Email: "hung@gmail.com", EmailVerified: true}, true)
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +144,7 @@ func TestResolveRejectsUnverifiedEmailTakeover(t *testing.T) {
 	tenantRepo := testutil.NewMockTenantRepository()
 	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
-	_, _, err := svc.resolveSSOUser(context.Background(), exness,
+	_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
 		&sso.Identity{Subject: "exn-attacker", Email: "victim@gmail.com", EmailVerified: false}, true)
 	wantErr(t, err, ErrSSOEmailNotVerified)
 	if tenantUserRepo.CreateMembershipCount != 0 || userRepo.CreateCount != 0 {
@@ -163,7 +166,7 @@ func TestResolveRejections(t *testing.T) {
 		}
 		tenantUserRepo := testutil.NewMockTenantUserRepository(tu)
 		svc := newTestService(userRepo, testutil.NewMockTenantRepository(), tenantUserRepo)
-		_, _, err := svc.resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
+		_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness}, &sso.Identity{Subject: "sub-a"}, true)
 		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("suspended membership", func(t *testing.T) {
@@ -179,7 +182,7 @@ func TestResolveRejections(t *testing.T) {
 		}
 		tenantUserRepo := testutil.NewMockTenantUserRepository(tu)
 		svc := newTestService(userRepo, testutil.NewMockTenantRepository(), tenantUserRepo)
-		_, _, err := svc.resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
+		_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness}, &sso.Identity{Subject: "sub-a"}, true)
 		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("locked user via email", func(t *testing.T) {
@@ -187,13 +190,13 @@ func TestResolveRejections(t *testing.T) {
 		userRepo := testutil.NewMockUserRepository(u)
 		tenantUserRepo := testutil.NewMockTenantUserRepository()
 		svc := newTestService(userRepo, testutil.NewMockTenantRepository(), tenantUserRepo)
-		_, _, err := svc.resolveSSOUser(context.Background(), exness,
+		_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
 			&sso.Identity{Subject: "sub-a", Email: "a@gmail.com", EmailVerified: true}, true)
 		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("first login without email", func(t *testing.T) {
 		svc := newTestService(testutil.NewMockUserRepository(), testutil.NewMockTenantRepository(), testutil.NewMockTenantUserRepository())
-		_, _, err := svc.resolveSSOUser(context.Background(), exness, &sso.Identity{Subject: "sub-a"}, true)
+		_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness}, &sso.Identity{Subject: "sub-a"}, true)
 		wantErr(t, err, ErrSSOEmailRequired)
 	})
 }
@@ -225,7 +228,7 @@ func TestResolveConcurrentFirstLoginRetriesOnce(t *testing.T) {
 		return nil
 	}
 
-	user, _, err := svc.resolveSSOUser(context.Background(), exness,
+	user, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
 		&sso.Identity{Subject: "exn-new", Email: "lan@gmail.com", EmailVerified: true}, true)
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +251,7 @@ func TestResolveSecondSubForSameUserInTenantConflicts(t *testing.T) {
 	}
 	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
-	_, _, err := svc.resolveSSOUser(context.Background(), exness,
+	_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
 		&sso.Identity{Subject: "exn-other", Email: "lan@gmail.com", EmailVerified: true}, true)
 	wantErr(t, err, ErrSSOConflict)
 	if creates != 2 {

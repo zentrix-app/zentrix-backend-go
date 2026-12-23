@@ -106,7 +106,7 @@ type AuthConfig struct {
 
 // SSOConfig holds broker OIDC login configuration
 type SSOConfig struct {
-	// AllowedRedirectURIs is the exact-match allowlist of frontend SSO callback URLs.
+	// AllowedRedirectURIs is the exact-match allowlist of frontend SSO callback URLs; "code=url" reserves one for a tenant.
 	AllowedRedirectURIs []string `yaml:"allowedRedirectURIs"`
 	TicketTTLMinute     int      `yaml:"ticketTTLMinute"`
 	HTTPTimeoutSecond   int      `yaml:"httpTimeoutSecond"`

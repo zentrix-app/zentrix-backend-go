@@ -15,6 +15,7 @@ COPY services/wallet-svc/go.mod services/wallet-svc/go.sum ./services/wallet-svc
 COPY services/payout-svc/go.mod services/payout-svc/go.sum ./services/payout-svc/
 COPY services/notification-svc/go.mod services/notification-svc/go.sum ./services/notification-svc/
 COPY services/admin-svc/go.mod services/admin-svc/go.sum ./services/admin-svc/
+COPY services/ai-svc/go.mod services/ai-svc/go.sum ./services/ai-svc/
 COPY cmd/server/go.mod cmd/server/go.sum ./cmd/server/
 COPY cmd/migrate/go.mod cmd/migrate/go.sum ./cmd/migrate/
 
@@ -30,6 +31,7 @@ COPY services/wallet-svc/ ./services/wallet-svc/
 COPY services/payout-svc/ ./services/payout-svc/
 COPY services/notification-svc/ ./services/notification-svc/
 COPY services/admin-svc/ ./services/admin-svc/
+COPY services/ai-svc/ ./services/ai-svc/
 COPY cmd/server/ ./cmd/server/
 COPY cmd/migrate/ ./cmd/migrate/
 

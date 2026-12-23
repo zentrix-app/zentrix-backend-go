@@ -15,13 +15,15 @@ import (
 )
 
 var (
-	ErrPayoutNotFound = errors.New("payout transaction not found")
+	ErrPayoutNotFound     = errors.New("payout transaction not found")
+	ErrWithdrawalNotFound = errors.New("withdrawal not found")
 	// ErrStateConflict means the payout is no longer in the state the transition expected.
 	ErrStateConflict = errors.New("payout transaction state changed concurrently")
 )
 
 const payoutColumns = `withdrawal_id, tenant_id, tenant_user_id, recipient_email, to_address,
-	amount, fee, receive_amount, tx_hash, status, broadcast_at, confirmed_block, failure_reason, updated_at`
+	amount, fee, receive_amount, tx_hash, status, broadcast_at, confirmed_block, failure_reason, updated_at, expires_at,
+	COALESCE(vault_address, ''), COALESCE(chain_id, 0)`
 
 const (
 	sqlClaimPayout = `
@@ -33,8 +35,13 @@ const (
 	`
 	sqlSelectPayoutForUpdate = `SELECT ` + payoutColumns + ` FROM payout_transactions WHERE withdrawal_id = $1 FOR UPDATE`
 	sqlSelectPayoutByID      = `SELECT ` + payoutColumns + ` FROM payout_transactions WHERE withdrawal_id = $1`
-	sqlSetTxHash             = `
-		UPDATE payout_transactions SET tx_hash = $2, updated_at = $3
+	sqlSelectWithdrawal      = `
+		SELECT tenant_id, tenant_user_id, amount, fee, receive_amount, wallet_address, status
+		FROM withdrawals WHERE id = $1
+	`
+	sqlSetSigned = `
+		UPDATE payout_transactions SET tx_hash = $2, updated_at = $3, expires_at = $4,
+			vault_address = NULLIF($5, ''), chain_id = NULLIF($6::bigint, 0)
 		WHERE withdrawal_id = $1 AND status = 'SIGNING' AND tx_hash = ''
 	`
 	sqlTransition = `
@@ -91,12 +98,15 @@ type PayoutRepository interface {
 	Claim(ctx context.Context, p *entity.TrackedPayout) (*entity.TrackedPayout, error)
 	// Lock returns the payout locked for the rest of the transaction.
 	Lock(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error)
-	SetTxHash(ctx context.Context, withdrawalID uuid.UUID, txHash string, at time.Time) error
+	// SetSigned records the signed transfer, its deadline and the vault it was signed for.
+	SetSigned(ctx context.Context, withdrawalID uuid.UUID, tx entity.SignedTransfer, at time.Time) error
 	Transition(ctx context.Context, withdrawalID uuid.UUID, t Transition) error
 	// NextBroadcast locks the oldest payout to check (BROADCAST, or SIGNING with a hash idle since staleBefore); nil when none.
 	NextBroadcast(ctx context.Context, before, staleBefore time.Time) (*entity.TrackedPayout, error)
 	Touch(ctx context.Context, withdrawalID uuid.UUID, at time.Time) error
 	FindByID(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error)
+	// FindWithdrawal reads wallet-svc's own record, the source of truth for what may be paid.
+	FindWithdrawal(ctx context.Context, withdrawalID uuid.UUID) (*entity.WithdrawalRecord, error)
 	CountActive(ctx context.Context) (int, error)
 	// SumSignedSince totals the gross amount of signed, not FAILED payouts broadcast at or after since.
 	SumSignedSince(ctx context.Context, since time.Time) (decimal.Decimal, error)
@@ -127,7 +137,7 @@ func scanPayout(row pgx.Row) (*entity.TrackedPayout, error) {
 	var email *string
 	err := row.Scan(&p.WithdrawalID, &p.TenantID, &p.TenantUserID, &email, &p.ToAddress,
 		&p.Amount, &p.Fee, &p.ReceiveAmount, &p.TxHash, &p.Status, &p.BroadcastAt,
-		&p.ConfirmedBlock, &p.FailureReason, &p.UpdatedAt)
+		&p.ConfirmedBlock, &p.FailureReason, &p.UpdatedAt, &p.ExpiresAt, &p.VaultAddress, &p.ChainID)
 	if err != nil {
 		return nil, err
 	}
@@ -153,8 +163,8 @@ func (r *payoutRepository) Lock(ctx context.Context, withdrawalID uuid.UUID) (*e
 	return p, err
 }
 
-func (r *payoutRepository) SetTxHash(ctx context.Context, withdrawalID uuid.UUID, txHash string, at time.Time) error {
-	return r.mustAffect(r.exec(ctx).Exec(ctx, sqlSetTxHash, withdrawalID, txHash, at))
+func (r *payoutRepository) SetSigned(ctx context.Context, withdrawalID uuid.UUID, tx entity.SignedTransfer, at time.Time) error {
+	return r.mustAffect(r.exec(ctx).Exec(ctx, sqlSetSigned, withdrawalID, tx.TxHash, at, tx.ExpiresAt, tx.VaultAddress, tx.ChainID))
 }
 
 func (r *payoutRepository) Transition(ctx context.Context, withdrawalID uuid.UUID, t Transition) error {
@@ -181,6 +191,19 @@ func (r *payoutRepository) FindByID(ctx context.Context, withdrawalID uuid.UUID)
 		return nil, ErrPayoutNotFound
 	}
 	return p, err
+}
+
+func (r *payoutRepository) FindWithdrawal(ctx context.Context, withdrawalID uuid.UUID) (*entity.WithdrawalRecord, error) {
+	var w entity.WithdrawalRecord
+	err := r.exec(ctx).QueryRow(ctx, sqlSelectWithdrawal, withdrawalID).
+		Scan(&w.TenantID, &w.TenantUserID, &w.Amount, &w.Fee, &w.ReceiveAmount, &w.WalletAddress, &w.Status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrWithdrawalNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &w, nil
 }
 
 func (r *payoutRepository) CountActive(ctx context.Context) (int, error) {

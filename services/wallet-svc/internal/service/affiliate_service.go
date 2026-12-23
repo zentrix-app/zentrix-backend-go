@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
@@ -20,6 +22,10 @@ var (
 	ErrInvalidTradeInput       = errors.New("invalid trade input")
 	ErrClawbackExceedsOriginal = errors.New("clawback exceeds the rebate still left on the original trade")
 	ErrTraderTenantMismatch    = errors.New("trader does not belong to the trade's tenant")
+	ErrTransactionConflict     = errors.New("transaction id already used by a different transaction")
+	ErrInvalidCurrency         = errors.New("currency must be USD or USC")
+	ErrClawbackCurrency        = errors.New("clawback currency differs from the original trade")
+	ErrTradingAccountMismatch  = errors.New("trading account does not match the trade's tenant and member")
 
 	// Transient errors: the message is retried (e.g. the original trade or the
 	// tenant's F0 may not exist yet).
@@ -32,13 +38,46 @@ var (
 func IsPermanent(err error) bool {
 	return errors.Is(err, ErrInvalidTradeInput) ||
 		errors.Is(err, ErrClawbackExceedsOriginal) ||
-		errors.Is(err, ErrTraderTenantMismatch)
+		errors.Is(err, ErrTraderTenantMismatch) ||
+		errors.Is(err, ErrTransactionConflict) ||
+		errors.Is(err, ErrInvalidCurrency) ||
+		errors.Is(err, ErrClawbackCurrency) ||
+		errors.Is(err, ErrTradingAccountMismatch)
+}
+
+// Column sizes of transactions.external_transaction_id and symbol, and its largest amounts.
+const (
+	maxExternalTransactionID = 120
+	maxSymbol                = 20
+)
+
+var (
+	maxRebateAmount = decimal.New(1, 14)
+	maxLots         = decimal.New(1, 10)
+)
+
+// toUSD accepts only the currencies of the broker contract and returns the normalised code with the USD value.
+func toUSD(currency string, amount decimal.Decimal) (string, decimal.Decimal, error) {
+	switch code := strings.ToUpper(strings.TrimSpace(currency)); code {
+	case contracts.CurrencyUSD:
+		return code, entity.Truncate6(amount), nil
+	case contracts.CurrencyUSC: // cent account: 100 USC = 1 USD
+		return code, entity.Truncate6(amount.Div(entity.Hundred)), nil
+	default:
+		return "", decimal.Zero, ErrInvalidCurrency
+	}
+}
+
+func validExternalID(id string) bool {
+	return strings.TrimSpace(id) != "" && utf8.RuneCountInString(id) <= maxExternalTransactionID && !strings.ContainsRune(id, 0) && utf8.ValidString(id)
 }
 
 type IngestTradeCommand struct {
 	TenantID uuid.UUID
 	// TenantUserID is nil when the account has no Zentrix member yet.
-	TenantUserID          *uuid.UUID
+	TenantUserID *uuid.UUID
+	// AllowLateClaim accepts a nil member on an owned account: a broker event may predate the owner's first login.
+	AllowLateClaim        bool
 	TradingAccountID      uuid.UUID
 	ExternalTransactionID string
 	Symbol                string
@@ -112,6 +151,7 @@ type affiliateService struct {
 	txRepo         repository.TransactionRepository
 	commRepo       repository.CommissionRepository
 	walletRepo     repository.WalletRepository
+	accountRepo    repository.TradingAccountRepository
 
 	tradesTotal        *prometheus.CounterVec
 	clawbacksTotal     *prometheus.CounterVec
@@ -125,6 +165,7 @@ func NewAffiliateService(
 	txRepo repository.TransactionRepository,
 	commRepo repository.CommissionRepository,
 	walletRepo repository.WalletRepository,
+	accountRepo repository.TradingAccountRepository,
 	opts ...AffiliateOption,
 ) AffiliateService {
 	s := &affiliateService{
@@ -134,6 +175,7 @@ func NewAffiliateService(
 		txRepo:         txRepo,
 		commRepo:       commRepo,
 		walletRepo:     walletRepo,
+		accountRepo:    accountRepo,
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -162,7 +204,7 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 }
 
 func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
-	if cmd.TenantID == uuid.Nil || cmd.TradingAccountID == uuid.Nil || cmd.ExternalTransactionID == "" || cmd.CloseTime.IsZero() {
+	if cmd.TenantID == uuid.Nil || cmd.TradingAccountID == uuid.Nil || !validExternalID(cmd.ExternalTransactionID) || utf8.RuneCountInString(cmd.Symbol) > maxSymbol || cmd.CloseTime.IsZero() {
 		return nil, nil, ErrInvalidTradeInput
 	}
 
@@ -171,23 +213,28 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 		return nil, nil, fmt.Errorf("%w: rebate amount must not be negative", ErrInvalidTradeInput)
 	}
 
-	// Normalize USC (cent account) to USD: 100 USC = 1 USD
-	rebateUsd := cmd.RebateAmount
-	if cmd.RebateCurrency == "USC" {
-		rebateUsd = cmd.RebateAmount.Div(decimal.NewFromInt(100))
+	if cmd.RebateAmount.GreaterThanOrEqual(maxRebateAmount) || cmd.Lots.IsNegative() || cmd.Lots.GreaterThanOrEqual(maxLots) {
+		return nil, nil, fmt.Errorf("%w: rebate amount or lots out of range", ErrInvalidTradeInput)
 	}
-	rebateUsd = entity.Truncate6(rebateUsd)
+	currency, rebateUsd, err := toUSD(cmd.RebateCurrency, cmd.RebateAmount)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	var transaction *entity.Transaction
 	var commTxs []*entity.CommissionTransaction
+	same := func(t *entity.Transaction) bool {
+		return t.Type == entity.TransactionTypeTrade && t.TradingAccountID == cmd.TradingAccountID && t.RebateUsd.Equal(rebateUsd)
+	}
 
-	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
-		// Idempotency: check if already ingested
-		existing, err := s.txRepo.FindByExternalID(txCtx, cmd.TenantID, cmd.ExternalTransactionID)
-		if err == nil && existing != nil {
-			transaction = existing
-			commTxs, _ = s.commRepo.FindByTransactionID(txCtx, existing.ID)
-			return nil
+	err = s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		var err error
+		if transaction, commTxs, err = s.findProcessed(txCtx, cmd.TenantID, cmd.ExternalTransactionID, same); err != nil || transaction != nil {
+			return err
+		}
+
+		if err := s.checkAccountOwner(txCtx, cmd); err != nil {
+			return err
 		}
 
 		var trader *entity.TenantUser
@@ -222,12 +269,17 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 			OpenTime:              cmd.OpenTime,
 			CloseTime:             cmd.CloseTime.UTC(),
 			RebateAmount:          cmd.RebateAmount,
-			RebateCurrency:        cmd.RebateCurrency,
+			RebateCurrency:        currency,
 			RebateUsd:             rebateUsd,
 			Status:                entity.TransactionStatusProcessed,
 			ReceivedAt:            time.Now().UTC(),
 		}
-		if err := s.txRepo.Create(txCtx, transaction); err != nil {
+		err = s.txRepo.Create(txCtx, transaction)
+		if errors.Is(err, repository.ErrTransactionExists) {
+			transaction, commTxs, err = s.findProcessed(txCtx, cmd.TenantID, cmd.ExternalTransactionID, same)
+			return err
+		}
+		if err != nil {
 			return err
 		}
 
@@ -303,6 +355,47 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 	})
 
 	return transaction, commTxs, err
+}
+
+// findProcessed returns the transaction already stored under an external id, nil if none, or a conflict if it is a different one.
+func (s *affiliateService) findProcessed(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	externalID string,
+	same func(*entity.Transaction) bool,
+) (*entity.Transaction, []*entity.CommissionTransaction, error) {
+	existing, err := s.txRepo.FindByExternalID(ctx, tenantID, externalID)
+	if errors.Is(err, repository.ErrTransactionNotFound) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if !same(existing) {
+		return nil, nil, fmt.Errorf("%w: %s", ErrTransactionConflict, externalID)
+	}
+	comms, err := s.commRepo.FindByTransactionID(ctx, existing.ID)
+	return existing, comms, err
+}
+
+// checkAccountOwner refuses a trade whose account belongs to another tenant or to a member other than the one named.
+func (s *affiliateService) checkAccountOwner(ctx context.Context, cmd IngestTradeCommand) error {
+	owner, err := s.accountRepo.FindOwner(ctx, cmd.TradingAccountID)
+	if err != nil && !errors.Is(err, repository.ErrTradingAccountNotFound) {
+		return err
+	}
+	ok := err == nil && owner.TenantID == cmd.TenantID
+	switch {
+	case !ok:
+	case cmd.TenantUserID == nil:
+		ok = owner.TenantUserID == nil || cmd.AllowLateClaim
+	default:
+		ok = owner.TenantUserID != nil && *owner.TenantUserID == *cmd.TenantUserID
+	}
+	if !ok {
+		return fmt.Errorf("%w: account %s, ticket %s", ErrTradingAccountMismatch, cmd.TradingAccountID, cmd.ExternalTransactionID)
+	}
+	return nil
 }
 
 func (s *affiliateService) calculateTradeSplit(
@@ -487,15 +580,14 @@ func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawba
 }
 
 func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawbackCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
-	if cmd.TenantID == uuid.Nil || cmd.ExternalTransactionID == "" || cmd.OriginalExternalTransactionID == "" {
+	if cmd.TenantID == uuid.Nil || !validExternalID(cmd.ExternalTransactionID) || !validExternalID(cmd.OriginalExternalTransactionID) {
 		return nil, nil, ErrInvalidTradeInput
 	}
 
-	recallAmount := cmd.RecallAmount
-	if cmd.Currency == "USC" {
-		recallAmount = cmd.RecallAmount.Div(decimal.NewFromInt(100))
+	currency, recallAmount, err := toUSD(cmd.Currency, cmd.RecallAmount)
+	if err != nil {
+		return nil, nil, err
 	}
-	recallAmount = entity.Truncate6(recallAmount)
 	if !recallAmount.IsPositive() {
 		return nil, nil, fmt.Errorf("%w: clawback amount must be positive", ErrInvalidTradeInput)
 	}
@@ -503,18 +595,28 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 	var clawbackTx *entity.Transaction
 	var commTxs []*entity.CommissionTransaction
 
-	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
-		// Idempotency: check if clawback already processed
-		existing, err := s.txRepo.FindByExternalID(txCtx, cmd.TenantID, cmd.ExternalTransactionID)
-		if err == nil && existing != nil {
-			clawbackTx = existing
-			commTxs, _ = s.commRepo.FindByTransactionID(txCtx, existing.ID)
-			return nil
+	err = s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		// Lock order: original trade -> wallets F0, F1, F2; withdrawals never lock a trade.
+		origTx, err := s.txRepo.FindByExternalIDForUpdate(txCtx, cmd.TenantID, cmd.OriginalExternalTransactionID)
+		if errors.Is(err, repository.ErrTransactionNotFound) {
+			return ErrOriginalTradeNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if origTx.Type != entity.TransactionTypeTrade {
+			return fmt.Errorf("%w: %s is not a trade", ErrTransactionConflict, cmd.OriginalExternalTransactionID)
+		}
+		if !strings.EqualFold(strings.TrimSpace(origTx.RebateCurrency), currency) {
+			return ErrClawbackCurrency
 		}
 
-		origTx, err := s.txRepo.FindByExternalID(txCtx, cmd.TenantID, cmd.OriginalExternalTransactionID)
-		if err != nil {
-			return ErrOriginalTradeNotFound
+		same := func(t *entity.Transaction) bool {
+			return t.Type == entity.TransactionTypeClawback && t.OriginalTransactionID != nil &&
+				*t.OriginalTransactionID == origTx.ID && t.RebateUsd.Equal(recallAmount.Neg())
+		}
+		if clawbackTx, commTxs, err = s.findProcessed(txCtx, cmd.TenantID, cmd.ExternalTransactionID, same); err != nil || clawbackTx != nil {
+			return err
 		}
 
 		// The broker can recall in several statements, never more than was paid.
@@ -552,6 +654,10 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 			ReceivedAt:            time.Now().UTC(),
 		}
 		if err := s.txRepo.Create(txCtx, clawbackTx); err != nil {
+			// The same recall would have waited for the lock above, so this id went to something else.
+			if errors.Is(err, repository.ErrTransactionExists) {
+				return fmt.Errorf("%w: %s", ErrTransactionConflict, cmd.ExternalTransactionID)
+			}
 			return err
 		}
 

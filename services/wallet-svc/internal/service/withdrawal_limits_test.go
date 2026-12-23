@@ -92,3 +92,22 @@ func TestRequestWithdrawal_ConfiguredMax(t *testing.T) {
 		t.Fatalf("a zero cap must fall back to the default, got %v", err)
 	}
 }
+
+func TestAdminActionsNeedAudit(t *testing.T) {
+	f := newLimitsFixture(t, "500", WithApprovalThreshold(decimal.NewFromInt(100)))
+	ctx, admin := context.Background(), uuid.New()
+	w, err := f.request("150")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, approveErr := f.svc.ApproveWithdrawal(ctx, w.ID, admin)
+	_, freezeErr := f.svc.FreezeWallet(ctx, f.tenantID, f.tenantUserID, "x", admin)
+	_, _, adjustErr := f.svc.AdjustWallet(ctx, AdjustWalletCommand{
+		TenantID: f.tenantID, TenantUserID: f.tenantUserID, Amount: decimal.NewFromInt(1), Reason: "x", IdempotencyKey: "k", AdminID: admin,
+	})
+	for name, err := range map[string]error{"approve": approveErr, "freeze": freezeErr, "adjust": adjustErr} {
+		if !errors.Is(err, ErrAuditUnavailable) {
+			t.Errorf("%s without audit: %v", name, err)
+		}
+	}
+}

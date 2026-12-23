@@ -7,10 +7,12 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
 )
@@ -47,6 +49,28 @@ func TestPG_NotificationsAreScopedToOwner(t *testing.T) {
 	}
 	alice, bob := pgMember(t, pool, tenant), pgMember(t, pool, tenant)
 	repo := NewNotificationRepository(pool)
+
+	withdrawal := uuid.New()
+	for _, sql := range []string{
+		`INSERT INTO wallet_accounts (id, tenant_id, tenant_user_id, currency) VALUES ($1, $2, $1, 'USD')`,
+		`INSERT INTO user_wallets (id, tenant_id, tenant_user_id, wallet_address, status) VALUES ($1, $2, $1, '0x1111111111111111111111111111111111111111', 'ACTIVE')`,
+	} {
+		if _, err := pool.Exec(ctx, sql, bob, tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO withdrawals (id, tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, fee, receive_amount, wallet_address, idempotency_key)
+		VALUES ($1::uuid, $2, $3, $3, $3, 100, 0.2, 99.8, '0x1111111111111111111111111111111111111111', $1::uuid::text)`, withdrawal, tenant, bob); err != nil {
+		t.Fatal(err)
+	}
+	if amount, err := repo.ReceivedAmount(ctx, tenant, bob, withdrawal); err != nil || amount != "99.8" {
+		t.Fatalf("bob's withdrawal = %q, %v", amount, err)
+	}
+	for _, other := range [][2]uuid.UUID{{tenant, alice}, {uuid.New(), bob}} {
+		if amount, err := repo.ReceivedAmount(ctx, other[0], other[1], withdrawal); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("someone else reads bob's withdrawal: %q, %v", amount, err)
+		}
+	}
 
 	bobNote := &entity.UserNotification{TenantID: tenant, TenantUserID: bob, Topic: "PAYOUT_RECEIPT", Title: "t", Message: "m", Metadata: map[string]any{"k": "v"}}
 	if err := repo.Create(ctx, bobNote); err != nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 	"github.com/labstack/echo/v4"
@@ -25,6 +26,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	adminModule "github.com/zentrix-app/zentrix-backend-go/services/admin-svc/module"
+	aiModule "github.com/zentrix-app/zentrix-backend-go/services/ai-svc/module"
 	authModule "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/module"
 	notifModule "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/module"
 	payoutModule "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/module"
@@ -111,16 +113,6 @@ func main() {
 		log.Fatalf("failed to initialize auth module: %v", err)
 	}
 
-	walletMod, err := walletModule.New(
-		walletModule.WithDatabase(sharedPool),
-		walletModule.WithBus(sharedBus, sharedBus),
-		walletModule.WithMetrics(sharedMetrics),
-		walletModule.WithLogger(appLogger),
-	)
-	if err != nil {
-		log.Fatalf("failed to initialize wallet module: %v", err)
-	}
-
 	payoutMod, err := payoutModule.New(
 		payoutModule.WithDatabase(sharedPool),
 		payoutModule.WithBus(sharedBus, sharedBus),
@@ -129,6 +121,19 @@ func main() {
 	)
 	if err != nil {
 		log.Fatalf("failed to initialize payout module: %v", err)
+	}
+
+	walletMod, err := walletModule.New(
+		walletModule.WithDatabase(sharedPool),
+		walletModule.WithBus(sharedBus, sharedBus),
+		walletModule.WithMetrics(sharedMetrics),
+		walletModule.WithLogger(appLogger),
+		walletModule.WithPayoutLimit(payoutMod.MaxPayoutAmount),
+		walletModule.WithRefundCheck(payoutMod.CheckRefund),
+		walletModule.WithPaymentCheck(payoutMod.CheckPayment),
+	)
+	if err != nil {
+		log.Fatalf("failed to initialize wallet module: %v", err)
 	}
 
 	notifMod, err := notifModule.New(
@@ -146,6 +151,11 @@ func main() {
 	)
 	if err != nil {
 		log.Fatalf("failed to initialize admin module: %v", err)
+	}
+
+	aiMod, err := aiModule.New(aiModule.WithDatabase(sharedPool), aiModule.WithLogger(appLogger))
+	if err != nil {
+		log.Fatalf("failed to initialize ai module: %v", err)
 	}
 
 	serverPort := getEnv("PORT", getEnv("SERVER_PORT", "8080"))
@@ -178,7 +188,7 @@ func main() {
 	monolithMetricsWrapper := newInvariantMetricsModule(sharedPool, sharedMetrics, appLogger)
 	monolithSwaggerPortal := &swaggerPortalModuleWrapper{}
 
-	appLogger.Info("all 5 modules wired successfully, starting server...",
+	appLogger.Info("all 6 modules wired successfully, starting server...",
 		logger.String("addr", cfg.Addr),
 	)
 
@@ -191,6 +201,7 @@ func main() {
 		payoutMod,
 		notifMod,
 		adminMod,
+		aiMod,
 		monolithHealthWrapper,
 		monolithMetricsWrapper,
 		monolithSwaggerPortal,
@@ -236,7 +247,7 @@ func (h *healthModuleWrapper) Mount(e *echo.Echo) {
 			"status":   "UP",
 			"database": "UP",
 			"mode":     "monoservice",
-			"modules":  []string{"auth", "wallet", "payout", "notification", "admin"},
+			"modules":  []string{"auth", "wallet", "payout", "notification", "admin", "ai"},
 			"time":     time.Now().UTC().Format(time.RFC3339),
 		})
 	})
@@ -401,41 +412,48 @@ func resolveTenantBootstrap(appEnv string) tenantBootstrapConfig {
 	}
 }
 
-// bootstrapTenant ensures the active single-broker tenant row and its SSO settings exist.
-// Empty ENV SSO fields never clobber existing database values.
+// bootstrapTenant creates the env tenant on first start; later it fills SSO only as one unit while issuer,
+// client id and secret are all empty, so an env secret is never paired with an issuer an admin set.
 func bootstrapTenant(ctx context.Context, pool *pgxpool.Pool, cfg tenantBootstrapConfig, log logger.Logger) {
 	if !cfg.Valid || pool == nil {
 		return
 	}
 
-	var existingID uuid.UUID
-	err := pool.QueryRow(ctx, "SELECT id FROM tenants WHERE LOWER(code) = LOWER($1)", cfg.BrokerCode).Scan(&existingID)
-	if err == nil && existingID != cfg.TenantID {
-		_, _ = pool.Exec(ctx, "UPDATE tenants SET code = code || '-archived-' || SUBSTRING(id::text, 1, 8) WHERE id = $1", existingID)
+	var ownerID uuid.UUID
+	err := pool.QueryRow(ctx, "SELECT id FROM tenants WHERE LOWER(code) = LOWER($1)", cfg.BrokerCode).Scan(&ownerID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		log.Error("tenant bootstrap skipped: cannot look up BROKER_CODE", logger.Error(err))
+		return
 	}
-
-	_, err = pool.Exec(ctx, `
-		INSERT INTO tenants (id, code, name, status, sso_issuer, sso_client_id, sso_client_secret_enc, created_at, updated_at)
-		VALUES ($1, $2, $3, 'ACTIVE', $4, $5, $6, NOW(), NOW())
-		ON CONFLICT (id) DO UPDATE
-		SET code = EXCLUDED.code,
-		    name = EXCLUDED.name,
-		    sso_issuer = COALESCE(NULLIF(EXCLUDED.sso_issuer, ''), tenants.sso_issuer),
-		    sso_client_id = COALESCE(NULLIF(EXCLUDED.sso_client_id, ''), tenants.sso_client_id),
-		    sso_client_secret_enc = COALESCE(NULLIF(EXCLUDED.sso_client_secret_enc, ''), tenants.sso_client_secret_enc),
-		    updated_at = NOW();
-	`, cfg.TenantID, cfg.BrokerCode, cfg.BrokerName, cfg.SSOIssuer, cfg.SSOClientID, cfg.SSOClientSecretEnc)
-	if err != nil {
-		log.Warn("failed to bootstrap tenant from ENV", logger.Error(err))
+	if err == nil && ownerID != cfg.TenantID {
+		log.Error("tenant bootstrap skipped: BROKER_CODE belongs to another tenant, fix TENANT_ID or BROKER_CODE",
+			logger.String("broker_code", cfg.BrokerCode),
+			logger.String("env_tenant_id", cfg.TenantID.String()),
+			logger.String("owner_tenant_id", ownerID.String()),
+		)
 		return
 	}
 
-	log.Info("bootstrapped active tenant from ENV",
+	tag, err := pool.Exec(ctx, `
+		INSERT INTO tenants (id, code, name, status, sso_issuer, sso_client_id, sso_client_secret_enc, created_at, updated_at)
+		VALUES ($1, $2, $3, 'ACTIVE', $4, $5, $6, NOW(), NOW())
+		ON CONFLICT (id) DO UPDATE
+		SET sso_issuer = EXCLUDED.sso_issuer,
+		    sso_client_id = EXCLUDED.sso_client_id,
+		    sso_client_secret_enc = EXCLUDED.sso_client_secret_enc,
+		    updated_at = NOW()
+		WHERE COALESCE(tenants.sso_issuer, '') = '' AND COALESCE(tenants.sso_client_id, '') = ''
+		  AND COALESCE(tenants.sso_client_secret_enc, '') = ''
+		  AND (EXCLUDED.sso_issuer <> '' OR EXCLUDED.sso_client_id <> '' OR EXCLUDED.sso_client_secret_enc <> '')
+	`, cfg.TenantID, cfg.BrokerCode, cfg.BrokerName, cfg.SSOIssuer, cfg.SSOClientID, cfg.SSOClientSecretEnc)
+	if err != nil {
+		log.Error("failed to bootstrap tenant from ENV", logger.Error(err))
+		return
+	}
+
+	log.Info("tenant bootstrap checked",
 		logger.String("tenant_id", cfg.TenantID.String()),
-		logger.String("broker_code", cfg.BrokerCode),
-		logger.String("broker_name", cfg.BrokerName),
-		logger.String("sso_issuer", cfg.SSOIssuer),
-		logger.String("sso_client_id", cfg.SSOClientID),
+		logger.Bool("changed", tag.RowsAffected() > 0),
 	)
 }
 

@@ -14,8 +14,8 @@ GOHAWK          ?= $(shell which gohawk 2>/dev/null || echo $(shell go env GOPAT
 HAWK_FLAGS      ?=
 
 SERVICES     := auth-svc wallet-svc payout-svc notification-svc
-# admin-svc is a library module (no cmd/ or swagger), so it is tested but not in SERVICES
-TEST_MODULES := pkg/core cmd/server cmd/migrate $(addprefix services/,$(SERVICES)) services/admin-svc
+# admin-svc and ai-svc are library modules (no cmd/ or swagger), so they are tested but not in SERVICES
+TEST_MODULES := pkg/core cmd/server cmd/migrate $(addprefix services/,$(SERVICES)) services/admin-svc services/ai-svc
 ALL_MODULES  := $(TEST_MODULES) migrations
 
 all: build
@@ -104,9 +104,13 @@ test-pg:
 	@for svc in auth-svc payout-svc; do \
 		(cd services/$$svc && AUTH_PG_TEST_DSN="$(PG_TEST_DSN)" PAYOUT_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/service/) || exit 1; \
 	done
+	@cd services/auth-svc && AUTH_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./module/
 	@cd pkg/core && OUTBOX_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./database/
 	@cd services/notification-svc && NOTIFICATION_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/repository/
-	@cd services/admin-svc && ADMIN_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/repository/
+	@cd services/admin-svc && ADMIN_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/...
+	@cd cmd/server && SERVER_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 .
+	@cd services/wallet-svc && WALLET_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./module/
+	@cd services/ai-svc && AI_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/http/
 
 lint:
 	@for mod in $(TEST_MODULES); do \
@@ -121,7 +125,7 @@ hawk-install:
 	fi
 
 hawk: hawk-install
-	@for mod in pkg/core $(addprefix services/,$(SERVICES)) services/admin-svc; do \
+	@for mod in pkg/core $(addprefix services/,$(SERVICES)) services/admin-svc services/ai-svc; do \
 		echo "  -> Scanning $$mod..."; \
 		(cd $$mod && $(GOHAWK) $(HAWK_FLAGS) ./...) || exit 1; \
 	done
@@ -153,7 +157,9 @@ seed-personas:
 
 swagger:
 	@for svc in $(SERVICES); do \
-		(cd services/$$svc && swag init -g cmd/main.go -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/response) || exit 1; \
+		name=$${svc%-svc}; \
+		(cd services/$$svc && swag init --instanceName $$name -g cmd/main.go -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/response && \
+			for f in docs.go swagger.json swagger.yaml; do mv docs/$${name}_$$f docs/$$f || exit 1; done) || exit 1; \
 	done
 	@echo "==> Swagger docs updated!"
 

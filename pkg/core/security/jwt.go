@@ -42,6 +42,7 @@ const (
 	claimAdminID      = "admin_id"
 	claimSub          = "sub"
 	claimJWTID        = "jti"
+	claimSessionID    = "sid"
 	claimIssuer       = "iss"
 	claimIssuedAt     = "iat"
 	claimExpiresAt    = "exp"
@@ -140,6 +141,8 @@ type UserTokenClaims struct {
 	TenantID     uuid.UUID
 	TenantUserID uuid.UUID
 	Role         string
+	// SessionID links a refresh token to the login it descends from; access tokens ignore it.
+	SessionID string
 }
 
 func (c UserTokenClaims) mapClaims(tokenType string) jwt.MapClaims {
@@ -183,7 +186,11 @@ func (m *JWTManager) GenerateRefreshToken(c UserTokenClaims) (string, error) {
 	if err := c.validate(); err != nil {
 		return "", err
 	}
-	return m.sign(c.mapClaims(TokenTypeRefresh), m.cfg.RefreshExpiry)
+	claims := c.mapClaims(TokenTypeRefresh)
+	if c.SessionID != "" {
+		claims[claimSessionID] = c.SessionID
+	}
+	return m.sign(claims, m.cfg.RefreshExpiry)
 }
 
 func (c UserTokenClaims) validate() error {
@@ -203,14 +210,18 @@ func (m *JWTManager) GenerateAdminAccessToken(adminID string, role string) (stri
 	}, m.cfg.AccessExpiry)
 }
 
-// GenerateAdminRefreshToken generates a refresh token for an admin operator
-func (m *JWTManager) GenerateAdminRefreshToken(adminID string, role string) (string, error) {
-	return m.sign(jwt.MapClaims{
+// GenerateAdminRefreshToken generates a refresh token for an admin operator; rotation passes the sessionID it continues.
+func (m *JWTManager) GenerateAdminRefreshToken(adminID string, role string, sessionID ...string) (string, error) {
+	claims := jwt.MapClaims{
 		claimAdminID:   adminID,
 		claimSub:       adminID,
 		claimRole:      role,
 		claimTokenType: TokenTypeAdminRefresh,
-	}, m.cfg.RefreshExpiry)
+	}
+	if len(sessionID) > 0 && sessionID[0] != "" {
+		claims[claimSessionID] = sessionID[0]
+	}
+	return m.sign(claims, m.cfg.RefreshExpiry)
 }
 
 // PublicKey returns the RSA public key used for verification, or nil if none configured.
@@ -316,8 +327,11 @@ func (m *JWTManager) ExtractAdminRefreshClaims(tokenString string) (adminID stri
 type RefreshClaims struct {
 	TokenType string
 	// ID is the jti claim; revocation must key on it, never on the raw token string.
-	ID        string
+	ID string
+	// SessionID is shared by every token rotated from one login; the first token's own jti starts it.
+	SessionID string
 	ExpiresAt time.Time
+	IssuedAt  time.Time        // zero when the token has no iat
 	User      *UserTokenClaims // set for TokenTypeRefresh
 	AdminID   string           // set for TokenTypeAdminRefresh
 	AdminRole string
@@ -341,7 +355,11 @@ func (m *JWTManager) ParseRefreshToken(tokenString string) (*RefreshClaims, erro
 		return nil, fmt.Errorf("%w: missing exp", ErrInvalidToken)
 	}
 	tokenType, _ := claims[claimTokenType].(string)
-	out := &RefreshClaims{TokenType: tokenType, ID: jti, ExpiresAt: exp.Time}
+	sessionID, _ := claims[claimSessionID].(string)
+	if sessionID == "" {
+		sessionID = jti
+	}
+	out := &RefreshClaims{TokenType: tokenType, ID: jti, SessionID: sessionID, ExpiresAt: exp.Time, IssuedAt: issuedAt(claims)}
 	switch tokenType {
 	case TokenTypeRefresh:
 		if out.User, err = userFromClaims(claims); err != nil {
@@ -395,6 +413,8 @@ type CallerClaims struct {
 	AdminID    string `json:"admin_id,omitempty"`
 	AdminRole  string `json:"admin_role,omitempty"`
 	IsAdmin    bool   `json:"is_admin"`
+	// IssuedAt is the iat claim in whole seconds; zero when the token has none.
+	IssuedAt time.Time `json:"-"`
 }
 
 // ExtractCaller identifies the caller of an access token. Only "access" and
@@ -410,7 +430,7 @@ func (m *JWTManager) ExtractCaller(tokenString string) (*CallerClaims, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &CallerClaims{AdminID: adminID, AdminRole: role, IsAdmin: true}, nil
+		return &CallerClaims{AdminID: adminID, AdminRole: role, IsAdmin: true, IssuedAt: issuedAt(claims)}, nil
 	}
 
 	user, err := userFromClaims(claims)
@@ -422,7 +442,16 @@ func (m *JWTManager) ExtractCaller(tokenString string) (*CallerClaims, error) {
 		TenantID:     user.TenantID,
 		TenantUserID: user.TenantUserID,
 		TenantRole:   user.Role,
+		IssuedAt:     issuedAt(claims),
 	}, nil
+}
+
+func issuedAt(claims jwt.MapClaims) time.Time {
+	iat, err := claims.GetIssuedAt()
+	if err != nil || iat == nil {
+		return time.Time{}
+	}
+	return iat.Time
 }
 
 func userFromClaims(claims jwt.MapClaims) (*UserTokenClaims, error) {

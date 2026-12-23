@@ -7,11 +7,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const queryTrades = `
+var queryTrades = `
 SELECT x.id, x.tenant_id, t.code, x.external_transaction_id, x.type, x.symbol, x.lots, x.open_time, x.close_time,
        x.rebate_amount, x.rebate_currency, x.rebate_usd,
        COALESCE((SELECT SUM(commission_amount) FROM commission_transactions ct WHERE ct.transaction_id = x.id), 0),
-       x.status, x.received_at, ta.account_number, x.tenant_user_id, u.name, u.email, tu.role
+       x.status, x.received_at, ta.account_number, x.tenant_user_id, ` + memberName("tu") + `, u.email, tu.role
 FROM transactions x
 JOIN tenants t ON t.id = x.tenant_id
 JOIN trading_accounts ta ON ta.id = x.trading_account_id
@@ -21,9 +21,7 @@ LEFT JOIN users u ON u.id = tu.user_id
 
 func tradeWhere(f Filter) *where {
 	w := &where{}
-	if f.TenantID != nil {
-		w.add("x.tenant_id = %s", *f.TenantID)
-	}
+	w.scope("x.tenant_id", f)
 	if f.Type != "" {
 		w.add("x.type = %s", f.Type)
 	}
@@ -39,7 +37,7 @@ func tradeWhere(f Filter) *where {
 	if f.To != nil {
 		w.add("x.close_time < %s", *f.To)
 	}
-	w.search(f.Search, "x.external_transaction_id", "ta.account_number", "u.email", "u.name")
+	w.search(f.Search, "x.external_transaction_id", "ta.account_number", "u.email", memberName("tu"))
 	return w
 }
 
@@ -66,10 +64,10 @@ func (r *Repository) ListTrades(ctx context.Context, f Filter) ([]Trade, int64, 
 	return list, total, err
 }
 
-const queryWithdrawals = `
-SELECT w.id, w.tenant_id, t.code, w.tenant_user_id, u.name, u.email, tu.role, w.amount, w.fee, w.receive_amount,
+var queryWithdrawals = `
+SELECT w.id, w.tenant_id, t.code, w.tenant_user_id, ` + memberName("tu") + `, u.email, tu.role, w.amount, w.fee, w.receive_amount,
        w.network, w.wallet_address, w.status, w.tx_hash, w.requested_at, w.broadcast_at, w.confirmed_block,
-       w.completed_at, w.failure_reason, w.reviewed_by,
+       w.completed_at, w.failure_reason, w.reviewed_by, w.source, w.approved_by, w.approved_at,
        p.status, p.tx_hash, p.confirmed_block, p.failure_reason, p.broadcast_at, p.updated_at
 FROM withdrawals w
 JOIN tenants t ON t.id = w.tenant_id
@@ -80,9 +78,7 @@ LEFT JOIN payout_transactions p ON p.withdrawal_id = w.id
 
 func withdrawalWhere(f Filter) *where {
 	w := &where{}
-	if f.TenantID != nil {
-		w.add("w.tenant_id = %s", *f.TenantID)
-	}
+	w.scope("w.tenant_id", f)
 	if f.Status != "" {
 		w.add("w.status = %s", f.Status)
 	}
@@ -92,7 +88,7 @@ func withdrawalWhere(f Filter) *where {
 	if f.To != nil {
 		w.add("w.requested_at < %s", *f.To)
 	}
-	w.search(f.Search, "u.name", "u.email", "w.wallet_address", "w.tx_hash", "w.id::text")
+	w.search(f.Search, memberName("tu"), "u.email", "w.wallet_address", "w.tx_hash", "w.id::text")
 	return w
 }
 
@@ -118,6 +114,7 @@ func (r *Repository) ListWithdrawals(ctx context.Context, f Filter) ([]Withdrawa
 		err := row.Scan(&d.ID, &d.TenantID, &d.TenantCode, &d.TenantUserID, &d.UserName, &d.UserEmail, &d.Role,
 			&d.Amount, &d.Fee, &d.ReceiveAmount, &d.Network, &d.WalletAddress, &d.Status, &d.TxHash,
 			&d.RequestedAt, &d.BroadcastAt, &d.ConfirmedBlock, &d.CompletedAt, &d.FailureReason, &d.ReviewedBy,
+			&d.Source, &d.ApprovedBy, &d.ApprovedAt,
 			&pStatus, &pTx, &pBlock, &pReason, &pAt, &pUpdated)
 		if pStatus != nil && pAt != nil {
 			d.Payout = &PayoutState{Status: *pStatus, TxHash: deref(pTx), ConfirmedBlock: pBlock,
@@ -131,9 +128,7 @@ func (r *Repository) ListWithdrawals(ctx context.Context, f Filter) ([]Withdrawa
 // WithdrawalSummary counts withdrawals and sums their amount per status.
 func (r *Repository) WithdrawalSummary(ctx context.Context, f Filter) ([]WithdrawalStatusCount, error) {
 	w := &where{}
-	if f.TenantID != nil {
-		w.add("tenant_id = %s", *f.TenantID)
-	}
+	w.scope("tenant_id", f)
 	rows, err := r.db.Query(ctx, "SELECT status, COUNT(*), COALESCE(SUM(amount), 0) FROM withdrawals "+w.sql()+
 		" GROUP BY status ORDER BY status", w.args...)
 	if err != nil {
@@ -153,9 +148,7 @@ const latestStatements = `(SELECT DISTINCT ON (tenant_id, statement_date) * FROM
 // ListStatements returns daily statements the brokers sent, newest date first.
 func (r *Repository) ListStatements(ctx context.Context, f Filter) ([]Statement, int64, error) {
 	w := &where{}
-	if f.TenantID != nil {
-		w.add("s.tenant_id = %s", *f.TenantID)
-	}
+	w.scope("s.tenant_id", f)
 	if f.Status != "" {
 		w.add("s.status = %s", f.Status)
 	}

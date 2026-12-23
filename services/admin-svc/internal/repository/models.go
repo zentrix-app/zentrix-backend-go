@@ -46,22 +46,24 @@ type StatementBrief struct {
 
 // Tenant is a broker tenant with the health of its data feeds.
 type Tenant struct {
-	ID                    uuid.UUID       `json:"id"`
-	Code                  string          `json:"code"`
-	Name                  string          `json:"name"`
-	Status                string          `json:"status"`
-	CreatedAt             time.Time       `json:"created_at"`
-	SSOConfigured         bool            `json:"sso_configured"`
-	Members               MemberCounts    `json:"members"`
-	TradingAccounts       int             `json:"trading_accounts"`
-	UnownedAccounts       int             `json:"unowned_accounts"`
-	PartnerClients        int             `json:"partner_clients"`
-	F0                    *TenantF0       `json:"f0"`
-	LastTradeReceivedAt   *time.Time      `json:"last_trade_received_at"`
-	LastStatement         *StatementBrief `json:"last_statement"`
-	Window                TenantWindow    `json:"window"`
-	WithdrawalsInReview   int             `json:"withdrawals_in_review"`
-	WithdrawalsInProgress int             `json:"withdrawals_in_progress"`
+	ID                  uuid.UUID       `json:"id"`
+	Code                string          `json:"code"`
+	Name                string          `json:"name"`
+	Status              string          `json:"status"`
+	CreatedAt           time.Time       `json:"created_at"`
+	SSOConfigured       bool            `json:"sso_configured"`
+	Members             MemberCounts    `json:"members"`
+	TradingAccounts     int             `json:"trading_accounts"`
+	UnownedAccounts     int             `json:"unowned_accounts"`
+	PartnerClients      int             `json:"partner_clients"`
+	F0                  *TenantF0       `json:"f0"`
+	LastTradeReceivedAt *time.Time      `json:"last_trade_received_at"`
+	LastStatement       *StatementBrief `json:"last_statement"`
+	Window              TenantWindow    `json:"window"`
+	WithdrawalsInReview int             `json:"withdrawals_in_review"`
+	// WithdrawalsPendingApproval counts held withdrawals an admin must approve or reject.
+	WithdrawalsPendingApproval int `json:"withdrawals_pending_approval"`
+	WithdrawalsInProgress      int `json:"withdrawals_in_progress"`
 	// WithdrawalsInProgressAmount sums PENDING and BROADCAST withdrawals.
 	WithdrawalsInProgressAmount decimal.Decimal `json:"withdrawals_in_progress_amount"`
 }
@@ -91,6 +93,9 @@ type Member struct {
 	PendingBalance     decimal.Decimal `json:"pending_balance"`
 	TotalWithdrawn     decimal.Decimal `json:"total_withdrawn"`
 	LastTradeAt        *time.Time      `json:"last_trade_at"`
+	// WalletStatus is ACTIVE or FROZEN, nil while the member has no wallet yet.
+	WalletStatus *string `json:"wallet_status"`
+	FrozenReason *string `json:"frozen_reason"`
 }
 
 // UnownedAccount is an MT account the broker reported that no member has claimed.
@@ -165,6 +170,9 @@ type Withdrawal struct {
 	CompletedAt    *time.Time      `json:"completed_at"`
 	FailureReason  *string         `json:"failure_reason"`
 	ReviewedBy     *uuid.UUID      `json:"reviewed_by"`
+	Source         string          `json:"source"`
+	ApprovedBy     *uuid.UUID      `json:"approved_by"`
+	ApprovedAt     *time.Time      `json:"approved_at"`
 	Payout         *PayoutState    `json:"payout"`
 }
 

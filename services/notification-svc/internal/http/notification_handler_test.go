@@ -10,8 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/sender"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
@@ -27,8 +31,34 @@ func setupTestApp(t *testing.T) (*echo.Echo, service.NotificationService, *sende
 	mockTelegram := sender.NewMockTelegramSender(log)
 	notifSvc := service.NewNotificationService(mockEmail, mockTelegram, nil, "123456789", log)
 
-	SetupRoutes(e, notifSvc, "mock", log, testKeys.Verifier)
+	SetupRoutes(e, notifSvc, "mock", log, testKeys.Verifier, accessAs(&adminaccess.Access{Role: adminaccess.RoleSuperAdmin}))
 	return e, notifSvc, mockEmail, mockTelegram
+}
+
+// accessAs replaces adminaccess.Middleware with a fixed live access for admin callers.
+func accessAs(a *adminaccess.Access) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims); caller != nil && caller.IsAdmin {
+				adminaccess.Set(c, a)
+			}
+			return next(c)
+		}
+	}
+}
+
+func TestListNotifications_OperatorIsLimitedToItsTenants(t *testing.T) {
+	_, svc, _, _ := setupTestApp(t)
+	svc.SetRepository(&spyInboxRepo{})
+	own := uuid.New()
+	e := echo.New()
+	SetupRoutes(e, svc, "mock", logger.NewNopLogger(), testKeys.Verifier, accessAs(&adminaccess.Access{Role: "OPERATOR", TenantIDs: []uuid.UUID{own}}))
+	for tenant, want := range map[uuid.UUID]int{own: http.StatusOK, uuid.New(): http.StatusForbidden} {
+		path := "/api/v1/notifications?tenantId=" + tenant.String() + "&tenantUserId=" + uuid.NewString()
+		if code := doInbox(e, http.MethodGet, path, testKeys.AdminToken(t)); code != want {
+			t.Errorf("tenant %s: got %d, want %d", tenant, code, want)
+		}
+	}
 }
 
 func testRequest(e *echo.Echo, req *http.Request) *http.Response {

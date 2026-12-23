@@ -1,15 +1,18 @@
 package http
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -62,9 +65,16 @@ func (h *AgreementHandler) SetR1(ctx echo.Context) error {
 		return response.BadRequest(ctx, "invalid rate")
 	}
 
-	ag, err := h.agreementSvc.SetR1(ctx.Request().Context(), tID, f0ID, f1ID, rate)
+	var ag *entity.CommissionAgreement
+	err = withAudit(ctx, func(txCtx context.Context) (adminaccess.Entry, error) {
+		var err error
+		if ag, err = h.agreementSvc.SetR1(txCtx, tID, f0ID, f1ID, rate); err != nil {
+			return adminaccess.Entry{}, err
+		}
+		return agreementAudit("agreement.set_r1", tID, f0ID, ag), nil
+	})
 	if err != nil {
-		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
+		return requestError(ctx, http.StatusBadRequest, err)
 	}
 
 	return response.Success(ctx, http.StatusOK, "R1 agreement set successfully", ag)
@@ -103,9 +113,16 @@ func (h *AgreementHandler) SetR2(ctx echo.Context) error {
 		return response.BadRequest(ctx, "invalid rate")
 	}
 
-	ag, err := h.agreementSvc.SetR2(ctx.Request().Context(), tID, f1ID, rate)
+	var ag *entity.CommissionAgreement
+	err = withAudit(ctx, func(txCtx context.Context) (adminaccess.Entry, error) {
+		var err error
+		if ag, err = h.agreementSvc.SetR2(txCtx, tID, f1ID, rate); err != nil {
+			return adminaccess.Entry{}, err
+		}
+		return agreementAudit("agreement.set_r2", tID, f1ID, ag), nil
+	})
 	if err != nil {
-		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
+		return requestError(ctx, http.StatusBadRequest, err)
 	}
 
 	return response.Success(ctx, http.StatusOK, "R2 agreement set successfully", ag)
@@ -138,7 +155,7 @@ func (h *AgreementHandler) GetCurrentR1(ctx echo.Context) error {
 
 	ag, err := h.agreementSvc.GetCurrentR1(ctx.Request().Context(), tID, f0ID, f1ID)
 	if err != nil {
-		return response.Error(ctx, http.StatusNotFound, err.Error(), err)
+		return requestError(ctx, http.StatusNotFound, err)
 	}
 
 	return response.Success(ctx, http.StatusOK, "current R1 agreement", ag)
@@ -166,7 +183,7 @@ func (h *AgreementHandler) GetCurrentR2(ctx echo.Context) error {
 
 	ag, err := h.agreementSvc.GetCurrentR2(ctx.Request().Context(), tID, f1ID)
 	if err != nil {
-		return response.Error(ctx, http.StatusNotFound, err.Error(), err)
+		return requestError(ctx, http.StatusNotFound, err)
 	}
 
 	return response.Success(ctx, http.StatusOK, "current R2 agreement", ag)
@@ -203,4 +220,15 @@ func (h *AgreementHandler) ListHistory(ctx echo.Context) error {
 	}
 
 	return response.Success(ctx, http.StatusOK, "agreement history retrieved", list)
+}
+
+func agreementAudit(action string, tenantID, parentID uuid.UUID, ag *entity.CommissionAgreement) adminaccess.Entry {
+	return adminaccess.Entry{
+		Action:     action,
+		Category:   adminaccess.CategoryTenant,
+		TenantID:   &tenantID,
+		TargetType: "commission_agreement",
+		TargetID:   ag.ID.String(),
+		NewValue:   map[string]any{"parent_tenant_user_id": parentID, "child_tenant_user_id": ag.ChildTenantUserID, "rate": ag.Rate},
+	}
 }

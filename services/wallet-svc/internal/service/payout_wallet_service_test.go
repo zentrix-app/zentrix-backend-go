@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -80,6 +81,12 @@ func TestPayoutWalletService_RegisterWallet_WithOutbox(t *testing.T) {
 	if !verified.IsDefault {
 		t.Errorf("expected verified wallet to be default")
 	}
+
+	// A second code right away is refused, whatever the address; a minute later it is sent.
+	if _, _, err := svc.RegisterWallet(ctx, tenantID, tenantUserID, "0x71c6bfb773ab57324c0ed4fe3a2e33938862b535"); !errors.Is(err, ErrOtpCooldown) {
+		t.Fatalf("expected ErrOtpCooldown, got %v", err)
+	}
+	otpRepo.Otps[0].CreatedAt = otpRepo.Otps[0].CreatedAt.Add(-entity.OtpResendCooldown)
 
 	// Register and verify a second wallet, ensuring single active default rule
 	wallet2, otp2, err := svc.RegisterWallet(ctx, tenantID, tenantUserID, "0x71c6bfb773ab57324c0ed4fe3a2e33938862b535")

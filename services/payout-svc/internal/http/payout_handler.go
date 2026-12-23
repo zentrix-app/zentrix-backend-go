@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
@@ -59,9 +60,14 @@ func (h *PayoutHandler) HealthCheck(c echo.Context) error {
 // @Security BearerAuth
 // @Success 200 {object} response.ResponseModel{data=entity.HotWalletBalanceResponse} "hot wallet balance retrieved"
 // @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Access to every tenant required"
 // @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /payouts/hot-wallet/balance [get]
 func (h *PayoutHandler) GetHotWalletBalance(c echo.Context) error {
+	// One wallet pays every tenant, so an operator limited to some of them may not see it.
+	if !adminaccess.From(c).SeesAllTenants() {
+		return response.Forbidden(c, "access to every tenant required")
+	}
 	balance, err := h.payoutSvc.GetHotWalletBalance(c.Request().Context())
 	if err != nil {
 		return response.InternalError(c, "failed to query hot wallet balance", err)
@@ -79,6 +85,7 @@ func (h *PayoutHandler) GetHotWalletBalance(c echo.Context) error {
 // @Success 200 {object} response.ResponseModel{data=entity.TrackedPayout} "payout transaction status retrieved"
 // @Failure 400 {object} response.ResponseModel "Invalid withdrawal_id"
 // @Failure 401 {object} response.ResponseModel "Authentication required"
+// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
 // @Failure 404 {object} response.ResponseModel "Payout transaction not found"
 // @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /payouts/{withdrawal_id} [get]
@@ -107,6 +114,8 @@ func (h *PayoutHandler) GetPayoutStatus(c echo.Context) error {
 		if caller.TenantID != payout.TenantID || caller.TenantUserID != payout.TenantUserID {
 			return response.NotFound(c, "payout transaction not found")
 		}
+	} else if !adminaccess.From(c).CanAccessTenant(payout.TenantID) {
+		return response.Forbidden(c, "access denied: tenant outside your scope")
 	}
 
 	return response.Success(c, http.StatusOK, "payout transaction status retrieved", payout)

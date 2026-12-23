@@ -1,15 +1,18 @@
 package http
 
 import (
+	"context"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -35,6 +38,9 @@ func NewTradeHandler(log logger.Logger, affiliateSvc service.AffiliateService) *
 // @Param request body dto.IngestTradeRequest true "Trade Ingestion Payload"
 // @Success 200 {object} response.ResponseModel "Trade processed"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 403 {object} response.ResponseModel "Super admin only"
+// @Failure 409 {object} response.ResponseModel "The id already belongs to a different transaction"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /trades/ingest [post]
 func (h *TradeHandler) IngestTrade(ctx echo.Context) error {
 	var body dto.IngestTradeRequest
@@ -45,6 +51,9 @@ func (h *TradeHandler) IngestTrade(ctx echo.Context) error {
 	tID, err := uuid.Parse(body.TenantID)
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenant_id")
+	}
+	if denied, err := denyOutOfScope(ctx, tID); denied {
+		return err
 	}
 	// tenant_user_id may be empty: an account without a Zentrix member, the F0 keeps 100%.
 	var tuID *uuid.UUID
@@ -68,7 +77,7 @@ func (h *TradeHandler) IngestTrade(ctx echo.Context) error {
 		return response.BadRequest(ctx, "invalid rebate_amount")
 	}
 
-	tx, comms, err := h.affiliateSvc.ProcessTrade(ctx.Request().Context(), service.IngestTradeCommand{
+	cmd := service.IngestTradeCommand{
 		TenantID:              tID,
 		TenantUserID:          tuID,
 		TradingAccountID:      taID,
@@ -78,9 +87,18 @@ func (h *TradeHandler) IngestTrade(ctx echo.Context) error {
 		CloseTime:             closeTime,
 		RebateAmount:          rebate,
 		RebateCurrency:        body.RebateCurrency,
+	}
+	var tx *entity.Transaction
+	var comms []*entity.CommissionTransaction
+	err = withAudit(ctx, func(txCtx context.Context) (adminaccess.Entry, error) {
+		var err error
+		if tx, comms, err = h.affiliateSvc.ProcessTrade(txCtx, cmd); err != nil {
+			return adminaccess.Entry{}, err
+		}
+		return tradeAudit("trade.ingest", tx), nil
 	})
 	if err != nil {
-		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
+		return requestError(ctx, http.StatusBadRequest, err)
 	}
 
 	return response.Success(ctx, http.StatusOK, "trade processed", echo.Map{
@@ -99,6 +117,9 @@ func (h *TradeHandler) IngestTrade(ctx echo.Context) error {
 // @Param request body dto.ClawbackTradeRequest true "Clawback Payload"
 // @Success 200 {object} response.ResponseModel "Clawback processed"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 403 {object} response.ResponseModel "Super admin only"
+// @Failure 409 {object} response.ResponseModel "The id already belongs to a different transaction"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /trades/clawback [post]
 func (h *TradeHandler) IngestClawback(ctx echo.Context) error {
 	var body dto.ClawbackTradeRequest
@@ -109,6 +130,9 @@ func (h *TradeHandler) IngestClawback(ctx echo.Context) error {
 	tID, err := uuid.Parse(body.TenantID)
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenant_id")
+	}
+	if denied, err := denyOutOfScope(ctx, tID); denied {
+		return err
 	}
 	var closeTime time.Time
 	if body.CloseTime != "" {
@@ -123,20 +147,43 @@ func (h *TradeHandler) IngestClawback(ctx echo.Context) error {
 		return response.BadRequest(ctx, "invalid recall_amount")
 	}
 
-	tx, comms, err := h.affiliateSvc.ProcessClawback(ctx.Request().Context(), service.IngestClawbackCommand{
+	cmd := service.IngestClawbackCommand{
 		TenantID:                      tID,
 		ExternalTransactionID:         body.ExternalTransactionID,
 		OriginalExternalTransactionID: body.OriginalExternalTransactionID,
 		CloseTime:                     closeTime,
 		RecallAmount:                  recall,
 		Currency:                      body.Currency,
+	}
+	var tx *entity.Transaction
+	var comms []*entity.CommissionTransaction
+	err = withAudit(ctx, func(txCtx context.Context) (adminaccess.Entry, error) {
+		var err error
+		if tx, comms, err = h.affiliateSvc.ProcessClawback(txCtx, cmd); err != nil {
+			return adminaccess.Entry{}, err
+		}
+		return tradeAudit("trade.clawback", tx), nil
 	})
 	if err != nil {
-		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
+		return requestError(ctx, http.StatusBadRequest, err)
 	}
 
 	return response.Success(ctx, http.StatusOK, "clawback processed", echo.Map{
 		"transaction": tx,
 		"commissions": comms,
 	})
+}
+
+func tradeAudit(action string, tx *entity.Transaction) adminaccess.Entry {
+	return adminaccess.Entry{
+		Action:     action,
+		Category:   adminaccess.CategoryStatement,
+		TenantID:   &tx.TenantID,
+		TargetType: "transaction",
+		TargetID:   tx.ID.String(),
+		NewValue: map[string]any{
+			"external_transaction_id": tx.ExternalTransactionID, "original_transaction_id": tx.OriginalTransactionID,
+			"rebate_usd": tx.RebateUsd, "tenant_user_id": tx.TenantUserID,
+		},
+	}
 }

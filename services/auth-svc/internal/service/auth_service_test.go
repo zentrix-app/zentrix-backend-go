@@ -327,9 +327,13 @@ func TestGetProfile_Success(t *testing.T) {
 		Status:        entity.UserStatusActive,
 	}
 	userRepo := testutil.NewMockUserRepository(user)
-	svc := newTestAuthService(userRepo, nil, nil, nil, keys)
+	member := &entity.TenantUser{ID: uuid.New(), TenantID: exness, UserID: 42, DisplayName: "Name At Exness"}
+	svc := newTestAuthService(userRepo, nil, nil, testutil.NewMockTenantUserRepository(member), keys)
 
-	res, err := svc.GetProfile(context.Background(), 42)
+	if res, err := svc.GetProfile(context.Background(), 42); err != nil || res.Name != "" {
+		t.Fatalf("shared name returned without a membership: %+v, %v", res, err)
+	}
+	res, err := svc.GetProfile(context.Background(), 42, &member.ID)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -342,8 +346,8 @@ func TestGetProfile_Success(t *testing.T) {
 	if res.Email != "user42@zentrix.com" {
 		t.Fatalf("expected email user42@zentrix.com, got %s", res.Email)
 	}
-	if res.Name != "Profile User" {
-		t.Fatalf("expected name Profile User, got %s", res.Name)
+	if res.Name != "Name At Exness" {
+		t.Fatalf("expected the membership's name, got %s", res.Name)
 	}
 	if !res.EmailVerified {
 		t.Fatal("expected EmailVerified to be true")
@@ -396,7 +400,8 @@ func TestAdminLogin_BruteForceThrottling(t *testing.T) {
 	_, err := svc.AdminLogin(context.Background(), &dto.AdminLoginRequest{
 		Email: a.admin.Email, Password: a.password, TotpCode: a.code(),
 	})
-	if !errors.Is(err, ErrInvalidCredentials) {
-		t.Fatalf("throttled attempt: got %v, want ErrInvalidCredentials", err)
+	var throttled *ThrottledError
+	if !errors.As(err, &throttled) || throttled.RetryAfter <= 0 || throttled.RetryAfter > adminLockoutDuration {
+		t.Fatalf("throttled attempt: got %v, want ThrottledError", err)
 	}
 }

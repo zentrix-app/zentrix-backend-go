@@ -2,10 +2,13 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
@@ -39,6 +42,8 @@ const (
 )
 
 type CommissionRepository interface {
+	// SumSlices totals the F1/F2 slices these beneficiaries hold per transaction; a transaction without any is absent.
+	SumSlices(ctx context.Context, transactionIDs, beneficiaryIDs []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error)
 	CreateCommissionTransactions(ctx context.Context, items []*entity.CommissionTransaction) error
 	FindByTransactionID(ctx context.Context, transactionID uuid.UUID) ([]*entity.CommissionTransaction, error)
 	FindOriginalCommissionTransactions(ctx context.Context, originalTxID uuid.UUID) ([]*entity.CommissionTransaction, error)
@@ -132,6 +137,32 @@ func (r *commissionRepository) FindByTransactionID(ctx context.Context, transact
 	return items, rows.Err()
 }
 
+func (r *commissionRepository) SumSlices(ctx context.Context, transactionIDs, beneficiaryIDs []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) {
+	sums := make(map[uuid.UUID]decimal.Decimal, len(transactionIDs))
+	if len(transactionIDs) == 0 || len(beneficiaryIDs) == 0 {
+		return sums, nil
+	}
+	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx, `
+		SELECT transaction_id, SUM(commission_amount)
+		FROM commission_transactions
+		WHERE transaction_id = ANY($1) AND beneficiary_tenant_user_id = ANY($2) AND role <> 'F0'
+		GROUP BY transaction_id
+	`, transactionIDs, beneficiaryIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var amount decimal.Decimal
+		if err := rows.Scan(&id, &amount); err != nil {
+			return nil, err
+		}
+		sums[id] = amount
+	}
+	return sums, rows.Err()
+}
+
 func (r *commissionRepository) FindOriginalCommissionTransactions(ctx context.Context, originalTxID uuid.UUID) ([]*entity.CommissionTransaction, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	rows, err := executor.Query(ctx, queryCommissionFindOriginalTransactions, originalTxID)
@@ -199,12 +230,11 @@ func (r *commissionRepository) GetTopAgents(ctx context.Context, tenantID, f0ID 
 	query := `
 		SELECT 
 			tu.id,
-			u.name,
-			COALESCE((SELECT rate FROM commission_agreements ca WHERE ca.tenant_id = tu.tenant_id AND ca.parent_tenant_user_id = tu.parent_tenant_user_id AND ca.child_tenant_user_id = tu.id ORDER BY effective_from DESC LIMIT 1), 70.0) as r1_rate,
+			COALESCE(NULLIF(tu.display_name, ''), tu.external_user_uuid),
+			(SELECT rate FROM commission_agreements ca WHERE ca.tenant_id = tu.tenant_id AND ca.parent_tenant_user_id = tu.parent_tenant_user_id AND ca.child_tenant_user_id = tu.id AND ca.effective_from <= NOW() AND (ca.effective_to IS NULL OR ca.effective_to > NOW()) ORDER BY effective_from DESC LIMIT 1) as r1_rate,
 			COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE ta.tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = tu.id)), 0) as total_lots,
 			COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON ct.transaction_id = t.id JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE ct.beneficiary_tenant_user_id = $2 AND ta.tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = tu.id) AND ct.status = 'POSTED'), 0) as keep_amount
 		FROM tenant_users tu
-		JOIN users u ON tu.user_id = u.id
 		WHERE tu.tenant_id = $1
 		  AND tu.parent_tenant_user_id = $2
 		  AND tu.role = 'F1'
@@ -221,7 +251,8 @@ func (r *commissionRepository) GetTopAgents(ctx context.Context, tenantID, f0ID 
 	for rows.Next() {
 		var id uuid.UUID
 		var name string
-		var r1Rate, lots, keepAmount decimal.Decimal
+		var r1Rate *decimal.Decimal
+		var lots, keepAmount decimal.Decimal
 		if err := rows.Scan(&id, &name, &r1Rate, &lots, &keepAmount); err != nil {
 			return nil, err
 		}
@@ -244,13 +275,12 @@ func (r *commissionRepository) GetTopTraders(ctx context.Context, tenantID, f1ID
 	query := `
 		SELECT 
 			tu.id,
-			u.name,
-			COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE ta.tenant_user_id = tu.id), 0) as total_lots,
+			COALESCE(NULLIF(tu.display_name, ''), tu.external_user_uuid),
+			COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE COALESCE(t.tenant_user_id, ta.tenant_user_id) = tu.id AND t.close_time >= date_trunc('second', tu.linked_at)), 0) as total_lots,
 			COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED'), 0) as trader_amount,
 			COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON ct.transaction_id = t.id JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE ct.beneficiary_tenant_user_id = $2 AND ta.tenant_user_id = tu.id AND ct.status = 'POSTED'), 0) as keep_amount,
 			(tu.created_at >= NOW() - INTERVAL '30 days') as is_new
 		FROM tenant_users tu
-		JOIN users u ON tu.user_id = u.id
 		WHERE tu.tenant_id = $1
 		  AND tu.parent_tenant_user_id = $2
 		  AND tu.role = 'F2'
@@ -339,9 +369,9 @@ func (r *commissionRepository) GetCommissionSplitF0(ctx context.Context, tenantI
 	}
 
 	var sampleTicket string
-	_ = executor.QueryRow(ctx, `SELECT external_transaction_id FROM transactions WHERE tenant_id = $1 AND type = 'TRADE' ORDER BY close_time DESC LIMIT 1`, tenantID).Scan(&sampleTicket)
-	if sampleTicket == "" {
-		sampleTicket = "88812345"
+	err = executor.QueryRow(ctx, `SELECT external_transaction_id FROM transactions WHERE tenant_id = $1 AND type = 'TRADE' ORDER BY close_time DESC LIMIT 1`, tenantID).Scan(&sampleTicket)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
 	}
 
 	return &dto.CommissionSplitDTO{
@@ -414,22 +444,28 @@ func (r *commissionRepository) GetCommissionSplitF1(ctx context.Context, tenantI
 		tradersPct = tradersAmount.Div(total).Mul(decimal.NewFromInt(100)).Round(1)
 	}
 
-	var r2Rate decimal.Decimal
-	_ = executor.QueryRow(ctx, `SELECT rate FROM commission_agreements WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id IS NULL ORDER BY effective_from DESC LIMIT 1`, tenantID, f1ID).Scan(&r2Rate)
-	if r2Rate.IsZero() {
-		r2Rate = decimal.NewFromInt(40)
+	var r2Rate *decimal.Decimal
+	if err := executor.QueryRow(ctx, `
+		SELECT (SELECT rate FROM commission_agreements
+		        WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id IS NULL
+		          AND effective_from <= NOW() AND (effective_to IS NULL OR effective_to > NOW())
+		        ORDER BY effective_from DESC LIMIT 1)
+	`, tenantID, f1ID).Scan(&r2Rate); err != nil {
+		return nil, err
 	}
 
+	// Only a trade the F1 may open: closed since its trader linked.
 	var sampleTicket string
-	_ = executor.QueryRow(ctx, `
-		SELECT t.external_transaction_id 
-		FROM transactions t
-		JOIN trading_accounts ta ON t.trading_account_id = ta.id
-		WHERE t.tenant_id = $1 AND t.type = 'TRADE' AND ta.tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = $2)
+	err = executor.QueryRow(ctx, `
+		SELECT t.external_transaction_id
+		FROM tenant_users o
+		JOIN trading_accounts ta ON ta.tenant_user_id = o.id
+		JOIN transactions t ON t.trading_account_id = ta.id AND COALESCE(t.tenant_user_id, ta.tenant_user_id) = o.id
+		WHERE t.tenant_id = $1 AND o.parent_tenant_user_id = $2 AND t.type = 'TRADE' AND t.close_time >= date_trunc('second', o.linked_at)
 		ORDER BY t.close_time DESC LIMIT 1
 	`, tenantID, f1ID).Scan(&sampleTicket)
-	if sampleTicket == "" {
-		sampleTicket = "88812345"
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
 	}
 
 	return &dto.CommissionSplitDTO{
@@ -487,7 +523,13 @@ func initialsFromName(fullName string) string {
 		return "MB"
 	}
 	if len(parts) == 1 {
-		return strings.ToUpper(parts[0][:1])
+		return strings.ToUpper(firstRune(parts[0]))
 	}
-	return strings.ToUpper(parts[0][:1] + parts[len(parts)-1][:1])
+	return strings.ToUpper(firstRune(parts[0]) + firstRune(parts[len(parts)-1]))
+}
+
+// firstRune keeps letters such as "Đ" whole, which a byte slice would cut in half.
+func firstRune(s string) string {
+	r, _ := utf8.DecodeRuneInString(s)
+	return string(r)
 }

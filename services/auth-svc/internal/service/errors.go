@@ -2,6 +2,8 @@ package service
 
 import (
 	"errors"
+	"fmt"
+	"time"
 )
 
 const (
@@ -27,4 +29,15 @@ var (
 	ErrSSOEmailNotVerified   = errors.New("Email is not verified by the broker")
 	ErrSSOConflict           = errors.New("Account is already linked to another broker identity")
 	ErrSSOProviderError      = errors.New("Broker SSO is unavailable")
+	ErrSSORedirectShared     = errors.New("Broker sign-in is disabled: another active broker uses the same callback address")
 )
+
+// ThrottledError refuses an attempt after too many failures; it looks the same for unknown accounts.
+type ThrottledError struct{ RetryAfter time.Duration }
+
+// Seconds is the Retry-After value, rounded up.
+func (e *ThrottledError) Seconds() int { return max(1, int((e.RetryAfter+time.Second-1)/time.Second)) }
+
+func (e *ThrottledError) Error() string {
+	return fmt.Sprintf("Too many failed attempts, try again in %d minute(s)", (e.Seconds()+59)/60)
+}

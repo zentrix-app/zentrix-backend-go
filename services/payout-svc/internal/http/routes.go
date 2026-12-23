@@ -16,11 +16,11 @@ type Handlers struct {
 	PayoutHandler *PayoutHandler
 }
 
-// SetupRoutes registers payout routes:
+// SetupRoutes registers payout routes; access is useraccess.Callers:
 // - Public: /health (unauthenticated)
 // - Authenticated: GET /api/v1/payouts/:withdrawal_id (User or Admin token, IDOR-protected)
-// - Admin-only: GET /api/v1/payouts/hot-wallet/balance (NEEDS_REVIEW is settled in wallet-svc)
-func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string, appLogger logger.Logger, jwtManager *security.JWTManager) {
+// - Admins who see every tenant: GET /api/v1/payouts/hot-wallet/balance (NEEDS_REVIEW is settled in wallet-svc)
+func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string, appLogger logger.Logger, jwtManager *security.JWTManager, access echo.MiddlewareFunc) {
 	e.GET("/swagger/payout", func(c echo.Context) error {
 		return c.Redirect(http.StatusMovedPermanently, "/swagger/payout/index.html")
 	})
@@ -36,6 +36,6 @@ func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode string
 	auth := middleware.RequireAuth(jwtManager)
 	admin := middleware.RequireAdminToken(jwtManager)
 
-	payouts.GET("/hot-wallet/balance", handler.GetHotWalletBalance, admin)
-	payouts.GET("/:withdrawal_id", handler.GetPayoutStatus, auth)
+	payouts.GET("/hot-wallet/balance", handler.GetHotWalletBalance, admin, access)
+	payouts.GET("/:withdrawal_id", handler.GetPayoutStatus, auth, access)
 }

@@ -27,7 +27,7 @@ events:
     notification: "notification-events"
 
 blockchain:
-  mode: "mock" # "mock" hoặc "bsc"
+  mode: "mock" # "mock" hoặc "bsc" (bsc bắt buộc có vault contract)
   bsc_rpc_url: "https://data-seed-prebsc-1-s1.binance.org:8545/"
   hot_wallet_private_key: "" # Nạp qua biến môi trường HOT_WALLET_PRIVATE_KEY
   usdt_contract_address: "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd"

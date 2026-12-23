@@ -1,12 +1,14 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	coremw "github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
@@ -30,7 +32,7 @@ func NewTreeHandler(log logger.Logger, treeService service.TreeService) *TreeHan
 
 // CreateF0 godoc
 // @Summary Create Master IB (F0)
-// @Description Admin endpoint to make a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.
+// @Description Super admin only: makes a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.
 // @Tags Tree & Referrals
 // @Accept json
 // @Produce json
@@ -38,6 +40,7 @@ func NewTreeHandler(log logger.Logger, treeService service.TreeService) *TreeHan
 // @Param request body dto.CreateF0Request true "F0 Creation Payload"
 // @Success 201 {object} response.ResponseModel "F0 created"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
 // @Router /tree/f0 [post]
 func (h *TreeHandler) CreateF0(ctx echo.Context) error {
 	var body dto.CreateF0Request
@@ -55,9 +58,23 @@ func (h *TreeHandler) CreateF0(ctx echo.Context) error {
 		return response.BadRequest(ctx, "user_id and referral_code are required")
 	}
 
-	f0, err := h.treeService.CreateF0(ctx.Request().Context(), tID, body.UserID, body.ExternalUUID, body.ReferralCode)
+	if denied, err := denyOutOfScope(ctx, tID); denied {
+		return err
+	}
+
+	var f0 *entity.TenantUser
+	err = withAudit(ctx, func(txCtx context.Context) (adminaccess.Entry, error) {
+		var err error
+		if f0, err = h.treeService.CreateF0(txCtx, tID, body.UserID, body.ExternalUUID, body.ReferralCode, adminaccess.From(ctx).IsSuperAdmin()); err != nil {
+			return adminaccess.Entry{}, err
+		}
+		return memberAudit("tree.create_f0", tID, f0), nil
+	})
+	if errors.Is(err, service.ErrMembershipNotFound) {
+		return response.NotFound(ctx, err.Error())
+	}
 	if err != nil {
-		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
+		return requestError(ctx, http.StatusBadRequest, err)
 	}
 
 	return response.Success(ctx, http.StatusCreated, "F0 master IB created", f0)
@@ -73,6 +90,7 @@ func (h *TreeHandler) CreateF0(ctx echo.Context) error {
 // @Param request body dto.RegisterTraderRequest true "Register Trader Payload"
 // @Success 200 {object} response.ResponseModel "Trader registered"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 404 {object} response.ResponseModel "No membership in this tenant (only a super admin may create one)"
 // @Router /tree/register-trader [post]
 func (h *TreeHandler) RegisterTrader(ctx echo.Context) error {
 	var body dto.RegisterTraderRequest
@@ -85,12 +103,26 @@ func (h *TreeHandler) RegisterTrader(ctx echo.Context) error {
 		return response.BadRequest(ctx, "invalid tenant_id")
 	}
 
-	tu, err := h.treeService.RegisterTrader(ctx.Request().Context(), tID, body.UserID, body.ExternalUUID)
-	if err != nil {
-		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
+	if denied, err := denyOutOfScope(ctx, tID); denied {
+		return err
 	}
 
-	return response.Success(ctx, http.StatusOK, "trader registered in tenant", tu)
+	var tu *entity.TenantUser
+	err = withAudit(ctx, func(txCtx context.Context) (adminaccess.Entry, error) {
+		var err error
+		if tu, err = h.treeService.RegisterTrader(txCtx, tID, body.UserID, body.ExternalUUID, adminaccess.From(ctx).IsSuperAdmin()); err != nil {
+			return adminaccess.Entry{}, err
+		}
+		return memberAudit("tree.register_trader", tID, tu), nil
+	})
+	if errors.Is(err, service.ErrMembershipNotFound) {
+		return response.NotFound(ctx, err.Error())
+	}
+	if err != nil {
+		return requestError(ctx, http.StatusBadRequest, err)
+	}
+
+	return response.Success(ctx, http.StatusOK, "trader registered in tenant", memberView(ctx, tu, false))
 }
 
 // LinkReferral godoc
@@ -122,17 +154,24 @@ func (h *TreeHandler) LinkReferral(ctx echo.Context) error {
 		return err
 	}
 
-	linkedUser, err := h.treeService.LinkReferral(ctx.Request().Context(), tID, tuID, body.ReferralCode)
+	var linkedUser *entity.TenantUser
+	err = withAudit(ctx, func(txCtx context.Context) (adminaccess.Entry, error) {
+		var err error
+		if linkedUser, err = h.treeService.LinkReferral(txCtx, tID, tuID, body.ReferralCode); err != nil {
+			return adminaccess.Entry{}, err
+		}
+		return memberAudit("tree.link", tID, linkedUser), nil
+	})
 	if err != nil {
-		return response.Error(ctx, http.StatusBadRequest, err.Error(), err)
+		return requestError(ctx, http.StatusBadRequest, err)
 	}
 
-	return response.Success(ctx, http.StatusOK, "referral link successful", linkedUser)
+	return response.Success(ctx, http.StatusOK, "referral link successful", memberView(ctx, linkedUser, false))
 }
 
 // GetMyNode godoc
 // @Summary Get My Tree Node
-// @Description Returns the caller's own role, referral code and upline link in the tenant tree. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.
+// @Description Returns the caller's own role, referral code and link time in the tenant tree; the upline is never shown. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.
 // @Tags Tree & Referrals
 // @Produce json
 // @Security BearerAuth
@@ -173,10 +212,6 @@ func toTreeMeResponse(tu *entity.TenantUser) dto.TreeMeResponse {
 		code := *tu.ReferralCode
 		resp.ReferralCode = &code
 	}
-	if tu.ParentTenantUserID != nil {
-		parent := tu.ParentTenantUserID.String()
-		resp.ParentTenantUserID = &parent
-	}
 	if tu.LinkedAt != nil {
 		linked := tu.LinkedAt.UTC().Format(time.RFC3339)
 		resp.LinkedAt = &linked
@@ -205,25 +240,64 @@ func (h *TreeHandler) GetDownline(ctx echo.Context) error {
 		return response.BadRequest(ctx, "invalid tenantUserId")
 	}
 
-	viewer, downlines, err := h.treeService.GetDownline(ctx.Request().Context(), tID, tuID)
+	viewer, downlines, err := h.treeService.GetDownline(viewerContext(ctx), tID, tuID)
 	if err != nil {
-		return response.Error(ctx, http.StatusForbidden, err.Error(), err)
+		return requestError(ctx, http.StatusForbidden, err)
 	}
 
 	data := echo.Map{
-		"viewer":    viewer,
-		"downlines": downlines,
+		"viewer":    memberView(ctx, viewer, false),
+		"downlines": memberViews(ctx, downlines),
 	}
 
 	// For F0 IB, also retrieve unlinked traders who have no parent code
 	if viewer.Role == entity.RoleF0 {
-		unlinked, err := h.treeService.GetUnlinked(ctx.Request().Context(), tID)
-		if err == nil && unlinked != nil {
-			data["unlinked"] = unlinked
-		} else {
-			data["unlinked"] = []*entity.TenantUser{}
+		unlinked, err := h.treeService.GetUnlinked(ctx.Request().Context(), viewer)
+		if err != nil {
+			return requestError(ctx, http.StatusForbidden, err)
 		}
+		data["unlinked"] = memberViews(ctx, unlinked)
 	}
 
 	return response.Success(ctx, http.StatusOK, "downline retrieved", data)
+}
+
+// memberView hides the tree path, and the upline unless withParent, from everyone but admins.
+func memberView(ctx echo.Context, tu *entity.TenantUser, withParent bool) any {
+	if isAdminCaller(ctx) {
+		return tu
+	}
+	view := dto.MemberResponse{
+		ID: tu.ID, TenantID: tu.TenantID, UserID: tu.UserID, ExternalUserUUID: tu.ExternalUserUUID, Role: tu.Role,
+		ReferralCode: tu.ReferralCode, LinkedAt: tu.LinkedAt, Status: tu.Status, CreatedAt: tu.CreatedAt, UpdatedAt: tu.UpdatedAt,
+		UserName: tu.UserName, UserEmail: tu.UserEmail, AccountNumber: tu.AccountNumber, RebateRate: tu.RebateRate,
+		TotalLots: tu.TotalLots, TotalCommission: tu.TotalCommission,
+		BranchRebate: tu.BranchRebate, ViewerCommission: tu.ViewerCommission,
+	}
+	if withParent {
+		view.ParentTenantUserID = tu.ParentTenantUserID
+	}
+	return view
+}
+
+// memberViews maps downline nodes; their parent is the viewer or someone below the viewer.
+func memberViews(ctx echo.Context, nodes []*entity.TenantUser) []any {
+	views := make([]any, len(nodes))
+	for i, n := range nodes {
+		views[i] = memberView(ctx, n, true)
+	}
+	return views
+}
+
+func memberAudit(action string, tenantID uuid.UUID, tu *entity.TenantUser) adminaccess.Entry {
+	return adminaccess.Entry{
+		Action:     action,
+		Category:   adminaccess.CategoryTenant,
+		TenantID:   &tenantID,
+		TargetType: "tenant_user",
+		TargetID:   tu.ID.String(),
+		NewValue: map[string]any{
+			"user_id": tu.UserID, "role": tu.Role, "referral_code": tu.ReferralCode, "parent_tenant_user_id": tu.ParentTenantUserID,
+		},
+	}
 }

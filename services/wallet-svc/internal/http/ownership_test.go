@@ -80,7 +80,7 @@ func spyHandlers(acted *uuid.UUID) Handlers {
 func TestBodyHandlers_RecheckBoundIDsAgainstToken(t *testing.T) {
 	tenantID, ownID, victimID := uuid.New(), uuid.New(), uuid.New()
 	member := &security.CallerClaims{UserID: 1, TenantID: tenantID, TenantUserID: ownID}
-	admin := &security.CallerClaims{IsAdmin: true, AdminID: "adm-1"}
+	admin := &security.CallerClaims{IsAdmin: true, AdminID: uuid.NewString()}
 
 	cases := []struct {
 		name      string
@@ -104,7 +104,9 @@ func TestBodyHandlers_RecheckBoundIDsAgainstToken(t *testing.T) {
 				h := spyHandlers(&acted)
 				body := `{"tenant_id":"` + tc.tenant.String() + `","` + r.ownerField + `":"` + tc.owner.String() + `"` + r.extra + `}`
 				c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
-				if tc.caller != nil {
+				if tc.caller == admin {
+					asAdmin(c, uuid.New())
+				} else if tc.caller != nil {
 					c.Set(coremw.LocalsCaller, tc.caller)
 				}
 				if err := r.call(h, c); err != nil {
@@ -189,6 +191,6 @@ func newRouterWith(t *testing.T, keys routeKeys, h Handlers, member *entity.Tena
 		h.TradeHandler = NewTradeHandler(newTestLogger(), &mockAffiliateService{})
 	}
 	e := echo.New()
-	SetupRoutes(e, h, nil, keys.Verifier, repo)
+	SetupRoutes(e, h, nil, keys.Verifier, repo, superAdminGuard())
 	return e
 }

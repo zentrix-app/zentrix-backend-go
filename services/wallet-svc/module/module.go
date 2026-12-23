@@ -8,21 +8,29 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
+	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/featureflag"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/useraccess"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/worker"
 )
+
+// autoWithdrawInterval is how often users due for an automatic withdrawal are looked up.
+const autoWithdrawInterval = time.Minute
 
 // Module is the wallet bounded context: ledger, affiliate tree, agreements and withdrawals.
 type Module struct {
@@ -39,11 +47,13 @@ type Module struct {
 	// Nil in degraded mode (no database): no routes are served, so probes fail.
 	handlers           *http.Handlers
 	tenantUserRepo     repository.TenantUserRepository
+	admin              http.AdminGuard
 	outboxWorker       *database.OutboxWorker
 	notifyWorker       *database.OutboxWorker
 	brokerOutboxWorker *database.OutboxWorker
 	tradeWorker        *worker.TradeIngestionWorker
 	withdrawalWorker   *worker.WithdrawalStatusWorker
+	autoWithdrawWorker *worker.AutoWithdrawWorker
 }
 
 var _ app.Module = (*Module)(nil)
@@ -57,6 +67,31 @@ type options struct {
 	sub     messaging.Subscriber
 	metrics *telemetry.Metrics
 	logger  logger.Logger
+
+	payoutLimit  func() decimal.Decimal
+	refundCheck  service.RefundCheckFunc
+	paymentCheck service.PaymentCheckFunc
+}
+
+// WithPayoutLimit injects the largest withdrawal payout-svc accepts right now; it lowers the configured cap.
+func WithPayoutLimit(current func() decimal.Decimal) Option {
+	return func(o *options) {
+		o.payoutLimit = current
+	}
+}
+
+// WithRefundCheck injects payout-svc's answer to whether a withdrawal in review can still be paid on chain.
+func WithRefundCheck(check func(ctx context.Context, withdrawalID uuid.UUID) (contracts.ChainCheck, error)) Option {
+	return func(o *options) {
+		o.refundCheck = check
+	}
+}
+
+// WithPaymentCheck injects payout-svc's answer to whether a transaction paid a withdrawal.
+func WithPaymentCheck(check func(ctx context.Context, withdrawalID uuid.UUID, txHash string) (contracts.ChainCheck, error)) Option {
+	return func(o *options) {
+		o.paymentCheck = check
+	}
 }
 
 // WithDatabase allows sharing an existing database pool.
@@ -164,7 +199,11 @@ func New(opts ...Option) (*Module, error) {
 	}
 
 	m := wire(db, appLogger, metrics, jwtManager, pub, sub,
-		service.WithMaxWithdrawal(cfg.Withdrawal.Max()))
+		service.WithMaxWithdrawal(cfg.Withdrawal.Max()),
+		service.WithApprovalThreshold(cfg.Withdrawal.Threshold()),
+		service.WithPayoutLimit(opt.payoutLimit),
+		service.WithRefundCheck(opt.refundCheck),
+		service.WithPaymentCheck(opt.paymentCheck))
 	m.cfg = cfg
 	m.dbOwned = dbOwned
 	m.busOwned = busOwned
@@ -199,14 +238,18 @@ func wire(
 	autoWithdrawRepo := repository.NewAutoWithdrawRepository(db)
 	outboxRepo := database.NewOutboxRepository(db)
 
-	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, service.WithAffiliateMetrics(metrics))
-	walletOpts = append(walletOpts, service.WithWalletMetrics(metrics))
+	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, repository.NewTradingAccountRepository(db), service.WithAffiliateMetrics(metrics))
+	flags := func(ctx context.Context, key string, tenantID uuid.UUID) (bool, error) {
+		return featureflag.Enabled(ctx, db, key, tenantID)
+	}
+	audit := func(ctx context.Context, e adminaccess.Entry) error { return adminaccess.Record(ctx, db, e) }
+	walletOpts = append(walletOpts, service.WithWalletMetrics(metrics), service.WithFlags(flags), service.WithAudit(audit))
 	walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, userWalletRepo, tenantUserRepo, userRepo, pub, outboxRepo, walletOpts...)
 	treeSvc := service.NewTreeService(txManager, tenantUserRepo, agreementRepo)
 	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
 	payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo)
 	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, walletRepo)
-	autoWithdrawSvc := service.NewAutoWithdrawService(autoWithdrawRepo, userWalletRepo, service.DefaultMaxWithdrawal)
+	autoWithdrawSvc := service.NewAutoWithdrawService(autoWithdrawRepo, userWalletRepo, func() decimal.Decimal { return walletSvc.WithdrawalLimits().MaxAmount }, flags)
 
 	m.handlers = &http.Handlers{
 		TradeHandler:        http.NewTradeHandler(appLogger, affiliateSvc),
@@ -218,6 +261,7 @@ func wire(
 		AutoWithdrawHandler: http.NewAutoWithdrawHandler(appLogger, autoWithdrawSvc),
 	}
 	m.tenantUserRepo = tenantUserRepo
+	m.admin = http.AdminGuard{Access: useraccess.Callers(db), Tx: txManager, Audit: audit}
 
 	m.outboxWorker = database.NewOutboxWorker(contracts.ServiceWallet, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.notifyWorker = database.NewOutboxWorker(service.NotificationOutboxService, outboxRepo, pub, metrics, appLogger, 1*time.Second)
@@ -225,6 +269,9 @@ func wire(
 	m.brokerOutboxWorker = database.NewOutboxWorker(contracts.ServiceBroker, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
+	m.autoWithdrawWorker = worker.NewAutoWithdrawWorker(
+		service.NewAutoWithdrawRunner(txManager, autoWithdrawRepo, userWalletRepo, walletRepo, withdrawalRepo, walletSvc, flags, appLogger),
+		autoWithdrawInterval, appLogger)
 	return m
 }
 
@@ -244,7 +291,7 @@ func (m *Module) Mount(e *echo.Echo) {
 	if m.handlers == nil {
 		return
 	}
-	http.SetupRoutes(e, *m.handlers, m.metrics, m.jwtManager, m.tenantUserRepo)
+	http.SetupRoutes(e, *m.handlers, m.metrics, m.jwtManager, m.tenantUserRepo, m.admin)
 }
 
 func (m *Module) Start(ctx context.Context) error {
@@ -261,11 +308,15 @@ func (m *Module) Start(ctx context.Context) error {
 	}
 	// Start after tradeWorker subscribes so synchronous MemoryBus dispatch never misses the first batch.
 	m.brokerOutboxWorker.Start(ctx)
+	m.autoWithdrawWorker.Start(ctx)
 	return nil
 }
 
 // Stop drains the outbox before closing the bus it publishes to.
 func (m *Module) Stop(context.Context) error {
+	if m.autoWithdrawWorker != nil {
+		m.autoWithdrawWorker.Stop()
+	}
 	if m.brokerOutboxWorker != nil {
 		m.brokerOutboxWorker.Stop()
 	}

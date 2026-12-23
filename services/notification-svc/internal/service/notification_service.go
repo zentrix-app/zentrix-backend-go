@@ -190,9 +190,17 @@ func (s *notificationService) saveToInbox(ctx context.Context, event *contracts.
 			title = "Thông báo hệ thống"
 		}
 	}
-	msg := title
-	if m, ok := event.Data["message"].(string); ok && m != "" {
-		msg = m
+	// Without a text of its own the body stays empty: repeating the title tells the member nothing.
+	msg, _ := event.Data["message"].(string)
+	if event.Template == contracts.TemplatePayoutReceipt {
+		var err error
+		if msg, err = s.payoutBody(ctx, tenantID, tenantUserID, event.Data); err != nil {
+			if s.logger != nil {
+				s.logger.Error("payout receipt not saved to inbox, its withdrawal could not be read for this member",
+					logger.String("event_id", event.ID), logger.Error(err))
+			}
+			return
+		}
 	}
 
 	if err := s.repo.Create(ctx, &entity.UserNotification{
@@ -213,6 +221,22 @@ func (s *notificationService) saveToInbox(ctx context.Context, event *contracts.
 			logger.Error(err),
 		)
 	}
+}
+
+// payoutBody describes the member's own withdrawal as recorded, never what the event claims.
+func (s *notificationService) payoutBody(ctx context.Context, tenantID, tenantUserID uuid.UUID, data map[string]any) (string, error) {
+	raw, _ := data["withdrawal_id"].(string)
+	withdrawalID, err := uuid.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid withdrawal_id: %w", err)
+	}
+	amount, err := s.repo.ReceivedAmount(ctx, tenantID, tenantUserID, withdrawalID)
+	if err != nil {
+		return "", err
+	}
+	// The same short code as in the member's withdrawal history.
+	id := withdrawalID.String()
+	return fmt.Sprintf("Bạn đã nhận %s USDT. Mã lệnh: #WD-%s", amount, strings.ToUpper(id[len(id)-8:])), nil
 }
 
 // RenderPreview renders an email preview for admin inspection.

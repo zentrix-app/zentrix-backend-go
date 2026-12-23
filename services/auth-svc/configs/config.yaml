@@ -60,7 +60,7 @@ auth:
   accessTokenExpireMinute: 60
   refreshTokenExpireMinute: 1440
   sso:
-    # Exact frontend callback URLs; override with AUTH_SSO_REDIRECT_URIS (comma separated).
+    # Exact frontend callback URLs, "code=url" to reserve one for a tenant; override with AUTH_SSO_REDIRECT_URIS (comma separated).
     allowedRedirectURIs:
       - "http://localhost:3000/auth/sso/callback"
     ticketTTLMinute: 10

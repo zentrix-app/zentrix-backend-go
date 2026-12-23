@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
@@ -26,6 +27,18 @@ type TradeQueryService interface {
 	GetTradeDetail(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID, ticket string) (*dto.TradeDetailResponse, error)
 	ListTrades(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID, query dto.TradeListQuery) ([]dto.TradeListItem, response.Pagination, error)
 	GetOverviewAnalytics(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID) (*dto.OverviewAnalyticsResponse, error)
+}
+
+type adminViewerKey struct{}
+
+// WithAdminViewer marks a read an admin makes through a member's scope: list rebates stay gross and an inactive member is still readable.
+func WithAdminViewer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, adminViewerKey{}, true)
+}
+
+func isAdminViewer(ctx context.Context) bool {
+	admin, _ := ctx.Value(adminViewerKey{}).(bool)
+	return admin
 }
 
 type tradeQueryService struct {
@@ -65,10 +78,19 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 		return nil, fmt.Errorf("find commissions: %w", err)
 	}
 
-	clawbackTx, _ := s.txRepo.FindClawbackByOriginalID(ctx, tenantID, trade.ID)
+	clawbacks, err := s.txRepo.ListClawbacks(ctx, tenantID, trade.ID)
+	if err != nil {
+		return nil, fmt.Errorf("find clawbacks: %w", err)
+	}
+	recalled := decimal.Zero
 	var clawbackComms []*entity.CommissionTransaction
-	if clawbackTx != nil {
-		clawbackComms, _ = s.commRepo.FindByTransactionID(ctx, clawbackTx.ID)
+	for _, cb := range clawbacks {
+		recalled = recalled.Add(cb.RebateUsd.Abs())
+		comms, err := s.commRepo.FindByTransactionID(ctx, cb.ID)
+		if err != nil {
+			return nil, fmt.Errorf("find clawback commissions: %w", err)
+		}
+		clawbackComms = append(clawbackComms, comms...)
 	}
 
 	mt5Account, _ := s.txRepo.GetTradingAccountNumber(ctx, trade.TradingAccountID)
@@ -94,7 +116,7 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 		if !hasAccess && trade.TenantUserID != nil {
 			trader, err := s.tenantUserRepo.FindByID(ctx, *trade.TenantUserID)
 			if err == nil && strings.Contains(trader.TreePath, viewer.ID.String()) {
-				hasAccess = true
+				hasAccess = trader.ID == viewer.ID || isAdminViewer(ctx) || closedSinceLink(trade, trader)
 			}
 		}
 		if !hasAccess {
@@ -112,9 +134,8 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 	// Status calculation
 	tradeStatus := "settled"
 	var clawbackDTO *dto.TradeClawbackDTO
-	if clawbackTx != nil {
-		absClawback := clawbackTx.RebateUsd.Abs()
-		if absClawback.GreaterThanOrEqual(trade.RebateUsd) {
+	if len(clawbacks) > 0 {
+		if recalled.GreaterThanOrEqual(trade.RebateUsd) {
 			tradeStatus = "fullClawback"
 		} else {
 			tradeStatus = "partialClawback"
@@ -122,27 +143,26 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 
 		ratePct := decimal.Zero
 		if !trade.RebateUsd.IsZero() {
-			ratePct = absClawback.Div(trade.RebateUsd).Mul(decimal.NewFromInt(100)).Round(2)
+			ratePct = recalled.Div(trade.RebateUsd).Mul(decimal.NewFromInt(100)).Round(2)
 		}
 
+		latest := clawbacks[len(clawbacks)-1]
 		clawbackDTO = &dto.TradeClawbackDTO{
 			RatePercent: ratePct,
-			Amount:      absClawback,
-			Reason:      "Trade adjustment",
-			Reference:   clawbackTx.ExternalTransactionID,
-			At:          clawbackTx.CloseTime,
+			Amount:      recalled,
+			Reference:   latest.ExternalTransactionID,
+			At:          latest.CloseTime,
 		}
 	}
 
-	// Split rates
-	r1Rate := decimal.NewFromInt(70)
-	r2Rate := decimal.NewFromInt(40)
+	// Rates stay nil when the trade was not split.
+	var r1Rate, r2Rate *decimal.Decimal
 	for _, c := range commissions {
 		if c.R1Used != nil {
-			r1Rate = *c.R1Used
+			r1Rate = c.R1Used
 		}
 		if c.R2Used != nil {
-			r2Rate = *c.R2Used
+			r2Rate = c.R2Used
 		}
 	}
 
@@ -190,11 +210,9 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 	}
 
 	// Add clawback breakdown to recipients
-	if len(clawbackComms) > 0 {
-		for _, cc := range clawbackComms {
-			if r, ok := recipientsMap[cc.BeneficiaryTenantUserID]; ok {
-				r.Clawback = cc.CommissionAmount.Abs()
-			}
+	for _, cc := range clawbackComms {
+		if r, ok := recipientsMap[cc.BeneficiaryTenantUserID]; ok {
+			r.Clawback = r.Clawback.Add(cc.CommissionAmount.Abs())
 		}
 	}
 
@@ -208,13 +226,9 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 		}
 	}
 
-	brokerName := os.Getenv("BROKER_NAME")
-	if brokerName == "" {
-		brokerName = "Zentrix Exchange"
-	}
-	brokerURL := os.Getenv("BROKER_URL")
-	if brokerURL == "" {
-		brokerURL = "https://zentrix.exchange"
+	_, brokerName, err := s.txRepo.GetBroker(ctx, trade.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("find broker: %w", err)
 	}
 
 	resp := &dto.TradeDetailResponse{
@@ -224,8 +238,7 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 		Volume:      trade.Lots,
 		MT5Account:  mt5Account,
 		Broker:      brokerName,
-		BrokerURL:   brokerURL,
-		Currency:    trade.RebateCurrency,
+		Currency:    contracts.CurrencyUSD, // every amount here is already converted
 		Status:      tradeStatus,
 		ClosedAt:    trade.CloseTime,
 		StatementAt: trade.CloseTime,
@@ -235,7 +248,9 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 	switch scope {
 	case "exchange":
 		resp.Commission = &trade.RebateUsd
-		resp.SplitRates = &dto.SplitRatesDTO{R1: r1Rate, R2: r2Rate}
+		if r1Rate != nil {
+			resp.SplitRates = &dto.SplitRatesDTO{R1: r1Rate, R2: r2Rate}
+		}
 		resp.Recipients = orderedRecipients
 	case "branch":
 		// Only F1 and F2
@@ -249,8 +264,16 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 				branchRecipients = append(branchRecipients, r)
 			}
 		}
+		// A share of the gross rebate would give away the F0's cut.
+		for i := range branchRecipients {
+			r := &branchRecipients[i]
+			r.SharePercent = decimal.Zero
+			if !branchTotal.IsZero() {
+				r.SharePercent = r.Original.Div(branchTotal).Mul(decimal.NewFromInt(100)).Round(2)
+			}
+		}
 		resp.BranchAmount = &branchTotal
-		resp.TraderRate = &r2Rate
+		resp.TraderRate = r2Rate
 		resp.Recipients = branchRecipients
 		if clawbackDTO != nil {
 			clawbackDTO.Amount = branchClawback
@@ -268,10 +291,9 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 		resp.Rebate = &rebate
 		resp.RebateClawback = &rebateClawback
 
-		availableBal := decimal.Zero
-		acc, err := s.walletRepo.FindByTenantUser(ctx, tenantID, viewer.ID, "USD")
-		if err == nil && acc != nil {
-			availableBal = acc.AvailableBalance
+		availableBal, err := s.availableBalance(ctx, tenantID, viewer.ID)
+		if err != nil {
+			return nil, err
 		}
 		resp.BalanceAfterClawback = &availableBal
 		if clawbackDTO != nil {
@@ -304,21 +326,41 @@ func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTena
 		From:   query.From,
 		To:     query.To,
 	}
+	if viewer.Role == entity.RoleF1 && !isAdminViewer(ctx) {
+		filter.BranchViewer = &viewer.ID
+	}
 
 	rows, totalItems, err := s.txRepo.ListTradesFiltered(ctx, tenantID, scope.userIDs, scope.tenantWide, filter, limit, offset)
 	if err != nil {
 		return nil, response.Pagination{}, err
 	}
 
+	// Below F0 a viewer gets their branch's slices, and 0 while a trade has none; never the gross rebate.
+	showGross := scope.tenantWide || isAdminViewer(ctx)
+	var slices map[uuid.UUID]decimal.Decimal
+	if !showGross {
+		ids := make([]uuid.UUID, len(rows))
+		for i, row := range rows {
+			ids[i] = row.Transaction.ID
+		}
+		if slices, err = s.commRepo.SumSlices(ctx, ids, scope.userIDs); err != nil {
+			return nil, response.Pagination{}, fmt.Errorf("sum commission slices: %w", err)
+		}
+	}
+
 	items := make([]dto.TradeListItem, 0, len(rows))
 	for _, row := range rows {
 		tx := row.Transaction
+		rebate := slices[tx.ID]
+		if showGross {
+			rebate = tx.RebateUsd
+		}
 		items = append(items, dto.TradeListItem{
 			Ticket:               tx.ExternalTransactionID,
 			Symbol:               tx.Symbol,
 			Lots:                 tx.Lots,
 			Type:                 tx.Type,
-			RebateUSD:            tx.RebateUsd,
+			RebateUSD:            rebate,
 			Status:               tx.Status,
 			CloseTime:            tx.CloseTime,
 			TradingAccountNumber: row.TradingAccountNumber,
@@ -355,42 +397,44 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	}
 
 	// Available balance
-	availableBal := decimal.Zero
-	walletAcc, err := s.walletRepo.FindByTenantUser(ctx, tenantID, viewer.ID, "USD")
-	if err == nil && walletAcc != nil {
-		availableBal = walletAcc.AvailableBalance
+	availableBal, err := s.availableBalance(ctx, tenantID, viewer.ID)
+	if err != nil {
+		return nil, err
 	}
 
 	// Volume and clawbacks only from the viewer's own scope (user-spec §1)
-	recentTrades, _ := s.listScopedTrades(ctx, tenantID, scope, 100)
-	totalVol := decimal.Zero
-	for _, t := range recentTrades {
-		if t.Type == entity.TransactionTypeTrade {
-			totalVol = totalVol.Add(t.Lots)
-		}
+	recentTrades, err := s.listScopedTrades(ctx, tenantID, viewer.ID, scope, 100)
+	if err != nil {
+		return nil, fmt.Errorf("list recent trades: %w", err)
 	}
 
 	f1Count := 0
 	f2Count := 0
 	if viewer.Role == entity.RoleF0 {
-		f1Children, _ := s.tenantUserRepo.FindChildren(ctx, viewer.ID)
+		f1Children, err := s.tenantUserRepo.FindChildren(ctx, viewer.ID)
+		if err != nil {
+			return nil, fmt.Errorf("find F1s: %w", err)
+		}
 		f1Count = len(f1Children)
 		if f1Count > 0 {
 			f1IDs := make([]uuid.UUID, f1Count)
 			for i, f1 := range f1Children {
 				f1IDs[i] = f1.ID
 			}
-			f2Children, _ := s.tenantUserRepo.FindChildrenByParentIDs(ctx, f1IDs)
+			f2Children, err := s.tenantUserRepo.FindChildrenByParentIDs(ctx, f1IDs)
+			if err != nil {
+				return nil, fmt.Errorf("find F2s: %w", err)
+			}
 			f2Count = len(f2Children)
 		}
 	} else if viewer.Role == entity.RoleF1 {
-		f2Count = len(scope.userIDs) - 1
+		f2Count = len(scope.children)
 	}
 
 	actualProfit := availableBal
-	accumulatedCommission, _ := s.commRepo.GetAccumulatedCommission(ctx, tenantID, viewer.ID)
-	if accumulatedCommission.IsZero() {
-		accumulatedCommission = availableBal
+	accumulatedCommission, err := s.commRepo.GetAccumulatedCommission(ctx, tenantID, viewer.ID)
+	if err != nil {
+		return nil, fmt.Errorf("sum commission: %w", err)
 	}
 
 	// 30-day period volume & profit comparisons
@@ -398,44 +442,39 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	since30 := now.AddDate(0, 0, -30)
 	prevSince30 := now.AddDate(0, 0, -60)
 
-	curVol, _ := s.scopedVolumeSum(ctx, tenantID, scope, since30, now)
-	prevVol, _ := s.scopedVolumeSum(ctx, tenantID, scope, prevSince30, since30)
-	volChangePct := decimal.Zero
-	if prevVol.IsPositive() {
-		volChangePct = curVol.Sub(prevVol).Div(prevVol).Mul(decimal.NewFromInt(100)).Round(1)
-	} else if curVol.IsPositive() {
-		volChangePct = decimal.NewFromInt(100)
+	totalVol, err := s.scopedVolumeSum(ctx, tenantID, viewer.ID, scope, since30, now)
+	if err != nil {
+		return nil, fmt.Errorf("sum volume: %w", err)
 	}
-
-	curProfit, _ := s.commRepo.GetPeriodCommissionSum(ctx, tenantID, viewer.ID, since30, now)
-	prevProfit, _ := s.commRepo.GetPeriodCommissionSum(ctx, tenantID, viewer.ID, prevSince30, since30)
-	profitChangePct := decimal.Zero
-	if prevProfit.IsPositive() {
-		profitChangePct = curProfit.Sub(prevProfit).Div(prevProfit).Mul(decimal.NewFromInt(100)).Round(1)
-	} else if curProfit.IsPositive() {
-		profitChangePct = decimal.NewFromInt(100)
+	prevVol, err := s.scopedVolumeSum(ctx, tenantID, viewer.ID, scope, prevSince30, since30)
+	if err != nil {
+		return nil, fmt.Errorf("sum previous volume: %w", err)
+	}
+	curProfit, err := s.commRepo.GetPeriodCommissionSum(ctx, tenantID, viewer.ID, since30, now)
+	if err != nil {
+		return nil, fmt.Errorf("sum period commission: %w", err)
+	}
+	prevProfit, err := s.commRepo.GetPeriodCommissionSum(ctx, tenantID, viewer.ID, prevSince30, since30)
+	if err != nil {
+		return nil, fmt.Errorf("sum previous commission: %w", err)
 	}
 
 	metrics := dto.OverviewMetricsDTO{
 		TotalVolume:           totalVol,
-		TotalVolumeChangePct:  volChangePct,
+		TotalVolumeChangePct:  changePercent(totalVol, prevVol),
 		ActualProfit:          actualProfit,
-		ActualProfitChangePct: profitChangePct,
+		ActualProfitChangePct: changePercent(curProfit, prevProfit),
 		AccumulatedCommission: accumulatedCommission,
 		F1MembersCount:        f1Count,
 		F2MembersCount:        f2Count,
 		AvailableBalance:      availableBal,
 	}
 
-	brokerName := os.Getenv("BROKER_NAME")
-	if brokerName == "" {
-		brokerName = "Zentrix Exchange"
+	brokerCode, brokerName, err := s.txRepo.GetBroker(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("find broker: %w", err)
 	}
-	brokerCode := strings.ToLower(os.Getenv("BROKER_CODE"))
-	if brokerCode == "" {
-		brokerCode = "sim"
-	}
-	fillColor := fmt.Sprintf("var(--color-%s, var(--color-primary, #00FF7F))", brokerCode)
+	fillColor := fmt.Sprintf("var(--color-%s, var(--color-primary, #00FF7F))", strings.ToLower(brokerCode))
 
 	profitByExchange := []dto.ExchangeMetricItem{
 		{Name: brokerName, Value: decimal.NewFromInt(100), Fill: fillColor},
@@ -447,10 +486,16 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 
 	// 8-day time-series for chart
 	since := now.AddDate(0, 0, -7).Truncate(24 * time.Hour)
-	dailySums, _ := s.commRepo.GetDailyCommissionSums(ctx, tenantID, viewer.ID, since)
+	dailySums, err := s.commRepo.GetDailyCommissionSums(ctx, tenantID, viewer.ID, since)
+	if err != nil {
+		return nil, fmt.Errorf("sum daily commission: %w", err)
+	}
 
 	sincePrev := since.AddDate(0, -1, 0)
-	prevDailySums, _ := s.commRepo.GetDailyCommissionSums(ctx, tenantID, viewer.ID, sincePrev)
+	prevDailySums, err := s.commRepo.GetDailyCommissionSums(ctx, tenantID, viewer.ID, sincePrev)
+	if err != nil {
+		return nil, fmt.Errorf("sum previous daily commission: %w", err)
+	}
 
 	points := make([]dto.CommissionPointDTO, 8)
 	commTotal := decimal.Zero
@@ -482,13 +527,6 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 		}
 	}
 
-	changePct := decimal.Zero
-	if prevPointsTotal.IsPositive() {
-		changePct = commTotal.Sub(prevPointsTotal).Div(prevPointsTotal).Mul(decimal.NewFromInt(100)).Round(1)
-	} else if commTotal.IsPositive() {
-		changePct = decimal.NewFromInt(100)
-	}
-
 	avgPerDay := commTotal.Div(decimal.NewFromInt(8)).Round(2)
 	chartMax := decimal.NewFromInt(800)
 	if commTotal.GreaterThan(decimal.NewFromInt(2000)) {
@@ -498,7 +536,7 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	commSummary := &dto.CommissionSummaryDTO{
 		Total:     commTotal,
 		Currency:  "USD",
-		ChangePct: changePct,
+		ChangePct: changePercent(commTotal, prevPointsTotal),
 		Today:     todayTotal,
 		AvgPerDay: avgPerDay,
 		Points:    points,
@@ -511,20 +549,37 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	var actions []dto.ActionItemDTO
 
 	if viewer.Role == entity.RoleF0 {
-		topAgents, _ = s.commRepo.GetTopAgents(ctx, tenantID, viewer.ID)
-		split, _ = s.commRepo.GetCommissionSplitF0(ctx, tenantID)
+		topAgents, err = s.commRepo.GetTopAgents(ctx, tenantID, viewer.ID)
+		if err != nil {
+			return nil, fmt.Errorf("top agents: %w", err)
+		}
+		split, err = s.commRepo.GetCommissionSplitF0(ctx, tenantID)
+		if err != nil {
+			return nil, fmt.Errorf("commission split: %w", err)
+		}
 
-		unlinkedCount, _ := s.commRepo.GetUnlinkedCount(ctx, tenantID)
+		unlinkedCount, err := s.commRepo.GetUnlinkedCount(ctx, tenantID)
+		if err != nil {
+			return nil, fmt.Errorf("count unlinked: %w", err)
+		}
+		keepAll := entity.Hundred
 		actions = append(actions, dto.ActionItemDTO{
 			ID:      "unlinked",
 			Kind:    "unlinked",
 			Count:   unlinkedCount,
-			KeepPct: decimal.NewFromInt(100),
+			KeepPct: &keepAll,
 		})
 	} else if viewer.Role == entity.RoleF1 {
-		topTraders, _ = s.commRepo.GetTopTraders(ctx, tenantID, viewer.ID)
-		split, _ = s.commRepo.GetCommissionSplitF1(ctx, tenantID, viewer.ID)
+		topTraders, err = s.commRepo.GetTopTraders(ctx, tenantID, viewer.ID)
+		if err != nil {
+			return nil, fmt.Errorf("top traders: %w", err)
+		}
+		split, err = s.commRepo.GetCommissionSplitF1(ctx, tenantID, viewer.ID)
+		if err != nil {
+			return nil, fmt.Errorf("commission split: %w", err)
+		}
 
+		linkedNow := linkedInMonth(scope.children, now)
 		refCode := ""
 		if viewer.ReferralCode != nil {
 			refCode = *viewer.ReferralCode
@@ -533,7 +588,7 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 			ID:              "invite",
 			Kind:            "invite",
 			Code:            refCode,
-			LinkedThisMonth: len(topTraders),
+			LinkedThisMonth: &linkedNow,
 		})
 	}
 
@@ -542,7 +597,11 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 		if t.Type == entity.TransactionTypeClawback {
 			amt := t.RebateUsd
 			if !scope.tenantWide {
-				amt = s.scopedClawbackAmount(ctx, t.ID, viewer)
+				shares, err := s.commRepo.SumSlices(ctx, []uuid.UUID{t.ID}, scope.userIDs)
+				if err != nil {
+					return nil, fmt.Errorf("sum clawback shares: %w", err)
+				}
+				amt = shares[t.ID]
 			}
 			actions = append(actions, dto.ActionItemDTO{
 				ID:       "clawback-" + t.ExternalTransactionID,
@@ -550,7 +609,6 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 				Amount:   &amt,
 				Currency: "USD",
 				Ticket:   t.ExternalTransactionID,
-				Reason:   "scalping",
 			})
 			break
 		}
@@ -568,7 +626,44 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	}, nil
 }
 
-// findViewer loads the viewer and rejects a membership outside the requested tenant.
+// availableBalance is zero for a member who has no wallet account yet.
+func (s *tradeQueryService) availableBalance(ctx context.Context, tenantID, tenantUserID uuid.UUID) (decimal.Decimal, error) {
+	acc, err := s.walletRepo.FindByTenantUser(ctx, tenantID, tenantUserID, "USD")
+	if errors.Is(err, repository.ErrWalletNotFound) {
+		return decimal.Zero, nil
+	}
+	if err != nil {
+		return decimal.Zero, fmt.Errorf("find wallet: %w", err)
+	}
+	return acc.AvailableBalance, nil
+}
+
+// changePercent is nil when the previous period gives nothing to compare with.
+func changePercent(current, previous decimal.Decimal) *decimal.Decimal {
+	if !previous.IsPositive() {
+		return nil
+	}
+	pct := current.Sub(previous).Div(previous).Mul(entity.Hundred).Round(1)
+	return &pct
+}
+
+// vietnamTime has no daylight saving, so a fixed zone needs no zone database.
+var vietnamTime = time.FixedZone("Asia/Ho_Chi_Minh", 7*60*60)
+
+func linkedInMonth(members []*entity.TenantUser, now time.Time) (n int) {
+	year, month, _ := now.In(vietnamTime).Date()
+	for _, m := range members {
+		if m.LinkedAt == nil {
+			continue
+		}
+		if y, mon, _ := m.LinkedAt.In(vietnamTime).Date(); y == year && mon == month {
+			n++
+		}
+	}
+	return n
+}
+
+// findViewer loads the viewer; it rejects a membership of another tenant, and an inactive one unless an admin is reading.
 func (s *tradeQueryService) findViewer(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, error) {
 	viewer, err := s.tenantUserRepo.FindByID(ctx, viewerTenantUserID)
 	if err != nil {
@@ -577,6 +672,15 @@ func (s *tradeQueryService) findViewer(ctx context.Context, tenantID, viewerTena
 	if viewer.TenantID != tenantID {
 		return nil, ErrTradeAccessDenied
 	}
+	if !isAdminViewer(ctx) {
+		active, err := s.tenantUserRepo.IsActive(ctx, viewer.ID)
+		if err != nil {
+			return nil, fmt.Errorf("check viewer status: %w", err)
+		}
+		if !active {
+			return nil, ErrTradeAccessDenied
+		}
+	}
 	return viewer, nil
 }
 
@@ -584,6 +688,7 @@ func (s *tradeQueryService) findViewer(ctx context.Context, tenantID, viewerTena
 type tradeScope struct {
 	tenantWide bool
 	userIDs    []uuid.UUID
+	children   []*entity.TenantUser // an F1's own F2s
 }
 
 // resolveTradeScope applies user-spec §1: F0 whole tree, F1 self + own F2s, F2 own trades.
@@ -600,48 +705,35 @@ func (s *tradeQueryService) resolveTradeScope(ctx context.Context, viewer *entit
 		for _, c := range children {
 			ids = append(ids, c.ID)
 		}
-		return tradeScope{userIDs: ids}, nil
+		return tradeScope{userIDs: ids, children: children}, nil
 	case entity.RoleF2:
 		return tradeScope{userIDs: []uuid.UUID{viewer.ID}}, nil
 	}
 	return tradeScope{}, ErrTradeAccessDenied
 }
 
-func (s *tradeQueryService) listScopedTrades(ctx context.Context, tenantID uuid.UUID, scope tradeScope, limit int) ([]*entity.Transaction, error) {
+func (s *tradeQueryService) listScopedTrades(ctx context.Context, tenantID, viewerID uuid.UUID, scope tradeScope, limit int) ([]*entity.Transaction, error) {
 	switch {
 	case scope.tenantWide:
 		return s.txRepo.ListByTenant(ctx, tenantID, limit, 0)
 	case len(scope.userIDs) == 1:
 		return s.txRepo.ListByTenantUser(ctx, tenantID, scope.userIDs[0], limit, 0)
 	case len(scope.userIDs) > 1:
-		return s.txRepo.ListByDownlines(ctx, tenantID, scope.userIDs, limit, 0)
+		return s.txRepo.ListByDownlines(ctx, tenantID, viewerID, scope.userIDs, limit, 0)
 	}
 	return nil, nil
 }
 
-func (s *tradeQueryService) scopedVolumeSum(ctx context.Context, tenantID uuid.UUID, scope tradeScope, from, to time.Time) (decimal.Decimal, error) {
+func (s *tradeQueryService) scopedVolumeSum(ctx context.Context, tenantID, viewerID uuid.UUID, scope tradeScope, from, to time.Time) (decimal.Decimal, error) {
 	if scope.tenantWide {
 		return s.txRepo.GetPeriodVolumeSum(ctx, tenantID, from, to)
 	}
-	return s.txRepo.GetPeriodVolumeSumByUsers(ctx, tenantID, scope.userIDs, from, to)
+	return s.txRepo.GetPeriodVolumeSumByUsers(ctx, tenantID, viewerID, scope.userIDs, from, to)
 }
 
-// scopedClawbackAmount is the viewer's share of a clawback: F1 the branch slices, F2 its own slice.
-func (s *tradeQueryService) scopedClawbackAmount(ctx context.Context, clawbackTxID uuid.UUID, viewer *entity.TenantUser) decimal.Decimal {
-	slices, err := s.commRepo.FindByTransactionID(ctx, clawbackTxID)
-	if err != nil {
-		return decimal.Zero
-	}
-	total := decimal.Zero
-	for _, c := range slices {
-		switch {
-		case viewer.Role == entity.RoleF1 && c.Role != entity.RoleF0:
-			total = total.Add(c.CommissionAmount)
-		case viewer.Role == entity.RoleF2 && c.BeneficiaryTenantUserID == viewer.ID:
-			total = total.Add(c.CommissionAmount)
-		}
-	}
-	return total
+// closedSinceLink applies user-spec §2: whole seconds, as in calculateTradeSplit.
+func closedSinceLink(trade *entity.Transaction, trader *entity.TenantUser) bool {
+	return trader.LinkedAt != nil && !trade.CloseTime.Before(trader.LinkedAt.Truncate(time.Second))
 }
 
 func formatNameHelper(fullName string) (shortName string, initials string) {
@@ -651,8 +743,14 @@ func formatNameHelper(fullName string) (shortName string, initials string) {
 	}
 	shortName = parts[len(parts)-1]
 	if len(parts) == 1 {
-		return shortName, strings.ToUpper(parts[0][:1])
+		return shortName, strings.ToUpper(firstRune(parts[0]))
 	}
-	initials = strings.ToUpper(parts[0][:1] + parts[len(parts)-1][:1])
+	initials = strings.ToUpper(firstRune(parts[0]) + firstRune(parts[len(parts)-1]))
 	return shortName, initials
+}
+
+// firstRune keeps letters such as "Đ" whole.
+func firstRune(s string) string {
+	r, _ := utf8.DecodeRuneInString(s)
+	return string(r)
 }

@@ -42,6 +42,10 @@ func (r *spyInboxRepo) MarkAsRead(_ context.Context, tenantID, tenantUserID, id 
 	return nil
 }
 
+func (r *spyInboxRepo) ReceivedAmount(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (string, error) {
+	return "", nil
+}
+
 func (r *spyInboxRepo) MarkAllAsRead(_ context.Context, tenantID, tenantUserID uuid.UUID) error {
 	r.record(inboxCall{op: "read-all", tenantID: tenantID, tenantUser: tenantUserID})
 	return nil

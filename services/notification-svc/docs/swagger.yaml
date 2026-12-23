@@ -4,10 +4,16 @@ definitions:
     enum:
     - EMAIL
     - TELEGRAM
+    - DISCORD
+    - WEBHOOK
+    - ADMIN_ALERT
     type: string
     x-enum-varnames:
     - ChannelEmail
     - ChannelTelegram
+    - ChannelDiscord
+    - ChannelWebhook
+    - ChannelAdminAlert
   contracts.TemplateID:
     enum:
     - WALLET_OTP
@@ -104,15 +110,28 @@ definitions:
         example: WALLET_OTP
         type: string
     type: object
+  response.FieldError:
+    properties:
+      field:
+        type: string
+      message:
+        type: string
+    type: object
   response.ResponseModel:
     properties:
       data: {}
       error:
         type: string
+      errors:
+        items:
+          $ref: '#/definitions/response.FieldError'
+        type: array
       message:
         type: string
       status_code:
         type: integer
+      success:
+        type: boolean
     type: object
 info:
   contact: {}

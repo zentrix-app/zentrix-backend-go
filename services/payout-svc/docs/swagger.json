@@ -86,6 +86,12 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "403": {
+                        "description": "Access to every tenant required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "500": {
                         "description": "Internal server error",
                         "schema": {
@@ -147,6 +153,12 @@
                     },
                     "401": {
                         "description": "Authentication required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -223,8 +235,15 @@
                 "broadcast_at": {
                     "type": "string"
                 },
+                "chain_id": {
+                    "type": "integer"
+                },
                 "confirmed_block": {
                     "type": "integer"
+                },
+                "expires_at": {
+                    "description": "ExpiresAt is the deadline signed into the transfer; nil when unsigned or signed before it was recorded.",
+                    "type": "string"
                 },
                 "failure_reason": {
                     "type": "string"
@@ -256,7 +275,22 @@
                 "updated_at": {
                     "type": "string"
                 },
+                "vault_address": {
+                    "description": "VaultAddress and ChainID are what the transfer was signed for; empty when unsigned or signed before they were recorded.",
+                    "type": "string"
+                },
                 "withdrawal_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "response.FieldError": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string"
+                },
+                "message": {
                     "type": "string"
                 }
             }
@@ -264,15 +298,28 @@
         "response.ResponseModel": {
             "type": "object",
             "properties": {
+                "code": {
+                    "description": "Code is a stable, machine-readable reason; only some refusals have one.",
+                    "type": "string"
+                },
                 "data": {},
                 "error": {
                     "type": "string"
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/response.FieldError"
+                    }
                 },
                 "message": {
                     "type": "string"
                 },
                 "status_code": {
                     "type": "integer"
+                },
+                "success": {
+                    "type": "boolean"
                 }
             }
         }

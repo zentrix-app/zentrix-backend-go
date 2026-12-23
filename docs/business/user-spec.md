@@ -22,13 +22,15 @@ Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.**
 | **F1**  | Đại lý cấp 1  | Chỉ nhánh của mình (F1 → F2). Không thấy gì về F0    | Đặt % chia cho các F2        |
 | **F2**  | Trader        | Không xem cây. Chỉ thấy volume (lot) và lịch sử của mình   | Nhập mã giới thiệu của F1    |
 
+Tiền của một lệnh: F0 thấy hoa hồng sàn (P), F1 chỉ thấy phần của nhánh mình (F1 + F2), F2 chỉ thấy phần của mình. Volume và danh sách lệnh F1 xem chỉ gồm lệnh của F2 đóng **từ lúc liên kết**.
+
 ---
 
 ## 2. Cây giới thiệu
 
 **Cây có tối đa 3 tầng và được tạo như sau:**
 
-1. **F0** do Admin tạo, mỗi F0 thuộc một sàn.
+1. **F0** do Admin tạo, mỗi F0 thuộc một sàn. **(mới)** Chỉ `SUPER_ADMIN` được chọn F0, từ người đã đăng nhập sàn đó hoặc tạo trước cho người chưa đăng nhập.
 2. **F1** nhập mã giới thiệu của F0 để vào cây.
 3. **F2** nhập mã giới thiệu của F1 để vào cây.
 
@@ -183,6 +185,13 @@ Sàn forex có thể **thu hồi hoa hồng** của lệnh đã trả trước �
 3. User nhập đúng OTP → ví chuyển sang **ACTIVE**.
 4. Nhập sai **quá 5 lần** → OTP bị hủy, phải xin mã mới.
 
+**(mới) Giới hạn OTP**, tính chung mọi địa chỉ ví của một user trên một sàn:
+
+- Hai mã cách nhau ít nhất **1 phút**, tối đa **10 mã trong 24 giờ**.
+- Nhập sai tổng cộng **10 lần trong 24 giờ** → không xin mã và không xác thực được nữa cho tới khi các lần sai cũ quá 24 giờ.
+- Ví đã ACTIVE vẫn dùng và rút tiền bình thường, kể cả khi xin mã lại cho chính ví đó.
+- Chỉ chính user làm được các bước này, admin không làm thay.
+
 ---
 
 ## 6. Rút tiền
@@ -199,28 +208,53 @@ Sàn forex có thể **thu hồi hoa hồng** của lệnh đã trả trước �
 - Phí cố định **0.2 USDT**, trừ vào số tiền rút. User thực nhận = số tiền rút − 0.2.
 - **(mới)** Phí gas thực tế cao hay thấp hơn 0.2 USDT thì **nền tảng** chịu hoặc hưởng phần chênh lệch. User không bị ảnh hưởng.
 - Rút tối thiểu **10 USDT**.
+- **(mới)** Rút tối đa mỗi lệnh = số **nhỏ hơn** giữa cấu hình ví (`WITHDRAWAL_MAX_AMOUNT`) và hạn mức đang có hiệu lực của vault trên chain. Lệnh vượt mức bị từ chối ngay, không giữ tiền.
 
 **Vòng đời một lệnh rút W:**
 
 | Bước                    | Điều kiện / Sự kiện                                                       | Số dư thay đổi                          |
 | :---------------------- | :------------------------------------------------------------------------ | :-------------------------------------- |
 | 1. Tạo lệnh             | W ≤ Khả dụng, ví đang ACTIVE, Khả dụng không âm                           | Khả dụng − W, Đang xử lý + W            |
+| 1b. Chờ duyệt           | **(mới)** W + các lệnh khác trong 24 giờ qua > ngưỡng duyệt (mặc định **100 USDT**, `0` = tắt) | Không đổi (vẫn Đang xử lý)              |
 | 2. Đã gửi lên chain     | Giao dịch được gửi đi, có txHash                                          | Không đổi (vẫn Đang xử lý)              |
 | 3. Thành công           | **(mới)** Giao dịch được xác nhận trên chain, đủ **15 block**             | Đang xử lý − W, Đã rút + W              |
 | 4. Thất bại             | **(mới)** Chỉ khi **chắc chắn** tiền chưa đi (xem bên dưới)               | Đang xử lý − W, Khả dụng + W (hoàn lại) |
+
+**(mới) Duyệt lệnh lớn.**
+
+- Ngưỡng tính theo **tổng của user trên sàn đó trong 24 giờ qua**, gồm cả lệnh tự động, để chia nhỏ lệnh không tránh được duyệt. Không cộng lệnh thất bại và lệnh Admin đã duyệt.
+- Lệnh chờ duyệt đã giữ tiền nhưng **chưa gửi đi đâu**. Admin duyệt thì lệnh mới được gửi, và chỉ gửi **một lần**. Admin từ chối (phải có lý do) thì hoàn đủ tiền.
+- Lúc duyệt kiểm tra lại: hạn mức hiện tại, tính năng rút tiền đang bật, thành viên, user và sàn đều đang hoạt động, ví không bị khóa, Khả dụng không âm. Không đạt thì chưa duyệt được, nhưng vẫn từ chối được.
+- Chỉ `SUPER_ADMIN` được làm thay thành viên (tạo lệnh rút, đặt rút tự động, gắn mã giới thiệu, đặt R1/R2), có ghi nhật ký. Admin đã tạo lệnh rút thay thành viên, hoặc là người lưu cài đặt rút tự động đã sinh ra lệnh, thì **không được tự duyệt** lệnh đó.
+- Khác với "chưa rõ kết quả" bên dưới: loại đó có thể tiền **đã** đi.
+
+**(mới) Khóa ví.** Admin khóa ví kèm lý do. Ví khóa không tạo được lệnh rút mới (kể cả tự động) và không duyệt được lệnh đang chờ, nhưng vẫn nhận hoa hồng và thu hồi. Lệnh đã gửi đi chạy tiếp bình thường.
+
+**(mới) Điều chỉnh số dư.** Chỉ `SUPER_ADMIN`, phải có lý do, mỗi lần một dòng sổ cái. Điều chỉnh trừ không được làm Khả dụng âm.
+
+**(mới) Tự động rút.** User đặt ngưỡng; khi Khả dụng đạt ngưỡng và không có lệnh nào đang chạy, hệ thống tạo lệnh với số tiền = Khả dụng, tối đa bằng hạn mức mỗi lệnh.
+
+- Qua đúng các kiểm tra của lệnh tay, gồm cả ngưỡng duyệt. Tối đa **một lệnh tự động mỗi người mỗi ngày (UTC)**.
+- Lỗi thì lưu lý do cho user xem, không thử lại trong ngày, trừ khi user lưu lại cài đặt.
+- Tắt mặc định cho toàn hệ thống (cờ `auto_withdraw`).
 
 **(mới) Chỉ hoàn tiền khi chắc chắn tiền chưa đi.**
 
 Có txHash **chưa** có nghĩa là thành công, và mất kết nối **chưa** có nghĩa là thất bại. Giao dịch có thể vẫn thành công vài phút sau. Nếu đã lỡ hoàn tiền thì user nhận tiền **2 lần**.
 
 - ✅ **Được hoàn tiền** khi:
-  - Lỗi xảy ra **trước khi** gửi lên chain (chưa có txHash).
-  - Chain xác nhận giao dịch **thất bại** (BscScan báo *Fail*).
-- ⛔ **Không được hoàn tiền** khi chưa rõ kết quả: hết thời gian chờ, mất kết nối, chưa thấy giao dịch trên chain…
+  - Lỗi xảy ra **trước khi** ký giao dịch (chưa có txHash).
+  - Chain xác nhận giao dịch **thất bại** (BscScan báo *Fail*), và vault xác nhận chưa trả lệnh này.
+  - **(mới)** Giao dịch đã **quá hạn chót** (1 giờ sau khi ký) và vault xác nhận chưa trả lệnh này. Hệ thống tự hoàn tiền.
+  - **(mới)** "Vault" là vault đã ký cho lệnh, kể cả khi hệ thống đã đổi sang vault khác. Không biết vault đó, hoặc vault ở chain khác, thì không tự hoàn tiền mà chuyển Admin kiểm tra.
+- ⛔ **Không được hoàn tiền** khi chưa rõ kết quả: hết thời gian chờ, mất kết nối, chưa thấy giao dịch trên chain, **(mới)** node báo từ chối giao dịch đã ký…
   - Lệnh giữ nguyên **Đang xử lý**, hệ thống tự kiểm tra lại theo txHash.
   - Sau **2 giờ** vẫn chưa rõ → chuyển cho Admin kiểm tra thủ công rồi mới quyết định thành công hay hoàn tiền.
+  - **(mới)** Khi Admin xác nhận thành công, hệ thống kiểm tra mã giao dịch: phải thành công trên chain và trả đúng lệnh này, đúng ví nhận, đúng số tiền; không đúng hoặc không đọc được blockchain thì chặn.
+  - **(mới)** Khi Admin hoàn tiền, hệ thống tự kiểm tra blockchain: đã thành công hoặc vẫn có thể thành công thì chặn; không đọc được blockchain cũng chặn.
+  - **(mới)** Chỉ `SUPER_ADMIN` được bỏ qua kiểm tra (có ghi nhật ký), và không bao giờ khi kết quả đã rõ (đã trả thì không hoàn, đã thất bại thì không xác nhận) hoặc khi giao dịch vẫn còn có thể thành công.
 
-> **Ví dụ:** rút W = 400 USDT. Ban đầu: Khả dụng = 1,000, Đang xử lý = 0, Đã rút = 500.
+> **Ví dụ** (giả sử hạn mức mỗi lệnh đủ lớn và lệnh đã được duyệt)**:** rút W = 400 USDT. Ban đầu: Khả dụng = 1,000, Đang xử lý = 0, Đã rút = 500.
 >
 > - **Tạo lệnh:** Khả dụng = **600**, Đang xử lý = **400**. User sẽ nhận **399.8** USDT.
 > - **Nếu thành công:** Đang xử lý = **0**, Đã rút = **900** (500 + 400).
@@ -255,6 +289,7 @@ Có txHash **chưa** có nghĩa là thành công, và mất kết nối **chưa*
 - ❌ **Báo lỗi khi:**
   - Địa chỉ ví sai định dạng.
   - Nhập sai OTP quá 5 lần → hủy OTP.
+  - **(mới)** Vượt giới hạn OTP ở mục 5 → báo đợi rồi thử lại.
 - ⚠️ **Trường hợp đặc biệt:** OTP quá 15 phút → báo *"Mã đã hết hạn, bấm để nhận mã mới"*.
 
 ### Rút tiền
@@ -265,7 +300,12 @@ Có txHash **chưa** có nghĩa là thành công, và mất kết nối **chưa*
   - W nhỏ hơn 10 USDT.
   - Ví chưa ACTIVE.
   - **(mới)** Số dư khả dụng đang âm.
+  - **(mới)** W vượt hạn mức mỗi lệnh.
+  - **(mới)** Ví đang bị khóa, hoặc tính năng rút tiền đang tắt.
 - ⚠️ **Trường hợp đặc biệt:**
+  - **(mới)** Tổng 24 giờ (gồm W) lớn hơn ngưỡng duyệt → giữ tiền, chờ Admin duyệt hoặc từ chối.
+  - **(mới)** Hai Admin cùng duyệt, hoặc một người duyệt một người từ chối → chỉ thao tác đầu tiên có hiệu lực.
+  - **(mới)** Admin duyệt lệnh do chính mình tạo thay thành viên → từ chối, cần Admin khác.
   - User bấm rút 2 lần liên tiếp → khóa bản ghi trong DB, chỉ tạo 1 lệnh.
   - **(mới)** Chain báo giao dịch thất bại, hoặc lỗi trước khi gửi → hoàn lại vào số dư khả dụng.
   - **(mới)** Chưa rõ kết quả (mất kết nối, hết thời gian chờ) → **không hoàn**, giữ Đang xử lý và kiểm tra lại. Quá 2 giờ → Admin xử lý.

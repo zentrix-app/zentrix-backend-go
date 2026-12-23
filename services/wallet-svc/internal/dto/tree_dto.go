@@ -1,5 +1,36 @@
 package dto
 
+import (
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+)
+
+// MemberResponse is a tree node as members see it: no tree path, and a parent only on nodes below the viewer.
+type MemberResponse struct {
+	ID                 uuid.UUID        `json:"id"`
+	TenantID           uuid.UUID        `json:"tenant_id"`
+	UserID             uint64           `json:"user_id"`
+	ExternalUserUUID   string           `json:"external_user_uuid"`
+	Role               string           `json:"role"`
+	ReferralCode       *string          `json:"referral_code,omitempty"`
+	ParentTenantUserID *uuid.UUID       `json:"parent_tenant_user_id,omitempty"`
+	LinkedAt           *time.Time       `json:"linked_at,omitempty"`
+	Status             string           `json:"status"`
+	CreatedAt          time.Time        `json:"created_at"`
+	UpdatedAt          time.Time        `json:"updated_at"`
+	UserName           string           `json:"user_name,omitempty"`
+	UserEmail          string           `json:"user_email,omitempty"`
+	AccountNumber      string           `json:"account_number,omitempty"`
+	RebateRate         *decimal.Decimal `json:"rebate_rate,omitempty"`
+	TotalLots          decimal.Decimal  `json:"total_lots"`
+	TotalCommission    decimal.Decimal  `json:"total_commission"`
+	// BranchRebate and ViewerCommission are set only on nodes shown to their F0.
+	BranchRebate     *decimal.Decimal `json:"branch_rebate,omitempty"`
+	ViewerCommission *decimal.Decimal `json:"viewer_commission,omitempty"`
+}
+
 // CreateF0Request represents the payload to register a top-level IB (F0).
 type CreateF0Request struct {
 	TenantID     string `json:"tenant_id" example:"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"`
@@ -24,10 +55,9 @@ type LinkReferralRequest struct {
 
 // TreeMeResponse is the caller's own placement in the tenant affiliate tree.
 type TreeMeResponse struct {
-	TenantID           string  `json:"tenant_id" example:"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"`
-	TenantUserID       string  `json:"tenant_user_id" example:"c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2"`
-	Role               string  `json:"role" enums:"F0,F1,F2" example:"F1"`
-	ReferralCode       *string `json:"referral_code" example:"REF-C2D3E4F5"`
-	ParentTenantUserID *string `json:"parent_tenant_user_id" example:"a1b2c3d4-e5f6-a7b8-c9d0-e1f2a3b4c5d6"`
-	LinkedAt           *string `json:"linked_at" example:"2026-10-24T09:30:00Z"`
+	TenantID     string  `json:"tenant_id" example:"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"`
+	TenantUserID string  `json:"tenant_user_id" example:"c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2"`
+	Role         string  `json:"role" enums:"F0,F1,F2" example:"F1"`
+	ReferralCode *string `json:"referral_code" example:"REF-C2D3E4F5"`
+	LinkedAt     *string `json:"linked_at" example:"2026-10-24T09:30:00Z"`
 }

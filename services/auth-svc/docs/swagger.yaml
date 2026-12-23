@@ -1,5 +1,37 @@
 basePath: /api/v1
 definitions:
+  dto.AdminAccount:
+    properties:
+      all_tenants:
+        type: boolean
+      email:
+        type: string
+      id:
+        type: string
+      last_login_at:
+        type: string
+      name:
+        type: string
+      role:
+        type: string
+      status:
+        type: string
+      tenant_ids:
+        items:
+          type: string
+        type: array
+      two_factor_enabled:
+        type: boolean
+    type: object
+  dto.AdminCredentialsResponse:
+    properties:
+      admin:
+        $ref: '#/definitions/dto.AdminAccount'
+      temporary_password:
+        type: string
+      totp_uri:
+        type: string
+    type: object
   dto.AdminLoginRequest:
     properties:
       email:
@@ -20,6 +52,74 @@ definitions:
       status:
         example: up
         type: string
+    type: object
+  dto.ChangePasswordRequest:
+    properties:
+      current_password:
+        type: string
+      new_password:
+        type: string
+      totp_code:
+        type: string
+    type: object
+  dto.ConnectionStatement:
+    properties:
+      has_token:
+        type: boolean
+      url:
+        type: string
+    type: object
+  dto.ConnectionWebhook:
+    properties:
+      has_secret:
+        type: boolean
+      url_path:
+        type: string
+    type: object
+  dto.CreateAdminRequest:
+    properties:
+      all_tenants:
+        type: boolean
+      email:
+        type: string
+      name:
+        type: string
+      role:
+        type: string
+      tenant_ids:
+        items:
+          type: string
+        type: array
+    type: object
+  dto.CreateTenantRequest:
+    properties:
+      code:
+        type: string
+      name:
+        type: string
+      sso_client_id:
+        type: string
+      sso_client_secret:
+        type: string
+      sso_issuer:
+        type: string
+    type: object
+  dto.CurrentAdminResponse:
+    properties:
+      all_tenants:
+        type: boolean
+      email:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+      role:
+        type: string
+      tenant_ids:
+        items:
+          type: string
+        type: array
     type: object
   dto.LoginRequest:
     properties:
@@ -59,6 +159,10 @@ definitions:
     properties:
       code:
         type: string
+      iss:
+        description: Iss is the iss query parameter of the callback, when the broker
+          sent one (RFC 9207).
+        type: string
       login_ticket:
         type: string
       state:
@@ -71,15 +175,109 @@ definitions:
     - state
     - tenant_code
     type: object
+  dto.TenantConnectionResponse:
+    properties:
+      enabled:
+        type: boolean
+      sso:
+        $ref: '#/definitions/dto.TenantSSO'
+      statement:
+        $ref: '#/definitions/dto.ConnectionStatement'
+      updated_at:
+        type: string
+      webhook:
+        $ref: '#/definitions/dto.ConnectionWebhook'
+    type: object
+  dto.TenantResponse:
+    properties:
+      code:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+      sso:
+        $ref: '#/definitions/dto.TenantSSO'
+      status:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  dto.TenantSSO:
+    properties:
+      client_id:
+        type: string
+      has_secret:
+        type: boolean
+      issuer:
+        type: string
+    type: object
+  dto.UpdateAdminRequest:
+    properties:
+      all_tenants:
+        type: boolean
+      name:
+        type: string
+      role:
+        type: string
+      status:
+        type: string
+      tenant_ids:
+        items:
+          type: string
+        type: array
+    type: object
+  dto.UpdateConnectionRequest:
+    properties:
+      enabled:
+        type: boolean
+      statement_token:
+        type: string
+      statement_url:
+        type: string
+    type: object
+  dto.UpdateTenantRequest:
+    properties:
+      name:
+        type: string
+      sso_client_id:
+        type: string
+      sso_client_secret:
+        type: string
+      sso_issuer:
+        type: string
+      status:
+        type: string
+    type: object
+  dto.WebhookSecretResponse:
+    properties:
+      webhook_secret:
+        type: string
+    type: object
+  response.FieldError:
+    properties:
+      field:
+        type: string
+      message:
+        type: string
+    type: object
   response.ResponseModel:
     properties:
       data: {}
       error:
         type: string
+      errors:
+        items:
+          $ref: '#/definitions/response.FieldError'
+        type: array
       message:
         type: string
       status_code:
         type: integer
+      success:
+        type: boolean
     type: object
 info:
   contact: {}
@@ -102,6 +300,131 @@ paths:
       summary: JSON Web Key Set
       tags:
       - System
+  /auth/admin/admins:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/dto.AdminAccount'
+                  type: array
+              type: object
+      security:
+      - BearerAuth: []
+      summary: List admins (SUPER_ADMIN)
+      tags:
+      - Admin
+    post:
+      consumes:
+      - application/json
+      description: temporary_password and totp_uri are returned only once.
+      parameters:
+      - description: Admin
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.CreateAdminRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.AdminCredentialsResponse'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Create an admin (SUPER_ADMIN)
+      tags:
+      - Admin
+  /auth/admin/admins/{id}:
+    patch:
+      consumes:
+      - application/json
+      description: Only the fields present change. Disabling ends the admin's sessions.
+      parameters:
+      - description: Admin ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Changes
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.UpdateAdminRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.AdminAccount'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Update an admin (SUPER_ADMIN)
+      tags:
+      - Admin
+  /auth/admin/admins/{id}/reset-credentials:
+    post:
+      description: Returned only once; every session of that admin ends.
+      parameters:
+      - description: Admin ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.AdminCredentialsResponse'
+              type: object
+        "422":
+          description: Own account
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Reset an admin's password and TOTP (SUPER_ADMIN)
+      tags:
+      - Admin
   /auth/admin/login:
     post:
       consumes:
@@ -130,9 +453,247 @@ paths:
           description: Unauthorized
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "429":
+          description: Too many failed attempts, see Retry-After
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       summary: Internal Admin Login with 2FA
       tags:
       - Auth
+  /auth/admin/me:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.CurrentAdminResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Current admin
+      tags:
+      - Admin
+  /auth/admin/me/password:
+    post:
+      consumes:
+      - application/json
+      description: Needs the current password and an unused TOTP code (401 when wrong).
+        Every session of the caller ends, so log in again.
+      parameters:
+      - description: Passwords and TOTP code
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.ChangePasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "429":
+          description: Too many failed attempts, see Retry-After
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Change own password
+      tags:
+      - Admin
+  /auth/admin/tenants:
+    post:
+      consumes:
+      - application/json
+      description: The tenant starts SUSPENDED.
+      parameters:
+      - description: Tenant
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.CreateTenantRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.TenantResponse'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Create a tenant (SUPER_ADMIN)
+      tags:
+      - Admin
+  /auth/admin/tenants/{id}:
+    patch:
+      consumes:
+      - application/json
+      description: Only the fields present change. ACTIVE needs sso_issuer and sso_client_id.
+        A new sso_issuer needs sso_client_secret when one is stored.
+      parameters:
+      - description: Tenant ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Changes
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.UpdateTenantRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.TenantResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: sso_issuer cannot change while the tenant has members
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Update a tenant (SUPER_ADMIN)
+      tags:
+      - Admin
+  /auth/admin/tenants/{id}/connection:
+    get:
+      parameters:
+      - description: Tenant ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.TenantConnectionResponse'
+              type: object
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Broker connection of a tenant
+      tags:
+      - Admin
+    put:
+      consumes:
+      - application/json
+      description: Only the fields present change; an empty string clears the value.
+        A new statement_url origin needs statement_token when one is stored; clearing
+        the URL clears the token.
+      parameters:
+      - description: Tenant ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Changes
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.UpdateConnectionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.TenantConnectionResponse'
+              type: object
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Update the statement source of a tenant (SUPER_ADMIN)
+      tags:
+      - Admin
+  /auth/admin/tenants/{id}/connection/webhook-secret:
+    post:
+      description: The secret is returned only once and replaces the old one at once.
+      parameters:
+      - description: Tenant ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.WebhookSecretResponse'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Generate a new webhook secret (SUPER_ADMIN)
+      tags:
+      - Admin
   /auth/login:
     post:
       consumes:
@@ -232,6 +793,10 @@ paths:
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: Active brokers share the callback address
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       summary: Start Broker SSO / OIDC Login
       tags:
       - Auth
@@ -261,6 +826,10 @@ paths:
             $ref: '#/definitions/response.ResponseModel'
         "401":
           description: SSO verification failed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: Active brokers share the callback address
           schema:
             $ref: '#/definitions/response.ResponseModel'
       summary: Complete Broker SSO / OIDC Login

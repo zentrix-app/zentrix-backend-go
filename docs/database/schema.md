@@ -24,6 +24,7 @@ Mỗi sàn là một "tenant". Cây đại lý, giao kèo, ví đều tách riê
 | SsoIssuer          | VARCHAR(255) | Địa chỉ SSO của sàn (OIDC issuer)                           | `https://sso.exness.com`       |
 | SsoClientId        | VARCHAR(255) | Client ID sàn cấp cho Zentrix                               | `zentrix-prod`                 |
 | SsoClientSecretEnc | TEXT         | Client secret đã **mã hóa** (không bao giờ lưu bản rõ)      | `v1:Q2l3Zk…`                   |
+| SessionsRevokedAt  | TIMESTAMPTZ  | Refresh token của thành viên phát hành tới giây này bị từ chối; ghi khi đổi issuer hoặc client id | `null` |
 | CreatedAt          | TIMESTAMPTZ  | Lúc tạo                                                     | `2026-10-01 00:00`             |
 
 ---
@@ -57,6 +58,21 @@ Người vận hành Zentrix. Đăng nhập riêng (email + mật khẩu + 2FA),
 | Role          | VARCHAR(24)  | `SUPER_ADMIN` / `OPERATOR`               | `OPERATOR`            |
 | Status        | VARCHAR(24)  | `ACTIVE` / `DISABLED`                    | `ACTIVE`              |
 | LastLoginAt   | TIMESTAMPTZ  | Lần đăng nhập gần nhất                   | `2026-10-24 07:00`    |
+| Name          | VARCHAR(120) | Tên hiển thị (trống với admin cũ)        | `Nguyễn Vận Hành`     |
+| AllTenants    | BOOLEAN      | OPERATOR được xem mọi sàn. Admin có trước migration `000007` là `true`, admin mới mặc định `false` | `false` |
+| SessionsRevokedAt | TIMESTAMPTZ | Mốc thu hồi phiên gần nhất, trống nếu chưa từng thu hồi | `null` |
+
+- `SUPER_ADMIN` luôn có quyền trên mọi sàn, không phụ thuộc `AllTenants`. Quyền đọc từ database ở mỗi request.
+- Cấp lại mật khẩu/2FA, tự đổi mật khẩu hoặc khóa admin sẽ ghi `SessionsRevokedAt` trong cùng transaction. Mọi token admin phát hành trong hoặc trước giây đó bị từ chối ở mọi module, kể cả làm mới token.
+
+### 3b. AdminTenantScope – Sàn được giao cho OPERATOR
+
+| Field    | Kiểu | Ý nghĩa                                   | Ví dụ      |
+| :------- | :--- | :---------------------------------------- | :--------- |
+| AdminId  | UUID | Admin (khóa chính cùng `TenantId`)        | `adm-01`   |
+| TenantId | UUID | Sàn được giao                             | `t-exness` |
+
+Chỉ dùng khi `AllTenants = false`; bật `AllTenants` thì các dòng này bị xóa.
 
 ---
 
@@ -70,6 +86,7 @@ Bảng trung tâm. Một dòng = một người trên một sàn, cho biết ng�
 | TenantId           | UUID         | Thuộc sàn nào                                                                                 | `t-exness`          |
 | UserId             | BIGINT       | Là người dùng nào                                                                             | `1003`              |
 | ExternalUserUuid   | VARCHAR(100) | Mã của user **bên sàn** (`sub` trong SSO). Dùng để nhận diện khi đăng nhập. Duy nhất trong 1 sàn | `exn-8f3a21`     |
+| DisplayName        | VARCHAR(200) | Tên do SSO của **chính sàn này** cung cấp. `users.name` dùng chung giữa các sàn, không hiển thị cho sàn khác | `Trần Văn Hùng` |
 | Role               | VARCHAR(4)   | `F0` / `F1` / `F2`                                                                            | `F2`                |
 | ReferralCode       | VARCHAR(20)  | Mã giới thiệu để người khác nhập. **Chỉ F0 và F1 có**, F2 để trống                            | `null`              |
 | ParentTenantUserId | UUID         | Tuyến trên trực tiếp. F0 để trống. F2 chưa liên kết cũng để trống                             | `tu-lan`            |
@@ -221,6 +238,9 @@ Mỗi người trên mỗi sàn có một ví USD.
 | TotalWithdrawn   | NUMERIC(20,6) | **Đã rút** – tổng đã rút thành công từ trước đến nay                    | `400.000000`            |
 | RowVersion       | BIGINT        | Tăng 1 mỗi lần cập nhật, chống 2 thao tác ghi đè nhau                   | `5`                     |
 | Status           | VARCHAR(16)   | `ACTIVE` / `FROZEN` (khóa ví)                                           | `ACTIVE`                |
+| FrozenReason     | VARCHAR(500)  | **(mới)** Lý do khóa, chỉ Admin thấy. Mở khóa thì xóa cả 3 cột          | `null`                  |
+| FrozenAt         | TIMESTAMPTZ   | **(mới)** Lúc khóa                                                      | `null`                  |
+| FrozenBy         | UUID          | **(mới)** Admin khóa                                                    | `null`                  |
 
 ---
 
@@ -253,6 +273,19 @@ Mỗi lần số dư thay đổi là **một dòng**, không bao giờ sửa hay
 | 4   | CLAWBACK         | 84     | 20 → **−64**   | 0 → 0        | `ct-005`   |
 
 Sau dòng 3, `TotalWithdrawn` tăng từ 0 lên 400. Sau dòng 4, Lan **không rút được** cho tới khi có thêm ít nhất 64 USD hoa hồng.
+
+**(mới)** Dòng `ADJUSTMENT` có `ReferenceType` = `ADMIN` và `ReferenceId` = `wallet_adjustments.id`.
+
+### 10b. WalletAdjustment – Điều chỉnh số dư bởi Admin (mới)
+
+| Field           | Kiểu          | Ý nghĩa                                                             |
+| :-------------- | :------------ | :------------------------------------------------------------------ |
+| Id              | UUID          | Mã điều chỉnh                                                       |
+| TenantId, TenantUserId, WalletAccountId | UUID | Ví được điều chỉnh                                   |
+| Amount          | NUMERIC(20,6) | Có dấu, khác 0. Số trừ không được làm Khả dụng âm                   |
+| Reason          | VARCHAR(500)  | Bắt buộc                                                            |
+| IdempotencyKey  | VARCHAR(64)   | Duy nhất trong một sàn. Gửi lại cùng mã → không điều chỉnh lần nữa  |
+| CreatedBy, CreatedAt | UUID, TIMESTAMPTZ | Admin (`SUPER_ADMIN`) và thời điểm                         |
 
 ---
 
@@ -288,6 +321,9 @@ Mỗi lần gửi OTP là một dòng. Chỉ lưu **mã đã băm**, không lưu
 | UsedAt         | TIMESTAMPTZ | Lúc dùng thành công. Trống = chưa dùng                   | `2026-10-11 09:03` |
 | CreatedAt      | TIMESTAMPTZ | Lúc gửi                                                  | `2026-10-11 09:00` |
 
+- **(mới)** Giới hạn tính trên mọi mã của cùng `TenantUserId` theo `CreatedAt`: cách nhau 1 phút, 10 mã và 10 lần sai trong 24 giờ. Đếm khi đang khóa các ví của user nên yêu cầu song song không vượt được.
+- **(mới)** Xin mã lại cho ví đang `ACTIVE` không đổi trạng thái ví.
+
 ---
 
 ## 13. Withdrawals – Lệnh rút tiền
@@ -304,7 +340,7 @@ Mỗi lần gửi OTP là một dòng. Chỉ lưu **mã đã băm**, không lưu
 | ReceiveAmount   | NUMERIC(20,6) | Thực nhận = Amount − Fee                                                                 | `399.800000`                                 |
 | Network         | VARCHAR(16)   | Mạng                                                                                     | `BEP20`                                      |
 | WalletAddress   | VARCHAR(42)   | Địa chỉ nhận, **chụp lại tại lúc rút** (đổi ví sau này không ảnh hưởng lệnh cũ)          | `0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed` |
-| Status          | VARCHAR(16)   | `PENDING` → `BROADCAST` → `CONFIRMED`, hoặc `FAILED` / `NEEDS_REVIEW`                    | `CONFIRMED`                                  |
+| Status          | VARCHAR(16)   | `PENDING` → `BROADCAST` → `CONFIRMED`, hoặc `FAILED` / `NEEDS_REVIEW`. **(mới)** Lệnh lớn bắt đầu ở `PENDING_APPROVAL`: đã giữ tiền, chưa gửi payout-svc | `CONFIRMED` |
 | TxHash          | VARCHAR(66)   | Mã giao dịch trên BscScan, có khi đã gửi lên chain                                       | `0x9c1f…e2a4`                                |
 | IdempotencyKey  | VARCHAR(64)   | Mã app gửi kèm mỗi lần bấm rút. Bấm 2 lần cùng mã → chỉ tạo 1 lệnh                       | `b7d2c9e0-…`                                 |
 | RequestedAt     | TIMESTAMPTZ   | Lúc tạo lệnh                                                                             | `2026-10-12 10:00`                           |
@@ -312,7 +348,23 @@ Mỗi lần gửi OTP là một dòng. Chỉ lưu **mã đã băm**, không lưu
 | ConfirmedBlock  | BIGINT        | Block chứa giao dịch. Đủ 15 block sau đó thì `CONFIRMED`                                 | `43128765`                                   |
 | CompletedAt     | TIMESTAMPTZ   | Lúc kết thúc (thành công hoặc thất bại)                                                  | `2026-10-12 10:02`                           |
 | FailureReason   | VARCHAR(500)  | Lý do thất bại                                                                           | `null`                                       |
-| ReviewedBy      | UUID          | Admin xử lý tay (khi `NEEDS_REVIEW`)                                                     | `null`                                       |
+| ReviewedBy      | UUID          | Admin xử lý tay (khi `NEEDS_REVIEW`), hoặc **(mới)** từ chối lệnh chờ duyệt              | `null`                                       |
+| ApprovedBy      | UUID          | **(mới)** Admin duyệt lệnh `PENDING_APPROVAL`                                            | `null`                                       |
+| ApprovedAt      | TIMESTAMPTZ   | **(mới)** Lúc duyệt                                                                      | `null`                                       |
+| Source          | VARCHAR(8)    | **(mới)** `MANUAL` (user bấm) / `AUTO` (hệ thống tự rút)                                 | `MANUAL`                                     |
+
+### AutoWithdrawConfig – Cài đặt tự động rút (mới)
+
+| Field         | Kiểu          | Ý nghĩa                                                                                   |
+| :------------ | :------------ | :---------------------------------------------------------------------------------------- |
+| TenantId, TenantUserId | UUID | Khóa chính                                                                                |
+| Enabled       | BOOLEAN       | User bật hay tắt                                                                          |
+| Threshold     | NUMERIC(20,6) | Khả dụng đạt mức này thì tự rút                                                           |
+| UserWalletId  | UUID          | Ví nhận tiền                                                                              |
+| LastAttemptAt | TIMESTAMPTZ   | Lần chạy gần nhất. Mỗi ngày (UTC) một lần                                                 |
+| LastError     | VARCHAR(500)  | Lý do thất bại của lần đó, `null` nếu đã tạo lệnh. Lưu lại cài đặt thì xóa và được thử lại |
+
+Lệnh tự động dùng `IdempotencyKey` = `auto:<tenant_user_id>:<YYYYMMDD>`, nên nhiều server chạy cùng lúc cũng chỉ tạo một lệnh. App không được gửi mã bắt đầu bằng `auto:`.
 
 ---
 
@@ -341,6 +393,20 @@ Từ `CLIENT_UPSERT`. Chỉ là **gợi ý** cho Admin chọn F0, không tự đ
 | Error         | TEXT        | Lý do khi `FAILED`                                  | `null`       |
 | ReceivedAt    | TIMESTAMPTZ | Lúc nhận                                            | `2026-10-23 02:00` |
 
+
+### BrokerConnection – Kết nối với sàn
+
+Mỗi sàn tối đa một dòng, sửa qua `/auth/admin/tenants/:id/connection`; broker-svc đọc và ưu tiên hơn biến env cùng sàn.
+
+| Field             | Kiểu         | Ý nghĩa                                                                 | Ví dụ                         |
+| :---------------- | :----------- | :---------------------------------------------------------------------- | :---------------------------- |
+| TenantId          | UUID         | Sàn (khóa chính)                                                        | `t-exness`                    |
+| WebhookSecretEnc  | TEXT         | Secret ký webhook, đã mã hóa (AAD `broker.webhook_secret:<tenant_uuid>`) | `v1:Zk3…`                    |
+| StatementUrl      | VARCHAR(500) | Địa chỉ kéo sao kê, `https` ngoài môi trường local                      | `https://api.exness.com/daily` |
+| StatementTokenEnc | TEXT         | Token kéo sao kê, đã mã hóa (AAD `broker.statement_token:<tenant_uuid>`) | `v1:p9Q…`                    |
+| Enabled           | BOOLEAN      | Tắt thì broker-svc ngừng dùng kết nối này                               | `true`                        |
+| UpdatedBy         | UUID         | Admin sửa gần nhất                                                      | `adm-01`                      |
+| UpdatedAt         | TIMESTAMPTZ  | Lúc sửa gần nhất                                                        | `2026-12-22 09:00`            |
 
 ---
 
@@ -386,6 +452,7 @@ Bảng quản lý việc ký và theo dõi phát lệnh rút từ ví nóng (`pa
 - Mỗi lệnh rút chỉ được ký và gửi **một lần**: `SIGNING` được ghi và TxHash được lưu trước khi gửi. Nếu xử lý lại một lệnh đã có TxHash thì chỉ theo dõi hash đó, không ký lệnh mới. Lệnh `SIGNING` đã có TxHash mà đứng yên quá 5 phút sẽ được poller chuyển sang `BROADCAST` để theo dõi.
 - `FAILED` (wallet-svc hoàn tiền) chỉ khi chắc chắn tiền chưa đi: ký lỗi, mạng từ chối giao dịch, hoặc chain báo revert. Lỗi mạng không rõ kết quả thì giữ `BROADCAST`.
 - Kiểm tra receipt trước rồi mới xét quá hạn 2 giờ (`NEEDS_REVIEW`). Admin chỉ được xác nhận/hoàn tiền ở wallet-svc khi lệnh đã `NEEDS_REVIEW` (trước đó payout-svc vẫn có thể gửi tiền); payout-svc không tự gửi lại tiền.
+- **(mới)** Trước khi ký, payout-svc so yêu cầu với dòng `Withdrawals`: sai số tiền, địa chỉ, sàn hoặc user → `NEEDS_REVIEW` (không có TxHash) và báo admin; không có dòng đó hoặc nó không còn `PENDING` → bỏ yêu cầu và báo admin.
 - Sự kiện trạng thái và email biên lai đi qua `outbox_messages` cùng transaction với thay đổi trạng thái.
 
 ---
@@ -401,7 +468,7 @@ Bảng `user_notifications` (bổ sung qua `migrations/000002_user_notifications
 | TenantUserId | UUID         | Người nhận (`REFERENCES tenant_users(id)`)                       | `tu-lan`                    |
 | Topic        | VARCHAR(64)  | Chủ đề sự kiện nguồn (`system`, `broker.rebate-events`, v.v.)   | `withdrawals-status-updated` |
 | Title        | VARCHAR(255) | Tiêu đề hiển thị                                                 | `Giải ngân On-Chain thành công` |
-| Message      | TEXT         | Nội dung chi tiết thông báo                                      | `Giao dịch rút tiền...`     |
+| Message      | TEXT         | Nội dung chi tiết thông báo                                      | `Bạn đã nhận 99.8 USDT. Mã lệnh: #WD-ABCDEF01` |
 | Channel      | VARCHAR(32)  | Kênh phát hành (mặc định `IN_APP`)                               | `IN_APP`                    |
 | Metadata     | JSONB        | Dữ liệu bổ sung dạng JSON (mặc định `{}`)                        | `{"kind":"withdrawal"}`     |
 | Status       | VARCHAR(16)  | `UNREAD` / `READ` (mặc định `UNREAD`)                            | `UNREAD`                    |
@@ -409,6 +476,105 @@ Bảng `user_notifications` (bổ sung qua `migrations/000002_user_notifications
 | ReadAt       | TIMESTAMPTZ  | Thời điểm user đánh dấu đã đọc (`NULL` nếu chưa đọc)             | `null`                      |
 
 - Index `ix_user_notifications_user (tenant_user_id, created_at DESC)` tối ưu truy vấn danh sách inbox theo thời gian mới nhất.
+
+---
+
+## 14c. Vận hành Admin: nhật ký, gói dịch vụ, hóa đơn, cờ (admin-svc)
+
+Bổ sung qua `migrations/000006` đến `000026`, tách nhỏ để chạy được khi server cũ đang phục vụ:
+
+| File | Nội dung | Bảng đang dùng bị khóa |
+| :--- | :--- | :--- |
+| `000006` | Bảng mới, trigger, seed | Không |
+| `000007`–`000012` | Thêm cột, mỗi file một bảng: `admins`, `tenants`, `tenant_users`, `wallet_accounts`, `withdrawals`, `auto_withdraw_configs` | Một, chặn đọc và ghi, rất ngắn |
+| `000013`–`000016` | Khóa ngoại từ bảng mới tới `admins`, `tenants`, `tenant_users`, `wallet_accounts` | Một, chỉ chặn ghi, rất ngắn |
+| `000017`–`000018` | Khóa ngoại `approved_by`, `frozen_by` tới `admins` (`NOT VALID`) | Hai, chỉ chặn ghi, rất ngắn |
+| `000019`–`000020` | `VALIDATE` các ràng buộc | Không chặn đọc hay ghi |
+| `000021` | Điền `tenant_users.display_name`, mỗi transaction 1000 dòng | Chỉ khóa dòng |
+| `000022` | Index của `auto_withdraw_configs` (`CONCURRENTLY`) | Không chặn đọc hay ghi |
+| `000023` | `withdrawals.requested_by_admin`: admin làm thay thành viên, `NULL` khi thành viên tự làm | Một, chặn đọc và ghi, rất ngắn |
+| `000024` | `auto_withdraw_configs.updated_by_admin`: admin lưu cài đặt gần nhất, `NULL` khi là thành viên | Một, chặn đọc và ghi, rất ngắn |
+| `000025` | `payout_transactions.expires_at`: hạn chót ký trong giao dịch; dòng cũ là `NULL`, tính 7 ngày kể từ `broadcast_at` (hạn dài nhất từng ký cho lệnh trả qua vault; chuyển token trực tiếp không có hạn chót) | Một, chặn đọc và ghi, rất ngắn |
+| `000026` | `payout_transactions.vault_address`, `chain_id`: vault và chain đã ký cho giao dịch, ghi cùng lúc với `tx_hash`; dòng cũ là `NULL` | Một, chặn đọc và ghi, rất ngắn |
+
+- Dòng `payout_transactions` ký trước `000026` không được điền vault tự động, vì vault lúc ký có thể khác vault đang cấu hình. Các dòng này vẫn tự xác nhận khi giao dịch thành công; nếu không thì chuyển `NEEDS_REVIEW`, không bao giờ tự hoàn tiền. Muốn ít lệnh phải duyệt tay: trước khi deploy, chờ hết lệnh `SIGNING`/`BROADCAST`.
+- Sau `000026`, liệt kê các lệnh chưa xong mà không lưu vault (chỉ đọc), rồi xử lý theo mục “Lệnh không lưu vault” của [`admin-operations-api.md`](../api/admin-operations-api.md):
+
+```sql
+SELECT p.withdrawal_id, p.tenant_id, w.status AS withdrawal_status, p.status AS payout_status,
+       p.tx_hash, p.to_address, p.receive_amount, p.broadcast_at, p.expires_at, p.chain_id
+FROM payout_transactions p
+JOIN withdrawals w ON w.id = p.withdrawal_id
+WHERE COALESCE(p.vault_address, '') = '' AND p.tx_hash <> ''
+  AND w.status NOT IN ('CONFIRMED', 'FAILED')
+ORDER BY p.broadcast_at;
+```
+
+- `cmd/migrate` đặt `lock_timeout` 2 giây và thử lại mỗi file tối đa 30 lần khi không lấy được khóa.
+- File bắt đầu bằng `-- migrate:no-transaction` chạy ngoài transaction, các lệnh cách nhau bằng dòng `-- migrate:next`; file loại này phải chạy lại được.
+- Nếu dừng giữa chừng, server cũ vẫn chạy bình thường; chạy lại `cmd/migrate` để làm tiếp. Chỉ khởi động server mới sau khi `cmd/migrate` báo thành công.
+
+Quy tắc tính tiền: [mục 7 của `admin-operations-api.md`](../api/admin-operations-api.md).
+
+### `admin_audit_logs` – Nhật ký thao tác admin
+
+Chỉ thêm: trigger chặn `UPDATE`, `DELETE`, `TRUNCATE`. Ghi cùng transaction với thao tác. Không chứa secret.
+
+| Field | Kiểu | Ý nghĩa |
+| :--- | :--- | :--- |
+| Id, CreatedAt | UUID, TIMESTAMPTZ | |
+| AdminId | UUID | Người thao tác |
+| Action | VARCHAR(64) | Ví dụ `plan.update`, `invoice.payment`, `flag.override.set` |
+| Category | VARCHAR(24) | `WITHDRAWAL`, `WALLET`, `STATEMENT`, `TENANT`, `CONNECTION`, `TEAM`, `BILLING`, `FLAG` |
+| TenantId | UUID | `null` = thao tác toàn hệ thống, chỉ `SUPER_ADMIN` thấy |
+| TargetType, TargetId | VARCHAR(32), VARCHAR(64) | Đối tượng bị tác động |
+| OldValue, NewValue | JSONB | Trước và sau |
+| IpAddress, UserAgent | VARCHAR(64), VARCHAR(500) | |
+
+### `plans` – Gói dịch vụ
+
+| Field | Kiểu | Ý nghĩa |
+| :--- | :--- | :--- |
+| Tier | VARCHAR(16) | `STARTER` / `GROWTH` / `ENTERPRISE` |
+| Name, Description | VARCHAR | |
+| MonthlyPriceUsd | NUMERIC(20,6) | Giá niêm yết mỗi tháng |
+| RevenueSharePct | NUMERIC(5,2) | % chia sẻ doanh thu |
+| Limits | JSONB | `{members, trades, payouts, operators}`, `null` = không giới hạn |
+| Features | JSONB | Mảng mã tính năng |
+| IsPublic | BOOLEAN | Gói hiển thị công khai |
+| ArchivedAt | TIMESTAMPTZ | Đã lưu trữ, không gán mới được |
+
+### `subscriptions` – Thuê bao của sàn
+
+Mỗi sàn tối đa một dòng đang chạy (`ended_at IS NULL`). Đổi điều khoản = đóng dòng cũ, mở dòng mới; các dòng đã đóng là lịch sử để tính MRR.
+
+| Field | Kiểu | Ý nghĩa |
+| :--- | :--- | :--- |
+| TenantId, PlanId | UUID | |
+| Status | VARCHAR(16) | Lưu `TRIALING`, `ACTIVE` hoặc `CANCELED`. API suy ra trạng thái hiện tại, gồm cả `PAST_DUE` |
+| Cycle | VARCHAR(8) | `MONTHLY` / `YEARLY` |
+| MonthlyPriceUsd, RevenueSharePct | NUMERIC(20,6), NUMERIC(5,2) | Giá tháng và tỷ lệ của gói **chụp lúc mở dòng**; sửa gói không đổi các dòng cũ |
+| CustomPriceUsd | NUMERIC(20,6) | Giá **mỗi tháng** đã thỏa thuận, `null` = dùng MonthlyPriceUsd |
+| StartedAt, EndedAt | TIMESTAMPTZ | Thời gian hiệu lực của dòng |
+| CurrentPeriodStart, CurrentPeriodEnd | TIMESTAMPTZ | Kỳ đầu của dòng; các kỳ sau tính ra từ `Cycle`. Bắt đầu trước `StartedAt` nghĩa là dòng trước đã tính tiền kỳ này |
+| TrialEndsAt | TIMESTAMPTZ | Hết dùng thử, bắt đầu tính phí |
+
+### `invoices`, `invoice_payments` – Hóa đơn và tiền đã thu
+
+| Field | Kiểu | Ý nghĩa |
+| :--- | :--- | :--- |
+| Number | VARCHAR(32) | Duy nhất, `INV-<YYYYMM>-<số thứ tự>`; có thể nhảy số |
+| TenantId, SubscriptionId | UUID | Dòng thuê bao trả phí cuối cùng của tháng |
+| PeriodStart, PeriodEnd | TIMESTAMPTZ | Tháng tính tiền theo giờ VN, không gồm mốc cuối |
+| Status | VARCHAR(16) | `DRAFT` → `SENT` → `PAID`, hoặc `VOID`. `OVERDUE` không lưu, suy ra từ `DueAt` |
+| Lines, TotalUsd | JSONB, NUMERIC(20,6) | Chốt lúc tạo, không tính lại |
+| IssuedAt, DueAt | TIMESTAMPTZ | Đặt khi phát hành |
+
+`invoice_payments`: `amount_usd` > 0, `method` (`CARD`/`BANK_TRANSFER`), `reference` (không trùng trong một hóa đơn), `note`, `paid_at`, `recorded_by`.
+
+### `feature_flags`, `feature_flag_overrides` – Cờ tính năng
+
+`feature_flags`: `key` (khóa chính), `name`, `description`, `enabled`, `updated_by`, `updated_at`. `feature_flag_overrides`: khóa chính (`flag_key`, `tenant_id`), `enabled`. Cờ tắt toàn cục thắng mọi ghi đè.
 
 ---
 

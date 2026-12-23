@@ -22,13 +22,16 @@ func setupTestRouter(t *testing.T, metrics *telemetry.Metrics) (*echo.Echo, *jwt
 	authHandler := NewAuthHandler(log, mockSvc)
 	handlers := Handlers{AuthHandler: authHandler}
 
-	SetupRoutes(e, handlers, metrics, keys.Verifier)
+	SetupRoutes(e, handlers, metrics, keys.Verifier, anyMember)
 	return e, keys, mockSvc
 }
 
+// anyMember stands in for useraccess.Middleware, which needs a database.
+func anyMember(next echo.HandlerFunc) echo.HandlerFunc { return next }
+
 func TestSwaggerRoutes(t *testing.T) {
 	e := echo.New()
-	SetupRoutes(e, Handlers{}, nil, nil)
+	SetupRoutes(e, Handlers{}, nil, nil, anyMember)
 
 	t.Run("redirects /swagger/auth to /swagger/auth/index.html", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/swagger/auth", nil)

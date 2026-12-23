@@ -297,6 +297,7 @@ func TestLogout_RevokesByJTI(t *testing.T) {
 }
 
 type failingStore struct {
+	InMemoryTokenStore
 	revokeErr, isRevokedErr, claimErr error
 }
 

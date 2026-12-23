@@ -14,9 +14,25 @@ type RequestWithdrawalRequest struct {
 type ConfirmWithdrawalRequest struct {
 	BlockNumber int64  `json:"block_number" example:"38192011"`
 	TxHash      string `json:"tx_hash" example:"0xabc123...def"`
+	// OverrideChainCheck confirms despite a refusal that allows it or an unreadable chain; super admin only.
+	OverrideChainCheck bool `json:"override_chain_check"`
 }
 
 // FailWithdrawalRequest represents failure reason to refund withdrawal amount.
 type FailWithdrawalRequest struct {
 	Reason string `json:"reason" example:"Gas price spike / onchain revert"`
+	// OverrideChainCheck refunds despite a refusal that allows it or an unreadable chain; super admin only.
+	OverrideChainCheck bool `json:"override_chain_check"`
+}
+
+// AdminReasonRequest explains an admin action on a wallet or withdrawal.
+type AdminReasonRequest struct {
+	Reason string `json:"reason" example:"Suspicious login from a new country"`
+}
+
+// AdjustWalletRequest is a signed correction of the available balance.
+type AdjustWalletRequest struct {
+	Amount         string `json:"amount" example:"-12.5"`
+	Reason         string `json:"reason" example:"Duplicate commission, ticket 1042"`
+	IdempotencyKey string `json:"idempotency_key" example:"adj-1042"`
 }

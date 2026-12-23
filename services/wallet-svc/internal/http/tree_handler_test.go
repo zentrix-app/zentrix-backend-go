@@ -3,7 +3,7 @@ package http
 import (
 	"bytes"
 	"context"
-	"errors"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 	"net/http"
 	"testing"
 
@@ -17,7 +17,7 @@ func TestTreeHandler_CreateF0(t *testing.T) {
 
 	t.Run("invalid json body", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
 
 		if err := h.CreateF0(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -30,7 +30,7 @@ func TestTreeHandler_CreateF0(t *testing.T) {
 	t.Run("invalid tenant_id", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"bad","user_id":123,"referral_code":"REF123"}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 
 		if err := h.CreateF0(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -43,7 +43,7 @@ func TestTreeHandler_CreateF0(t *testing.T) {
 	t.Run("missing user_id", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"` + validTenantID + `","user_id":0,"referral_code":"REF123"}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 
 		if err := h.CreateF0(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -56,7 +56,7 @@ func TestTreeHandler_CreateF0(t *testing.T) {
 	t.Run("missing referral_code", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"` + validTenantID + `","user_id":123,"referral_code":""}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 
 		if err := h.CreateF0(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -69,12 +69,12 @@ func TestTreeHandler_CreateF0(t *testing.T) {
 	t.Run("service error returns 400", func(t *testing.T) {
 		treeSvc := &mockTreeService{
 			createF0Fn: func(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID, referralCode string) (*entity.TenantUser, error) {
-				return nil, errors.New("f0 already exists for tenant")
+				return nil, service.ErrTenantHasF0
 			},
 		}
 		h := NewTreeHandler(log, treeSvc)
 		body := `{"tenant_id":"` + validTenantID + `","user_id":123,"referral_code":"REF123"}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 
 		if err := h.CreateF0(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -87,7 +87,7 @@ func TestTreeHandler_CreateF0(t *testing.T) {
 	t.Run("success returns 201", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"` + validTenantID + `","user_id":123,"referral_code":"REF123"}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 
 		if err := h.CreateF0(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -104,7 +104,7 @@ func TestTreeHandler_RegisterTrader(t *testing.T) {
 
 	t.Run("invalid json body", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
 
 		if err := h.RegisterTrader(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -117,7 +117,7 @@ func TestTreeHandler_RegisterTrader(t *testing.T) {
 	t.Run("invalid tenant_id", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"bad","user_id":1001,"external_uuid":"trader-1001"}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 
 		if err := h.RegisterTrader(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -130,12 +130,12 @@ func TestTreeHandler_RegisterTrader(t *testing.T) {
 	t.Run("service error returns 400", func(t *testing.T) {
 		treeSvc := &mockTreeService{
 			registerTraderFn: func(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error) {
-				return nil, errors.New("trader already registered in tenant")
+				return nil, service.ErrIdentityMismatch
 			},
 		}
 		h := NewTreeHandler(log, treeSvc)
 		body := `{"tenant_id":"` + validTenantID + `","user_id":1001,"external_uuid":"trader-1001"}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 
 		if err := h.RegisterTrader(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -148,7 +148,7 @@ func TestTreeHandler_RegisterTrader(t *testing.T) {
 	t.Run("success returns 200", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"` + validTenantID + `","user_id":1001,"external_uuid":"trader-1001"}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 
 		if err := h.RegisterTrader(c); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -166,7 +166,7 @@ func TestTreeHandler_LinkReferral(t *testing.T) {
 
 	t.Run("invalid json body", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString("{bad-json"))
 		asMember(c, validTenantID, validUserID)
 
 		if err := h.LinkReferral(c); err != nil {
@@ -180,7 +180,7 @@ func TestTreeHandler_LinkReferral(t *testing.T) {
 	t.Run("invalid tenant_id", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"bad","tenant_user_id":"` + validUserID + `","referral_code":"REF123"}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 		asMember(c, validTenantID, validUserID)
 
 		if err := h.LinkReferral(c); err != nil {
@@ -194,7 +194,7 @@ func TestTreeHandler_LinkReferral(t *testing.T) {
 	t.Run("invalid tenant_user_id", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"bad","referral_code":"REF123"}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 		asMember(c, validTenantID, validUserID)
 
 		if err := h.LinkReferral(c); err != nil {
@@ -208,12 +208,12 @@ func TestTreeHandler_LinkReferral(t *testing.T) {
 	t.Run("service error returns 400", func(t *testing.T) {
 		treeSvc := &mockTreeService{
 			linkReferralFn: func(ctx context.Context, tenantID, tenantUserID uuid.UUID, referralCode string) (*entity.TenantUser, error) {
-				return nil, errors.New("cannot link: user is already linked to an upline")
+				return nil, service.ErrCannotChangeUpline
 			},
 		}
 		h := NewTreeHandler(log, treeSvc)
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","referral_code":"REF123"}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 		asMember(c, validTenantID, validUserID)
 
 		if err := h.LinkReferral(c); err != nil {
@@ -227,7 +227,7 @@ func TestTreeHandler_LinkReferral(t *testing.T) {
 	t.Run("success returns 200", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
 		body := `{"tenant_id":"` + validTenantID + `","tenant_user_id":"` + validUserID + `","referral_code":"REF123"}`
-		c, rec := newTestContext(http.MethodPost, "/", bytes.NewBufferString(body))
+		c, rec := newAdminContext(http.MethodPost, "/", bytes.NewBufferString(body))
 		asMember(c, validTenantID, validUserID)
 
 		if err := h.LinkReferral(c); err != nil {
@@ -246,7 +246,7 @@ func TestTreeHandler_GetDownline(t *testing.T) {
 
 	t.Run("invalid tenantId", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
-		c, rec := newTestContext(http.MethodGet, "/", nil)
+		c, rec := newAdminContext(http.MethodGet, "/", nil)
 		c.SetParamNames("tenantId", "tenantUserId")
 		c.SetParamValues("bad", validUserID.String())
 
@@ -260,7 +260,7 @@ func TestTreeHandler_GetDownline(t *testing.T) {
 
 	t.Run("invalid tenantUserId", func(t *testing.T) {
 		h := NewTreeHandler(log, &mockTreeService{})
-		c, rec := newTestContext(http.MethodGet, "/", nil)
+		c, rec := newAdminContext(http.MethodGet, "/", nil)
 		c.SetParamNames("tenantId", "tenantUserId")
 		c.SetParamValues(validTenantID.String(), "bad")
 
@@ -275,11 +275,11 @@ func TestTreeHandler_GetDownline(t *testing.T) {
 	t.Run("service error returns 403", func(t *testing.T) {
 		treeSvc := &mockTreeService{
 			getDownlineFn: func(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error) {
-				return nil, nil, errors.New("cannot view tree of user outside your downline")
+				return nil, nil, service.ErrF2CannotViewTree
 			},
 		}
 		h := NewTreeHandler(log, treeSvc)
-		c, rec := newTestContext(http.MethodGet, "/", nil)
+		c, rec := newAdminContext(http.MethodGet, "/", nil)
 		c.SetParamNames("tenantId", "tenantUserId")
 		c.SetParamValues(validTenantID.String(), validUserID.String())
 
@@ -300,7 +300,7 @@ func TestTreeHandler_GetDownline(t *testing.T) {
 			},
 		}
 		h := NewTreeHandler(log, treeSvc)
-		c, rec := newTestContext(http.MethodGet, "/", nil)
+		c, rec := newAdminContext(http.MethodGet, "/", nil)
 		c.SetParamNames("tenantId", "tenantUserId")
 		c.SetParamValues(validTenantID.String(), validUserID.String())
 

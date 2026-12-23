@@ -52,6 +52,16 @@ type memWithdrawals struct {
 	rows []*entity.Withdrawal
 }
 
+func (m *memWithdrawals) SumUnapprovedSince(_ context.Context, _, tenantUserID uuid.UUID, since time.Time) (decimal.Decimal, error) {
+	total := decimal.Zero
+	for _, w := range m.rows {
+		if w.TenantUserID == tenantUserID && !w.RequestedAt.Before(since) && w.Status != entity.WithdrawalStatusFailed && w.ApprovedBy == nil {
+			total = total.Add(w.Amount)
+		}
+	}
+	return total, nil
+}
+
 func (m *memWithdrawals) Create(_ context.Context, w *entity.Withdrawal) error {
 	m.rows = append(m.rows, w)
 	return nil
@@ -103,6 +113,9 @@ func (m *memWithdrawals) TransitionStatus(_ context.Context, id uuid.UUID, from 
 			}
 			if t.ReviewedBy != nil {
 				w.ReviewedBy = t.ReviewedBy
+			}
+			if t.ApprovedBy != nil {
+				w.ApprovedBy, w.ApprovedAt = t.ApprovedBy, t.ApprovedAt
 			}
 			return nil
 		}

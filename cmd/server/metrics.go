@@ -126,6 +126,18 @@ func (m *invariantMetricsModule) collectOnce(parentCtx context.Context) {
 		)
 	}
 
+	// Withdrawals holding user funds until an admin approves or rejects them.
+	var pendingApproval int64
+	if err := m.pool.QueryRow(ctx, `SELECT COUNT(*) FROM withdrawals WHERE status = 'PENDING_APPROVAL'`).Scan(&pendingApproval); err != nil {
+		m.logWarn("collect withdrawal_pending_approval_count failed", err)
+	} else {
+		m.metrics.SetRawGauge(
+			`withdrawal_pending_approval_count{service="wallet"}`,
+			"Count of withdrawals waiting for admin approval",
+			pendingApproval,
+		)
+	}
+
 	// Ledger vs account balance drift + failed withdrawals with unrefunded hold.
 	var mismatchCount int64
 	if err := m.pool.QueryRow(ctx, `

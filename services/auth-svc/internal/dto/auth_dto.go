@@ -45,6 +45,8 @@ type SSOLoginRequest struct {
 	Code        string `json:"code" validate:"required"`
 	State       string `json:"state" validate:"required"`
 	LoginTicket string `json:"login_ticket" validate:"required"`
+	// Iss is the iss query parameter of the callback, when the broker sent one (RFC 9207).
+	Iss string `json:"iss"`
 }
 
 // SSOLoginResponse represents JWT tokens issued to a trader / IB logging in via SSO.

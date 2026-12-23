@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 )
@@ -28,7 +29,7 @@ type mockEVMClient struct {
 	callContractFn func(ctx context.Context, msg ethereum.CallMsg, blockNumber *big.Int) ([]byte, error)
 	chainIDFn      func(ctx context.Context) (*big.Int, error)
 	decimals       uint8          // token decimals() answer, 18 when zero
-	vaultToken     common.Address // vault token() answer
+	vaultToken     common.Address // vault token() answer, startupUSDT when zero
 }
 
 func (m *mockEVMClient) TransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error) {
@@ -90,7 +91,11 @@ func (m *mockEVMClient) CallContract(ctx context.Context, msg ethereum.CallMsg, 
 		}
 		return common.LeftPadBytes([]byte{d}, 32), nil
 	case bytes.Equal(msg.Data, tokenMethodID):
-		return common.LeftPadBytes(m.vaultToken.Bytes(), 32), nil
+		token := m.vaultToken
+		if token == (common.Address{}) {
+			token = common.HexToAddress(startupUSDT)
+		}
+		return common.LeftPadBytes(token.Bytes(), 32), nil
 	}
 	// 50,000 USDT = 50,000 * 10^18 wei
 	b, _ := new(big.Int).SetString("50000000000000000000000", 10)
@@ -102,6 +107,10 @@ func (m *mockEVMClient) ChainID(ctx context.Context) (*big.Int, error) {
 		return m.chainIDFn(ctx)
 	}
 	return big.NewInt(56), nil
+}
+
+func (m *mockEVMClient) HeaderByNumber(_ context.Context, number *big.Int) (*types.Header, error) {
+	return &types.Header{Number: number, Time: 1_700_000_000}, nil
 }
 
 func testKeyAndAddress(t *testing.T) (string, common.Address) {
@@ -149,8 +158,9 @@ func TestBscChainClient_NewClientValidation(t *testing.T) {
 	}
 
 	_, err = NewBscChainClientWithEVM(&mockEVMClient{}, BscConfig{
-		HotWalletPrivateKey: "invalid-key",
-		USDTContractAddress: usdtAddr,
+		HotWalletPrivateKey:  "invalid-key",
+		USDTContractAddress:  usdtAddr,
+		VaultContractAddress: startupVault,
 	}, nil)
 	if err == nil {
 		t.Error("expected error for invalid private key")
@@ -165,9 +175,10 @@ func TestBscChainClient_NewClientValidation(t *testing.T) {
 	}
 
 	client, err := NewBscChainClientWithEVM(&mockEVMClient{}, BscConfig{
-		HotWalletPrivateKey: privHex,
-		USDTContractAddress: usdtAddr,
-		ChainID:             big.NewInt(56),
+		HotWalletPrivateKey:  privHex,
+		USDTContractAddress:  usdtAddr,
+		VaultContractAddress: startupVault,
+		ChainID:              big.NewInt(56),
 	}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -183,9 +194,10 @@ func TestBscChainClient_SignTransfer(t *testing.T) {
 	evm := &mockEVMClient{}
 
 	client, err := NewBscChainClientWithEVM(evm, BscConfig{
-		HotWalletPrivateKey: privHex,
-		USDTContractAddress: usdtAddr,
-		ChainID:             big.NewInt(56),
+		HotWalletPrivateKey:  privHex,
+		USDTContractAddress:  usdtAddr,
+		VaultContractAddress: startupVault,
+		ChainID:              big.NewInt(56),
 	}, logger.NewNopLogger())
 	if err != nil {
 		t.Fatalf("create client: %v", err)
@@ -244,12 +256,33 @@ func TestBscChainClient_Broadcast(t *testing.T) {
 	evm := &mockEVMClient{}
 
 	client, _ := NewBscChainClientWithEVM(evm, BscConfig{
-		HotWalletPrivateKey: privHex,
-		USDTContractAddress: usdtAddr,
-		ChainID:             big.NewInt(56),
+		HotWalletPrivateKey:  privHex,
+		USDTContractAddress:  usdtAddr,
+		VaultContractAddress: startupVault,
+		ChainID:              big.NewInt(56),
 	}, logger.NewNopLogger())
 
-	signed, _ := client.SignTransfer(context.Background(), "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", decimal.RequireFromString("100"))
+	payout := PayoutRequest{WithdrawalID: uuid.New(), ToAddress: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", GrossAmount: decimal.RequireFromString("100"), NetAmount: decimal.RequireFromString("99.8")}
+	signed, err := client.SignPayout(context.Background(), payout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Vault{ChainID: 56, Address: common.HexToAddress(startupVault)}); signed.Vault != want {
+		t.Fatalf("signed for %+v, want %+v", signed.Vault, want)
+	}
+	for name, other := range map[string]*BscChainClient{
+		"vault": {client: evm, vaultAddr: common.HexToAddress(usdtAddr), chainID: big.NewInt(56), logger: logger.NewNopLogger()},
+		"chain": {client: evm, vaultAddr: common.HexToAddress(startupVault), chainID: big.NewInt(97), logger: logger.NewNopLogger()},
+	} {
+		evm.sendTxFn = func(context.Context, *types.Transaction) error {
+			t.Errorf("sent a transaction signed for another %s", name)
+			return nil
+		}
+		if err := other.Broadcast(context.Background(), signed); err == nil {
+			t.Errorf("another %s must refuse the transaction", name)
+		}
+	}
+	evm.sendTxFn = nil
 
 	if err := client.Broadcast(context.Background(), signed); err != nil {
 		t.Fatalf("expected success, got %v", err)
@@ -265,17 +298,15 @@ func TestBscChainClient_Broadcast(t *testing.T) {
 	evm.sendTxFn = func(ctx context.Context, tx *types.Transaction) error {
 		return errors.New("execution reverted: transfer amount exceeds balance")
 	}
-	err := client.Broadcast(context.Background(), signed)
-	if !errors.Is(err, ErrRejected) {
-		t.Fatalf("expected ErrRejected, got %v", err)
+	if err := client.Broadcast(context.Background(), signed); err == nil {
+		t.Fatal("a refused broadcast must be reported")
 	}
 
 	evm.sendTxFn = func(ctx context.Context, tx *types.Transaction) error {
 		return errors.New("rpc timeout")
 	}
-	err = client.Broadcast(context.Background(), signed)
-	if err == nil || errors.Is(err, ErrRejected) {
-		t.Fatalf("expected rpc timeout error, got %v", err)
+	if err := client.Broadcast(context.Background(), signed); err == nil {
+		t.Fatal("expected rpc timeout error")
 	}
 }
 
@@ -285,9 +316,10 @@ func TestBscChainClient_GetReceipt(t *testing.T) {
 	evm := &mockEVMClient{}
 
 	client, _ := NewBscChainClientWithEVM(evm, BscConfig{
-		HotWalletPrivateKey: privHex,
-		USDTContractAddress: usdtAddr,
-		ChainID:             big.NewInt(56),
+		HotWalletPrivateKey:  privHex,
+		USDTContractAddress:  usdtAddr,
+		VaultContractAddress: startupVault,
+		ChainID:              big.NewInt(56),
 	}, logger.NewNopLogger())
 
 	receipt, err := client.GetReceipt(context.Background(), "0x1111111111111111111111111111111111111111111111111111111111111111")
@@ -318,9 +350,10 @@ func TestBscChainClient_GetHotWalletBalance(t *testing.T) {
 	evm := &mockEVMClient{}
 
 	client, _ := NewBscChainClientWithEVM(evm, BscConfig{
-		HotWalletPrivateKey: privHex,
-		USDTContractAddress: usdtAddr,
-		ChainID:             big.NewInt(56),
+		HotWalletPrivateKey:  privHex,
+		USDTContractAddress:  usdtAddr,
+		VaultContractAddress: startupVault,
+		ChainID:              big.NewInt(56),
 	}, logger.NewNopLogger())
 
 	gas, usdt, err := client.GetHotWalletBalance(context.Background())
@@ -332,6 +365,33 @@ func TestBscChainClient_GetHotWalletBalance(t *testing.T) {
 	}
 	if !usdt.Equal(decimal.RequireFromString("50000")) {
 		t.Errorf("expected 50000 USDT, got %s", usdt.String())
+	}
+}
+
+func TestBscChainClient_GetHotWalletBalance_VaultReadFailure(t *testing.T) {
+	privHex, _ := testKeyAndAddress(t)
+	evm := &mockEVMClient{}
+	client, err := NewBscChainClientWithEVM(evm, BscConfig{
+		HotWalletPrivateKey:  privHex,
+		USDTContractAddress:  "0x55d398326f99059fF775485246999027B3197955",
+		VaultContractAddress: startupVault,
+		ChainID:              big.NewInt(56),
+	}, logger.NewNopLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []byte
+	var callErr error
+	evm.callContractFn = func(context.Context, ethereum.CallMsg, *big.Int) ([]byte, error) { return out, callErr }
+	for name, e := range map[string]error{"rpc error": errors.New("rpc down"), "empty answer": nil} {
+		callErr = e
+		if _, usdt, err := client.GetHotWalletBalance(context.Background()); err == nil {
+			t.Errorf("%s: got balance %s, want an error", name, usdt)
+		}
+	}
+	out, callErr = make([]byte, 32), nil
+	if _, usdt, err := client.GetHotWalletBalance(context.Background()); err != nil || !usdt.IsZero() {
+		t.Errorf("empty vault: got %s, %v, want a real zero", usdt, err)
 	}
 }
 
@@ -525,10 +585,11 @@ func TestSuggestSafeGasPrice_CapsExcessiveRPCPrice(t *testing.T) {
 		gasPriceFn: func(context.Context) (*big.Int, error) { return gasPrice, nil },
 	}
 	client, err := NewBscChainClientWithEVM(mock, BscConfig{
-		ChainID:             big.NewInt(97),
-		HotWalletPrivateKey: "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
-		USDTContractAddress: "0x5fbdb2315678afecb367f032d93f642f64180aa3",
-		MaxGasPrice:         big.NewInt(50_000_000_000), // 50 gwei
+		ChainID:              big.NewInt(97),
+		HotWalletPrivateKey:  "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+		USDTContractAddress:  "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+		VaultContractAddress: startupVault,
+		MaxGasPrice:          big.NewInt(50_000_000_000), // 50 gwei
 	}, logger.NewNopLogger())
 	if err != nil {
 		t.Fatalf("NewBscChainClientWithEVM: %v", err)
@@ -545,5 +606,85 @@ func TestSuggestSafeGasPrice_CapsExcessiveRPCPrice(t *testing.T) {
 	}
 	if gp.Cmp(minBscGasPrice) != 0 {
 		t.Fatalf("expected min floor %s, got %s", minBscGasPrice, gp)
+	}
+}
+
+func TestGetReceipt_NamesTheVaultOfEachPayout(t *testing.T) {
+	privHex, _ := testKeyAndAddress(t)
+	id, to := uuid.New(), common.HexToAddress("0x2222222222222222222222222222222222222222")
+	event := func(from common.Address, topic common.Hash) *types.Log {
+		data := make([]byte, 128)
+		putBigInt(data[:32], DecimalToBigInt(decimal.RequireFromString("60"), 18))
+		putBigInt(data[32:64], DecimalToBigInt(decimal.RequireFromString("59.8"), 18))
+		return &types.Log{Address: from, Topics: []common.Hash{topic, PayoutID(id), common.BytesToHash(to.Bytes())}, Data: data}
+	}
+	vault := common.HexToAddress(startupVault)
+	short := event(vault, paidOutTopic)
+	short.Data = nil
+	evm := &mockEVMClient{receiptFn: func(context.Context, common.Hash) (*types.Receipt, error) {
+		return &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(1), Logs: []*types.Log{
+			event(to, paidOutTopic), event(vault, common.Hash{1}), short, {Address: vault}, event(vault, paidOutTopic),
+		}}, nil
+	}}
+	client, err := NewBscChainClientWithEVM(evm, BscConfig{HotWalletPrivateKey: privHex, USDTContractAddress: "0x55d398326f99059fF775485246999027B3197955", VaultContractAddress: startupVault}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := client.GetReceipt(context.Background(), "0x01")
+	if err != nil || len(r.Payouts) != 2 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if from := r.Payouts[0].Vault; from.Address != to {
+		t.Fatalf("emitter = %+v", from)
+	}
+	p := r.Payouts[1]
+	if p.Vault != client.Vault() || p.PayoutID != PayoutID(id) || p.Recipient != to || p.GrossAmount.String() != "60" || p.NetAmount.String() != "59.8" {
+		t.Fatalf("%+v", p)
+	}
+	// Topic of the deployed contract's event, found in its compiled bytecode.
+	if want := "0xc854080e95d7c85c035cc175a665cdc361f05da9e601a54cc5287e8597d0ace0"; paidOutTopic.Hex() != want {
+		t.Fatalf("topic %s, want %s", paidOutTopic.Hex(), want)
+	}
+}
+
+func TestVaultPaid_AsksTheVaultAtAFinalBlock(t *testing.T) {
+	privHex, _ := testKeyAndAddress(t)
+	evm := &mockEVMClient{}
+	client, err := NewBscChainClientWithEVM(evm, BscConfig{HotWalletPrivateKey: privHex, USDTContractAddress: startupUSDT, VaultContractAddress: startupVault}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _ := evm.BlockNumber(context.Background())
+	id := uuid.New()
+	payoutID := PayoutID(id)
+	// feef6640 is isPaid(bytes32) in the method list of the deployed contract's build.
+	want := append(common.FromHex("0xfeef6640"), payoutID[:]...)
+	// The stored vault is asked, not the configured one.
+	asked := Vault{ChainID: client.Vault().ChainID, Address: common.HexToAddress("0x3333333333333333333333333333333333333333")}
+	for _, wrong := range []Vault{{}, {ChainID: asked.ChainID + 1, Address: asked.Address}} {
+		if _, _, err := client.VaultPaid(context.Background(), wrong, id, 15); err == nil {
+			t.Fatalf("%+v cannot be read from this chain", wrong)
+		}
+	}
+	for _, tc := range []struct {
+		out        []byte
+		err        error
+		paid, fail bool
+	}{
+		{out: common.LeftPadBytes([]byte{1}, 32), paid: true},
+		{out: make([]byte, 32)},
+		{out: nil, fail: true}, // no such method, or no contract at this block
+		{err: errors.New("missing trie node"), fail: true},
+	} {
+		evm.callContractFn = func(_ context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+			if *msg.To != asked.Address || !bytes.Equal(msg.Data, want) || block == nil || block.Uint64() != head-15 {
+				t.Fatalf("call %x to %s at %v", msg.Data, msg.To, block)
+			}
+			return tc.out, tc.err
+		}
+		paid, asOf, err := client.VaultPaid(context.Background(), asked, id, 15)
+		if paid != tc.paid || (err != nil) != tc.fail || (err == nil && asOf.Unix() != 1_700_000_000) {
+			t.Fatalf("%+v: paid=%v asOf=%v err=%v", tc, paid, asOf, err)
+		}
 	}
 }

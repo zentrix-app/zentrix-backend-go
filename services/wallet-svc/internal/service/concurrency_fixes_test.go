@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
@@ -40,7 +41,12 @@ func newSettleFixture() *settleFixture {
 	}
 	wallets := testutil.NewMockWalletRepository(wallet)
 	withdrawals := &memWithdrawals{rows: []*entity.Withdrawal{pending}}
-	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, withdrawals, testutil.NewMockUserWalletRepository(), &testutil.MockTenantUserRepository{}, &memUsers{}, nil, nil)
+	svc := NewWalletService(&testutil.MockTransactionManager{}, wallets, withdrawals, testutil.NewMockUserWalletRepository(), &testutil.MockTenantUserRepository{}, &memUsers{}, nil, nil,
+		WithAudit(func(context.Context, adminaccess.Entry) error { return nil }),
+		WithRefundCheck(func(context.Context, uuid.UUID) (contracts.ChainCheck, error) { return contracts.ChainCheck{}, nil }),
+		WithPaymentCheck(func(context.Context, uuid.UUID, string) (contracts.ChainCheck, error) {
+			return contracts.ChainCheck{Block: 99}, nil
+		}))
 	return &settleFixture{svc, wallets, withdrawals, wallet, pending}
 }
 
@@ -500,9 +506,9 @@ func TestNeedsReview_AdminCanSettle(t *testing.T) {
 		adminID := uuid.New()
 		var err error
 		if refund {
-			_, err = f.svc.AdminFailWithdrawal(ctx, f.pending.ID, "admin: tx never mined", adminID)
+			_, err = f.svc.AdminFailWithdrawal(ctx, f.pending.ID, "admin: tx never mined", adminID, false)
 		} else {
-			_, err = f.svc.AdminConfirmWithdrawal(ctx, f.pending.ID, 99, "0xhash", adminID)
+			_, err = f.svc.AdminConfirmWithdrawal(ctx, f.pending.ID, 99, "0xhash", adminID, false)
 		}
 		if err != nil {
 			t.Fatalf("refund=%v: admin settle from NEEDS_REVIEW failed: %v", refund, err)
@@ -553,9 +559,9 @@ func TestAdminCannotSettleBeforeNeedsReview(t *testing.T) {
 
 			var err error
 			if refund {
-				_, err = f.svc.AdminFailWithdrawal(ctx, f.pending.ID, "admin", uuid.New())
+				_, err = f.svc.AdminFailWithdrawal(ctx, f.pending.ID, "admin", uuid.New(), false)
 			} else {
-				_, err = f.svc.AdminConfirmWithdrawal(ctx, f.pending.ID, 1, "0xhash", uuid.New())
+				_, err = f.svc.AdminConfirmWithdrawal(ctx, f.pending.ID, 1, "0xhash", uuid.New(), false)
 			}
 			if !errors.Is(err, ErrWithdrawalNotSettleable) {
 				t.Fatalf("%s refund=%v: err = %v, want ErrWithdrawalNotSettleable", status, refund, err)

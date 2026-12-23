@@ -26,6 +26,9 @@ var (
 	ErrOtpTooManyFailedAttempts = errors.New("OTP bị hủy do nhập sai quá 5 lần, phải xin mã mới")
 	ErrInvalidOtp               = errors.New("Mã OTP không chính xác")
 	ErrWalletNotFoundOrNotOwned = errors.New("wallet not found or not owned by user")
+	ErrOtpCooldown              = errors.New("Vừa gửi mã, vui lòng đợi 1 phút rồi thử lại")
+	ErrOtpDailyLimit            = errors.New("Đã vượt giới hạn mã OTP trong 24 giờ, vui lòng thử lại sau")
+	ErrNoActiveOtp              = errors.New("no active OTP found, please request a new OTP")
 	ErrEmailNotVerified         = errors.New("email is not verified, cannot send OTP")
 )
 
@@ -112,15 +115,29 @@ func (s *payoutWalletService) RegisterWallet(
 			recipientEmail = u.Email
 		}
 
+		now := time.Now().UTC()
+		usage, err := s.walletOtpRepo.UsageSince(txCtx, tenantID, tenantUserID, now.Add(-entity.OtpLimitWindow))
+		if err != nil {
+			return err
+		}
+		if usage.Codes >= entity.OtpMaxCodesPerWindow || usage.FailedAttempts >= entity.OtpMaxFailsPerWindow {
+			return ErrOtpDailyLimit
+		}
+		if usage.LastSentAt != nil && now.Sub(*usage.LastSentAt) < entity.OtpResendCooldown {
+			return ErrOtpCooldown
+		}
+
 		existing, err := s.userWalletRepo.FindByAddress(txCtx, tenantID, tenantUserID, normalizedAddr)
 		if err != nil {
 			return err
 		}
-		now := time.Now().UTC()
 
 		if existing != nil {
 			userWallet = existing
-			userWallet.Status = entity.UserWalletStatusPendingOtp
+			// A verified address stays usable; the code only makes it the default again.
+			if userWallet.Status != entity.UserWalletStatusActive {
+				userWallet.Status = entity.UserWalletStatusPendingOtp
+			}
 			userWallet.UpdatedAt = now
 			if err := s.userWalletRepo.Update(txCtx, userWallet); err != nil {
 				return err
@@ -237,10 +254,18 @@ func (s *payoutWalletService) VerifyWalletOtp(
 
 		otp, err := s.walletOtpRepo.FindLatestActive(txCtx, wallet.ID)
 		if err != nil {
-			return errors.New("no active OTP found, please request a new OTP")
+			return ErrNoActiveOtp
 		}
 
 		now := time.Now().UTC()
+
+		usage, err := s.walletOtpRepo.UsageSince(txCtx, tenantID, tenantUserID, now.Add(-entity.OtpLimitWindow))
+		if err != nil {
+			return err
+		}
+		if usage.FailedAttempts >= entity.OtpMaxFailsPerWindow {
+			return ErrOtpDailyLimit
+		}
 
 		if now.After(otp.ExpiresAt) {
 			return ErrOtpExpired

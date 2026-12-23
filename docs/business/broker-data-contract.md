@@ -26,10 +26,10 @@
 | Hướng | Kênh | Endpoint | Xác thực | Nội dung |
 | :---- | :--- | :------- | :------- | :------- |
 | Sàn đẩy | Webhook | `POST /api/v1/brokers/webhooks/{broker}` | Chữ ký HMAC theo sàn | `CLIENT_UPSERT`, `ACCOUNT_UPSERT`, `TRADE_CLOSED` (gần thời gian thực) |
-| Sàn đẩy | Upload sao kê | `POST /api/v1/brokers/{broker}/statements` | Token admin | Sao kê ngày (mục 5) |
+| Sàn đẩy | Upload sao kê | `POST /api/v1/brokers/{broker}/statements` | Token SUPER_ADMIN | Sao kê ngày (mục 5) |
 | Zentrix kéo | Pull sao kê | Zentrix gọi `GET {url}?date=YYYY-MM-DD` của sàn | `Authorization: Bearer {token}` | Sao kê ngày (mục 5) |
-| Admin | Kéo lại một ngày | `POST /api/v1/brokers/{broker}/statements/pull?date=` | Token admin | |
-| Admin | CSV lệnh | `POST /api/v1/brokers/reports/csv` | Token admin | Chỉ lệnh |
+| Admin | Kéo lại một ngày | `POST /api/v1/brokers/{broker}/statements/pull?date=` | Token admin (OPERATOR chỉ trong sàn được giao) | |
+| Admin | CSV lệnh | `POST /api/v1/brokers/reports/csv` | Token SUPER_ADMIN | Chỉ lệnh |
 
 - Zentrix tự kéo sao kê của **ngày hôm trước (UTC)** sau giờ `BROKER_STATEMENT_PULL_HOUR_UTC` (mặc định 2h). Lỗi thì 15 phút sau thử lại.
 - Sao kê lặp lại các lệnh trong ngày, nên **lệnh nào webhook bị rớt sẽ được bù** khi xử lý sao kê.
@@ -60,7 +60,7 @@ X-Zentrix-Signature: sha256=<hex(HMAC-SHA256(secret, timestamp + "." + raw body)
 | `event_type` | `CLIENT_UPSERT` / `ACCOUNT_UPSERT` / `TRADE_CLOSED` |
 | `occurred_at` | Thời điểm phát sinh phía sàn. **Không** dùng để tra % |
 
-- **Tenant lấy từ chữ ký**: mỗi secret gắn cứng với một tenant (`BROKER_WEBHOOK_SECRETS`). Body không được có `tenant_id`.
+- **Tenant lấy từ chữ ký**: mỗi secret gắn cứng với một tenant (bảng `broker_connections`, hoặc `BROKER_WEBHOOK_SECRETS` khi sàn chưa có dòng trong DB). Body không được có `tenant_id`.
 - Timestamp lệch quá 5 phút bị từ chối.
 
 ## 4. Các loại dữ liệu

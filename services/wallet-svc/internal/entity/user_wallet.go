@@ -15,6 +15,11 @@ const (
 	OtpValidityDuration  = 15 * time.Minute
 	OtpMaxFailedAttempts = 5
 	OtpDigits            = 6
+	// Limits per member across every address and code, so a new code never buys new guesses.
+	OtpResendCooldown    = time.Minute
+	OtpLimitWindow       = 24 * time.Hour
+	OtpMaxCodesPerWindow = 10
+	OtpMaxFailsPerWindow = 10
 )
 
 // UserWallet represents an on-chain BEP-20 payout address registered by a trader/IB.

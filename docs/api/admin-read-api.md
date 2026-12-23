@@ -5,20 +5,21 @@
 
 ## 1. Nguyên tắc
 
-- **Chỉ đọc.** Module chỉ chạy `SELECT`, không ghi gì. Mọi thao tác ghi (duyệt rút, gán F0, upload sao kê…) vẫn đi qua endpoint của module sở hữu.
+- **Các endpoint trong tài liệu này chỉ đọc.** Module còn ghi gói dịch vụ, thuê bao, hóa đơn, cờ và nhật ký, xem [mục 7 của `admin-operations-api.md`](./admin-operations-api.md). Thao tác ghi khác (duyệt rút, gán F0, upload sao kê…) vẫn đi qua endpoint của module sở hữu.
 - **Chỉ admin.** Mọi route cần `Authorization: Bearer <admin access token>`. Thiếu token → `401`. Token người dùng thường → `403`.
-- **Xem toàn bộ tenant.** Không truyền `tenant_id` thì trả dữ liệu mọi sàn.
+- **Theo phạm vi sàn của admin**, đọc từ database ở mỗi request. `SUPER_ADMIN` và admin có `all_tenants` xem mọi sàn; admin khác chỉ thấy các sàn được giao. Sàn ngoài phạm vi: `403` khi chỉ đích danh (`:id` hoặc `tenant_id`), bị loại khỏi danh sách, tổng, số trang và mọi mảng con khi không chỉ định. Admin bị khóa → `401`.
 - Tiền và lot trả về dạng **chuỗi thập phân** (`"37.8"`).
 - Clawback được cộng vào cột `clawback_usd` dưới dạng **số dương**. `rebate_usd` của từng dòng clawback trong `/trades` vẫn là số âm, như khi lưu.
 - `commission_usd` là **số ròng**: đã trừ các dòng hoàn hoa hồng do clawback. Mọi khoảng thời gian của hoa hồng tính theo `close_time` của lệnh gốc (giống `/trades` và `/analytics`), không theo lúc ghi sổ, để số liệu giữa các endpoint khớp nhau.
 - `rebate_usd` của `/tenants` và `/agents` là rebate **gộp** của lệnh `TRADE`, clawback tách riêng ở `clawback_usd`. `rebate_usd` của `/members` và `/trading-accounts/unowned` là số **ròng** (đã cộng các dòng clawback âm).
+- Tên thành viên là `tenant_users.display_name`, do SSO của chính sàn đó cung cấp; chưa có thì trả mã khách bên sàn (`external_user_uuid`). Không bao giờ trả hay tìm theo `users.name` vì tên đó có thể đến từ sàn khác.
 - "Ngày" trong biểu đồ tính theo giờ `Asia/Ho_Chi_Minh`.
 
 ## 2. Tham số chung
 
 | Tham số | Kiểu | Ghi chú |
 | :--- | :--- | :--- |
-| `tenant_id` | UUID | Lọc theo sàn |
+| `tenant_id` | UUID | Lọc theo sàn. Dùng được cho mọi danh sách, `/analytics` và `/activity` |
 | `from`, `to` | RFC3339 hoặc `YYYY-MM-DD` | `YYYY-MM-DD` là 00:00 giờ VN. `to` không tính chính nó |
 | `status`, `type`, `role`, `symbol` | chuỗi | Không phân biệt hoa thường |
 | `search` | chuỗi | Tìm gần đúng, không phân biệt hoa thường; `%` và `_` được hiểu đúng nghĩa đen |
@@ -31,12 +32,12 @@ Sai định dạng (kể cả số không hợp lệ ở `page`, `page_size`, `d
 
 | Endpoint | Trả về | Lọc |
 | :--- | :--- | :--- |
-| `GET /admin/tenants?days=30` | Mọi sàn: số F0/F1/F2 và số F2 chưa liên kết, số tài khoản MT (và số chưa có chủ), số khách partner, F0 (kèm `client_id` và ngày bắt đầu), lần nhận trade gần nhất, sao kê gần nhất, tổng `days` ngày gần nhất (lệnh, lot, rebate, clawback, hoa hồng) và hoa hồng từ đầu tháng, số lệnh rút `NEEDS_REVIEW`, số và tổng tiền lệnh rút đang chạy, SSO đã cấu hình chưa | `days` (1–400) |
+| `GET /admin/tenants?days=30` | Mọi sàn: số F0/F1/F2 và số F2 chưa liên kết, số tài khoản MT (và số chưa có chủ), số khách partner, F0 (kèm `client_id` và ngày bắt đầu), lần nhận trade gần nhất, sao kê gần nhất, tổng `days` ngày gần nhất (lệnh, lot, rebate, clawback, hoa hồng) và hoa hồng từ đầu tháng, số lệnh rút `NEEDS_REVIEW` (`withdrawals_in_review`) và số lệnh chờ duyệt `PENDING_APPROVAL` (`withdrawals_pending_approval`), số và tổng tiền lệnh rút đang chạy, SSO đã cấu hình chưa | `days` (1–400) |
 | `GET /admin/tenants/:id?days=30` | Một sàn, cùng cấu trúc. Không có → `404` | `days` |
-| `GET /admin/members` | Thành viên kèm tài khoản MT, cấp trên, số lệnh, lot (tổng và trong tháng), rebate, hoa hồng nhận, số dư ví | `tenant_id`, `role`, `status`, `search` (tên, email, mã giới thiệu, số tài khoản), phân trang |
+| `GET /admin/members` | Thành viên kèm tài khoản MT, cấp trên, số lệnh, lot (tổng và trong tháng), rebate, hoa hồng nhận, số dư ví, `wallet_status` (`ACTIVE`/`FROZEN`, `null` nếu chưa có ví) và `frozen_reason` | `tenant_id`, `role`, `status`, `search` (tên, email, mã giới thiệu, số tài khoản), phân trang |
 | `GET /admin/trading-accounts/unowned` | Tài khoản MT sàn đã báo nhưng chưa ai liên kết, kèm số lệnh, rebate (F0 đang giữ 100%), lần giao dịch cuối và lot trong tháng | `tenant_id`, `search`, phân trang |
 | `GET /admin/trades` | Lệnh `TRADE`/`CLAWBACK` mới nhất trước, kèm người hưởng và tổng hoa hồng đã chia | `tenant_id`, `type`, `status`, `symbol`, `from`/`to` (theo `close_time`), `search` (ticket, tài khoản, email, tên), phân trang |
-| `GET /admin/withdrawals` | Lệnh rút của mọi người, kèm thành viên và trạng thái on-chain từ `payout_transactions` (`payout`, có thể `null`) | `tenant_id`, `status`, `from`/`to` (theo `requested_at`), `search` (tên, email, ví, tx hash, id), phân trang |
+| `GET /admin/withdrawals` | Lệnh rút của mọi người, kèm thành viên và trạng thái on-chain từ `payout_transactions` (`payout`, có thể `null`), `source` (`MANUAL`/`AUTO`), `approved_by`, `approved_at` | `tenant_id`, `status`, `from`/`to` (theo `requested_at`), `search` (tên, email, ví, tx hash, id), phân trang |
 | `GET /admin/withdrawals/summary` | Số lệnh và tổng tiền theo từng trạng thái | `tenant_id` |
 | `GET /admin/statements` | Sao kê ngày sàn gửi (PULL/UPLOAD), số dòng nhận/từ chối, lỗi | `tenant_id`, `status`, `from`/`to` (theo ngày sao kê), `latest`, phân trang |
 | `GET /admin/analytics` | Dữ liệu cho trang tổng quan dạng **fact đã gom nhóm** (mục 4), để client tự lọc và cộng chính xác | `from`/`to` (mặc định 366 ngày gần nhất, tối đa 400) |
@@ -67,4 +68,4 @@ Migration `000005` tạo index thường (không `CONCURRENTLY`) trên `transact
 ## 6. Kiểm thử
 
 - Unit: `cd services/admin-svc && go test ./...`
-- Postgres thật: `make test-pg PG_TEST_DSN=...` (biến `ADMIN_PG_TEST_DSN`). Test dựng một sàn có F0 > F1 > F2 (và một F2 chưa liên kết), agreement R1/R2, lệnh, clawback, hoa hồng, sao kê và lệnh rút, rồi so từng con số.
+- Postgres thật: `make test-pg PG_TEST_DSN=...` (biến `ADMIN_PG_TEST_DSN`). `internal/http` kiểm tra phạm vi sàn trên từng endpoint, hóa đơn, thanh toán và ghi đồng thời; `internal/repository` kiểm tra số liệu: Test dựng một sàn có F0 > F1 > F2 (và một F2 chưa liên kết), agreement R1/R2, lệnh, clawback, hoa hồng, sao kê và lệnh rút, rồi so từng con số.

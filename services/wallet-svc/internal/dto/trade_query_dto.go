@@ -20,17 +20,19 @@ type TradeRecipientDTO struct {
 	Clawback     decimal.Decimal `json:"clawback"`
 }
 
+// TradeClawbackDTO sums every recall of the trade; Reference and At are those of the latest one.
+// TradeClawbackDTO has no reason: the one the broker sends is not stored.
 type TradeClawbackDTO struct {
 	RatePercent decimal.Decimal `json:"ratePercent"`
 	Amount      decimal.Decimal `json:"amount"`
-	Reason      string          `json:"reason"`
 	Reference   string          `json:"reference"`
 	At          time.Time       `json:"at"`
 }
 
+// SplitRatesDTO omits a rate that was not used for the trade.
 type SplitRatesDTO struct {
-	R1 decimal.Decimal `json:"r1"`
-	R2 decimal.Decimal `json:"r2"`
+	R1 *decimal.Decimal `json:"r1,omitempty"`
+	R2 *decimal.Decimal `json:"r2,omitempty"`
 }
 
 type TradeDetailResponse struct {
@@ -40,7 +42,6 @@ type TradeDetailResponse struct {
 	Volume               decimal.Decimal     `json:"volume"`
 	MT5Account           string              `json:"mt5Account"`
 	Broker               string              `json:"broker"`
-	BrokerURL            string              `json:"brokerUrl"`
 	Currency             string              `json:"currency"`
 	Status               string              `json:"status"` // "settled", "partialClawback", "fullClawback"
 	ClosedAt             time.Time           `json:"closedAt"`
@@ -91,14 +92,15 @@ type ExchangeMetricItem struct {
 }
 
 type OverviewMetricsDTO struct {
-	TotalVolume           decimal.Decimal `json:"totalVolume"`
-	TotalVolumeChangePct  decimal.Decimal `json:"totalVolumeChangePercent"`
-	ActualProfit          decimal.Decimal `json:"actualProfit"`
-	ActualProfitChangePct decimal.Decimal `json:"actualProfitChangePercent"`
-	AccumulatedCommission decimal.Decimal `json:"accumulatedCommissionF0"`
-	F1MembersCount        int             `json:"f1MembersCount"`
-	F2MembersCount        int             `json:"f2MembersCount"`
-	AvailableBalance      decimal.Decimal `json:"availableBalance"`
+	// TotalVolume covers the last 30 days; the change percentages compare them with the 30 days before and are omitted without a base.
+	TotalVolume           decimal.Decimal  `json:"totalVolume"`
+	TotalVolumeChangePct  *decimal.Decimal `json:"totalVolumeChangePercent,omitempty"`
+	ActualProfit          decimal.Decimal  `json:"actualProfit"`
+	ActualProfitChangePct *decimal.Decimal `json:"actualProfitChangePercent,omitempty"`
+	AccumulatedCommission decimal.Decimal  `json:"accumulatedCommissionF0"`
+	F1MembersCount        int              `json:"f1MembersCount"`
+	F2MembersCount        int              `json:"f2MembersCount"`
+	AvailableBalance      decimal.Decimal  `json:"availableBalance"`
 }
 
 type CommissionPointDTO struct {
@@ -113,7 +115,7 @@ type CommissionPointDTO struct {
 type CommissionSummaryDTO struct {
 	Total     decimal.Decimal      `json:"total"`
 	Currency  string               `json:"currency"`
-	ChangePct decimal.Decimal      `json:"changePct"`
+	ChangePct *decimal.Decimal     `json:"changePct,omitempty"`
 	Today     decimal.Decimal      `json:"today"`
 	AvgPerDay decimal.Decimal      `json:"avgPerDay"`
 	Points    []CommissionPointDTO `json:"points"`
@@ -121,13 +123,13 @@ type CommissionSummaryDTO struct {
 }
 
 type TopAgentDTO struct {
-	ID         string          `json:"id"`
-	Name       string          `json:"name"`
-	Initials   string          `json:"initials"`
-	Tone       int             `json:"tone"`
-	R1Rate     decimal.Decimal `json:"r1Rate"`
-	Lots       decimal.Decimal `json:"lots"`
-	KeepAmount decimal.Decimal `json:"keepAmount"`
+	ID         string           `json:"id"`
+	Name       string           `json:"name"`
+	Initials   string           `json:"initials"`
+	Tone       int              `json:"tone"`
+	R1Rate     *decimal.Decimal `json:"r1Rate,omitempty"` // omitted without a deal
+	Lots       decimal.Decimal  `json:"lots"`
+	KeepAmount decimal.Decimal  `json:"keepAmount"`
 }
 
 type TopTraderDTO struct {
@@ -148,30 +150,29 @@ type SplitPartDTO struct {
 }
 
 type CommissionSplitDTO struct {
-	Total        decimal.Decimal `json:"total"`
-	Currency     string          `json:"currency"`
-	SampleTicket string          `json:"sampleTicket"`
-	R2Rate       decimal.Decimal `json:"r2Rate,omitempty"`
-	You          SplitPartDTO    `json:"you"`
-	F1           *SplitPartDTO   `json:"f1,omitempty"`
-	F2           *SplitPartDTO   `json:"f2,omitempty"`
-	Traders      *SplitPartDTO   `json:"traders,omitempty"`
+	Total        decimal.Decimal  `json:"total"`
+	Currency     string           `json:"currency"`
+	SampleTicket string           `json:"sampleTicket,omitempty"`
+	R2Rate       *decimal.Decimal `json:"r2Rate,omitempty"` // omitted without a deal
+	You          SplitPartDTO     `json:"you"`
+	F1           *SplitPartDTO    `json:"f1,omitempty"`
+	F2           *SplitPartDTO    `json:"f2,omitempty"`
+	Traders      *SplitPartDTO    `json:"traders,omitempty"`
 }
 
 type ActionItemDTO struct {
 	ID                    string           `json:"id"`
 	Kind                  string           `json:"kind"`
 	Count                 int              `json:"count,omitempty"`
-	KeepPct               decimal.Decimal  `json:"keepPct,omitempty"`
+	KeepPct               *decimal.Decimal `json:"keepPct,omitempty"`
 	Amount                *decimal.Decimal `json:"amount,omitempty"`
 	Currency              string           `json:"currency,omitempty"`
 	Ticket                string           `json:"ticket,omitempty"`
-	Reason                string           `json:"reason,omitempty"`
 	Asset                 string           `json:"asset,omitempty"`
 	Confirmations         int              `json:"confirmations,omitempty"`
 	RequiredConfirmations int              `json:"requiredConfirmations,omitempty"`
 	Code                  string           `json:"code,omitempty"`
-	LinkedThisMonth       int              `json:"linkedThisMonth,omitempty"`
+	LinkedThisMonth       *int             `json:"linkedThisMonth,omitempty"`
 }
 
 type OverviewAnalyticsResponse struct {

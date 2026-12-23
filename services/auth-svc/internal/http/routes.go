@@ -16,10 +16,12 @@ import (
 // Handlers aggregates all HTTP handlers for route registration.
 type Handlers struct {
 	AuthHandler *AuthHandler
+	// AdminHandler may be nil in tests, which leaves its routes unmounted.
+	AdminHandler *AdminHandler
 }
 
-// SetupRoutes registers production API routes under /api/v1 and metrics.
-func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jwtManager *security.JWTManager) {
+// SetupRoutes registers production API routes under /api/v1 and metrics; userAccess is useraccess.Middleware.
+func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jwtManager *security.JWTManager, userAccess echo.MiddlewareFunc) {
 	e.GET("/swagger/auth", func(c echo.Context) error {
 		return c.Redirect(http.StatusMovedPermanently, "/swagger/auth/index.html")
 	})
@@ -39,8 +41,12 @@ func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jw
 	auth.POST("/token/refresh", handlers.AuthHandler.RefreshToken)
 	auth.POST("/logout", handlers.AuthHandler.Logout)
 
-	protected := auth.Group("", middleware.AuthMiddleware(jwtManager))
+	protected := auth.Group("", middleware.AuthMiddleware(jwtManager), userAccess)
 	protected.GET("/me", handlers.AuthHandler.GetProfile)
+
+	if handlers.AdminHandler != nil {
+		handlers.AdminHandler.mount(auth, jwtManager)
+	}
 }
 
 // healthCheck godoc

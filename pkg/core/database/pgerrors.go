@@ -16,6 +16,7 @@ const (
 	CodeDeadlockDetected     = "40P01"
 	CodeSerializationFailure = "40001"
 	CodeConnectionFailure    = "08006"
+	CodeLockNotAvailable     = "55P03"
 )
 
 // IsNotFound reports whether err represents a row not found error.

@@ -15,10 +15,16 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/sso"
 )
 
+// maxDisplayName is the length of tenant_users.display_name and users.name.
+const maxDisplayName = 200
+
 // SSOAuthorize returns the broker login URL for a tenant plus the encrypted login ticket.
 func (s *authService) SSOAuthorize(ctx context.Context, req *dto.SSOAuthorizeRequest) (*dto.SSOAuthorizeResponse, error) {
 	tenant, ssoTenant, err := s.loadSSOTenant(ctx, req.TenantCode)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.refuseSharedRedirect(ctx, tenant); err != nil {
 		return nil, err
 	}
 
@@ -39,16 +45,26 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 		return nil, err
 	}
 
-	identity, err := s.ssoClient.Exchange(ctx, ssoTenant, req.Code, req.State, req.LoginTicket)
+	if err := s.refuseSharedRedirect(ctx, tenant); err != nil {
+		s.incLogin("user", "failed")
+		return nil, err
+	}
+	identity, err := s.ssoClient.Exchange(ctx, ssoTenant, req.Code, req.State, req.LoginTicket, req.Iss)
 	if err != nil {
 		s.incLogin("user", "failed")
 		return nil, s.mapSSOError(err, tenant)
 	}
 
-	user, membership, err := s.resolveSSOUser(ctx, tenant.ID, identity, true)
+	user, membership, err := s.resolveSSOUser(ctx, tenant, identity, true)
 	if err != nil {
 		s.incLogin("user", "failed")
 		return nil, err
+	}
+
+	if err := waitPastSessionCutoff(ctx, tenant.SessionsRevokedAt); err != nil {
+		s.logger.Error("sso login could not get past the session cut-off", logger.Error(err))
+		s.incLogin("user", "error")
+		return nil, ErrInternal
 	}
 
 	// The token is scoped to the tenant the user logged in through.
@@ -71,6 +87,18 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 		return nil, ErrInternal
 	}
 
+	// Runs after signing: a settings change that commits later also cuts off these tokens.
+	if err := s.tenantRepo.ConfirmUnchanged(ctx, tenant); err != nil {
+		if errors.Is(err, repository.ErrTenantChanged) {
+			s.logger.Warn("tenant settings changed during an sso login", logger.String("tenant", tenant.Code))
+			s.incLogin("user", "failed")
+			return nil, ErrSSOFailed
+		}
+		s.logger.Error("confirm tenant failed", logger.Error(err))
+		s.incLogin("user", "error")
+		return nil, ErrDBError
+	}
+
 	s.incLogin("user", "success")
 	return &dto.SSOLoginResponse{
 		Status:       true,
@@ -81,6 +109,21 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
 	}, nil
+}
+
+// refuseSharedRedirect blocks logins while two brokers share a callback, which would allow an SSO mix-up.
+func (s *authService) refuseSharedRedirect(ctx context.Context, tenant *entity.Tenant) error {
+	active, err := s.tenantRepo.ActiveSSOCodes(ctx)
+	if err != nil {
+		s.logger.Error("list active tenants failed", logger.Error(err))
+		return ErrDBError
+	}
+	if others := s.ssoClient.SharedWith(tenant.Code, active); len(others) > 0 {
+		s.logger.Error("sso refused: active tenants share a callback, reserve one per tenant in AUTH_SSO_REDIRECT_URIS",
+			logger.String("tenant", tenant.Code), logger.String("shared_with", strings.Join(others, ",")))
+		return ErrSSORedirectShared
+	}
+	return nil
 }
 
 func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.Tenant, sso.Tenant, error) {
@@ -112,6 +155,7 @@ func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.T
 	}
 
 	return tenant, sso.Tenant{
+		Code:         tenant.Code,
 		ID:           tenant.ID.String(),
 		Issuer:       tenant.SsoIssuer,
 		ClientID:     tenant.SsoClientID,
@@ -121,10 +165,11 @@ func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.T
 
 // resolveSSOUser finds the user behind (tenant, sub), or provisions the user and
 // an unlinked F2 membership on first login in this tenant.
-func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, identity *sso.Identity, retry bool) (*entity.User, *entity.TenantUser, error) {
+func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant, identity *sso.Identity, retry bool) (*entity.User, *entity.TenantUser, error) {
 	now := time.Now().UTC()
+	displayName := clipName(identity.Name)
 
-	membership, err := s.tenantUserRepo.FindByExternalUUID(ctx, tenantID, identity.Subject)
+	membership, err := s.tenantUserRepo.FindByExternalUUID(ctx, tenant.ID, identity.Subject)
 	switch {
 	case err == nil:
 		user, err := s.userRepo.FindByIDAnyStatus(ctx, membership.UserID)
@@ -135,17 +180,14 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 		if user.Status != entity.UserStatusActive || membership.Status != entity.TenantUserStatusActive {
 			return nil, nil, ErrAccountLocked
 		}
-		// The email is the account key across brokers, so a broker-side email
-		// change is not copied here; only the display data is refreshed.
-		user.LastLoginAt = &now
-		if identity.Name != "" {
-			user.Name = identity.Name
+		// users is shared by every broker of this person, so only this membership takes the provider's name.
+		if err := s.userRepo.RecordLogin(ctx, user.ID, now, identity.EmailVerified && strings.EqualFold(identity.Email, user.Email)); err != nil {
+			s.logger.Warn("record sso login failed", logger.Error(err))
 		}
-		if identity.EmailVerified && strings.EqualFold(identity.Email, user.Email) {
-			user.EmailVerified = true
-		}
-		if err := s.userRepo.Update(ctx, user); err != nil {
-			s.logger.Warn("update user on sso login failed", logger.Error(err))
+		if displayName != "" && displayName != membership.DisplayName {
+			if err := s.tenantUserRepo.SetDisplayName(ctx, membership.ID, displayName); err != nil {
+				s.logger.Warn("update member display name failed", logger.Error(err))
+			}
 		}
 		return user, membership, nil
 
@@ -170,10 +212,9 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 		if user.Status != entity.UserStatusActive {
 			return nil, nil, ErrAccountLocked
 		}
-		user.LastLoginAt = &now
 	case errors.Is(err, repository.ErrUserNotFound):
 		user = &entity.User{
-			Name:          identity.Name,
+			Name:          displayName,
 			Email:         identity.Email,
 			EmailVerified: identity.EmailVerified,
 			Status:        entity.UserStatusActive,
@@ -187,23 +228,27 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 	id := uuid.New()
 	membership = &entity.TenantUser{
 		ID:               id,
-		TenantID:         tenantID,
+		TenantID:         tenant.ID,
 		ExternalUserUUID: identity.Subject,
 		Role:             entity.RoleF2, // unlinked until a referral code is entered
 		TreePath:         id.String(),
+		DisplayName:      displayName,
 		Status:           entity.TenantUserStatusActive,
 		CreatedAt:        now,
 		UpdatedAt:        now,
 	}
 	isNewUser := user.ID == 0
-	err = s.tenantUserRepo.CreateMembership(ctx, user, membership)
+	err = s.tenantUserRepo.CreateMembership(ctx, tenant, user, membership)
+	if errors.Is(err, repository.ErrTenantChanged) {
+		return nil, nil, ErrSSOFailed
+	}
 	if errors.Is(err, repository.ErrDuplicate) {
 		// Either a concurrent first login won the race (retry finds its rows), or
 		// this user already has a different sub in this tenant (retry fails again).
 		if retry {
-			return s.resolveSSOUser(ctx, tenantID, identity, false)
+			return s.resolveSSOUser(ctx, tenant, identity, false)
 		}
-		s.logger.Warn("sso membership conflict", logger.String("tenant", tenantID.String()))
+		s.logger.Warn("sso membership conflict", logger.String("tenant", tenant.ID.String()))
 		return nil, nil, ErrSSOConflict
 	}
 	if err != nil {
@@ -211,8 +256,8 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenantID uuid.UUID, id
 		return nil, nil, ErrDBError
 	}
 	if !isNewUser {
-		if err := s.userRepo.Update(ctx, user); err != nil {
-			s.logger.Warn("update user on sso login failed", logger.Error(err))
+		if err := s.userRepo.RecordLogin(ctx, user.ID, now, identity.EmailVerified); err != nil {
+			s.logger.Warn("record sso login failed", logger.Error(err))
 		}
 	}
 	return user, membership, nil
@@ -228,6 +273,7 @@ func (s *authService) mapSSOError(err error, tenant *entity.Tenant) error {
 		return ErrSSOTenantNotFound
 	case errors.Is(err, sso.ErrInvalidTicket),
 		errors.Is(err, sso.ErrStateMismatch),
+		errors.Is(err, sso.ErrIssuerMismatch),
 		errors.Is(err, sso.ErrTokenExchange),
 		errors.Is(err, sso.ErrInvalidIDToken):
 		return ErrSSOFailed
@@ -235,4 +281,12 @@ func (s *authService) mapSSOError(err error, tenant *entity.Tenant) error {
 		// OIDC discovery / network failure towards the broker.
 		return ErrSSOProviderError
 	}
+}
+
+// clipName keeps a provider's name within tenant_users.display_name.
+func clipName(name string) string {
+	if r := []rune(name); len(r) > maxDisplayName {
+		return string(r[:maxDisplayName])
+	}
+	return name
 }

@@ -41,10 +41,10 @@ const (
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, created_at, updated_at
 	`
-	queryUserUpdate = `
+	queryUserRecordLogin = `
 		UPDATE users
-		SET name = $1, email = $2, email_verified = $3, status = $4, last_login_at = $5, updated_at = $6
-		WHERE id = $7
+		SET last_login_at = $2, email_verified = email_verified OR $3, updated_at = NOW()
+		WHERE id = $1
 	`
 )
 
@@ -55,7 +55,8 @@ type UserRepository interface {
 	FindByEmailAnyStatus(ctx context.Context, email string) (*entity.User, error)
 	FindByIDAnyStatus(ctx context.Context, id uint64) (*entity.User, error)
 	Create(ctx context.Context, user *entity.User) error
-	Update(ctx context.Context, user *entity.User) error
+	// RecordLogin never touches name, email or status: the row is shared by all of the person's tenants.
+	RecordLogin(ctx context.Context, id uint64, at time.Time, emailVerified bool) error
 }
 
 type userRepository struct {
@@ -144,26 +145,7 @@ func (r *userRepository) Create(ctx context.Context, user *entity.User) error {
 	return nil
 }
 
-func (r *userRepository) Update(ctx context.Context, user *entity.User) error {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	user.UpdatedAt = time.Now().UTC()
-	cmd, err := executor.Exec(ctx, queryUserUpdate,
-		user.Name,
-		user.Email,
-		user.EmailVerified,
-		user.Status,
-		user.LastLoginAt,
-		user.UpdatedAt,
-		user.ID,
-	)
-	if err != nil {
-		if database.IsUniqueViolation(err) {
-			return ErrDuplicate
-		}
-		return err
-	}
-	if cmd.RowsAffected() == 0 {
-		return ErrUserNotFound
-	}
-	return nil
+func (r *userRepository) RecordLogin(ctx context.Context, id uint64, at time.Time, emailVerified bool) error {
+	_, err := database.ResolveExecutor(ctx, r.db, nil).Exec(ctx, queryUserRecordLogin, id, at, emailVerified)
+	return err
 }

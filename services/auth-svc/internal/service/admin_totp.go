@@ -13,6 +13,9 @@ import (
 // AdminTOTPSecretAAD binds Admin.TotpSecretEnc to its purpose (see cmd/admin-totp-secret).
 var AdminTOTPSecretAAD = []byte("admin.totp_secret")
 
+// TOTPIssuer is the name shown in authenticator apps.
+const TOTPIssuer = "Zentrix"
+
 const (
 	totpReplayKeyPrefix = "totp:"
 	// totpReplayTTL outlives the accepted window (current step +/- TOTPSkewSteps).
