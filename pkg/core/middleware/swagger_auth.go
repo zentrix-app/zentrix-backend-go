@@ -34,13 +34,19 @@ func IsSwaggerEnabled() bool {
 	return !strings.EqualFold(env, "production")
 }
 
+func isDeveloperEnv(env string) bool {
+	switch strings.ToLower(strings.TrimSpace(env)) {
+	case "", "local", "development", "test":
+		return true
+	}
+	return false
+}
+
 // SwaggerBasicAuth returns an Echo middleware that protects any path starting with /swagger.
 // 1. Checks if Swagger is enabled via IsSwaggerEnabled(). If disabled, immediately returns 404 Not Found.
 // 2. If Swagger is enabled:
-//   - In production (if SWAGGER_ENABLED is explicitly forced to true): credentials SWAGGER_USER and SWAGGER_PASSWORD
-//     are strictly required; missing credentials reject with 401 Unauthorized.
-//   - Outside production: if SWAGGER_USER and SWAGGER_PASSWORD are set, enforces HTTP Basic Authentication.
-//     If neither is set, allows open access for local development ease.
+//   - SWAGGER_USER and SWAGGER_PASSWORD are required; without them every request is rejected with 401.
+//   - Only on a developer machine (APP_ENV unset, local, development or test) do missing credentials mean open access.
 func SwaggerBasicAuth() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
@@ -62,15 +68,13 @@ func SwaggerBasicAuth() echo.MiddlewareFunc {
 			if env == "" {
 				env = os.Getenv("ENV")
 			}
-			isProd := strings.EqualFold(env, "production")
-
-			// If in production and swagger was explicitly enabled, credentials must be set
-			if isProd && (expectedUser == "" || expectedPass == "") {
+			// A public environment, staging included, never shows the API map to strangers
+			if !isDeveloperEnv(env) && (expectedUser == "" || expectedPass == "") {
 				c.Response().Header().Set(echo.HeaderWWWAuthenticate, defaultSwaggerRealm)
-				return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized: Swagger credentials must be configured in production")
+				return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized: Swagger credentials must be configured")
 			}
 
-			// Outside production, if no credentials configured, allow open access
+			// On a developer machine, if no credentials are configured, allow open access
 			if expectedUser == "" || expectedPass == "" {
 				return next(c)
 			}

@@ -232,7 +232,7 @@ func TestAdversarial_RenderPayoutReceipt_XSSAndMissingFields(t *testing.T) {
 		rendered, err := template.RenderPayoutReceipt(map[string]interface{}{})
 		require.NoError(t, err, "empty map should render without panic")
 		require.NotNil(t, rendered)
-		assert.Contains(t, rendered.HTMLBody, "ZENTRIX PAYOUT")
+		assert.Contains(t, rendered.HTMLBody, "Rút tiền thành công")
 	})
 
 	t.Run("xss_in_tx_hash_and_wallet", func(t *testing.T) {
@@ -265,6 +265,6 @@ func TestAdversarial_RenderPayoutReceipt_XSSAndMissingFields(t *testing.T) {
 		rendered, err := template.RenderPayoutReceipt(data)
 		require.NoError(t, err)
 		require.NotNil(t, rendered)
-		assert.Contains(t, rendered.TextBody, "<nil>")
+		assert.NotContains(t, rendered.TextBody, "<nil>")
 	})
 }

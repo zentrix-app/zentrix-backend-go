@@ -88,7 +88,7 @@ func TestRenderPayoutReceipt_Success(t *testing.T) {
 	require.NotNil(t, rendered)
 
 	assert.Equal(t, "Biên lai xác nhận rút tiền thành công - Zentrix", rendered.Subject)
-	assert.Contains(t, rendered.HTMLBody, "+499.800000 USDT")
+	assert.Contains(t, rendered.HTMLBody, "499.800000 USDT")
 	assert.Contains(t, rendered.HTMLBody, "500.000000 USDT")
 	assert.Contains(t, rendered.HTMLBody, "0.200000 USDT")
 	assert.Contains(t, rendered.HTMLBody, "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed")
@@ -126,7 +126,7 @@ func TestRenderAdminAlert_FullData(t *testing.T) {
 	assert.Contains(t, alert.TelegramHTML, "<b>TxHash:</b> <code>0xabcdef1234567890</code>")
 
 	// Dark Email HTML check
-	assert.Contains(t, alert.HTMLBody, "🚨 ZENTRIX ADMIN ALERT")
+	assert.Contains(t, alert.HTMLBody, "Cảnh báo hệ thống")
 	assert.Contains(t, alert.HTMLBody, "HIGH")
 	assert.Contains(t, alert.HTMLBody, "unconfirmed transaction exceeded 2-hour timeout")
 	assert.Contains(t, alert.HTMLBody, "8bbbbd44-0c2d-45db-9937-2cf349d9c240")

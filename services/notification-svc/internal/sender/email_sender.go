@@ -1,11 +1,17 @@
 package sender
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
+	"mime"
+	"mime/quotedprintable"
 	"net"
+	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"sync"
 	"time"
@@ -18,8 +24,24 @@ type EmailSender interface {
 	SendEmail(ctx context.Context, to, subject, htmlBody, textBody string) error
 }
 
+// Address is the visible sender of an email.
+type Address struct{ Name, Email string }
+
+// FromSender is an EmailSender that can also send as an address chosen per email.
+type FromSender interface {
+	EmailSender
+	SendEmailFrom(ctx context.Context, from Address, to, subject, htmlBody, textBody string) error
+}
+
+// Rejected reports that the mail server refused the email for good, so sending it again cannot duplicate it.
+func Rejected(err error) bool {
+	var reply *textproto.Error
+	return errors.As(err, &reply) && reply.Code >= 500
+}
+
 // SentRecord records the details of a sent email in mock/testing environments.
 type SentRecord struct {
+	From     Address
 	To       string
 	Subject  string
 	HTMLBody string
@@ -45,6 +67,11 @@ func NewMockEmailSender(log logger.Logger) *MockEmailSender {
 // SendEmail records the email in SentMails and logs the dispatch.
 // If SimulateError is configured, it returns the simulated error.
 func (s *MockEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, textBody string) error {
+	return s.SendEmailFrom(ctx, Address{}, to, subject, htmlBody, textBody)
+}
+
+// SendEmailFrom records the email with the sender it was asked to use.
+func (s *MockEmailSender) SendEmailFrom(_ context.Context, from Address, to, subject, htmlBody, textBody string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -53,6 +80,7 @@ func (s *MockEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, 
 	}
 
 	record := SentRecord{
+		From:     from,
 		To:       to,
 		Subject:  subject,
 		HTMLBody: htmlBody,
@@ -117,38 +145,50 @@ func NewSMTPEmailSender(host, port, user, pass, fromEmail, fromName string, log 
 	}
 }
 
-// SendEmail constructs a multipart MIME email (text/plain and text/html) and dispatches it over SMTP.
+// SendEmail sends as the configured sender.
 func (s *SMTPEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, textBody string) error {
-	cleanTo := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(to, "\r", ""), "\n", ""))
+	return s.SendEmailFrom(ctx, Address{Name: s.fromName, Email: s.fromEmail}, to, subject, htmlBody, textBody)
+}
+
+func stripLines(v string) string {
+	return strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(v))
+}
+
+const mimeBoundary = "boundary-zentrix-email-part"
+
+// buildMessage encodes headers and bodies, so accents and long lines survive every mail server.
+func buildMessage(from Address, to, subject, htmlBody, textBody string) ([]byte, error) {
+	var b bytes.Buffer
+	sender := mail.Address{Name: from.Name, Address: from.Email}
+	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\n", sender.String(), to, mime.QEncoding.Encode("utf-8", subject))
+	fmt.Fprintf(&b, "Date: %s\r\nMIME-Version: 1.0\r\n", time.Now().UTC().Format(time.RFC1123Z))
+	fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=\"%s\"\r\n", mimeBoundary)
+	for _, part := range []struct{ contentType, body string }{{"text/plain", textBody}, {"text/html", htmlBody}} {
+		fmt.Fprintf(&b, "\r\n--%s\r\nContent-Type: %s; charset=\"utf-8\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", mimeBoundary, part.contentType)
+		w := quotedprintable.NewWriter(&b)
+		if _, err := w.Write([]byte(part.body)); err != nil {
+			return nil, err
+		}
+		if err := w.Close(); err != nil {
+			return nil, err
+		}
+	}
+	fmt.Fprintf(&b, "\r\n--%s--\r\n", mimeBoundary)
+	return b.Bytes(), nil
+}
+
+// SendEmailFrom sends a multipart email (plain text and HTML) over SMTP.
+func (s *SMTPEmailSender) SendEmailFrom(ctx context.Context, from Address, to, subject, htmlBody, textBody string) error {
+	cleanTo, cleanSubject := stripLines(to), stripLines(subject)
 	if cleanTo == "" {
 		return fmt.Errorf("recipient email address cannot be empty")
 	}
-	cleanSubject := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(subject, "\r", ""), "\n", ""))
-	cleanFrom := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s.fromEmail, "\r", ""), "\n", ""))
-
+	from = Address{Name: stripLines(from.Name), Email: stripLines(from.Email)}
+	message, err := buildMessage(from, cleanTo, cleanSubject, htmlBody, textBody)
+	if err != nil {
+		return fmt.Errorf("failed to build email: %w", err)
+	}
 	addr := net.JoinHostPort(s.host, s.port)
-	boundary := "boundary-zentrix-email-part"
-
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("From: %s <%s>\r\n", s.fromName, cleanFrom))
-	b.WriteString(fmt.Sprintf("To: %s\r\n", cleanTo))
-	b.WriteString(fmt.Sprintf("Subject: %s\r\n", cleanSubject))
-	b.WriteString("MIME-Version: 1.0\r\n")
-	b.WriteString(fmt.Sprintf("Content-Type: multipart/alternative; boundary=\"%s\"\r\n\r\n", boundary))
-
-	// Plain text part
-	b.WriteString(fmt.Sprintf("--%s\r\n", boundary))
-	b.WriteString("Content-Type: text/plain; charset=\"utf-8\"\r\n\r\n")
-	b.WriteString(textBody)
-	b.WriteString("\r\n\r\n")
-
-	// HTML part
-	b.WriteString(fmt.Sprintf("--%s\r\n", boundary))
-	b.WriteString("Content-Type: text/html; charset=\"utf-8\"\r\n\r\n")
-	b.WriteString(htmlBody)
-	b.WriteString("\r\n\r\n")
-
-	b.WriteString(fmt.Sprintf("--%s--\r\n", boundary))
 
 	// Connect to SMTP server with timeout and context cancellation support
 	dialer := &net.Dialer{
@@ -188,7 +228,7 @@ func (s *SMTPEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, 
 		}
 	}
 
-	if err = client.Mail(cleanFrom); err != nil {
+	if err = client.Mail(from.Email); err != nil {
 		return fmt.Errorf("SMTP Mail command failed: %w", err)
 	}
 
@@ -200,7 +240,7 @@ func (s *SMTPEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, 
 	if err != nil {
 		return fmt.Errorf("SMTP Data command failed: %w", err)
 	}
-	if _, err = w.Write([]byte(b.String())); err != nil {
+	if _, err = w.Write(message); err != nil {
 		return fmt.Errorf("failed to write email body: %w", err)
 	}
 	if err = w.Close(); err != nil {

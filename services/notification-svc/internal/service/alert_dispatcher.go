@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/sender"
 )
@@ -110,11 +111,16 @@ func (t *telegramAlertTarget) Send(ctx context.Context, msg AlertMessage) error 
 type emailAlertTarget struct {
 	sender    sender.EmailSender
 	recipient string
+	emails    *EmailCenter
+	data      map[string]any
 }
 
 func (t *emailAlertTarget) Name() string { return "email_fallback" }
 
 func (t *emailAlertTarget) Send(ctx context.Context, msg AlertMessage) error {
+	if t.emails != nil {
+		return t.emails.Send(ctx, Email{Key: contracts.TemplateAdminAlert, To: t.recipient, Data: t.data})
+	}
 	subject := msg.Subject
 	if subject == "" {
 		subject = "[Zentrix Admin Alert]"

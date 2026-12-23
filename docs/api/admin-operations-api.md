@@ -211,6 +211,23 @@ Mỗi sàn tối đa một hóa đơn (khác `VOID`) cho mỗi tháng. Chỉ t�
 
 `members`: thành viên có tới cuối tháng. `trades`: lệnh `TRADE` theo `close_time`. `payouts`: lệnh rút theo `requested_at`, trừ `FAILED`. `operators`: `OPERATOR` đang hoạt động có quyền trên sàn, là số **hiện tại** vì không lưu lịch sử. `month` mặc định là tháng này; tháng tương lai `400`.
 
+### 7.5. Email (notification-svc, prefix `/admin/emails`) **(mới)**
+
+Chỉ `SUPER_ADMIN`. Mọi thay đổi, gửi thử và gửi lại đều ghi nhật ký loại `EMAIL`. Cần migration `000027`.
+
+| Method | Path | Ghi chú |
+| --- | --- | --- |
+| GET | `/templates` | `LOGIN_CODE`, `WALLET_OTP`, `PAYOUT_RECEIPT`, `ADMIN_ALERT` |
+| PUT, DELETE | `/templates/:key/content` | `{subject, title, body, note}`; DELETE khôi phục mặc định |
+| PUT | `/templates/:key/enabled` | `{enabled}`; `409` với loại bắt buộc (chỉ tắt được `PAYOUT_RECEIPT`) |
+| POST | `/templates/:key/preview` | Trả `{subject, html, text}` với dữ liệu mẫu |
+| POST | `/templates/:key/test` | `{recipient, content}`; tối đa 20 lần gửi thử và gửi lại mỗi giờ (`429`) |
+| GET | `/logs` | Lọc `template`, `status`, `q`; giữ 90 ngày; mã luôn bị che |
+| POST | `/logs/:id/resend` | `409` với email có mã, email gửi thử |
+| GET, PUT | `/settings` | `{from_name, from_email}`; để trống thì dùng mặc định của máy chủ |
+
+Broker gọi `GET /notifications/service/templates/LOGIN_CODE` và `POST /notifications/service/logs` bằng Bearer `EMAIL_SERVICE_TOKEN`; chưa đặt biến này thì cả hai trả `404`.
+
 ## 8. AI dòng tiền (ai-svc, prefix `/ai`)
 
 - `POST /ai/cashflow/briefing`, `POST /ai/cashflow/chat`: người dùng thường, chỉ dữ liệu của chính họ và tuyến dưới. Đường dẫn, body và kết quả theo schema có sẵn ở `zentrix-frontend/src/features/cashflow-agent`; nếu khác mục này thì frontend là chuẩn.

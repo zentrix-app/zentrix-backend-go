@@ -61,6 +61,8 @@ type EmailConfig struct {
 	Provider string          `yaml:"provider"` // "mock" or "smtp"
 	From     EmailFromConfig `yaml:"from"`
 	SMTP     SMTPConfig      `yaml:"smtp"`
+	// ServiceToken lets the broker read its login email text and report what it sent; env only.
+	ServiceToken string `yaml:"-"`
 }
 
 type EmailFromConfig struct {
@@ -163,6 +165,7 @@ func LoadConfig() *Config {
 	config.Email.From.Email = getEnv("FROM_EMAIL", defaultString(config.Email.From.Email, "no-reply@zentrix.io"))
 	config.Email.From.Name = getEnv("FROM_NAME", defaultString(config.Email.From.Name, "Zentrix Official"))
 
+	config.Email.ServiceToken = strings.TrimSpace(os.Getenv("EMAIL_SERVICE_TOKEN"))
 	config.Email.SMTP.Host = getEnv("SMTP_HOST", defaultString(config.Email.SMTP.Host, "in-v3.mailjet.com"))
 	config.Email.SMTP.Port = getEnv("SMTP_PORT", defaultString(config.Email.SMTP.Port, "587"))
 

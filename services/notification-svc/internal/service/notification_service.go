@@ -32,6 +32,7 @@ type NotificationService interface {
 	MarkAllAsRead(ctx context.Context, tenantID, tenantUserID uuid.UUID) error
 	SetRepository(repo repository.NotificationRepository)
 	SetAdminAlertConfig(webhookSender sender.WebhookSender, fallbackEmail string)
+	SetEmailCenter(center *EmailCenter)
 }
 
 type notificationService struct {
@@ -40,6 +41,7 @@ type notificationService struct {
 	webhookSender      sender.WebhookSender
 	deduplicator       idempotency.Deduplicator
 	repo               repository.NotificationRepository
+	emails             *EmailCenter
 	adminChatID        string
 	adminFallbackEmail string
 	logger             logger.Logger
@@ -70,6 +72,9 @@ func (s *notificationService) SetAdminAlertConfig(webhookSender sender.WebhookSe
 	s.webhookSender = webhookSender
 	s.adminFallbackEmail = strings.TrimSpace(fallbackEmail)
 }
+
+// SetEmailCenter makes emails follow the text, sender and switches admins set, and records each one.
+func (s *notificationService) SetEmailCenter(center *EmailCenter) { s.emails = center }
 
 func (s *notificationService) ListNotifications(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.UserNotification, error) {
 	if s.repo == nil {
@@ -278,6 +283,10 @@ func (s *notificationService) handleEmailNotification(ctx context.Context, event
 		return fmt.Errorf("%w: recipient email address cannot be empty", ErrPermanent)
 	}
 
+	if _, known := template.Lookup(event.Template); known && s.emails != nil {
+		return s.emails.Send(ctx, Email{Key: event.Template, To: cleanRecipient, Data: event.Data})
+	}
+
 	var rendered *template.RenderedEmail
 	var err error
 
@@ -334,7 +343,7 @@ func (s *notificationService) handleAlertChain(ctx context.Context, event *contr
 		telegramTarget = &telegramAlertTarget{sender: s.telegramSender, adminChatID: s.adminChatID}
 	}
 	if s.adminFallbackEmail != "" && s.emailSender != nil {
-		emailTarget = &emailAlertTarget{sender: s.emailSender, recipient: s.adminFallbackEmail}
+		emailTarget = &emailAlertTarget{sender: s.emailSender, recipient: s.adminFallbackEmail, emails: s.emails, data: event.Data}
 	}
 
 	var targets []AlertTarget

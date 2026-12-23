@@ -21,6 +21,7 @@ const (
 	CategoryTeam       = "TEAM"
 	CategoryBilling    = "BILLING"
 	CategoryFlag       = "FLAG"
+	CategoryEmail      = "EMAIL"
 )
 
 const maxUserAgent = 500

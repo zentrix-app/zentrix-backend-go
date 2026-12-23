@@ -241,7 +241,7 @@ func TestSMTPEmailSender_SuccessWithMockSMTPServer(t *testing.T) {
 	}
 
 	msg := receivedMessage.String()
-	if !strings.Contains(msg, "From: Zentrix Alert <no-reply@zentrix.com>") {
+	if !strings.Contains(msg, "From: \"Zentrix Alert\" <no-reply@zentrix.com>") {
 		t.Errorf("expected From header, got: %s", msg)
 	}
 	if !strings.Contains(msg, "To: trader@example.com") {

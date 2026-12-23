@@ -108,6 +108,18 @@ func TestSwaggerBasicAuth(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, he.Code)
 	})
 
+	t.Run("Staging_WithoutCredentials_Returns401", func(t *testing.T) {
+		t.Setenv("APP_ENV", "staging")
+		t.Setenv("SWAGGER_ENABLED", "")
+		t.Setenv("SWAGGER_USER", "")
+		t.Setenv("SWAGGER_PASSWORD", "")
+
+		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/swagger/index.html", nil), httptest.NewRecorder())
+		he, ok := SwaggerBasicAuth()(dummyHandler)(c).(*echo.HTTPError)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusUnauthorized, he.Code)
+	})
+
 	t.Run("NonSwaggerPath_BypassesAuthEvenWhenEnvSet", func(t *testing.T) {
 		t.Setenv("SWAGGER_USER", "admin")
 		t.Setenv("SWAGGER_PASSWORD", "secret123")

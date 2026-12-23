@@ -5,6 +5,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	echoSwagger "github.com/swaggo/echo-swagger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
@@ -16,7 +17,7 @@ type Handlers struct {
 	NotificationHandler *NotificationHandler
 }
 
-// SetupRoutes registers notification routes. test-send and preview are admin-only:
+// SetupRoutes registers notification routes. test-send is for super admins and preview for admins:
 // test-send dispatches emails/alerts to arbitrary addresses/chats (anti-spam protection),
 // and preview allows administrative inspection of rendered templates. access is useraccess.Callers.
 func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvider string, log logger.Logger, jwtManager *security.JWTManager, access echo.MiddlewareFunc) {
@@ -33,7 +34,7 @@ func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvid
 	notifications := v1.Group("/notifications")
 
 	admin := middleware.RequireAdminToken(jwtManager)
-	notifications.POST("/test-send", handler.SendTestNotification, admin, access)
+	notifications.POST("/test-send", handler.SendTestNotification, admin, access, adminaccess.RequireSuperAdmin())
 	notifications.POST("/preview", handler.PreviewTemplate, admin, access)
 
 	userAuth := middleware.RequireAuth(jwtManager)

@@ -28,6 +28,8 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/worker"
 )
 
+const minServiceToken = 32
+
 // Module is the notification bounded context: OTP emails, payout receipts and admin alerts.
 type Module struct {
 	cfg         *config.Config
@@ -35,6 +37,7 @@ type Module struct {
 	jwtManager  *security.JWTManager
 	access      echo.MiddlewareFunc
 	notifSvc    service.NotificationService
+	emails      *service.EmailCenter
 	sub         messaging.Subscriber
 	subOwned    bool
 	dedup       idempotency.Deduplicator
@@ -99,6 +102,10 @@ func New(opts ...Option) (*Module, error) {
 		logger.String("email_provider", cfg.Email.Provider),
 		logger.String("env", cfg.Environment),
 	)
+
+	if t := cfg.Email.ServiceToken; t != "" && len(t) < minServiceToken {
+		return nil, fmt.Errorf("EMAIL_SERVICE_TOKEN needs at least %d characters", minServiceToken)
+	}
 
 	jwtManager, err := security.NewVerifierFromEnv()
 	if err != nil {
@@ -211,10 +218,16 @@ func New(opts ...Option) (*Module, error) {
 	)
 	notifSvc.SetAdminAlertConfig(webhookSender, cfg.AlertWebhook.FallbackEmail)
 	access := denyCallers
+	var emails *service.EmailCenter
 	if opt.db != nil {
 		access = useraccess.Callers(opt.db)
 		repo := repository.NewNotificationRepository(opt.db)
 		notifSvc.SetRepository(repo)
+		if db, ok := opt.db.(repository.EmailDB); ok {
+			from := sender.Address{Name: cfg.Email.From.Name, Email: cfg.Email.From.Email}
+			emails = service.NewEmailCenter(repository.NewEmailRepository(db), emailSender, from, appLogger)
+			notifSvc.SetEmailCenter(emails)
+		}
 		appLogger.Info("wired notification repository with database")
 	}
 
@@ -234,6 +247,7 @@ func New(opts ...Option) (*Module, error) {
 		jwtManager:  jwtManager,
 		access:      access,
 		notifSvc:    notifSvc,
+		emails:      emails,
 		sub:         sub,
 		subOwned:    subOwned,
 		dedup:       dedup,
@@ -262,11 +276,17 @@ func (m *Module) ServerConfig() app.Config {
 
 func (m *Module) Mount(e *echo.Echo) {
 	http.SetupRoutes(e, m.notifSvc, m.cfg.Email.Provider, m.log, m.jwtManager, m.access)
+	if m.emails != nil {
+		http.SetupEmailRoutes(e, m.emails, m.cfg.Email.Provider, m.cfg.Email.ServiceToken, m.log, m.jwtManager, m.access)
+	}
 }
 
 func (m *Module) Start(ctx context.Context) error {
 	consumeCtx, cancel := context.WithCancel(ctx)
 	m.stopConsume = cancel
+	if m.emails != nil {
+		go m.emails.PruneLoop(consumeCtx)
+	}
 	if err := m.notifWorker.Start(consumeCtx); err != nil {
 		m.log.Warn("failed to start notification worker", logger.Error(err))
 	} else {
