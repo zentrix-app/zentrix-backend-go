@@ -169,6 +169,7 @@ type spyTradeQueryService struct {
 	service.TradeQueryService
 	tenantID, viewerID uuid.UUID
 	calls              int
+	query              dto.TradeListQuery
 }
 
 func (s *spyTradeQueryService) GetTradeDetail(_ context.Context, tenantID, viewerID uuid.UUID, _ string) (*dto.TradeDetailResponse, error) {
@@ -181,8 +182,8 @@ func (s *spyTradeQueryService) GetOverviewAnalytics(_ context.Context, tenantID,
 	return &dto.OverviewAnalyticsResponse{}, nil
 }
 
-func (s *spyTradeQueryService) ListTrades(_ context.Context, tenantID, viewerID uuid.UUID, _ dto.TradeListQuery) ([]dto.TradeListItem, response.Pagination, error) {
-	s.tenantID, s.viewerID, s.calls = tenantID, viewerID, s.calls+1
+func (s *spyTradeQueryService) ListTrades(_ context.Context, tenantID, viewerID uuid.UUID, query dto.TradeListQuery) ([]dto.TradeListItem, response.Pagination, error) {
+	s.tenantID, s.viewerID, s.calls, s.query = tenantID, viewerID, s.calls+1, query
 	return []dto.TradeListItem{}, response.NewPagination(1, 20, 0), nil
 }
 
@@ -321,5 +322,38 @@ func TestRoutes_ListTradesWithoutPathParams(t *testing.T) {
 	}
 	if svc.tenantID != tenantID || svc.viewerID != tuID {
 		t.Fatalf("listed as %s/%s, want caller %s/%s", svc.tenantID, svc.viewerID, tenantID, tuID)
+	}
+}
+
+func TestTradeQueryHandler_ListTradesFilters(t *testing.T) {
+	trader, agent := uuid.New(), uuid.New()
+	list := func(query string) (*spyTradeQueryService, int) {
+		svc := &spyTradeQueryService{}
+		req := httptest.NewRequest(http.MethodGet, "/x?"+query, nil)
+		rec := httptest.NewRecorder()
+		c := echo.New().NewContext(req, rec)
+		c.Set(coremw.LocalsCaller, &security.CallerClaims{UserID: 1, TenantID: uuid.New(), TenantUserID: uuid.New()})
+		if err := NewTradeQueryHandler(logger.NewNopLogger(), svc).ListTradesDefault(c); err != nil {
+			t.Fatal(err)
+		}
+		return svc, rec.Code
+	}
+
+	svc, code := list("traderId=" + trader.String() + "&agentId=" + agent.String() + "&account=%2051234567%20&search=%20lan%20")
+	if code != http.StatusOK {
+		t.Fatalf("got %d", code)
+	}
+	q := svc.query
+	if q.TraderID == nil || *q.TraderID != trader || q.AgentID == nil || *q.AgentID != agent || q.Account != "51234567" || q.Search != "lan" {
+		t.Fatalf("filters not passed on: %+v", q)
+	}
+
+	if svc, _ = list(""); svc.query.TraderID != nil || svc.query.AgentID != nil {
+		t.Fatalf("absent ids must not filter: %+v", svc.query)
+	}
+	for _, bad := range []string{"traderId=x", "agentId=x"} {
+		if svc, code = list(bad); code != http.StatusBadRequest || svc.calls != 0 {
+			t.Fatalf("%s: got %d with %d calls", bad, code, svc.calls)
+		}
 	}
 }
