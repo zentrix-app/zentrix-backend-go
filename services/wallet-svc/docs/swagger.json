@@ -831,8 +831,26 @@
                     },
                     {
                         "type": "string",
-                        "description": "Search by ticket / external_transaction_id",
+                        "description": "Search part of the ticket, symbol, account number or trader name",
                         "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID: only trades this member owns",
+                        "name": "traderId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "F1 Tenant User UUID: its own trades and its downline's since they linked",
+                        "name": "agentId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact trading account number",
+                        "name": "account",
                         "in": "query"
                     },
                     {
@@ -1073,8 +1091,26 @@
                     },
                     {
                         "type": "string",
-                        "description": "Search by ticket / external_transaction_id",
+                        "description": "Search part of the ticket, symbol, account number or trader name",
                         "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID: only trades this member owns",
+                        "name": "traderId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "F1 Tenant User UUID: its own trades and its downline's since they linked",
+                        "name": "agentId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact trading account number",
+                        "name": "account",
                         "in": "query"
                     },
                     {
