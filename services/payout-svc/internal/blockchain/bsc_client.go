@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
@@ -38,6 +40,10 @@ var (
 	tokenMethodID            = methodID("token()")
 	maxPayoutAmountMethodID  = methodID("maxPayoutAmount()")
 	dailyPayoutLimitMethodID = methodID("dailyPayoutLimit()")
+
+	pausedMethodID         = methodID("paused()")
+	dailyRemainingMethodID = methodID("remainingDailyLimit()")
+	isSanctionedMethodID   = methodID("isSanctioned(address)")
 
 	isPaidMethodID = methodID("isPaid(bytes32)")
 	paidOutTopic   = crypto.Keccak256Hash([]byte("PaidOut(bytes32,address,uint256,uint256,uint256,uint256)"))
@@ -82,9 +88,11 @@ type BscConfig struct {
 	HotWalletPrivateKey  string
 	USDTContractAddress  string
 	VaultContractAddress string
-	USDTDecimals         int32
-	GasLimit             uint64
-	MaxGasPrice          *big.Int
+	// SanctionsOracleAddress is optional; empty turns address screening off.
+	SanctionsOracleAddress string
+	USDTDecimals           int32
+	GasLimit               uint64
+	MaxGasPrice            *big.Int
 }
 
 // BscChainClient implements ChainClient against real BSC nodes (EVM-compatible).
@@ -94,6 +102,7 @@ type BscChainClient struct {
 	fromAddr    common.Address
 	usdtAddr    common.Address
 	vaultAddr   common.Address
+	oracleAddr  common.Address // zero when screening is off
 	chainID     *big.Int
 	decimals    int32
 	gasLimit    uint64
@@ -119,12 +128,43 @@ func NewBscChainClient(cfg BscConfig, log logger.Logger) (*BscChainClient, error
 		return nil, errors.New("bsc_rpc_url is required")
 	}
 
-	dialClient, err := ethclient.Dial(cfg.RPCURL)
+	dialClient, err := dialRPC(cfg.RPCURL)
 	if err != nil {
-		return nil, fmt.Errorf("dial bsc rpc node (%s): %w", cfg.RPCURL, err)
+		return nil, fmt.Errorf("dial bsc rpc node (%s): %w", RedactRPCURL(cfg.RPCURL), err)
 	}
 
 	return NewBscChainClientWithEVM(dialClient, cfg, log)
+}
+
+// dialRPC keeps the API key in raw out of logs and stored errors. HTTP errors quote the URL that was called, so the
+// client only knows the redacted one and its transport calls the real one.
+func dialRPC(raw string) (*ethclient.Client, error) {
+	endpoint, err := url.Parse(raw)
+	if err != nil {
+		return nil, errors.New("not a valid URL") // err quotes raw
+	}
+	if endpoint.Scheme != "http" && endpoint.Scheme != "https" {
+		return ethclient.Dial(raw)
+	}
+	client, err := rpc.DialOptions(context.Background(), RedactRPCURL(raw), rpc.WithHTTPClient(&http.Client{Transport: rpcTransport{endpoint}}))
+	if err != nil {
+		return nil, err
+	}
+	return ethclient.NewClient(client), nil
+}
+
+type rpcTransport struct{ endpoint *url.URL }
+
+func (t rpcTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Response == nil { // a redirect goes where the node sent it
+		req = req.Clone(req.Context())
+		req.URL = t.endpoint
+		if u := t.endpoint.User; u != nil {
+			password, _ := u.Password()
+			req.SetBasicAuth(u.Username(), password)
+		}
+	}
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 // NewBscChainClientWithEVM creates a BscChainClient using an existing EVMClient (for testing or custom wrappers).
@@ -184,6 +224,18 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		return nil, err
 	}
 
+	var oracleAddr common.Address
+	if cfg.SanctionsOracleAddress != "" {
+		if !common.IsHexAddress(cfg.SanctionsOracleAddress) {
+			return nil, fmt.Errorf("invalid SANCTIONS_ORACLE_ADDRESS: %s", cfg.SanctionsOracleAddress)
+		}
+		oracleAddr = common.HexToAddress(cfg.SanctionsOracleAddress)
+		// An address without the oracle on this chain would hold every payout, so refuse to start.
+		if _, err := callSanctioned(ctx, client, oracleAddr, fromAddr); err != nil {
+			return nil, fmt.Errorf("SANCTIONS_ORACLE_ADDRESS: %w", err)
+		}
+	}
+
 	gasLimit := cfg.GasLimit
 	if gasLimit == 0 {
 		gasLimit = defaultVaultGasLimit
@@ -208,6 +260,7 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		fromAddr:    fromAddr,
 		usdtAddr:    tokenAddr,
 		vaultAddr:   vaultAddr,
+		oracleAddr:  oracleAddr,
 		chainID:     chainID,
 		decimals:    decimals,
 		gasLimit:    gasLimit,
@@ -285,6 +338,49 @@ func (c *BscChainClient) VaultLimits(ctx context.Context) (maxPayout, daily deci
 	return BigIntToDecimal(maxRaw, c.decimals), BigIntToDecimal(dailyRaw, c.decimals), nil
 }
 
+// VaultPaused reads the vault's paused().
+func (c *BscChainClient) VaultPaused(ctx context.Context) (bool, error) {
+	v, err := callUint(ctx, c.client, c.vaultAddr, pausedMethodID)
+	if err != nil {
+		return false, fmt.Errorf("read vault paused(): %w", err)
+	}
+	return v.Sign() != 0, nil
+}
+
+// VaultAvailable reads the vault's availableToAllocate() in token units.
+func (c *BscChainClient) VaultAvailable(ctx context.Context) (decimal.Decimal, error) {
+	v, err := callUint(ctx, c.client, c.vaultAddr, availableToAllocateMethodID)
+	if err != nil {
+		return decimal.Zero, fmt.Errorf("read vault availableToAllocate(): %w", err)
+	}
+	return BigIntToDecimal(v, c.decimals), nil
+}
+
+// VaultDailyRemaining reads the vault's remainingDailyLimit() in token units.
+func (c *BscChainClient) VaultDailyRemaining(ctx context.Context) (decimal.Decimal, error) {
+	v, err := callUint(ctx, c.client, c.vaultAddr, dailyRemainingMethodID)
+	if err != nil {
+		return decimal.Zero, fmt.Errorf("read vault remainingDailyLimit(): %w", err)
+	}
+	return BigIntToDecimal(v, c.decimals), nil
+}
+
+// IsSanctioned asks the configured oracle about address.
+func (c *BscChainClient) IsSanctioned(ctx context.Context, address common.Address) (bool, error) {
+	if c.oracleAddr == (common.Address{}) {
+		return false, nil
+	}
+	return callSanctioned(ctx, c.client, c.oracleAddr, address)
+}
+
+func callSanctioned(ctx context.Context, client EVMClient, oracle, address common.Address) (bool, error) {
+	v, err := callUint(ctx, client, oracle, append(slices.Clone(isSanctionedMethodID), common.LeftPadBytes(address.Bytes(), 32)...))
+	if err != nil {
+		return false, fmt.Errorf("read isSanctioned(): %w", err)
+	}
+	return v.Sign() != 0, nil
+}
+
 // HotWalletAddress returns the derived public address of the configured private key.
 func (c *BscChainClient) HotWalletAddress() common.Address {
 	return c.fromAddr
@@ -307,10 +403,10 @@ func (c *BscChainClient) SignPayout(ctx context.Context, req PayoutRequest) (*Si
 	}
 
 	if !common.IsHexAddress(req.ToAddress) {
-		return nil, fmt.Errorf("invalid recipient BSC address: %s", req.ToAddress)
+		return nil, fmt.Errorf("%w: invalid recipient BSC address: %s", ErrUnpayable, req.ToAddress)
 	}
 	if req.GrossAmount.Sign() <= 0 || req.NetAmount.Sign() <= 0 {
-		return nil, fmt.Errorf("invalid payout amounts: gross=%s, net=%s", req.GrossAmount.String(), req.NetAmount.String())
+		return nil, fmt.Errorf("%w: invalid payout amounts: gross=%s, net=%s", ErrUnpayable, req.GrossAmount.String(), req.NetAmount.String())
 	}
 
 	recipient := common.HexToAddress(req.ToAddress)
@@ -329,7 +425,7 @@ func (c *BscChainClient) SignPayout(ctx context.Context, req PayoutRequest) (*Si
 	splitTotal := new(big.Int).Add(netAmountWei, relayerFee)
 	splitTotal.Add(splitTotal, devFee)
 	if grossAmountWei.Cmp(splitTotal) != 0 {
-		return nil, fmt.Errorf("gross amount %s does not match split total %s (net: %s + relayerFee: %s + devFee: %s)",
+		return nil, fmt.Errorf("%w: gross amount %s does not match split total %s (net: %s + relayerFee: %s + devFee: %s)", ErrUnpayable,
 			grossAmountWei.String(), splitTotal.String(), netAmountWei.String(), relayerFee.String(), devFee.String())
 	}
 
@@ -566,11 +662,11 @@ func (c *BscChainClient) GetHotWalletBalance(ctx context.Context) (decimal.Decim
 	if err != nil {
 		return decimal.Zero, decimal.Zero, fmt.Errorf("get BNB native balance: %w", err)
 	}
-	available, err := callUint(ctx, c.client, c.vaultAddr, availableToAllocateMethodID)
+	available, err := c.VaultAvailable(ctx)
 	if err != nil {
-		return decimal.Zero, decimal.Zero, fmt.Errorf("read vault availableToAllocate(): %w", err)
+		return decimal.Zero, decimal.Zero, err
 	}
-	return BigIntToDecimal(bnbWei, 18), BigIntToDecimal(available, c.decimals), nil
+	return BigIntToDecimal(bnbWei, 18), available, nil
 }
 
 // packAllocateAndClaim encodes arguments for allocateAndClaim(bytes32,address,uint256,uint256,uint256,uint256,uint256)

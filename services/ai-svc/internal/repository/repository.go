@@ -34,6 +34,8 @@ type Balance struct {
 	Available decimal.Decimal
 	Pending   decimal.Decimal
 	Withdrawn decimal.Decimal
+	// Held is commission earned but not yet paid by the broker, so it cannot be withdrawn.
+	Held decimal.Decimal
 }
 
 // SymbolFlow is the viewer's own commission on one symbol, never the broker's gross rebate.
@@ -105,9 +107,9 @@ func (r *Repository) Viewer(ctx context.Context, tenantID, tenantUserID uuid.UUI
 func (r *Repository) Balance(ctx context.Context, v *Viewer) (Balance, error) {
 	var b Balance
 	err := r.db.QueryRow(ctx, `
-		SELECT available_balance, pending_balance, total_withdrawn FROM wallet_accounts
+		SELECT available_balance, pending_balance, total_withdrawn, held_balance FROM wallet_accounts
 		WHERE tenant_id = $1 AND tenant_user_id = $2 AND currency = 'USD'`, v.TenantID, v.ID).
-		Scan(&b.Available, &b.Pending, &b.Withdrawn)
+		Scan(&b.Available, &b.Pending, &b.Withdrawn, &b.Held)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Balance{}, nil
 	}

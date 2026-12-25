@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
@@ -44,6 +45,36 @@ type fakeChain struct {
 	receiptErr   error
 	vaultErr     error
 	vaultAsOf    time.Time // zero means now
+	paused       bool
+	available    decimal.Decimal
+	remaining    decimal.Decimal // of the vault's daily limit
+	onSign       func()
+	sanctioned   map[common.Address]bool
+	signedTo     []uuid.UUID
+}
+
+func (c *fakeChain) VaultPaused(context.Context) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.paused, c.vaultErr
+}
+
+func (c *fakeChain) VaultAvailable(context.Context) (decimal.Decimal, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.available, c.vaultErr
+}
+
+func (c *fakeChain) VaultDailyRemaining(context.Context) (decimal.Decimal, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.remaining, c.vaultErr
+}
+
+func (c *fakeChain) IsSanctioned(_ context.Context, a common.Address) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sanctioned[a], nil
 }
 
 func (c *fakeChain) SignTransfer(context.Context, string, decimal.Decimal) (*blockchain.SignedTx, error) {
@@ -60,6 +91,12 @@ func (c *fakeChain) SignPayout(ctx context.Context, req blockchain.PayoutRequest
 	tx, err := c.SignTransfer(ctx, req.ToAddress, req.NetAmount)
 	if tx != nil {
 		tx.Vault = c.Vault()
+		c.mu.Lock()
+		c.signedTo = append(c.signedTo, req.WithdrawalID)
+		c.mu.Unlock()
+		if c.onSign != nil {
+			c.onSign()
+		}
 	}
 	return tx, err
 }
@@ -99,6 +136,13 @@ func (c *fakeChain) VaultPaid(_ context.Context, vault blockchain.Vault, id uuid
 
 func (c *fakeChain) GetHotWalletBalance(context.Context) (decimal.Decimal, decimal.Decimal, error) {
 	return decimal.Zero, decimal.Zero, nil
+}
+
+// lastHash is the hash of the newest signature.
+func (c *fakeChain) lastHash() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return fmt.Sprintf("0x%s%056x", c.prefix, c.signs)
 }
 
 func (c *fakeChain) counts() (int, int) {
@@ -147,7 +191,8 @@ func newEnv(t *testing.T) *env {
 			t.Fatal(err)
 		}
 	}
-	chain := &fakeChain{prefix: uuid.NewString()[:8], hang: map[string]bool{}, receipts: map[string]blockchain.Receipt{}, vault: testVault, vaultPaid: map[uuid.UUID]blockchain.Vault{}}
+	chain := &fakeChain{prefix: uuid.NewString()[:8], hang: map[string]bool{}, receipts: map[string]blockchain.Receipt{}, vault: testVault, vaultPaid: map[uuid.UUID]blockchain.Vault{},
+		available: decimal.NewFromInt(1_000_000), remaining: decimal.NewFromInt(1_000_000), sanctioned: map[common.Address]bool{}}
 	svc := NewPayoutService(repository.NewPayoutRepository(pool), database.NewOutboxRepository(pool), chain,
 		Topics{Status: "status", Notification: "notif"}, 15, 2*time.Hour, logger.NewZapLogger(zap.NewNop())).(*payoutService)
 	return &env{t: t, pool: pool, chain: chain, svc: svc}
@@ -157,7 +202,7 @@ func newEnv(t *testing.T) *env {
 func (e *env) newRequest(email string) *entity.WithdrawalRequestEvent {
 	e.t.Helper()
 	req := &entity.WithdrawalRequestEvent{
-		WithdrawalID:   uuid.New(),
+		WithdrawalID:   uuid.Must(uuid.NewV7()), // in creation order, which settles ties in the queue
 		TenantID:       uuid.New(),
 		TenantUserID:   uuid.New(),
 		RecipientEmail: email,
@@ -311,9 +356,9 @@ func TestPG_ConcurrentDeliveriesSendOnce(t *testing.T) {
 }
 
 func TestPG_FailureBeforeSubmissionRefundsWithoutRetry(t *testing.T) {
-	t.Run("sign error", func(t *testing.T) {
+	t.Run("can never be signed", func(t *testing.T) {
 		e := newEnv(t)
-		e.chain.signErr = errors.New("kms unavailable")
+		e.chain.signErr = fmt.Errorf("%w: bad split", blockchain.ErrUnpayable)
 		req := e.newRequest("u@x.io")
 		if err := e.svc.ProcessWithdrawalRequest(context.Background(), req); err != nil {
 			t.Fatalf("FAILED was published, so the message must not be retried: %v", err)
@@ -683,8 +728,8 @@ func TestPG_DailyLimitCountsSignedPayouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := e.payout(third.WithdrawalID)
-	if p.Status != contracts.WithdrawalStatusFailed || p.FailureReason == nil || *p.FailureReason != reasonDailyLimit {
-		t.Fatalf("third payout = %s %v, want FAILED daily limit", p.Status, p.FailureReason)
+	if p.Status != entity.StatusQueued || *p.QueueReason != entity.QueueDailyLimit {
+		t.Fatalf("third payout = %+v, want QUEUED for the daily limit", p)
 	}
 	if signs, _ := e.chain.counts(); signs != 2 {
 		t.Fatalf("signed %d txs, want 2", signs)

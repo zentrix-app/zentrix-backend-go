@@ -54,6 +54,8 @@ func (m *memTxs) FindByExternalIDForUpdate(ctx context.Context, tenantID uuid.UU
 	return m.FindByExternalID(ctx, tenantID, ext)
 }
 
+func (m *memTxs) LockRecalls(context.Context, uuid.UUID) error { return nil }
+
 func (m *memTxs) Create(_ context.Context, t *entity.Transaction) error {
 	m.rows = append(m.rows, t)
 	return nil
@@ -141,7 +143,7 @@ func (f *affiliateFixture) balance(tu *entity.TenantUser) string {
 	if w == nil {
 		return "0"
 	}
-	return w.AvailableBalance.String()
+	return w.HeldBalance.String()
 }
 
 // own makes tuID the owner of the fixture's trading account; nil leaves it unmatched.
@@ -266,11 +268,11 @@ func TestClawbacksAcrossStatementsAreCappedAtOriginal(t *testing.T) {
 	}
 }
 
-func TestClawbackBeforeItsTradeIsRetried(t *testing.T) {
+func TestClawbackBeforeItsTradeDoesNotBlockTheQueue(t *testing.T) {
 	f := newAffiliateFixture()
 	err := f.clawback("CB-1", "not-yet-ingested", "10")
-	if !errors.Is(err, ErrOriginalTradeNotFound) || IsPermanent(err) {
-		t.Fatalf("want transient ErrOriginalTradeNotFound, got %v", err)
+	if !errors.Is(err, ErrOriginalTradeNotFound) || !IsPermanent(err) {
+		t.Fatalf("want permanent ErrOriginalTradeNotFound, got %v", err)
 	}
 }
 

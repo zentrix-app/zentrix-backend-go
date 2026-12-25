@@ -213,30 +213,7 @@ func (h *NotificationHandler) PreviewTemplate(c echo.Context) error {
 
 	var preview entity.PreviewResponse
 
-	switch templateID {
-	case contracts.TemplateWalletOtp:
-		rendered, err := template.RenderWalletOtp(req.Data)
-		if err != nil {
-			return response.BadRequest(c, "failed to render template: "+err.Error())
-		}
-		preview = entity.PreviewResponse{
-			Subject:  rendered.Subject,
-			HTMLBody: rendered.HTMLBody,
-			TextBody: rendered.TextBody,
-		}
-
-	case contracts.TemplatePayoutReceipt:
-		rendered, err := template.RenderPayoutReceipt(req.Data)
-		if err != nil {
-			return response.BadRequest(c, "failed to render template: "+err.Error())
-		}
-		preview = entity.PreviewResponse{
-			Subject:  rendered.Subject,
-			HTMLBody: rendered.HTMLBody,
-			TextBody: rendered.TextBody,
-		}
-
-	case contracts.TemplateAdminAlert:
+	if templateID == contracts.TemplateAdminAlert {
 		alert, err := template.RenderAdminAlert(req.Data)
 		if err != nil {
 			return response.BadRequest(c, "failed to render template: "+err.Error())
@@ -247,9 +224,7 @@ func (h *NotificationHandler) PreviewTemplate(c echo.Context) error {
 			TelegramHTML: alert.TelegramHTML,
 			TextBody:     alert.TextBody,
 		}
-
-	default:
-		// Fallback for custom or unknown template IDs
+	} else {
 		rendered, err := h.notifSvc.RenderPreview(templateID, req.Data)
 		if err != nil {
 			return response.BadRequest(c, "failed to render template: "+err.Error())
@@ -326,6 +301,62 @@ func (h *NotificationHandler) MarkAllAsRead(c echo.Context) error {
 	}
 
 	return response.Success(c, http.StatusOK, "all notifications marked as read", echo.Map{"status": "READ"})
+}
+
+// UpdatePreferencesRequest is the member's email choice.
+type UpdatePreferencesRequest struct {
+	EmailEnabled *bool `json:"email_enabled" example:"false"`
+}
+
+// GetPreferences handles GET /api/v1/notifications/preferences
+// @Summary Get My Notification Preferences
+// @Tags Notifications
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.ResponseModel{data=entity.NotificationPreferences} "notification preferences"
+// @Failure 401 {object} response.ResponseModel "Member token required"
+// @Failure 403 {object} response.ResponseModel "Members only"
+// @Router /notifications/preferences [get]
+func (h *NotificationHandler) GetPreferences(c echo.Context) error {
+	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
+	tenantID, tenantUserID, ok := callerInbox(caller)
+	if !ok {
+		return response.Forbidden(c, "token has no tenant membership")
+	}
+	prefs, err := h.notifSvc.Preferences(c.Request().Context(), tenantID, tenantUserID)
+	if err != nil {
+		return response.InternalError(c, "failed to read notification preferences", err)
+	}
+	return response.Success(c, http.StatusOK, "notification preferences", prefs)
+}
+
+// UpdatePreferences handles PUT /api/v1/notifications/preferences
+// @Summary Update My Notification Preferences
+// @Description Turns notice emails on or off. Security notices are always emailed.
+// @Tags Notifications
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param payload body UpdatePreferencesRequest true "Email choice"
+// @Success 200 {object} response.ResponseModel{data=entity.NotificationPreferences} "notification preferences saved"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 401 {object} response.ResponseModel "Member token required"
+// @Failure 403 {object} response.ResponseModel "Members only"
+// @Router /notifications/preferences [put]
+func (h *NotificationHandler) UpdatePreferences(c echo.Context) error {
+	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
+	_, tenantUserID, ok := callerInbox(caller)
+	if !ok {
+		return response.Forbidden(c, "token has no tenant membership")
+	}
+	var req UpdatePreferencesRequest
+	if err := c.Bind(&req); err != nil || req.EmailEnabled == nil {
+		return response.BadRequest(c, "email_enabled must be true or false")
+	}
+	if err := h.notifSvc.SetEmailEnabled(c.Request().Context(), tenantUserID, *req.EmailEnabled); err != nil {
+		return response.InternalError(c, "failed to save notification preferences", err)
+	}
+	return response.Success(c, http.StatusOK, "notification preferences saved", entity.NotificationPreferences{EmailEnabled: *req.EmailEnabled})
 }
 
 // callerInbox returns the membership a user token owns; admin tokens own no inbox.

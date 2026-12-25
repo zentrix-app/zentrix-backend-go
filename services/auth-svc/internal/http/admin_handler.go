@@ -241,7 +241,7 @@ func (h *AdminHandler) ListAdmins(c echo.Context) error {
 
 // CreateAdmin godoc
 // @Summary Create an admin (SUPER_ADMIN)
-// @Description temporary_password and totp_uri are returned only once.
+// @Description A TENANT account (a broker's own read-only login) needs all_tenants false and at least one tenant. temporary_password and totp_uri are returned only once.
 // @Tags Admin
 // @Accept json
 // @Produce json

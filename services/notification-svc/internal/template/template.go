@@ -65,22 +65,26 @@ func Normalize(key contracts.TemplateID, data map[string]any) map[string]any {
 	return out
 }
 
-func renderDefault(key contracts.TemplateID, data map[string]any) (*RenderedEmail, error) {
+// RenderDefault renders key with its default text.
+func RenderDefault(key contracts.TemplateID, data map[string]any) (*RenderedEmail, error) {
 	if data == nil {
 		return nil, fmt.Errorf("template data cannot be nil")
 	}
-	d, _ := Lookup(key)
+	d, ok := Lookup(key)
+	if !ok {
+		return nil, fmt.Errorf("unknown email %s", key)
+	}
 	return d.Render(d.Default, Normalize(key, data))
 }
 
 // RenderWalletOtp renders WALLET_OTP with its default text; the code is read from "otp_code" or "otp".
 func RenderWalletOtp(data map[string]interface{}) (*RenderedEmail, error) {
-	return renderDefault(contracts.TemplateWalletOtp, data)
+	return RenderDefault(contracts.TemplateWalletOtp, data)
 }
 
 // RenderPayoutReceipt renders PAYOUT_RECEIPT with its default text.
 func RenderPayoutReceipt(data map[string]interface{}) (*RenderedEmail, error) {
-	return renderDefault(contracts.TemplatePayoutReceipt, data)
+	return RenderDefault(contracts.TemplatePayoutReceipt, data)
 }
 
 // RenderAdminAlert renders multi-channel alert content for ADMIN_ALERT.
@@ -121,7 +125,7 @@ func RenderAdminAlert(data map[string]interface{}) (*RenderedAlert, error) {
 		"tx_hash":       txHash,
 	}
 
-	email, err := renderDefault(contracts.TemplateAdminAlert, tmplData)
+	email, err := RenderDefault(contracts.TemplateAdminAlert, tmplData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to render admin alert email: %w", err)
 	}

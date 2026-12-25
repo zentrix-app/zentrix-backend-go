@@ -2,14 +2,17 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 )
 
@@ -126,6 +129,9 @@ func (r *Repository) ListInvoices(ctx context.Context, f Filter, now time.Time) 
 	w.scope("i.tenant_id", f)
 	if f.Status != "" {
 		w.add(invoiceStatus+" = %s", f.Status)
+	}
+	if f.Issued {
+		w.conds = append(w.conds, "i.issued_at IS NOT NULL")
 	}
 	var total int64
 	// The first condition keeps $1 used when no status filter is set
@@ -338,16 +344,64 @@ func (r *Repository) changeInvoice(ctx context.Context, admin, id uuid.UUID, act
 	return out, nil
 }
 
-// SendInvoice marks a draft as issued; it sends no email.
-func (r *Repository) SendInvoice(ctx context.Context, admin, id uuid.UUID, clock func() time.Time) (*Invoice, error) {
-	return r.changeInvoice(ctx, admin, id, "invoice.send", clock, func(ctx context.Context, v *Invoice, now time.Time) (map[string]any, error) {
+// SentInvoice is an issued invoice; Emailed is false when its tenant has no billing email.
+type SentInvoice struct {
+	Invoice
+	Emailed bool `json:"emailed"`
+}
+
+const (
+	templateInvoiceIssued contracts.TemplateID = "INVOICE_ISSUED"
+	// notificationOutbox is the notice queue wallet-svc's worker publishes; admin-svc has no event bus of its own.
+	notificationOutbox = contracts.ServiceWallet + "-notifications"
+)
+
+// queueInvoiceEmail commits with the invoice's new status, so an email never announces an invoice that was not issued.
+func (r *Repository) queueInvoiceEmail(ctx context.Context, v *Invoice, to string, now, due time.Time) error {
+	lines := make([]string, len(v.Lines))
+	for i, l := range v.Lines {
+		lines[i] = l.Description + ": " + l.AmountUSD.StringFixed(2) + " USD"
+	}
+	payload, err := json.Marshal(contracts.NotificationEvent{
+		ID: uuid.NewString(), Channel: contracts.ChannelEmail, Template: templateInvoiceIssued, Recipient: to,
+		Data: map[string]any{"number": v.Number, "period": v.PeriodStart.In(reportLocation()).Format("01/2006"), "total_usd": v.TotalUSD.StringFixed(2),
+			"due_at": due.In(reportLocation()).Format("02/01/2006"), "lines_text": strings.Join(lines, "\n")},
+		CreatedAt: now.UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return err
+	}
+	return r.outbox.Save(ctx, r.q(ctx), &database.OutboxMessage{Service: notificationOutbox, Topic: contracts.TopicNotificationEvents,
+		Key: v.ID.String(), Payload: payload})
+}
+
+// SendInvoice marks a draft as issued and emails it to the tenant's billing address when there is one.
+func (r *Repository) SendInvoice(ctx context.Context, admin, id uuid.UUID, clock func() time.Time) (*SentInvoice, error) {
+	emailed := false
+	v, err := r.changeInvoice(ctx, admin, id, "invoice.send", clock, func(ctx context.Context, v *Invoice, now time.Time) (map[string]any, error) {
 		if v.Status != InvoiceDraft {
 			return nil, fmt.Errorf("%w: invoice is %s, only a DRAFT can be sent", ErrConflict, v.Status)
 		}
-		_, err := r.q(ctx).Exec(ctx, `UPDATE invoices SET status = 'SENT', issued_at = $2, due_at = $3, updated_at = NOW() WHERE id = $1`,
-			id, now, now.AddDate(0, 0, paymentTermDays))
-		return nil, err
+		due := now.AddDate(0, 0, paymentTermDays)
+		if _, err := r.q(ctx).Exec(ctx, `UPDATE invoices SET status = 'SENT', issued_at = $2, due_at = $3, updated_at = NOW() WHERE id = $1`,
+			id, now, due); err != nil {
+			return nil, err
+		}
+		var to string
+		if err := r.q(ctx).QueryRow(ctx, `SELECT billing_email FROM tenants WHERE id = $1`, v.TenantID).Scan(&to); err != nil {
+			return nil, err
+		}
+		if emailed = to != ""; emailed {
+			if err := r.queueInvoiceEmail(ctx, v, to, now, due); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"emailed": emailed}, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &SentInvoice{Invoice: *v, Emailed: emailed}, nil
 }
 
 // VoidInvoice cancels an invoice that has collected nothing, which frees its month for generation.

@@ -60,11 +60,24 @@ const (
 		LIMIT 1
 	`
 
+	queryAgreementTransferR1 = `
+		WITH closed AS (
+			UPDATE commission_agreements
+			SET effective_to = $4
+			WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id IS NOT NULL AND effective_to IS NULL
+			RETURNING child_tenant_user_id, rate, effective_from
+		)
+		INSERT INTO commission_agreements (tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, created_by)
+		SELECT DISTINCT ON (child_tenant_user_id) $1, $3::uuid, child_tenant_user_id, rate, $4, $3::uuid
+		FROM closed
+		ORDER BY child_tenant_user_id, effective_from DESC
+	`
+
 	queryAgreementListHistory = `
 		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
 		FROM commission_agreements
 		WHERE tenant_id = $1 AND parent_tenant_user_id = $2
-		ORDER BY effective_from DESC
+		ORDER BY effective_from DESC, id DESC
 		LIMIT $3 OFFSET $4
 	`
 )
@@ -77,6 +90,8 @@ type AgreementRepository interface {
 	FindCurrentR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
 	FindCurrentR2(ctx context.Context, tenantID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
 	ListHistory(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error)
+	// TransferR1 closes every current R1 of one F0 and gives another F0 the same deals from that instant on.
+	TransferR1(ctx context.Context, tenantID, fromF0, toF0 uuid.UUID, at time.Time) error
 }
 
 type agreementRepository struct {
@@ -159,6 +174,11 @@ func (r *agreementRepository) Create(ctx context.Context, agreement *entity.Comm
 func (r *agreementRepository) CloseAgreement(ctx context.Context, id uuid.UUID, effectiveTo time.Time) error {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	_, err := executor.Exec(ctx, queryAgreementClose, effectiveTo, id)
+	return err
+}
+
+func (r *agreementRepository) TransferR1(ctx context.Context, tenantID, fromF0, toF0 uuid.UUID, at time.Time) error {
+	_, err := database.ResolveExecutor(ctx, r.db, nil).Exec(ctx, queryAgreementTransferR1, tenantID, fromF0, toF0, at)
 	return err
 }
 

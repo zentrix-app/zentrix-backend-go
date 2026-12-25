@@ -18,6 +18,16 @@ type WithdrawalStatusUpdateEvent = contracts.WithdrawalStatusUpdateEvent
 // StatusSigning marks a payout claimed by a worker; once TxHash is set the transfer may already be on chain.
 const StatusSigning = "SIGNING"
 
+// StatusQueued is an unsigned payout waiting for the vault or the next daily limit; its withdrawal stays PENDING.
+const StatusQueued = "QUEUED"
+
+// Reasons a payout is QUEUED.
+const (
+	QueueDailyLimit  = "DAILY_LIMIT"
+	QueueVaultFunds  = "VAULT_FUNDS"
+	QueueVaultPaused = "VAULT_PAUSED"
+)
+
 // TrackedPayout is the payout-svc record of one withdrawal transfer.
 type TrackedPayout struct {
 	WithdrawalID   uuid.UUID       `json:"withdrawal_id"`
@@ -39,6 +49,30 @@ type TrackedPayout struct {
 	// VaultAddress and ChainID are what the transfer was signed for; empty when unsigned or signed before they were recorded.
 	VaultAddress string `json:"vault_address,omitempty"`
 	ChainID      int64  `json:"chain_id,omitempty"`
+	// QueuedSince is when the payout was first queued; it stays after the payout leaves the queue.
+	QueuedSince *time.Time `json:"queued_since,omitempty"`
+	// NextAttemptAt and QueueReason (DAILY_LIMIT, VAULT_FUNDS, VAULT_PAUSED) are set only while QUEUED.
+	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
+	QueueReason   *string    `json:"queue_reason,omitempty"`
+}
+
+// SignedPayout is what payout-svc signed the vault to pay for one withdrawal.
+type SignedPayout struct {
+	WithdrawalID uuid.UUID
+	Wallet       string
+	Gross        decimal.Decimal
+}
+
+// LedgerPayout is one payout of the service ledger that vault-watchdog compares with the chain.
+type LedgerPayout struct {
+	PayoutID string          `json:"payout_id"` // the vault's id, not the withdrawal id
+	Wallet   string          `json:"wallet"`
+	Gross    decimal.Decimal `json:"gross" swaggertype:"string"`
+}
+
+// PayoutLedger is the body of the service ledger.
+type PayoutLedger struct {
+	Payouts []LedgerPayout `json:"payouts"`
 }
 
 // SignedTransfer is what must be recorded before a signed transfer may be broadcast.
@@ -82,4 +116,12 @@ func (w *WithdrawalRecord) Matches(req *WithdrawalRequestEvent) bool {
 	return w.TenantID == req.TenantID && w.TenantUserID == req.TenantUserID &&
 		w.Amount.Equal(req.Amount) && w.Fee.Equal(req.Fee) && w.ReceiveAmount.Equal(req.ReceiveAmount) &&
 		strings.EqualFold(w.WalletAddress, req.ToAddress)
+}
+
+// MatchesPayout reports whether a tracked payout still is exactly what was recorded.
+func (w *WithdrawalRecord) MatchesPayout(p *TrackedPayout) bool {
+	return w.Matches(&WithdrawalRequestEvent{
+		TenantID: p.TenantID, TenantUserID: p.TenantUserID, ToAddress: p.ToAddress,
+		Amount: p.Amount, Fee: p.Fee, ReceiveAmount: p.ReceiveAmount,
+	})
 }

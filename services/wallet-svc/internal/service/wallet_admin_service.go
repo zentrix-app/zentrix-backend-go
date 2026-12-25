@@ -44,12 +44,13 @@ type AdjustWalletCommand struct {
 // WalletAdminService holds the admin-only actions; callers check the admin's tenant scope first.
 type WalletAdminService interface {
 	GetWithdrawal(ctx context.Context, withdrawalID uuid.UUID) (*entity.Withdrawal, error)
-	ApproveWithdrawal(ctx context.Context, withdrawalID, adminID uuid.UUID) (*entity.Withdrawal, error)
+	// ApproveWithdrawal refuses an operator (superAdmin false) above the operator limit.
+	ApproveWithdrawal(ctx context.Context, withdrawalID, adminID uuid.UUID, superAdmin bool) (*entity.Withdrawal, error)
 	RejectWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string, adminID uuid.UUID) (*entity.Withdrawal, error)
 	FreezeWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID, reason string, adminID uuid.UUID) (*entity.WalletAccount, error)
 	UnfreezeWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID, reason string, adminID uuid.UUID) (*entity.WalletAccount, error)
 	AdjustWallet(ctx context.Context, cmd AdjustWalletCommand) (*entity.WalletAdjustment, *entity.WalletAccount, error)
-	ListLedger(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.WalletLedger, int64, error)
+	ListLedger(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.LedgerEntry, int64, error)
 }
 
 func (s *walletService) GetWithdrawal(ctx context.Context, withdrawalID uuid.UUID) (*entity.Withdrawal, error) {
@@ -58,7 +59,7 @@ func (s *walletService) GetWithdrawal(ctx context.Context, withdrawalID uuid.UUI
 
 // ApproveWithdrawal is the only place a PENDING_APPROVAL withdrawal reaches payout-svc: the row lock and
 // the status guard let one caller through, and the outbox event commits with the status change.
-func (s *walletService) ApproveWithdrawal(ctx context.Context, withdrawalID, adminID uuid.UUID) (*entity.Withdrawal, error) {
+func (s *walletService) ApproveWithdrawal(ctx context.Context, withdrawalID, adminID uuid.UUID, superAdmin bool) (*entity.Withdrawal, error) {
 	var approved *entity.Withdrawal
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
 		w, err := s.withdrawalRepo.FindByIDForUpdate(txCtx, withdrawalID)
@@ -71,6 +72,9 @@ func (s *walletService) ApproveWithdrawal(ctx context.Context, withdrawalID, adm
 		if w.RequestedByAdmin != nil && *w.RequestedByAdmin == adminID {
 			return ErrOwnWithdrawal
 		}
+		if !superAdmin && w.Amount.GreaterThan(s.operatorApprovalMax) {
+			return fmt.Errorf("%w (limit %s USDT)", ErrAboveOperatorLimit, s.operatorApprovalMax)
+		}
 		// The cap and the flag may have changed since the request.
 		if err := s.checkPayoutAllowed(txCtx, w.TenantID, w.Amount); err != nil {
 			return err
@@ -82,12 +86,13 @@ func (s *walletService) ApproveWithdrawal(ctx context.Context, withdrawalID, adm
 		if err := s.checkMemberActive(txCtx, w.TenantUserID); err != nil {
 			return err
 		}
-		if wallet.Status == entity.WalletStatusFrozen {
-			return repository.ErrWalletFrozen
+		payout, err := s.userWalletRepo.FindByID(txCtx, w.UserWalletID)
+		if err != nil {
+			return err
 		}
-		// A clawback during the wait left a debt; rejecting refunds the hold against it.
-		if wallet.AvailableBalance.IsNegative() {
-			return repository.ErrNegativeBalanceBlock
+		// A clawback during the wait may have left a debt; rejecting refunds the hold against it.
+		if err := s.checkMayPay(txCtx, wallet, payout); err != nil {
+			return err
 		}
 
 		now := time.Now().UTC()
@@ -126,6 +131,7 @@ func (s *walletService) RejectWithdrawal(ctx context.Context, withdrawalID uuid.
 		ledgerType:  entity.LedgerTypeWithdrawRefund,
 		refund:      true,
 		reason:      &reason,
+		notice:      contracts.NoticeWithdrawalRejected,
 		reviewedBy:  &adminID,
 		auditAction: "withdrawal.reject",
 		strict:      true,
@@ -166,6 +172,18 @@ func (s *walletService) setFrozen(ctx context.Context, tenantID, tenantUserID uu
 			f = &repository.WalletFreeze{Reason: reason, AdminID: adminID, At: time.Now().UTC()}
 		}
 		if updated, err = s.walletRepo.SetFreeze(txCtx, wallet.ID, f); err != nil {
+			return err
+		}
+		// The reason is for admins only, so the notice leaves it out.
+		notice := contracts.MemberNotice{
+			TenantID: tenantID, TenantUserID: tenantUserID, Kind: contracts.NoticeWalletUnfrozen,
+			Title: "Ví đã được mở khóa", Message: "Ví của bạn đã được mở khóa. Bạn có thể rút tiền trở lại.",
+		}
+		if freeze {
+			notice.Kind, notice.Title = contracts.NoticeWalletFrozen, "Ví đang bị tạm khóa"
+			notice.Message = "Ví của bạn đang bị tạm khóa nên chưa thể rút tiền. Hoa hồng vẫn được ghi nhận. Vui lòng liên hệ hỗ trợ."
+		}
+		if err := s.notifier.Member(txCtx, notice); err != nil {
 			return err
 		}
 		return s.recordAudit(txCtx, walletAudit(wallet, adminID, action,
@@ -218,7 +236,6 @@ func (s *walletService) AdjustWallet(ctx context.Context, cmd AdjustWalletComman
 		if updated, err = s.walletRepo.AdjustBalances(txCtx, wallet.ID, cmd.Amount, decimal.Zero, decimal.Zero); err != nil {
 			return err
 		}
-		now := time.Now().UTC()
 		adjustment = &entity.WalletAdjustment{
 			ID:              uuid.New(),
 			TenantID:        cmd.TenantID,
@@ -228,7 +245,7 @@ func (s *walletService) AdjustWallet(ctx context.Context, cmd AdjustWalletComman
 			Reason:          reason,
 			IdempotencyKey:  key,
 			CreatedBy:       cmd.AdminID,
-			CreatedAt:       now,
+			CreatedAt:       time.Now().UTC(),
 		}
 		if err := s.walletRepo.CreateAdjustment(txCtx, adjustment); err != nil {
 			if database.IsUniqueViolation(err) {
@@ -236,19 +253,18 @@ func (s *walletService) AdjustWallet(ctx context.Context, cmd AdjustWalletComman
 			}
 			return err
 		}
-		if err := s.walletRepo.CreateLedger(txCtx, &entity.WalletLedger{
-			ID:              uuid.New(),
-			TenantID:        cmd.TenantID,
-			WalletAccountID: wallet.ID,
-			Type:            entity.LedgerTypeAdjustment,
-			Amount:          cmd.Amount.Abs(),
-			AvailableBefore: wallet.AvailableBalance,
-			AvailableAfter:  updated.AvailableBalance,
-			PendingBefore:   wallet.PendingBalance,
-			PendingAfter:    updated.PendingBalance,
-			ReferenceType:   entity.LedgerRefAdmin,
-			ReferenceID:     adjustment.ID,
-			CreatedAt:       now,
+		if err := s.walletRepo.CreateLedger(txCtx, newLedger(updated, entity.LedgerTypeAdjustment, cmd.Amount.Abs(),
+			balanceDelta{available: cmd.Amount}, entity.LedgerRefAdmin, adjustment.ID)); err != nil {
+			return err
+		}
+		verb := "được cộng"
+		if cmd.Amount.IsNegative() {
+			verb = "bị trừ"
+		}
+		if err := s.notifier.Member(txCtx, contracts.MemberNotice{
+			TenantID: cmd.TenantID, TenantUserID: cmd.TenantUserID, Kind: contracts.NoticeBalanceAdjusted,
+			Title:   "Số dư được điều chỉnh",
+			Message: fmt.Sprintf("Số dư khả dụng của bạn %s %s USD. Lý do: %s", verb, moneyText(cmd.Amount.Abs()), reason),
 		}); err != nil {
 			return err
 		}
@@ -265,17 +281,17 @@ func (s *walletService) AdjustWallet(ctx context.Context, cmd AdjustWalletComman
 	return adjustment, updated, nil
 }
 
-func (s *walletService) ListLedger(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.WalletLedger, int64, error) {
+func (s *walletService) ListLedger(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.LedgerEntry, int64, error) {
 	wallet, err := s.walletRepo.FindByTenantUser(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
 	if errors.Is(err, repository.ErrWalletNotFound) {
-		return []entity.WalletLedger{}, 0, nil
+		return []entity.LedgerEntry{}, 0, nil
 	}
 	if err != nil {
 		return nil, 0, err
 	}
 	rows, total, err := s.walletRepo.ListLedgerPage(ctx, wallet.ID, limit, offset)
 	if rows == nil {
-		rows = []entity.WalletLedger{}
+		rows = []entity.LedgerEntry{}
 	}
 	return rows, total, err
 }

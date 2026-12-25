@@ -100,7 +100,7 @@ func TestAdminActionsNeedAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, approveErr := f.svc.ApproveWithdrawal(ctx, w.ID, admin)
+	_, approveErr := f.svc.ApproveWithdrawal(ctx, w.ID, admin, true)
 	_, freezeErr := f.svc.FreezeWallet(ctx, f.tenantID, f.tenantUserID, "x", admin)
 	_, _, adjustErr := f.svc.AdjustWallet(ctx, AdjustWalletCommand{
 		TenantID: f.tenantID, TenantUserID: f.tenantUserID, Amount: decimal.NewFromInt(1), Reason: "x", IdempotencyKey: "k", AdminID: admin,

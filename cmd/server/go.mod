@@ -8,7 +8,9 @@ replace (
 	github.com/zentrix-app/zentrix-backend-go/services/admin-svc => ../../services/admin-svc
 	github.com/zentrix-app/zentrix-backend-go/services/ai-svc => ../../services/ai-svc
 	github.com/zentrix-app/zentrix-backend-go/services/auth-svc => ../../services/auth-svc
+	github.com/zentrix-app/zentrix-backend-go/services/compliance-svc => ../../services/compliance-svc
 	github.com/zentrix-app/zentrix-backend-go/services/notification-svc => ../../services/notification-svc
+	github.com/zentrix-app/zentrix-backend-go/services/partner-svc => ../../services/partner-svc
 	github.com/zentrix-app/zentrix-backend-go/services/payout-svc => ../../services/payout-svc
 	github.com/zentrix-app/zentrix-backend-go/services/wallet-svc => ../../services/wallet-svc
 )
@@ -18,11 +20,15 @@ require (
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/joho/godotenv v1.5.1
 	github.com/labstack/echo/v4 v4.16.3
+	github.com/prometheus/client_golang v1.25.0
+	github.com/shopspring/decimal v1.4.0
 	github.com/zentrix-app/zentrix-backend-go/pkg/core v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/admin-svc v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/ai-svc v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/auth-svc v0.0.0
+	github.com/zentrix-app/zentrix-backend-go/services/compliance-svc v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/notification-svc v0.0.0
+	github.com/zentrix-app/zentrix-backend-go/services/partner-svc v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/payout-svc v0.0.0
 	github.com/zentrix-app/zentrix-backend-go/services/wallet-svc v0.0.0
 )
@@ -72,13 +78,11 @@ require (
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/pb33f/ordered-map/v2 v2.3.1 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
-	github.com/prometheus/client_golang v1.25.0 // indirect
 	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.72.0 // indirect
 	github.com/prometheus/procfs v0.22.0 // indirect
 	github.com/redis/go-redis/v9 v9.23.0 // indirect
 	github.com/shirou/gopsutil v3.21.4-0.20210419000835-c7a38de76ee5+incompatible // indirect
-	github.com/shopspring/decimal v1.4.0 // indirect
 	github.com/standard-webhooks/standard-webhooks/libraries v0.0.1 // indirect
 	github.com/supranational/blst v0.3.16-0.20250831170142-f48500c1fdbe // indirect
 	github.com/sv-tools/openapi v0.2.1 // indirect

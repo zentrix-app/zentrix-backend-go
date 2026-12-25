@@ -5,6 +5,9 @@ import "github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 // TemplateLoginCode is sent by the broker's sign-in page, which reads its text from this service.
 const TemplateLoginCode contracts.TemplateID = "LOGIN_CODE"
 
+// TemplateInvoiceIssued is sent to a broker's billing address when an admin sends an invoice.
+const TemplateInvoiceIssued contracts.TemplateID = "INVOICE_ISSUED"
+
 // Source is the service that sends an email.
 type Source string
 
@@ -99,6 +102,37 @@ var catalog = []Definition{
 		highlight: "{{receive_amount}} USDT",
 		rows: []row{{label: "Tổng rút", variable: "amount", format: "%s USDT"}, {label: "Phí rút", variable: "fee", format: "%s USDT"},
 			{label: "Ví nhận", variable: "wallet_address"}, {label: "Mã giao dịch", variable: "tx_hash", linkPrefix: explorerTx}},
+	},
+	{
+		Key: contracts.TemplateMemberNotice, Name: "Thông báo cho thành viên", Source: SourceBackend,
+		Description: "Gửi kèm mỗi thông báo trong hộp thư của thành viên. Tắt đi thì thông báo bảo mật vẫn được gửi",
+		Default: Content{
+			Subject: "{{title}} - Zentrix",
+			Title:   "{{title}}",
+			Body:    "{{message}}",
+			Note:    "Bạn có thể tắt email thông báo trong phần Cài đặt. Thông báo bảo mật luôn được gửi.",
+		},
+		Variables: []Variable{
+			{"title", "Tiêu đề", "Hoa hồng đã về số dư"},
+			{"message", "Nội dung", "Bạn vừa nhận 125.50 USD hoa hồng vào số dư khả dụng."},
+		},
+	},
+	{
+		// Required: an invoice is sent by hand, so a switch would make "sent" untrue.
+		Key: TemplateInvoiceIssued, Name: "Hóa đơn dịch vụ", Source: SourceBackend, Required: true,
+		Description: "Gửi tới email nhận hóa đơn của sàn khi admin gửi hóa đơn",
+		Default: Content{
+			Subject: "Hóa đơn {{number}} kỳ {{period}} - Zentrix",
+			Title:   "Hóa đơn {{number}}",
+			Body:    "Zentrix gửi bạn hóa đơn dịch vụ kỳ {{period}}.\n{{lines_text}}",
+			Note:    "Vui lòng thanh toán trước hạn. Nếu bạn đã thanh toán, hãy bỏ qua email này.",
+		},
+		Variables: []Variable{
+			{"number", "Số hóa đơn", "INV-2026-0012"}, {"period", "Kỳ", "12/2026"}, {"total_usd", "Tổng tiền", "499.00"},
+			{"due_at", "Hạn thanh toán", "15/01/2027"}, {"lines_text", "Các khoản", "Gói Pro: 399.00 USD\nVượt hạn mức: 100.00 USD"},
+		},
+		highlight: "{{total_usd}} USD",
+		rows:      []row{{label: "Số hóa đơn", variable: "number"}, {label: "Kỳ", variable: "period"}, {label: "Hạn thanh toán", variable: "due_at"}},
 	},
 	{
 		Key: contracts.TemplateAdminAlert, Name: "Cảnh báo quản trị", Source: SourceBackend, Required: true,

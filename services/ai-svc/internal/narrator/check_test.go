@@ -75,7 +75,7 @@ func TestCheckWithRealReportText(t *testing.T) {
 		for _, english := range []bool{true, false} {
 			for _, balance := range []string{"-7.77", "250.4"} {
 				in := insight.Input{Viewer: &repository.Viewer{Role: role, R2: &r2}, Period: "90d", English: english,
-					Balance: repository.Balance{Available: dec(balance), Pending: dec("61.13"), Withdrawn: dec("1300")},
+					Balance: repository.Balance{Available: dec(balance), Pending: dec("61.13"), Withdrawn: dec("1300"), Held: dec("1000.25")},
 					Volumes: []repository.SymbolVolume{{Symbol: "XAUUSD", Lots: dec("31.31"), Trades: 14}},
 					Flows:   []repository.SymbolFlow{{Symbol: "XAUUSD", Gross: dec("1431.7"), Clawback: dec("219.37"), Clawbacks: 12, Recent7d: dec("17"), Prior7d: dec("93.4")}}}
 				if role != repository.RoleF2 {

@@ -8,7 +8,9 @@ use (
 	./services/admin-svc
 	./services/ai-svc
 	./services/auth-svc
+	./services/compliance-svc
 	./services/notification-svc
+	./services/partner-svc
 	./services/payout-svc
 	./services/wallet-svc
 )

@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
@@ -18,11 +19,16 @@ type Config struct {
 	Database    DatabaseConfig   `yaml:"database"`
 	Auth        AuthConfig       `yaml:"auth"`
 	Withdrawal  WithdrawalConfig `yaml:"withdrawal"`
+	// PayoutWalletCooldown is how long a payout address added after the member's first one waits before money may go to it.
+	PayoutWalletCooldown time.Duration `yaml:"-"`
 }
 
 const (
 	defaultMaxWithdrawal     = "1000"
 	defaultApprovalThreshold = "100"
+	defaultOperatorMax       = "500"
+
+	defaultPayoutWalletCooldown = "24h"
 )
 
 type WithdrawalConfig struct {
@@ -30,6 +36,8 @@ type WithdrawalConfig struct {
 	MaxAmount string `yaml:"max_amount"`
 	// ApprovalThreshold: a larger withdrawal waits for an admin; "0" disables manual approval.
 	ApprovalThreshold string `yaml:"approval_threshold"`
+	// OperatorApprovalMax: only a super admin approves a larger withdrawal.
+	OperatorApprovalMax string `yaml:"operator_approval_max"`
 }
 
 // Max returns the parsed per-withdrawal cap, falling back to the default when unset or invalid.
@@ -46,6 +54,15 @@ func (c WithdrawalConfig) Threshold() decimal.Decimal {
 	d, err := parseNonNegativeDecimal(c.ApprovalThreshold)
 	if err != nil {
 		return decimal.RequireFromString(defaultApprovalThreshold)
+	}
+	return d
+}
+
+// OperatorMax returns the parsed operator limit, falling back to the default when unset or invalid.
+func (c WithdrawalConfig) OperatorMax() decimal.Decimal {
+	d, err := parseNonNegativeDecimal(c.OperatorApprovalMax)
+	if err != nil {
+		return decimal.RequireFromString(defaultOperatorMax)
 	}
 	return d
 }
@@ -155,6 +172,16 @@ func LoadConfig() *Config {
 	config.Withdrawal.ApprovalThreshold = getEnv("WITHDRAWAL_APPROVAL_THRESHOLD", defaultString(config.Withdrawal.ApprovalThreshold, defaultApprovalThreshold))
 	if _, err := parseNonNegativeDecimal(config.Withdrawal.ApprovalThreshold); err != nil {
 		log.Fatalf("WITHDRAWAL_APPROVAL_THRESHOLD must be a decimal of at least 0, got %q", config.Withdrawal.ApprovalThreshold)
+	}
+
+	config.Withdrawal.OperatorApprovalMax = getEnv("OPERATOR_APPROVAL_MAX", defaultString(config.Withdrawal.OperatorApprovalMax, defaultOperatorMax))
+	if _, err := parseNonNegativeDecimal(config.Withdrawal.OperatorApprovalMax); err != nil {
+		log.Fatalf("OPERATOR_APPROVAL_MAX must be a decimal of at least 0, got %q", config.Withdrawal.OperatorApprovalMax)
+	}
+
+	cooldown := getEnv("PAYOUT_WALLET_COOLDOWN", defaultPayoutWalletCooldown)
+	if config.PayoutWalletCooldown, err = time.ParseDuration(cooldown); err != nil || config.PayoutWalletCooldown < 0 {
+		log.Fatalf("PAYOUT_WALLET_COOLDOWN must be a duration like 24h, or 0 to turn it off, got %q", cooldown)
 	}
 
 	publicKey, err := security.LoadPEM(os.Getenv("AUTH_JWT_PUBLIC_KEY"), os.Getenv("AUTH_JWT_PUBLIC_KEY_FILE"))

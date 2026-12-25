@@ -24,7 +24,9 @@ import (
 	adminModule "github.com/zentrix-app/zentrix-backend-go/services/admin-svc/module"
 	aiModule "github.com/zentrix-app/zentrix-backend-go/services/ai-svc/module"
 	authModule "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/module"
+	complianceModule "github.com/zentrix-app/zentrix-backend-go/services/compliance-svc/module"
 	notifModule "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/module"
+	partnerModule "github.com/zentrix-app/zentrix-backend-go/services/partner-svc/module"
 	payoutModule "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/module"
 	walletModule "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/module"
 )
@@ -34,6 +36,7 @@ const (
 	accessPublic      = "PUBLIC"
 	accessInternal    = "INTERNAL"
 	accessService     = "SERVICE"
+	accessPartnerKey  = "PARTNER_KEY"
 	accessMember      = "MEMBER"
 	accessMemberSuper = "MEMBER_OR_SUPER"
 	accessSignedIn    = "SIGNED_IN"
@@ -77,7 +80,7 @@ func fullServer(t *testing.T, pool *pgxpool.Pool) (*echo.Echo, *security.JWTMana
 	for k, v := range map[string]string{
 		"APP_ENV": "local", "AUTH_JWT_PRIVATE_KEY": priv, "AUTH_JWT_PRIVATE_KEY_FILE": "", "AUTH_JWT_PUBLIC_KEY_FILE": "",
 		"AUTH_JWT_PUBLIC_KEY": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})), "AUTH_JWT_KEY_ID": security.DefaultKeyID,
-		"DATA_ENCRYPTION_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", "EMAIL_SERVICE_TOKEN": testServiceToken,
+		"DATA_ENCRYPTION_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", "EMAIL_SERVICE_TOKEN": testServiceToken, "PAYOUT_LEDGER_TOKEN": testServiceToken,
 		"EMAIL_PROVIDER": "mock", "CHAIN_MODE": "mock", "REDIS_ENABLED": "false", "ANTHROPIC_API_KEY": "",
 	} {
 		t.Setenv(k, v)
@@ -100,6 +103,8 @@ func fullServer(t *testing.T, pool *pgxpool.Pool) (*echo.Echo, *security.JWTMana
 		must(notifModule.New(notifModule.WithSubscriber(bus), notifModule.WithDatabase(pool), notifModule.WithLogger(log))),
 		must(adminModule.New(adminModule.WithDatabase(pool), adminModule.WithLogger(log))),
 		must(aiModule.New(aiModule.WithDatabase(pool), aiModule.WithLogger(log))),
+		must(partnerModule.New(partnerModule.WithDatabase(pool), partnerModule.WithSubscriber(bus), partnerModule.WithLogger(log))),
+		must(complianceModule.New(complianceModule.WithDatabase(pool), complianceModule.WithPublisher(bus), complianceModule.WithMetrics(metrics), complianceModule.WithLogger(log))),
 		&healthModuleWrapper{pool: pool, log: log},
 		newInvariantMetricsModule(nil, metrics, log),
 		&swaggerPortalModuleWrapper{},

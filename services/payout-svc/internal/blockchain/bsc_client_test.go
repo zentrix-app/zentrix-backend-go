@@ -3,9 +3,13 @@ package blockchain
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -430,9 +434,22 @@ func TestBscChainClient_SignPayout_Vault(t *testing.T) {
 		NetAmount:    decimal.RequireFromString("98.000000"), // split != gross
 		Fee:          fee,
 	})
-	if err == nil {
-		t.Error("expected error on split total mismatch")
+	if !errors.Is(err, ErrUnpayable) {
+		t.Errorf("split total mismatch = %v, want ErrUnpayable", err)
 	}
+
+	// The RPC failing says nothing about the payout itself.
+	good := PayoutRequest{WithdrawalID: withdrawalID, ToAddress: recipient, GrossAmount: gross, NetAmount: net, Fee: fee}
+	evm.pendingNonceFn = func(context.Context, common.Address) (uint64, error) { return 0, errors.New("429 Too Many Requests") }
+	if _, err := client.SignPayout(context.Background(), good); err == nil || errors.Is(err, ErrUnpayable) {
+		t.Errorf("nonce error = %v, want a retryable one", err)
+	}
+	evm.pendingNonceFn = nil
+	evm.gasPriceFn = func(context.Context) (*big.Int, error) { return big.NewInt(1e15), nil }
+	if _, err := client.SignPayout(context.Background(), good); err == nil || errors.Is(err, ErrUnpayable) {
+		t.Errorf("gas price spike = %v, want a retryable one", err)
+	}
+	evm.gasPriceFn = nil
 
 	// Test successful signing with Vault allocateAndClaim
 	signed, err := client.SignPayout(context.Background(), PayoutRequest{
@@ -575,6 +592,36 @@ func TestRedactRPCURL(t *testing.T) {
 	}
 	if got := RedactRPCURL("not-a-url"); got != "[redacted-rpc-url]" {
 		t.Fatalf("RedactRPCURL(invalid) = %q", got)
+	}
+}
+
+func TestDialRPC_ErrorsNeverQuoteTheAPIKey(t *testing.T) {
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, pass, _ := r.BasicAuth(); r.URL.Path != "/v1/secret-key" || user != "user" || pass != "secret-pass" {
+			http.Error(w, "wrong endpoint", http.StatusUnauthorized)
+			return
+		}
+		var req struct {
+			ID json.RawMessage `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":"0x61"}`, req.ID)
+	}))
+	defer node.Close()
+	client, err := dialRPC(strings.Replace(node.URL, "://", "://user:secret-pass@", 1) + "/v1/secret-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := client.ChainID(context.Background()); err != nil || id.Int64() != 0x61 {
+		t.Fatalf("chain id = %v, %v", id, err)
+	}
+	node.Close()
+	if _, err = client.ChainID(context.Background()); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("error of an unreachable node = %v", err)
+	}
+	if _, err = dialRPC("https://bsc.example.com:port/secret"); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("error of a broken URL = %v", err)
 	}
 }
 

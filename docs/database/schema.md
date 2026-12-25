@@ -55,7 +55,7 @@ Người vận hành Zentrix. Đăng nhập riêng (email + mật khẩu + 2FA),
 | Email         | VARCHAR(255) | Email đăng nhập                          | `ops@zentrix.io`      |
 | PasswordHash  | VARCHAR(255) | Mật khẩu đã băm (bcrypt)                 | `$2a$10$Xk…`          |
 | TotpSecretEnc | TEXT         | Khóa 2FA (Google Authenticator), đã mã hóa | `v1:a9Fz…`          |
-| Role          | VARCHAR(24)  | `SUPER_ADMIN` / `OPERATOR`               | `OPERATOR`            |
+| Role          | VARCHAR(24)  | `SUPER_ADMIN` / `OPERATOR` / `TENANT` (tài khoản của sàn, chỉ xem, luôn giới hạn theo sàn) | `OPERATOR` |
 | Status        | VARCHAR(24)  | `ACTIVE` / `DISABLED`                    | `ACTIVE`              |
 | LastLoginAt   | TIMESTAMPTZ  | Lần đăng nhập gần nhất                   | `2026-10-24 07:00`    |
 | Name          | VARCHAR(120) | Tên hiển thị (trống với admin cũ)        | `Nguyễn Vận Hành`     |
@@ -233,6 +233,7 @@ Mỗi người trên mỗi sàn có một ví USD.
 | TenantId         | UUID          | Sàn                                                                     | `t-exness`              |
 | TenantUserId     | UUID          | Của ai                                                                  | `tu-lan`                |
 | Currency         | VARCHAR(8)    | Luôn `USD`                                                              | `USD`                   |
+| HeldBalance      | NUMERIC(20,6) | **Chờ đối soát** – bằng tổng `CommissionTransaction` có `Held = true`, không bao giờ âm | `0.000000`  |
 | AvailableBalance | NUMERIC(20,6) | **Khả dụng** – rút được. **Có thể âm** khi bị thu hồi sau khi đã rút    | `-64.000000`            |
 | PendingBalance   | NUMERIC(20,6) | **Đang xử lý** – đang nằm trong lệnh rút chưa xong                      | `0.000000`              |
 | TotalWithdrawn   | NUMERIC(20,6) | **Đã rút** – tổng đã rút thành công từ trước đến nay                    | `400.000000`            |
@@ -253,10 +254,11 @@ Mỗi lần số dư thay đổi là **một dòng**, không bao giờ sửa hay
 | Id              | UUID          | Mã dòng                                                                                                              | `wl-lan-1`         |
 | TenantId        | UUID          | Sàn                                                                                                                  | `t-exness`         |
 | WalletAccountId | UUID          | Ví nào                                                                                                               | `wa-lan`           |
-| Type            | VARCHAR(24)   | `COMMISSION` / `CLAWBACK` / `WITHDRAW_HOLD` / `WITHDRAW_SUCCESS` / `WITHDRAW_REFUND` / `ADJUSTMENT`                  | `COMMISSION`       |
+| Type            | VARCHAR(24)   | `COMMISSION` / `COMMISSION_RELEASE` / `CLAWBACK` / `WITHDRAW_HOLD` / `WITHDRAW_SUCCESS` / `WITHDRAW_REFUND` / `ADJUSTMENT`                  | `COMMISSION`       |
 | Amount          | NUMERIC(20,6) | Số tiền thay đổi (luôn dương; tăng hay giảm xem cột trước/sau)                                                       | `420.000000`       |
 | AvailableBefore | NUMERIC(20,6) | Khả dụng trước                                                                                                       | `0.000000`         |
 | AvailableAfter  | NUMERIC(20,6) | Khả dụng sau                                                                                                         | `420.000000`       |
+| HeldBefore, HeldAfter | NUMERIC(20,6) | Chờ đối soát trước và sau; dòng trước migration `000034` là 0 | `0.000000` |
 | PendingBefore   | NUMERIC(20,6) | Đang xử lý trước                                                                                                     | `0.000000`         |
 | PendingAfter    | NUMERIC(20,6) | Đang xử lý sau                                                                                                       | `0.000000`         |
 | ReferenceType   | VARCHAR(32)   | Nguồn gốc: `COMMISSION_TRANSACTION` / `WITHDRAWAL` / `ADMIN`                                                         | `COMMISSION_TRANSACTION` |
@@ -575,6 +577,43 @@ Mỗi sàn tối đa một dòng đang chạy (`ended_at IS NULL`). Đổi đi�
 ### `feature_flags`, `feature_flag_overrides` – Cờ tính năng
 
 `feature_flags`: `key` (khóa chính), `name`, `description`, `enabled`, `updated_by`, `updated_at`. `feature_flag_overrides`: khóa chính (`flag_key`, `tenant_id`), `enabled`. Cờ tắt toàn cục thắng mọi ghi đè.
+
+---
+
+## 14d. Đối soát, dữ liệu lỗi, đối tác, KYC (migration `000028` đến `000046`)
+
+Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn chạy đúng trên schema này: cột mới có giá trị mặc định, hoa hồng server cũ ghi vẫn vào thẳng Khả dụng với `held = false`.
+
+**Khi deploy blue/green:** không chuyển nhánh và không thay F0 cho tới khi slot cũ đã dừng hẳn. Server cũ không đọc `tree_history`, nên lệnh về trễ trong lúc hai slot cùng chạy sẽ chia sai tuyến. Server cũ cũng chưa kiểm thời gian chờ ví mới, KYC và giới hạn duyệt của OPERATOR.
+
+**Bảng mới**
+
+| Bảng | Dùng để |
+| :--- | :--- |
+| `broker_settlements`, `broker_settlement_payments` | Kỳ đối soát với sàn và các lần sàn chuyển tiền. Số phải trả không lưu, luôn là tổng `transactions.rebate_usd` của kỳ |
+| `broker_statement_lines` | Lệnh và thu hồi đã nhận trong sao kê, để so với `transactions` |
+| `ingest_failures` | Dữ liệu sàn bị từ chối, kèm nội dung gốc và lý do, để sửa rồi chạy lại |
+| `statement_submissions` | Sao kê do tài khoản của sàn gửi, chờ `SUPER_ADMIN` duyệt |
+| `tree_history` | Vị trí cũ trong cây. Lệnh chia theo vị trí tại giờ đóng lệnh |
+| `notification_preferences` | User tắt email; không có dòng nghĩa là nhận hết |
+| `partner_api_keys`, `partner_webhook_endpoints`, `partner_webhook_deliveries` | API và webhook cho đối tác. Khóa API chỉ lưu bản băm SHA-256 |
+| `kyc_profiles`, `kyc_documents` | Hồ sơ KYC, mã hóa bằng `DATA_ENCRYPTION_KEY` |
+| `support_tickets`, `support_messages` | Yêu cầu hỗ trợ |
+
+**Cột mới**
+
+| Cột | Ý nghĩa |
+| :--- | :--- |
+| `wallet_accounts.held_balance`, `wallet_ledgers.held_before/held_after` | Số dư Chờ đối soát |
+| `commission_transactions.held` | `true` khi khoản này còn nằm trong Chờ đối soát |
+| `transactions.settlement_id` | Kỳ đối soát đã nhận lệnh này; trống nghĩa là chưa vào kỳ nào |
+| `transactions.clawback_reason` | Lý do thu hồi sàn gửi |
+| `tenant_users.contact_email` | Email đã xác minh mà SSO của sàn đang báo; OTP và thông báo gửi tới đây. `users.email` là định danh đăng nhập dùng chung, không đổi |
+| `tenant_users.status_reason`, `status_changed_at`, `status_changed_by` | Khóa / mở thành viên |
+| `user_wallets.usable_at` | Trước mốc này chưa rút về địa chỉ đó được |
+| `payout_transactions.queued_since`, `next_attempt_at`, `queue_reason` | Lệnh đang xếp hàng, chưa ký |
+| `tenants.billing_email` | Nơi nhận hóa đơn |
+| `broker_settlements.carried_usd` | Tiền sàn trả dư ở các kỳ trước, trừ vào kỳ này |
 
 ---
 

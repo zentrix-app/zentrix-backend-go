@@ -407,9 +407,9 @@ func TestAdversarial_WalletRepo_AdjustBalances_SentinelErrors(t *testing.T) {
 	if err != ErrBalanceInvariant {
 		t.Fatalf("expected bare ErrBalanceInvariant, got %v", err)
 	}
-	_, err = repo.ApplyAvailableDelta(ctx, uuid.New(), uuid.New(), contracts.CurrencyUSD, decimal.NewFromInt(1))
+	_, err = repo.ApplyDeltas(ctx, uuid.New(), uuid.New(), contracts.CurrencyUSD, decimal.Zero, decimal.NewFromInt(-1))
 	if !errors.Is(err, ErrBalanceInvariant) {
-		t.Fatalf("expected ErrBalanceInvariant from ApplyAvailableDelta, got %v", err)
+		t.Fatalf("expected ErrBalanceInvariant from ApplyDeltas, got %v", err)
 	}
 
 	// Other errors pass through unchanged
@@ -473,9 +473,6 @@ func TestAdversarial_LockingQueries(t *testing.T) {
 	}
 	if !strings.Contains(queryUserWalletLockByTenantUser, "tenant_users") || !strings.Contains(queryUserWalletLockByTenantUser, "FOR NO KEY UPDATE") {
 		t.Errorf("queryUserWalletLockByTenantUser must lock the tenant_users row without blocking FK inserts")
-	}
-	if !strings.Contains(queryWalletApplyAvailableDelta, "ON CONFLICT (tenant_id, tenant_user_id, currency) DO UPDATE") {
-		t.Errorf("queryWalletApplyAvailableDelta must upsert on the wallet's unique key")
 	}
 }
 

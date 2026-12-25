@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 )
 
@@ -27,11 +28,14 @@ type DB interface {
 
 // Repository reads broker-sourced data and owns plans, subscriptions, invoices and feature flags.
 type Repository struct {
-	db DB
+	db       DB
+	outbox   database.OutboxRepository
+	scans    scanNotices
+	released releasedSums
 }
 
 func New(db DB) *Repository {
-	return &Repository{db: db}
+	return &Repository{db: db, outbox: database.NewOutboxRepository(nil), released: releasedSums{sums: map[uuid.UUID]decimal.Decimal{}}}
 }
 
 // q is the transaction in ctx when there is one, else the pool.
@@ -46,12 +50,12 @@ func (r *Repository) inTx(ctx context.Context, fn func(ctx context.Context) erro
 
 // queryTenants windows every figure, commission included, by the trade's close_time.
 var queryTenants = `
-SELECT t.id, t.code, t.name, t.status, t.created_at,
+SELECT t.id, t.code, t.name, t.status, t.billing_email, t.created_at,
        (t.sso_issuer <> '' AND t.sso_client_id <> '') AS sso_configured,
        m.f0, m.f1, m.f2, m.total, m.unlinked,
        a.total, a.unowned,
        (SELECT COUNT(*) FROM broker_clients bc WHERE bc.tenant_id = t.id AND bc.is_partner),
-       f0.id, f0.external_user_uuid, ` + memberName("f0") + `, f0u.email, f0.referral_code, COALESCE(f0.linked_at, f0.created_at),
+       f0.id, f0.external_user_uuid, ` + memberName("f0") + `, ` + memberEmail("f0", "f0u") + `, f0.referral_code, COALESCE(f0.linked_at, f0.created_at),
        (SELECT MAX(received_at) FROM transactions x WHERE x.tenant_id = t.id),
        st.statement_date::text, st.status, st.source, st.received_at,
        w.trades, w.lots, w.rebate, w.clawback,
@@ -118,7 +122,7 @@ func (r *Repository) tenants(ctx context.Context, sql string, days int, now time
 		var f0Ref *string
 		var stDate, stStatus, stSource *string
 		var stAt *time.Time
-		err := row.Scan(&t.ID, &t.Code, &t.Name, &t.Status, &t.CreatedAt, &t.SSOConfigured,
+		err := row.Scan(&t.ID, &t.Code, &t.Name, &t.Status, &t.BillingEmail, &t.CreatedAt, &t.SSOConfigured,
 			&t.Members.F0, &t.Members.F1, &t.Members.F2, &t.Members.Total, &t.Members.Unlinked,
 			&t.TradingAccounts, &t.UnownedAccounts, &t.PartnerClients,
 			&f0ID, &f0Client, &f0Name, &f0Email, &f0Ref, &f0Since, &t.LastTradeReceivedAt,

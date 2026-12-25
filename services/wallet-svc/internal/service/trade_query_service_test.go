@@ -424,7 +424,7 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 			r.comm.GetTopTradersFn = func(context.Context, uuid.UUID, uuid.UUID) ([]dto.TopTraderDTO, error) { return nil, down }
 		}},
 		"F0 split": {"F0", func(r repos) {
-			r.comm.GetCommissionSplitF0Fn = func(context.Context, uuid.UUID) (*dto.CommissionSplitDTO, error) { return nil, down }
+			r.comm.GetCommissionSplitF0Fn = func(context.Context, uuid.UUID, uuid.UUID) (*dto.CommissionSplitDTO, error) { return nil, down }
 		}},
 		"F1 split": {"F1", func(r repos) {
 			r.comm.GetCommissionSplitF1Fn = func(context.Context, uuid.UUID, uuid.UUID) (*dto.CommissionSplitDTO, error) { return nil, down }
@@ -468,6 +468,9 @@ func TestGetOverviewAnalytics_OmitsWhatItCannotCompute(t *testing.T) {
 	if !out.Metrics.AccumulatedCommission.IsZero() || !out.Metrics.AvailableBalance.Equal(decimal.NewFromInt(77)) {
 		t.Fatalf("the balance is not the commission: %+v", out.Metrics)
 	}
+	if !out.Metrics.ActualProfit.Equal(decimal.NewFromInt(30)) {
+		t.Fatalf("the profit must be the figure its change is computed from: %+v", out.Metrics)
+	}
 	raw, err := json.Marshal(out)
 	if err != nil {
 		t.Fatal(err)
@@ -480,6 +483,30 @@ func TestGetOverviewAnalytics_OmitsWhatItCannotCompute(t *testing.T) {
 	previous = decimal.NewFromInt(20)
 	if out, err = svc.GetOverviewAnalytics(context.Background(), viewer.TenantID, viewer.ID); err != nil || out.Metrics.ActualProfitChangePct == nil || !out.Metrics.ActualProfitChangePct.Equal(decimal.NewFromInt(50)) {
 		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+// Eight days ago is 30 March here, a month before it is 2 March, but 1 April compares with 1 March.
+func TestCommissionSummary_ComparesEveryDayAcrossAShortMonth(t *testing.T) {
+	booked := map[string]decimal.Decimal{"2026-03-01": decimal.NewFromInt(50), "2026-04-01": decimal.NewFromInt(100)}
+	comm := &testutil.MockCommissionRepository{GetDailyCommissionSumsFn: func(_ context.Context, _, _ uuid.UUID, since time.Time) (map[string]decimal.Decimal, error) {
+		sums := map[string]decimal.Decimal{}
+		for day, amount := range booked {
+			if day >= since.Format(time.DateOnly) {
+				sums[day] = amount
+			}
+		}
+		return sums, nil
+	}}
+	out, err := (&tradeQueryService{commRepo: comm}).commissionSummary(context.Background(), uuid.New(), uuid.New(), time.Date(2026, 4, 6, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := out.Points[2]; p.Date != "01/04" || p.PreviousDate != "01/03" || !p.PreviousValue.Equal(decimal.NewFromInt(50)) {
+		t.Fatalf("%+v", p)
+	}
+	if out.ChangePct == nil || !out.ChangePct.Equal(decimal.NewFromInt(100)) {
+		t.Fatalf("change %v, want 100", out.ChangePct)
 	}
 }
 

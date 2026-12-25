@@ -43,7 +43,11 @@ func (m *mockWalletService) GetWithdrawal(_ context.Context, id uuid.UUID) (*ent
 	return &entity.Withdrawal{ID: id, TenantID: m.withdrawalTenant}, nil
 }
 
-func (m *mockWalletService) ApproveWithdrawal(_ context.Context, id, adminID uuid.UUID) (*entity.Withdrawal, error) {
+func (m *mockWalletService) CancelWithdrawal(_ context.Context, id, _, _ uuid.UUID) (*entity.Withdrawal, error) {
+	return &entity.Withdrawal{ID: id}, m.settleErr
+}
+
+func (m *mockWalletService) ApproveWithdrawal(_ context.Context, id, adminID uuid.UUID, _ bool) (*entity.Withdrawal, error) {
 	m.approved++
 	m.lastAdminID = adminID
 	return &entity.Withdrawal{ID: id}, m.settleErr
@@ -66,8 +70,8 @@ func (m *mockWalletService) AdjustWallet(context.Context, service.AdjustWalletCo
 	return &entity.WalletAdjustment{}, &entity.WalletAccount{}, m.settleErr
 }
 
-func (m *mockWalletService) ListLedger(context.Context, uuid.UUID, uuid.UUID, int, int) ([]entity.WalletLedger, int64, error) {
-	return []entity.WalletLedger{}, 0, nil
+func (m *mockWalletService) ListLedger(context.Context, uuid.UUID, uuid.UUID, int, int) ([]entity.LedgerEntry, int64, error) {
+	return []entity.LedgerEntry{}, 0, nil
 }
 
 func (m *mockWalletService) GetWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error) {
@@ -124,6 +128,8 @@ func (m *mockWalletService) AdminFailWithdrawal(ctx context.Context, withdrawalI
 }
 
 type mockPayoutWalletService struct {
+	service.PayoutWalletService // unset methods panic
+
 	registerWalletFn  func(ctx context.Context, tenantID, tenantUserID uuid.UUID, walletAddress string) (*entity.UserWallet, string, error)
 	verifyWalletOtpFn func(ctx context.Context, tenantID, tenantUserID, userWalletID uuid.UUID, otpCode string) (*entity.UserWallet, error)
 	listWalletsFn     func(ctx context.Context, tenantID, tenantUserID uuid.UUID) ([]*entity.UserWallet, error)
@@ -213,6 +219,8 @@ func (m *mockAgreementService) ListAgreementHistory(ctx context.Context, tenantI
 }
 
 type mockTreeService struct {
+	service.TreeAdminService // unset methods panic
+
 	createF0Fn       func(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string) (*entity.TenantUser, error)
 	linkReferralFn   func(ctx context.Context, tenantID uuid.UUID, tenantUserID uuid.UUID, referralCode string) (*entity.TenantUser, error)
 	getDownlineFn    func(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error)

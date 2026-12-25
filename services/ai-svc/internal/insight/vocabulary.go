@@ -56,7 +56,7 @@ bi co cua duoc gi khong la lenh nao nhanh nhieu rut toi
 // commonPhrases are product terms made of words that are names on their own, so only the whole phrase passes.
 var commonPhrases = wordPairs(
 	"hoa hồng", "hoa hong", "thu hồi", "thu hoi", "thu nhập", "trung bình", "trung binh", "an toàn", "thanh khoản", "thanh khoan", "thanh toán",
-	"tài khoản", "tai khoan", "tài chính", "khả dụng", "kha dung", "dòng tiền", "dong tien", "đóng góp", "dong gop", "hoàn phí", "hoan phi",
+	"tài khoản", "tai khoan", "đối soát", "doi soat", "tài chính", "khả dụng", "kha dung", "dòng tiền", "dong tien", "đóng góp", "dong gop", "hoàn phí", "hoan phi",
 	"hoàn tiền", "số dư", "so du", "tháng này", "tháng trước", "bình thường", "đại lý", "dai ly", "mạng lưới", "đăng ký", "ngày mai", "do you", "do i",
 	"giao dịch", "tổng hợp", "hoàn thành", "vàng bạc", "khối lượng", "khoi luong", "hiệu suất", "hieu suat", "tỷ lệ", "ty le",
 	"quản lý", "xử lý", "mạnh nhất", "yếu nhất", "ngân hàng", "phát sinh", "lợi nhuận", "chi tiết", "chi trả", "thành công", "nguyên nhân", "hệ thống", "phân tích",

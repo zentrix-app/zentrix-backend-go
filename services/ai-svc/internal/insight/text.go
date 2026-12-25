@@ -77,14 +77,18 @@ func capital(s string) string {
 
 func (r *Report) headline() string {
 	s := r.Briefing.Summary
-	if r.Role == repository.RoleF2 {
-		return r.tr("Tài khoản ghi nhận %s hoàn phí trong %d ngày qua; tốc độ hiện tại dự phóng đạt %s/30 ngày.",
-			"Your account recorded %s in rebates over the last %d days, projecting %s over 30 days at current velocity.",
-			usd(s.TotalCommission), r.Days, usd(s.Projected30dUSD))
+	held := ""
+	if s.HeldBalance.IsPositive() {
+		held = r.tr("; %s đang chờ đối soát", "; %s is held until the broker pays", usd(s.HeldBalance))
 	}
-	return r.tr("%d/%d %s đang phát sinh giao dịch; bạn nhận %s hoa hồng trong %d ngày qua, dự phóng đạt %s/30 ngày.",
-		"%d/%d %s are active; you earned %s in commissions over the last %d days, projecting %s over 30 days.",
-		s.ActiveBranchesCount, len(r.AllBranches), r.units(), usd(s.TotalCommission), r.Days, usd(s.Projected30dUSD))
+	if r.Role == repository.RoleF2 {
+		return r.tr("Tài khoản ghi nhận %s hoàn phí trong %d ngày qua; tốc độ hiện tại dự phóng đạt %s/30 ngày%s.",
+			"Your account recorded %s in rebates over the last %d days, projecting %s over 30 days at current velocity%s.",
+			usd(s.TotalCommission), r.Days, usd(s.Projected30dUSD), held)
+	}
+	return r.tr("%d/%d %s đang phát sinh giao dịch; bạn được ghi nhận %s hoa hồng trong %d ngày qua, dự phóng đạt %s/30 ngày%s.",
+		"%d/%d %s are active; you earned %s in commissions over the last %d days, projecting %s over 30 days%s.",
+		s.ActiveBranchesCount, len(r.AllBranches), r.units(), usd(s.TotalCommission), r.Days, usd(s.Projected30dUSD), held)
 }
 
 // playbook fills the action items and returns the unclamped health score.
@@ -152,9 +156,9 @@ func (r *Report) playbook() int {
 		items = append(items, PlaybookItem{
 			ID: "personal-performance", Severity: severityPositive, Category: "personalPerformance",
 			Title: r.tr("Tổng hợp hoàn phí cá nhân", "Personal rebate cashflow summary"),
-			Summary: r.tr("Bạn nhận %s hoàn phí trong %d ngày qua; số dư khả dụng là %s.",
-				"You received %s in rebates over the last %d days; available balance is %s.",
-				usd(s.TotalCommission), r.Days, usd(s.AvailableBalance)),
+			Summary: r.tr("Bạn được ghi nhận %s hoàn phí trong %d ngày qua; số dư khả dụng là %s.",
+				"You earned %s in rebates over the last %d days; available balance is %s.",
+				usd(s.TotalCommission), r.Days, usd(s.AvailableBalance)) + r.heldNote(),
 			MetricValue: usd(s.TotalCommission), Href: routeTrades,
 		})
 	} else if len(r.AllBranches) > 0 {
@@ -172,9 +176,9 @@ func (r *Report) playbook() int {
 		}
 		items = append(items, PlaybookItem{
 			ID: "pending-liquidity", Severity: severity, Category: "withdrawalLiquidity",
-			Title: r.tr("Tiền đang nằm trong lệnh rút", "Funds held in withdrawals"),
+			Title: r.tr("Tiền đang nằm trong lệnh rút", "Funds locked in withdrawals"),
 			Summary: r.tr("Có %s đang trong lệnh rút chưa xong so với %s khả dụng.",
-				"%s is held in unfinished withdrawals compared to %s available.", usd(s.PendingPayout), usd(s.AvailableBalance)),
+				"%s is locked in unfinished withdrawals compared to %s available.", usd(s.PendingPayout), usd(s.AvailableBalance)),
 			MetricValue: usd(s.PendingPayout), Href: routeWallet,
 		})
 	}
@@ -218,7 +222,7 @@ func (r *Report) branchItems() (items []PlaybookItem, penalty int) {
 		items = append(items, PlaybookItem{
 			ID: "top-contributor", Severity: severityPositive, Category: "commissionSplit",
 			Title: r.tr("Đóng góp cao nhất: %s", "Top cashflow contributor: %s", r.downline(top.Name)),
-			Summary: r.tr("%s nhận %s hoa hồng%s, từ %s lot giao dịch.", "%s received %s commission%s, across %s traded lots.",
+			Summary: r.tr("%s được ghi nhận %s hoa hồng%s, từ %s lot giao dịch.", "%s earned %s commission%s, across %s traded lots.",
 				capital(r.downline(top.Name)), usd(top.CommissionUSD), r.sharedBy(), Amount(top.VolumeLots)),
 			MetricValue: usd(top.CommissionUSD), Href: href(routeNetwork, "node", top.ID), BranchID: top.ID, BranchName: top.Name,
 		})

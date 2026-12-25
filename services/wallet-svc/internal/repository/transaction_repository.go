@@ -16,19 +16,24 @@ import (
 )
 
 const (
-	queryTransactionFindByID = `
-		SELECT id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
+	transactionColumns = `id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
 		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
-		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at
+		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at, settlement_id, clawback_reason`
+
+	// transactionColumnsT is transactionColumns of the alias t.
+	transactionColumnsT = `t.id, t.tenant_id, t.tenant_user_id, t.trading_account_id, t.external_transaction_id, t.type,
+		       t.original_transaction_id, t.symbol, t.lots, t.open_time, t.close_time, t.rebate_amount,
+		       t.rebate_currency, t.rebate_usd, t.status, t.received_at, t.created_at, t.updated_at, t.settlement_id, t.clawback_reason`
+
+	queryTransactionFindByID = `
+		SELECT ` + transactionColumns + `
 		FROM transactions
 		WHERE id = $1
 		LIMIT 1
 	`
 
 	queryTransactionFindByExternalID = `
-		SELECT id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
-		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
-		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at
+		SELECT ` + transactionColumns + `
 		FROM transactions
 		WHERE tenant_id = $1 AND external_transaction_id = $2
 		LIMIT 1
@@ -37,11 +42,8 @@ const (
 	queryTransactionFindForUpdate = queryTransactionFindByExternalID + ` FOR UPDATE`
 
 	queryTransactionCreate = `
-		INSERT INTO transactions (
-			id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
-			original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
-			rebate_currency, rebate_usd, status, received_at, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+		INSERT INTO transactions (` + transactionColumns + `)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		ON CONFLICT (tenant_id, external_transaction_id) DO NOTHING
 		RETURNING received_at, created_at, updated_at
 	`
@@ -59,18 +61,14 @@ const (
 	`
 
 	queryTransactionListClawbacks = `
-		SELECT id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
-		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
-		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at
+		SELECT ` + transactionColumns + `
 		FROM transactions
 		WHERE tenant_id = $1 AND original_transaction_id = $2 AND type = 'CLAWBACK'
 		ORDER BY received_at, id
 	`
 
 	queryTransactionListByTenant = `
-		SELECT id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
-		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
-		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at
+		SELECT ` + transactionColumns + `
 		FROM transactions
 		WHERE tenant_id = $1
 		ORDER BY close_time DESC
@@ -78,9 +76,7 @@ const (
 	`
 
 	queryTransactionListByTenantUser = `
-		SELECT id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
-		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
-		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at
+		SELECT ` + transactionColumns + `
 		FROM transactions
 		WHERE tenant_id = $1 AND (tenant_user_id = $2 OR trading_account_id IN (
 			SELECT id FROM trading_accounts WHERE tenant_user_id = $2
@@ -100,10 +96,7 @@ const (
 	`
 
 	queryTransactionListByDownlines = `
-		SELECT t.id, t.tenant_id, t.tenant_user_id, t.trading_account_id, t.external_transaction_id, t.type,
-		       t.original_transaction_id, t.symbol, t.lots, t.open_time, t.close_time, t.rebate_amount,
-		       t.rebate_currency, t.rebate_usd, t.status, t.received_at, t.created_at, t.updated_at
-	` + branchTradeScope + `
+		SELECT ` + transactionColumnsT + branchTradeScope + `
 		ORDER BY t.close_time DESC
 		LIMIT $4 OFFSET $5
 	`
@@ -118,6 +111,10 @@ const (
 		SELECT COALESCE((SELECT account_number FROM trading_accounts WHERE id = $1 LIMIT 1), '')
 	`
 )
+
+// Building a settlement and recalling a trade of the same tenant exclude each other: otherwise a settlement could take a
+// trade without the recall being committed, and release more than is held.
+const settlementLockKey = `hashtextextended('broker-settlement:' || $1::uuid::text, 0)`
 
 // TransactionListFilter holds optional query filters for paginated trade listing.
 type TransactionListFilter struct {
@@ -142,6 +139,10 @@ type TransactionRepository interface {
 	FindByExternalID(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
 	// FindByExternalIDForUpdate locks the row until commit, so recalls of one trade run one at a time.
 	FindByExternalIDForUpdate(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
+	// LockRecalls keeps new settlements of the tenant out until commit; call it before locking the trade.
+	LockRecalls(ctx context.Context, tenantID uuid.UUID) error
+	// LockSettlement locks a settlement until commit, so it is not released meanwhile.
+	LockSettlement(ctx context.Context, settlementID uuid.UUID) error
 	// ListClawbacks returns every recall of a trade, oldest first.
 	ListClawbacks(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) ([]*entity.Transaction, error)
 	ListByTenant(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
@@ -170,29 +171,18 @@ func NewTransactionRepository(db database.DBTX) TransactionRepository {
 	return &transactionRepository{db: db}
 }
 
+// transactionDest lists the scan targets of transactionColumns.
+func transactionDest(tx *entity.Transaction) []any {
+	return []any{
+		&tx.ID, &tx.TenantID, &tx.TenantUserID, &tx.TradingAccountID, &tx.ExternalTransactionID, &tx.Type,
+		&tx.OriginalTransactionID, &tx.Symbol, &tx.Lots, &tx.OpenTime, &tx.CloseTime, &tx.RebateAmount,
+		&tx.RebateCurrency, &tx.RebateUsd, &tx.Status, &tx.ReceivedAt, &tx.CreatedAt, &tx.UpdatedAt, &tx.SettlementID, &tx.ClawbackReason,
+	}
+}
+
 func scanTransactionRow(row pgx.Row) (*entity.Transaction, error) {
 	var tx entity.Transaction
-	err := row.Scan(
-		&tx.ID,
-		&tx.TenantID,
-		&tx.TenantUserID,
-		&tx.TradingAccountID,
-		&tx.ExternalTransactionID,
-		&tx.Type,
-		&tx.OriginalTransactionID,
-		&tx.Symbol,
-		&tx.Lots,
-		&tx.OpenTime,
-		&tx.CloseTime,
-		&tx.RebateAmount,
-		&tx.RebateCurrency,
-		&tx.RebateUsd,
-		&tx.Status,
-		&tx.ReceivedAt,
-		&tx.CreatedAt,
-		&tx.UpdatedAt,
-	)
-	if err != nil {
+	if err := row.Scan(transactionDest(&tx)...); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrTransactionNotFound
 		}
@@ -206,27 +196,7 @@ func scanTransactionRows(rows pgx.Rows) ([]*entity.Transaction, error) {
 	var list []*entity.Transaction
 	for rows.Next() {
 		var tx entity.Transaction
-		err := rows.Scan(
-			&tx.ID,
-			&tx.TenantID,
-			&tx.TenantUserID,
-			&tx.TradingAccountID,
-			&tx.ExternalTransactionID,
-			&tx.Type,
-			&tx.OriginalTransactionID,
-			&tx.Symbol,
-			&tx.Lots,
-			&tx.OpenTime,
-			&tx.CloseTime,
-			&tx.RebateAmount,
-			&tx.RebateCurrency,
-			&tx.RebateUsd,
-			&tx.Status,
-			&tx.ReceivedAt,
-			&tx.CreatedAt,
-			&tx.UpdatedAt,
-		)
-		if err != nil {
+		if err := rows.Scan(transactionDest(&tx)...); err != nil {
 			return nil, err
 		}
 		list = append(list, &tx)
@@ -247,6 +217,16 @@ func (r *transactionRepository) FindByExternalID(ctx context.Context, tenantID u
 func (r *transactionRepository) FindByExternalIDForUpdate(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	return scanTransactionRow(executor.QueryRow(ctx, queryTransactionFindForUpdate, tenantID, externalID))
+}
+
+func (r *transactionRepository) LockRecalls(ctx context.Context, tenantID uuid.UUID) error {
+	_, err := database.ResolveExecutor(ctx, r.db, nil).Exec(ctx, `SELECT pg_advisory_xact_lock_shared(`+settlementLockKey+`)`, tenantID)
+	return err
+}
+
+func (r *transactionRepository) LockSettlement(ctx context.Context, settlementID uuid.UUID) error {
+	_, err := database.ResolveExecutor(ctx, r.db, nil).Exec(ctx, querySettlementLock, settlementID)
+	return err
 }
 
 func (r *transactionRepository) ListClawbacks(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) ([]*entity.Transaction, error) {
@@ -333,6 +313,8 @@ func (r *transactionRepository) Create(ctx context.Context, tx *entity.Transacti
 		tx.ReceivedAt,
 		tx.CreatedAt,
 		tx.UpdatedAt,
+		tx.SettlementID,
+		tx.ClawbackReason,
 	).Scan(&tx.ReceivedAt, &tx.CreatedAt, &tx.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrTransactionExists
@@ -406,14 +388,12 @@ func (r *transactionRepository) ListTradesFiltered(
 	limitIdx := len(args) + 1
 	offsetIdx := len(args) + 2
 	listQuery := fmt.Sprintf(`
-		SELECT t.id, t.tenant_id, t.tenant_user_id, t.trading_account_id, t.external_transaction_id, t.type,
-		       t.original_transaction_id, t.symbol, t.lots, t.open_time, t.close_time, t.rebate_amount,
-		       t.rebate_currency, t.rebate_usd, t.status, t.received_at, t.created_at, t.updated_at,
+		SELECT `+transactionColumnsT+`,
 		       COALESCE(ta.account_number, '')
 		FROM transactions t
 		LEFT JOIN trading_accounts ta ON ta.id = t.trading_account_id
 		%s
-		ORDER BY t.close_time DESC
+		ORDER BY t.close_time DESC, t.id DESC
 		LIMIT $%d OFFSET $%d
 	`, whereClause, limitIdx, offsetIdx)
 
@@ -428,28 +408,7 @@ func (r *transactionRepository) ListTradesFiltered(
 	for rows.Next() {
 		var tx entity.Transaction
 		var accountNum string
-		err := rows.Scan(
-			&tx.ID,
-			&tx.TenantID,
-			&tx.TenantUserID,
-			&tx.TradingAccountID,
-			&tx.ExternalTransactionID,
-			&tx.Type,
-			&tx.OriginalTransactionID,
-			&tx.Symbol,
-			&tx.Lots,
-			&tx.OpenTime,
-			&tx.CloseTime,
-			&tx.RebateAmount,
-			&tx.RebateCurrency,
-			&tx.RebateUsd,
-			&tx.Status,
-			&tx.ReceivedAt,
-			&tx.CreatedAt,
-			&tx.UpdatedAt,
-			&accountNum,
-		)
-		if err != nil {
+		if err := rows.Scan(append(transactionDest(&tx), &accountNum)...); err != nil {
 			return nil, 0, err
 		}
 		result = append(result, &TransactionWithAccount{

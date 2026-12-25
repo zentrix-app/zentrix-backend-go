@@ -13,9 +13,14 @@ import (
 )
 
 const (
+	walletColumns = `id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
+		       total_withdrawn, row_version, status, created_at, updated_at, frozen_reason, held_balance`
+
+	ledgerColumns = `id, tenant_id, wallet_account_id, type, amount, available_before, available_after,
+		       pending_before, pending_after, held_before, held_after, reference_type, reference_id, created_at`
+
 	queryWalletFindByTenantUser = `
-		SELECT id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-		       total_withdrawn, row_version, status, created_at, updated_at, frozen_reason
+		SELECT ` + walletColumns + `
 		FROM wallet_accounts
 		WHERE tenant_id = $1 AND tenant_user_id = $2 AND currency = $3
 		LIMIT 1
@@ -30,8 +35,7 @@ const (
 	`
 
 	queryWalletFindByTenantUserForUpdate = `
-		SELECT id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-		       total_withdrawn, row_version, status, created_at, updated_at, frozen_reason
+		SELECT ` + walletColumns + `
 		FROM wallet_accounts
 		WHERE tenant_id = $1 AND tenant_user_id = $2 AND currency = $3
 		FOR UPDATE
@@ -46,34 +50,27 @@ const (
 		    row_version = row_version + 1,
 		    updated_at = $4
 		WHERE id = $5
-		RETURNING id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-		          total_withdrawn, row_version, status, created_at, updated_at, frozen_reason
+		RETURNING ` + walletColumns + `
 	`
 
-	queryWalletApplyAvailableDelta = `
-		INSERT INTO wallet_accounts (
-			id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-			total_withdrawn, row_version, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, 0, 0, 1, '` + entity.WalletStatusActive + `', $6, $6)
-		ON CONFLICT (tenant_id, tenant_user_id, currency) DO UPDATE
-		SET available_balance = wallet_accounts.available_balance + EXCLUDED.available_balance,
-		    row_version = wallet_accounts.row_version + 1,
-		    updated_at = EXCLUDED.updated_at
-		RETURNING id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-		          total_withdrawn, row_version, status, created_at, updated_at, frozen_reason
+	queryWalletApplyDeltas = `
+		UPDATE wallet_accounts
+		SET available_balance = available_balance + $4,
+		    held_balance = held_balance + $5,
+		    row_version = row_version + 1,
+		    updated_at = $6
+		WHERE tenant_id = $1 AND tenant_user_id = $2 AND currency = $3
+		RETURNING ` + walletColumns + `
 	`
 
 	queryWalletLedgerCreate = `
-		INSERT INTO wallet_ledgers (
-			id, tenant_id, wallet_account_id, type, amount, available_before, available_after,
-			pending_before, pending_after, reference_type, reference_id, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO wallet_ledgers (` + ledgerColumns + `)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		RETURNING created_at
 	`
 
 	queryWalletLedgerList = `
-		SELECT id, tenant_id, wallet_account_id, type, amount, available_before, available_after,
-		       pending_before, pending_after, reference_type, reference_id, created_at
+		SELECT ` + ledgerColumns + `
 		FROM wallet_ledgers
 		WHERE wallet_account_id = $1
 		ORDER BY created_at ASC
@@ -81,12 +78,26 @@ const (
 	`
 
 	queryWalletLedgerListNewest = `
-		SELECT id, tenant_id, wallet_account_id, type, amount, available_before, available_after,
-		       pending_before, pending_after, reference_type, reference_id, created_at
-		FROM wallet_ledgers
-		WHERE wallet_account_id = $1
-		ORDER BY created_at DESC, id DESC
-		LIMIT $2 OFFSET $3
+		SELECT l.id, l.tenant_id, l.wallet_account_id, l.type, l.amount, l.available_before, l.available_after,
+		       l.pending_before, l.pending_after, l.held_before, l.held_after, l.reference_type, l.reference_id, l.created_at,
+		       CASE l.reference_type
+		           WHEN '` + entity.LedgerRefCommissionTx + `' THEN COALESCE(o.external_transaction_id, t.external_transaction_id, '')
+		           WHEN '` + entity.LedgerRefWithdrawal + `' THEN l.reference_id::text
+		           ELSE ''
+		       END,
+		       COALESCE(t.clawback_reason, a.reason, '')
+		FROM (
+			SELECT ` + ledgerColumns + `
+			FROM wallet_ledgers
+			WHERE wallet_account_id = $1
+			ORDER BY created_at DESC, id DESC
+			LIMIT $2 OFFSET $3
+		) l
+		LEFT JOIN commission_transactions c ON l.reference_type = '` + entity.LedgerRefCommissionTx + `' AND c.id = l.reference_id
+		LEFT JOIN transactions t ON t.id = c.transaction_id
+		LEFT JOIN transactions o ON o.id = t.original_transaction_id
+		LEFT JOIN wallet_adjustments a ON l.reference_type = '` + entity.LedgerRefAdmin + `' AND a.id = l.reference_id
+		ORDER BY l.created_at DESC, l.id DESC
 	`
 
 	queryWalletLedgerCount = `SELECT COUNT(*) FROM wallet_ledgers WHERE wallet_account_id = $1`
@@ -96,8 +107,7 @@ const (
 		SET status = $2, frozen_reason = $3, frozen_by = $4, frozen_at = $5,
 		    row_version = row_version + 1, updated_at = $6
 		WHERE id = $1
-		RETURNING id, tenant_id, tenant_user_id, currency, available_balance, pending_balance,
-		          total_withdrawn, row_version, status, created_at, updated_at, frozen_reason
+		RETURNING ` + walletColumns + `
 	`
 
 	queryWalletAdjustmentFind = `
@@ -135,6 +145,7 @@ func scanWalletAccount(s rowScanner) (*entity.WalletAccount, error) {
 		&wallet.CreatedAt,
 		&wallet.UpdatedAt,
 		&wallet.FrozenReason,
+		&wallet.HeldBalance,
 	); err != nil {
 		return nil, err
 	}
@@ -147,12 +158,12 @@ type WalletRepository interface {
 	GetOrCreateForUpdate(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string) (*entity.WalletAccount, error)
 	// AdjustBalances atomically adds the deltas and returns the updated row (ErrBalanceInvariant if pending/withdrawn < 0).
 	AdjustBalances(ctx context.Context, walletID uuid.UUID, availDelta, pendDelta, withDelta decimal.Decimal) (*entity.WalletAccount, error)
-	// ApplyAvailableDelta upserts the wallet and adds delta to available_balance in one statement.
-	ApplyAvailableDelta(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string, delta decimal.Decimal) (*entity.WalletAccount, error)
+	// ApplyDeltas adds to available_balance and held_balance, creating the wallet if needed (ErrBalanceInvariant if held < 0).
+	ApplyDeltas(ctx context.Context, tenantID, tenantUserID uuid.UUID, currency string, availDelta, heldDelta decimal.Decimal) (*entity.WalletAccount, error)
 	CreateLedger(ctx context.Context, ledger *entity.WalletLedger) error
 	ListLedgers(ctx context.Context, walletAccountID uuid.UUID, limit, offset int) ([]entity.WalletLedger, error)
 	// ListLedgerPage returns ledger rows newest first with the total row count.
-	ListLedgerPage(ctx context.Context, walletAccountID uuid.UUID, limit, offset int) ([]entity.WalletLedger, int64, error)
+	ListLedgerPage(ctx context.Context, walletAccountID uuid.UUID, limit, offset int) ([]entity.LedgerEntry, int64, error)
 	// SetFreeze freezes the wallet, or unfreezes it when f is nil.
 	SetFreeze(ctx context.Context, walletID uuid.UUID, f *WalletFreeze) (*entity.WalletAccount, error)
 	// FindAdjustment returns nil when the key was never used in the tenant.
@@ -224,15 +235,26 @@ func (r *walletRepository) AdjustBalances(
 	return updated, nil
 }
 
-func (r *walletRepository) ApplyAvailableDelta(
+// ApplyDeltas is no upsert: Postgres checks held_balance >= 0 on the row to insert before it looks for a conflict,
+// so a negative held delta would always fail.
+func (r *walletRepository) ApplyDeltas(
 	ctx context.Context,
 	tenantID, tenantUserID uuid.UUID,
 	currency string,
-	delta decimal.Decimal,
+	availDelta, heldDelta decimal.Decimal,
 ) (*entity.WalletAccount, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	updated, err := scanWalletAccount(executor.QueryRow(ctx, queryWalletApplyAvailableDelta,
-		uuid.New(), tenantID, tenantUserID, currency, delta, time.Now().UTC()))
+	apply := func() (*entity.WalletAccount, error) {
+		return scanWalletAccount(executor.QueryRow(ctx, queryWalletApplyDeltas,
+			tenantID, tenantUserID, currency, availDelta, heldDelta, time.Now().UTC()))
+	}
+	updated, err := apply()
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := executor.Exec(ctx, queryWalletInsert, uuid.New(), tenantID, tenantUserID, currency, time.Now().UTC()); err != nil {
+			return nil, err
+		}
+		updated, err = apply()
+	}
 	if err != nil {
 		return nil, mapWalletWriteError(err)
 	}
@@ -269,6 +291,8 @@ func (r *walletRepository) CreateLedger(ctx context.Context, ledger *entity.Wall
 		ledger.AvailableAfter,
 		ledger.PendingBefore,
 		ledger.PendingAfter,
+		ledger.HeldBefore,
+		ledger.HeldAfter,
 		ledger.ReferenceType,
 		ledger.ReferenceID,
 		ledger.CreatedAt,
@@ -284,16 +308,42 @@ func (r *walletRepository) ListLedgers(ctx context.Context, walletAccountID uuid
 	if offset < 0 {
 		offset = 0
 	}
-	return r.queryLedgers(ctx, queryWalletLedgerList, walletAccountID, limit, offset)
+	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx, queryWalletLedgerList, walletAccountID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ledgers []entity.WalletLedger
+	for rows.Next() {
+		var l entity.WalletLedger
+		if err := rows.Scan(ledgerDest(&l)...); err != nil {
+			return nil, err
+		}
+		ledgers = append(ledgers, l)
+	}
+	return ledgers, rows.Err()
 }
 
-func (r *walletRepository) ListLedgerPage(ctx context.Context, walletAccountID uuid.UUID, limit, offset int) ([]entity.WalletLedger, int64, error) {
+func (r *walletRepository) ListLedgerPage(ctx context.Context, walletAccountID uuid.UUID, limit, offset int) ([]entity.LedgerEntry, int64, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
 	var total int64
-	if err := database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, queryWalletLedgerCount, walletAccountID).Scan(&total); err != nil {
+	if err := executor.QueryRow(ctx, queryWalletLedgerCount, walletAccountID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.queryLedgers(ctx, queryWalletLedgerListNewest, walletAccountID, limit, offset)
-	return rows, total, err
+	rows, err := executor.Query(ctx, queryWalletLedgerListNewest, walletAccountID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var entries []entity.LedgerEntry
+	for rows.Next() {
+		var e entity.LedgerEntry
+		if err := rows.Scan(append(ledgerDest(&e.WalletLedger), &e.Ref, &e.Reason)...); err != nil {
+			return nil, 0, err
+		}
+		entries = append(entries, e)
+	}
+	return entries, total, rows.Err()
 }
 
 func (r *walletRepository) SetFreeze(ctx context.Context, walletID uuid.UUID, f *WalletFreeze) (*entity.WalletAccount, error) {
@@ -331,34 +381,10 @@ func (r *walletRepository) CreateAdjustment(ctx context.Context, a *entity.Walle
 	return err
 }
 
-func (r *walletRepository) queryLedgers(ctx context.Context, query string, walletAccountID uuid.UUID, limit, offset int) ([]entity.WalletLedger, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	rows, err := executor.Query(ctx, query, walletAccountID, limit, offset)
-	if err != nil {
-		return nil, err
+// ledgerDest lists the scan targets of ledgerColumns.
+func ledgerDest(l *entity.WalletLedger) []any {
+	return []any{
+		&l.ID, &l.TenantID, &l.WalletAccountID, &l.Type, &l.Amount, &l.AvailableBefore, &l.AvailableAfter,
+		&l.PendingBefore, &l.PendingAfter, &l.HeldBefore, &l.HeldAfter, &l.ReferenceType, &l.ReferenceID, &l.CreatedAt,
 	}
-	defer rows.Close()
-
-	var ledgers []entity.WalletLedger
-	for rows.Next() {
-		var l entity.WalletLedger
-		if err := rows.Scan(
-			&l.ID,
-			&l.TenantID,
-			&l.WalletAccountID,
-			&l.Type,
-			&l.Amount,
-			&l.AvailableBefore,
-			&l.AvailableAfter,
-			&l.PendingBefore,
-			&l.PendingAfter,
-			&l.ReferenceType,
-			&l.ReferenceID,
-			&l.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		ledgers = append(ledgers, l)
-	}
-	return ledgers, rows.Err()
 }

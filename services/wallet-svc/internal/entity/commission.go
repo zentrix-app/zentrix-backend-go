@@ -28,5 +28,6 @@ type CommissionTransaction struct {
 	Currency                string           `json:"currency"`
 	Status                  string           `json:"status"`
 	ReversalOfID            *uuid.UUID       `json:"reversal_of_id,omitempty"`
+	Held                    bool             `json:"held"` // still in held_balance, waiting for the broker's payment
 	CreatedAt               time.Time        `json:"created_at"`
 }

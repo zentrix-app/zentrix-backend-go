@@ -39,6 +39,18 @@ func Rejected(err error) bool {
 	return errors.As(err, &reply) && reply.Code >= 500
 }
 
+// ErrRecipientRefused marks a mailbox the mail server will never accept, whoever sends to it.
+var ErrRecipientRefused = errors.New("recipient refused")
+
+// recipientError keeps refusals for policy reasons (5.7.x, such as relaying denied) retryable: they are about the sender.
+func recipientError(err error) error {
+	var reply *textproto.Error
+	if errors.As(err, &reply) && reply.Code >= 500 && !strings.HasPrefix(reply.Msg, "5.7.") {
+		return fmt.Errorf("SMTP Rcpt command failed: %w: %w", ErrRecipientRefused, err)
+	}
+	return fmt.Errorf("SMTP Rcpt command failed: %w", err)
+}
+
 // SentRecord records the details of a sent email in mock/testing environments.
 type SentRecord struct {
 	From     Address
@@ -91,7 +103,6 @@ func (s *MockEmailSender) SendEmailFrom(_ context.Context, from Address, to, sub
 	if s.logger != nil {
 		s.logger.Info("MockEmailSender sent email",
 			logger.String("to", to),
-			logger.String("subject", subject),
 		)
 	}
 	return nil
@@ -233,7 +244,7 @@ func (s *SMTPEmailSender) SendEmailFrom(ctx context.Context, from Address, to, s
 	}
 
 	if err = client.Rcpt(cleanTo); err != nil {
-		return fmt.Errorf("SMTP Rcpt command failed: %w", err)
+		return recipientError(err)
 	}
 
 	w, err := client.Data()
@@ -247,10 +258,9 @@ func (s *SMTPEmailSender) SendEmailFrom(ctx context.Context, from Address, to, s
 		return fmt.Errorf("failed to close data writer: %w", err)
 	}
 
+	// The subject is never logged: admins may put the one-time code in it.
 	if s.logger != nil {
-		s.logger.Info("email dispatched successfully via SMTP",
-			logger.String("subject", cleanSubject),
-		)
+		s.logger.Info("email dispatched successfully via SMTP")
 	}
 	return nil
 }

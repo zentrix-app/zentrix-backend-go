@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/worker"
@@ -171,5 +172,43 @@ func TestConfirmationWorker_InFlightWait(t *testing.T) {
 
 	if !completed.Load() && stopDuration < 30*time.Millisecond {
 		t.Fatalf("Stop() did not wait for in-flight CheckPendingConfirmations to complete, duration: %v", stopDuration)
+	}
+}
+
+func (m *mockConfirmationPayoutService) ProcessQueue(context.Context) {}
+
+func (m *mockConfirmationPayoutService) ScreenAddress(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func (m *mockConfirmationPayoutService) VaultAvailable(context.Context) (decimal.Decimal, error) {
+	return decimal.Zero, nil
+}
+
+func (m *mockConfirmationPayoutService) Ledger(context.Context, time.Time) (entity.PayoutLedger, error) {
+	return entity.PayoutLedger{}, nil
+}
+
+type blockingQueue struct {
+	mockConfirmationPayoutService
+	started chan struct{}
+}
+
+func (b *blockingQueue) ProcessQueue(ctx context.Context) {
+	close(b.started)
+	<-ctx.Done()
+}
+
+func TestQueueWorker_StopEndsARunningCycle(t *testing.T) {
+	svc := &blockingQueue{started: make(chan struct{})}
+	w := worker.NewQueueWorker(svc, time.Millisecond, newTestLogger())
+	w.Start(context.Background())
+	<-svc.started
+	stopped := make(chan struct{})
+	go func() { w.Stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop waits for a queue that never ends")
 	}
 }

@@ -1,8 +1,11 @@
 package http
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,18 +19,65 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
 )
 
+// ledgerWindow is how far back the service ledger goes without since.
+const ledgerWindow = 90 * 24 * time.Hour
+
 type PayoutHandler struct {
-	payoutSvc service.PayoutService
-	chainMode string
-	logger    logger.Logger
+	payoutSvc   service.PayoutService
+	chainMode   string
+	ledgerToken string
+	logger      logger.Logger
 }
 
-func NewPayoutHandler(svc service.PayoutService, chainMode string, log logger.Logger) *PayoutHandler {
+func NewPayoutHandler(svc service.PayoutService, chainMode, ledgerToken string, log logger.Logger) *PayoutHandler {
 	return &PayoutHandler{
-		payoutSvc: svc,
-		chainMode: chainMode,
-		logger:    log,
+		payoutSvc:   svc,
+		chainMode:   chainMode,
+		ledgerToken: ledgerToken,
+		logger:      log,
 	}
+}
+
+func (h *PayoutHandler) requireLedgerToken(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if h.ledgerToken == "" {
+			return response.NotFound(c, "not found")
+		}
+		got := sha256.Sum256([]byte(strings.TrimPrefix(c.Request().Header.Get("Authorization"), "Bearer ")))
+		want := sha256.Sum256([]byte(h.ledgerToken))
+		if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			return response.Unauthorized(c, "invalid service token")
+		}
+		return next(c)
+	}
+}
+
+// GetLedger handles GET /api/v1/payouts/service/ledger
+// @Summary Signed payouts for vault-watchdog
+// @Description Every payout signed since the given time, by vault payout id. Needs Bearer PAYOUT_LEDGER_TOKEN; the body is not wrapped in data.
+// @Tags Payouts
+// @Produce json
+// @Security BearerAuth
+// @Param since query string false "RFC 3339 time, default 90 days ago"
+// @Success 200 {object} entity.PayoutLedger
+// @Failure 400 {object} response.ResponseModel "Invalid since"
+// @Failure 401 {object} response.ResponseModel "Invalid service token"
+// @Failure 404 {object} response.ResponseModel "PAYOUT_LEDGER_TOKEN is not set"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /payouts/service/ledger [get]
+func (h *PayoutHandler) GetLedger(c echo.Context) error {
+	since := time.Now().Add(-ledgerWindow)
+	if raw := c.QueryParam("since"); raw != "" {
+		var err error
+		if since, err = time.Parse(time.RFC3339, raw); err != nil {
+			return response.BadRequest(c, "since must be an RFC 3339 time")
+		}
+	}
+	ledger, err := h.payoutSvc.Ledger(c.Request().Context(), since)
+	if err != nil {
+		return response.InternalError(c, "failed to read the payout ledger", err)
+	}
+	return c.JSON(http.StatusOK, ledger)
 }
 
 // HealthCheck handles GET /health
@@ -77,7 +127,7 @@ func (h *PayoutHandler) GetHotWalletBalance(c echo.Context) error {
 
 // GetPayoutStatus handles GET /api/v1/payouts/:withdrawal_id
 // @Summary Get Payout Transaction Status
-// @Description Query on-chain broadcast and confirmation status for a withdrawal transaction.
+// @Description Query on-chain broadcast and confirmation status for a withdrawal transaction. QUEUED is unsigned and carries queue_reason (DAILY_LIMIT, VAULT_FUNDS, VAULT_PAUSED) and next_attempt_at.
 // @Tags Payouts
 // @Produce json
 // @Security BearerAuth

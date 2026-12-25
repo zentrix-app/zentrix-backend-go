@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/blockchain"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/entity"
@@ -89,7 +90,7 @@ func TestProcessWithdrawal_AllowsExactlyMax(t *testing.T) {
 	}
 }
 
-func TestProcessWithdrawal_RejectsOverDailyLimit(t *testing.T) {
+func TestProcessWithdrawal_QueuesOverDailyLimit(t *testing.T) {
 	repo := testutil.NewMockPayoutRepository()
 	now := time.Now().UTC()
 	seed := func(amount, status string, at time.Time) {
@@ -114,8 +115,10 @@ func TestProcessWithdrawal_RejectsOverDailyLimit(t *testing.T) {
 	if err := svc.ProcessWithdrawalRequest(context.Background(), repo.Request(over)); err != nil {
 		t.Fatal(err)
 	}
-	if r := failedReason(t, repo, over.WithdrawalID); r != reasonDailyLimit {
-		t.Fatalf("reason = %q", r)
+	queued, err := repo.FindByID(context.Background(), over.WithdrawalID)
+	if err != nil || queued.Status != entity.StatusQueued || *queued.QueueReason != entity.QueueDailyLimit ||
+		!queued.NextAttemptAt.Equal(now.Add(-dailyMargin).Truncate(24*time.Hour).Add(24*time.Hour+dailyMargin)) {
+		t.Fatalf("payout over the daily limit = %+v %v", queued, err)
 	}
 
 	fits := makeWithdrawalRequest()
@@ -126,6 +129,44 @@ func TestProcessWithdrawal_RejectsOverDailyLimit(t *testing.T) {
 	}
 	if signs != 1 {
 		t.Fatalf("signed %d txs, want 1 (only the payout that fits)", signs)
+	}
+}
+
+// An amount above the whole daily limit can never be sent, so waiting for tomorrow would only delay the refund.
+func TestProcessWithdrawal_RefusesAboveTheWholeDailyLimit(t *testing.T) {
+	repo, signs := testutil.NewMockPayoutRepository(), 0
+	svc := newLimitedPayoutService(repo, countingChain(&signs), &mockOutboxRepository{}, "1000", "99")
+	req := makeWithdrawalRequest() // 100
+	if err := svc.ProcessWithdrawalRequest(context.Background(), repo.Request(req)); err != nil {
+		t.Fatal(err)
+	}
+	if r := failedReason(t, repo, req.WithdrawalID); !strings.HasPrefix(r, reasonAboveMax) || signs != 0 {
+		t.Fatalf("reason = %q, signs = %d", r, signs)
+	}
+}
+
+func TestProcessWithdrawal_Sanctions(t *testing.T) {
+	repo, signs, outbox := testutil.NewMockPayoutRepository(), 0, &mockOutboxRepository{}
+	chain := countingChain(&signs)
+	svc := newTestPayoutService(repo, chain, outbox)
+	req := repo.Request(makeWithdrawalRequest())
+
+	chain.screenErr = errors.New("rpc down")
+	err := svc.ProcessWithdrawalRequest(context.Background(), req)
+	if retry := (*database.RetryAfterError)(nil); !errors.As(err, &retry) || !errors.Is(err, contracts.ErrChainRead) || signs != 0 || len(outbox.saved) != 0 {
+		t.Fatalf("an unreadable oracle must be retried without signing or refunding: err=%v signs=%d events=%d", err, signs, len(outbox.saved))
+	}
+
+	chain.screenErr, chain.sanctioned = nil, true
+	if err := svc.ProcessWithdrawalRequest(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if r := failedReason(t, repo, req.WithdrawalID); r != reasonSanctioned || signs != 0 {
+		t.Fatalf("reason = %q, signs = %d", r, signs)
+	}
+	var alert contracts.NotificationEvent
+	if len(outbox.saved) != 2 || json.Unmarshal(outbox.saved[0].Payload, &alert) != nil || alert.Channel != contracts.ChannelAdminAlert {
+		t.Fatalf("want one admin alert and one refund, got %+v", outbox.saved)
 	}
 }
 

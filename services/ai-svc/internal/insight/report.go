@@ -154,6 +154,7 @@ func (r *Report) summary(in Input) Summary {
 		AvailableBalance:    in.Balance.Available,
 		PendingPayout:       in.Balance.Pending,
 		WithdrawnTotal:      in.Balance.Withdrawn,
+		HeldBalance:         in.Balance.Held,
 		NetCashflow:         in.Balance.Available.Add(in.Balance.Pending),
 		DailyRunRateUSD:     total.Div(days).Round(2),
 		Projected30dUSD:     total.Mul(month).Div(days).Round(2),

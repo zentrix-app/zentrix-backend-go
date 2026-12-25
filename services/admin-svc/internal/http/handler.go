@@ -32,10 +32,12 @@ type Handler struct {
 	repo *repository.Repository
 	log  logger.Logger
 	now  func() time.Time
+	// vault reads the payout vault's USDT; nil when payouts are not wired.
+	vault VaultBalance
 }
 
-func NewHandler(repo *repository.Repository, log logger.Logger) *Handler {
-	return &Handler{repo: repo, log: log, now: time.Now}
+func NewHandler(repo *repository.Repository, log logger.Logger, vault VaultBalance) *Handler {
+	return &Handler{repo: repo, log: log, now: time.Now, vault: vault}
 }
 
 var (
@@ -217,6 +219,11 @@ func (h *Handler) ListMembers(c echo.Context) error {
 		return h.fail(c, err)
 	}
 	list, total, err := h.repo.ListMembers(c.Request().Context(), f)
+	if adminaccess.From(c).IsTenant() {
+		for i := range list {
+			list[i].FrozenReason, list[i].StatusReason = nil, nil
+		}
+	}
 	return paged(c, list, total, page, f, err, h)
 }
 
@@ -247,6 +254,11 @@ func (h *Handler) ListWithdrawals(c echo.Context) error {
 		return h.fail(c, err)
 	}
 	list, total, err := h.repo.ListWithdrawals(c.Request().Context(), f)
+	if adminaccess.From(c).IsTenant() {
+		for i := range list {
+			list[i].ReviewedBy, list[i].ApprovedBy = nil, nil
+		}
+	}
 	return paged(c, list, total, page, f, err, h)
 }
 

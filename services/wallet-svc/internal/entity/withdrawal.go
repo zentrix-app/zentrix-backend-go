@@ -25,6 +25,9 @@ const (
 	WithdrawalSourceAuto   = "AUTO"
 )
 
+// FailureCanceledByMember is the failure_reason of a withdrawal its member took back; clients match on it.
+const FailureCanceledByMember = "canceled_by_member"
+
 // InFlightWithdrawalStatuses still hold money in pending_balance.
 var InFlightWithdrawalStatuses = []string{
 	WithdrawalStatusPending, WithdrawalStatusPendingApproval, WithdrawalStatusBroadcast, WithdrawalStatusNeedsReview,

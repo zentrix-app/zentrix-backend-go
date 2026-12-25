@@ -1,7 +1,9 @@
 package dto
 
 import (
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -20,12 +22,12 @@ type TradeRecipientDTO struct {
 	Clawback     decimal.Decimal `json:"clawback"`
 }
 
-// TradeClawbackDTO sums every recall of the trade; Reference and At are those of the latest one.
-// TradeClawbackDTO has no reason: the one the broker sends is not stored.
+// TradeClawbackDTO sums every recall of the trade; Reference, Reason and At are those of the latest one.
 type TradeClawbackDTO struct {
 	RatePercent decimal.Decimal `json:"ratePercent"`
 	Amount      decimal.Decimal `json:"amount"`
 	Reference   string          `json:"reference"`
+	Reason      string          `json:"reason"` // broker's code, "" for a recall from before it was stored
 	At          time.Time       `json:"at"`
 }
 
@@ -92,7 +94,8 @@ type ExchangeMetricItem struct {
 }
 
 type OverviewMetricsDTO struct {
-	// TotalVolume covers the last 30 days; the change percentages compare them with the 30 days before and are omitted without a base.
+	// TotalVolume and ActualProfit (commission earned minus clawbacks, held money included) cover the last 30 days; the
+	// change percentages compare them with the 30 days before and are omitted without a base.
 	TotalVolume           decimal.Decimal  `json:"totalVolume"`
 	TotalVolumeChangePct  *decimal.Decimal `json:"totalVolumeChangePercent,omitempty"`
 	ActualProfit          decimal.Decimal  `json:"actualProfit"`
@@ -184,4 +187,22 @@ type OverviewAnalyticsResponse struct {
 	TopTraders       []TopTraderDTO        `json:"topTraders,omitempty"`
 	Split            *CommissionSplitDTO   `json:"split,omitempty"`
 	Actions          []ActionItemDTO       `json:"actions,omitempty"`
+}
+
+// Initials are the first letters of the first and last word of a name.
+func Initials(fullName string) string {
+	parts := strings.Fields(fullName)
+	switch len(parts) {
+	case 0:
+		return "MB"
+	case 1:
+		return strings.ToUpper(firstRune(parts[0]))
+	}
+	return strings.ToUpper(firstRune(parts[0]) + firstRune(parts[len(parts)-1]))
+}
+
+// firstRune keeps letters such as "Đ" whole, which a byte slice would cut in half.
+func firstRune(s string) string {
+	r, _ := utf8.DecodeRuneInString(s)
+	return string(r)
 }

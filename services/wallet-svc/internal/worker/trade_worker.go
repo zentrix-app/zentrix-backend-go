@@ -3,8 +3,10 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
@@ -13,11 +15,18 @@ import (
 
 const TradeGroup = "wallet-trade-consumer"
 
+// FailureRecorder keeps refused events for an admin (service.IngestFailureService).
+type FailureRecorder interface {
+	Record(ctx context.Context, ev *contracts.RebateEvent, payload []byte, cause error) error
+	ApplyRecalls(ctx context.Context, tenantID uuid.UUID, ticket string) error
+}
+
 // TradeIngestionWorker consumes broker trades and clawbacks (contracts.TopicRebateEvents)
 // and splits / reverses the commissions.
 type TradeIngestionWorker struct {
 	subscriber   messaging.Subscriber
 	affiliateSvc service.AffiliateService
+	failures     FailureRecorder
 	logger       logger.Logger
 	cancel       context.CancelFunc
 	mu           sync.Mutex
@@ -27,11 +36,13 @@ type TradeIngestionWorker struct {
 func NewTradeIngestionWorker(
 	sub messaging.Subscriber,
 	affiliateSvc service.AffiliateService,
+	failures FailureRecorder,
 	log logger.Logger,
 ) *TradeIngestionWorker {
 	return &TradeIngestionWorker{
 		subscriber:   sub,
 		affiliateSvc: affiliateSvc,
+		failures:     failures,
 		logger:       log,
 	}
 }
@@ -47,9 +58,10 @@ func (w *TradeIngestionWorker) Start(ctx context.Context) error {
 	return w.subscriber.Subscribe(ctx, contracts.TopicRebateEvents, TradeGroup, w.Handle)
 }
 
-// Handle processes one message. Returning an error makes the subscriber retry
-// (then dead-letter), so only transient failures are returned: a malformed
-// message or a permanent business rejection is logged and committed.
+// Handle processes one message. Returning an error makes the outbox retry it and holds back later events of the same
+// account, so only transient failures are returned. An event that can never succeed is recorded for an admin and
+// consumed; it is retried when the record cannot be written. Only a message that names no tenant or no known type is
+// dropped, since there is nobody to show it to.
 func (w *TradeIngestionWorker) Handle(ctx context.Context, key string, payload []byte) error {
 	var ev contracts.RebateEvent
 	if err := json.Unmarshal(payload, &ev); err != nil {
@@ -57,47 +69,49 @@ func (w *TradeIngestionWorker) Handle(ctx context.Context, key string, payload [
 		return nil
 	}
 	if err := ev.Validate(); err != nil {
-		w.logError("drop invalid rebate event", err, key)
-		return nil
+		if ev.TenantID == uuid.Nil || (ev.Type != contracts.RebateEventTrade && ev.Type != contracts.RebateEventClawback) {
+			w.logError("drop invalid rebate event", err, key)
+			return nil
+		}
+		return w.reject(ctx, key, &ev, payload, err)
 	}
 
-	var err error
-	switch ev.Type {
-	case contracts.RebateEventTrade:
-		t := ev.Trade
-		_, _, err = w.affiliateSvc.ProcessTrade(ctx, service.IngestTradeCommand{
-			TenantID:              ev.TenantID,
-			TenantUserID:          t.TenantUserID,
-			AllowLateClaim:        true,
-			TradingAccountID:      t.TradingAccountID,
-			ExternalTransactionID: t.Ticket,
-			Symbol:                t.Symbol,
-			Lots:                  t.Lots,
-			OpenTime:              t.OpenTime,
-			CloseTime:             t.CloseTime,
-			RebateAmount:          t.RebateAmount,
-			RebateCurrency:        t.RebateCurrency,
-		})
-	case contracts.RebateEventClawback:
-		c := ev.Clawback
-		_, _, err = w.affiliateSvc.ProcessClawback(ctx, service.IngestClawbackCommand{
-			TenantID:                      ev.TenantID,
-			ExternalTransactionID:         c.ClawbackID,
-			OriginalExternalTransactionID: c.OriginalTicket,
-			RecallAmount:                  c.Amount,
-			Currency:                      c.Currency,
-		})
+	err := service.ApplyRebateEvent(ctx, w.affiliateSvc, &ev)
+	switch {
+	case err == nil && ev.Type == contracts.RebateEventTrade:
+		return w.applyRecalls(ctx, key, ev.TenantID, ev.Trade.Ticket)
+	case err == nil:
+		return nil
+	case !service.IsPermanent(err):
+		w.logError("rebate event failed, will retry", err, key)
+		return err
 	}
+	if rejectErr := w.reject(ctx, key, &ev, payload, err); rejectErr != nil {
+		return rejectErr
+	}
+	if errors.Is(err, service.ErrOriginalTradeNotFound) {
+		// An admin may have let the trade in just before the recall was recorded.
+		return w.applyRecalls(ctx, key, ev.TenantID, ev.Clawback.OriginalTicket)
+	}
+	return nil
+}
 
-	if err == nil {
-		return nil
+// applyRecalls returns an error to have the event delivered again; both events are safe to process twice.
+func (w *TradeIngestionWorker) applyRecalls(ctx context.Context, key string, tenantID uuid.UUID, ticket string) error {
+	err := w.failures.ApplyRecalls(ctx, tenantID, ticket)
+	if err != nil {
+		w.logError("recorded recalls not applied, will retry", err, key)
 	}
-	if service.IsPermanent(err) {
-		w.logError("rebate event rejected permanently", err, key)
-		return nil
-	}
-	w.logError("rebate event failed, will retry", err, key)
 	return err
+}
+
+func (w *TradeIngestionWorker) reject(ctx context.Context, key string, ev *contracts.RebateEvent, payload []byte, cause error) error {
+	w.logError("rebate event rejected permanently", cause, key)
+	if err := w.failures.Record(ctx, ev, payload, cause); err != nil {
+		w.logError("rejected rebate event not recorded, will retry", err, key)
+		return err
+	}
+	return nil
 }
 
 func (w *TradeIngestionWorker) logError(msg string, err error, key string) {

@@ -86,6 +86,7 @@ func (v *emailEnv) call(want int, token, method, path, body string) map[string]a
 	v.t.Helper()
 	req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	v.e.ServeHTTP(rec, req)
 	require.Equal(v.t, want, rec.Code, "%s %s: %s", method, path, rec.Body)
