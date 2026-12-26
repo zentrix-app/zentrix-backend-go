@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 )
@@ -77,4 +78,12 @@ func parseOptionalTimeParam(raw string, endOfDay bool) (*time.Time, bool) {
 		return &u, true
 	}
 	return nil, false
+}
+
+func parseOptionalUUIDParam(raw string) (*uuid.UUID, bool) {
+	if raw == "" {
+		return nil, true
+	}
+	id, err := uuid.Parse(raw)
+	return &id, err == nil
 }

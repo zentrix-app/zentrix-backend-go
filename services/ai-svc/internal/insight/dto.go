@@ -17,6 +17,7 @@ type Briefing struct {
 	Clawback         Clawback          `json:"clawback"`
 	ChurnSignals     []ChurnSignal     `json:"churn_signals"`
 	SymbolMix        []SymbolMixItem   `json:"symbol_mix"`
+	Products         *ProductAnalysis  `json:"product_analysis"`
 	SuggestedPrompts []SuggestedPrompt `json:"suggested_prompts"`
 }
 

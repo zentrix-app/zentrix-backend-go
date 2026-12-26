@@ -27,18 +27,20 @@ type intent int
 const (
 	intentSummary intent = iota
 	intentClawback
+	intentProduct
 	intentTop
 	intentRisk
 	intentLiquidity
 	intentEfficiency
 )
 
-// Same patterns and order as INTENT_PATTERNS in the frontend's analyzer.ts.
+// Same patterns and order as INTENT_PATTERNS in the frontend's analyzer.ts, plus products, which its offline fallback cannot answer.
 var intents = []struct {
 	pattern *regexp.Regexp
 	intent  intent
 }{
 	{regexp.MustCompile(`(?i)clawback|thu hồi|trừ phí|toxic|lỗ|bị trừ`), intentClawback},
+	{regexp.MustCompile(`(?i)sản phẩm|san pham|product|symbol|cặp nào|cặp tiền`), intentProduct},
 	{regexp.MustCompile(`(?i)top|cao nhất|mạnh nhất|đóng góp|best|leader|rank|nhiều nhất|contribut`), intentTop},
 	{regexp.MustCompile(`(?i)rủi ro|cảnh báo|âm|sụt|giảm|risk|alert|negative|idle|ngủ|yếu|churn`), intentRisk},
 	{regexp.MustCompile(`(?i)rút|ví|thanh khoản|chờ|payout|withdraw|balance|available|khả dụng`), intentLiquidity},
@@ -94,6 +96,10 @@ func (r *Report) replyIntent(i intent) ChatReply {
 	switch i {
 	case intentClawback:
 		return r.replyClawback()
+	case intentProduct:
+		if r.Role != repository.RoleF2 {
+			return r.replyProducts()
+		}
 	case intentTop:
 		// An F2 has no branches, so a ranking question gets their own summary.
 		if r.Role != repository.RoleF2 {

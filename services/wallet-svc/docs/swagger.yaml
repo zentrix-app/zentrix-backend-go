@@ -843,9 +843,22 @@ paths:
         in: query
         name: symbol
         type: string
-      - description: Search by ticket / external_transaction_id
+      - description: Search part of the ticket, symbol, account number or trader name
         in: query
         name: search
+        type: string
+      - description: 'Tenant User UUID: only trades this member owns'
+        in: query
+        name: traderId
+        type: string
+      - description: 'F1 Tenant User UUID: its own trades and its downline''s since
+          they linked'
+        in: query
+        name: agentId
+        type: string
+      - description: Exact trading account number
+        in: query
+        name: account
         type: string
       - description: Filter close_time >= from (RFC3339 or YYYY-MM-DD)
         in: query
@@ -918,9 +931,22 @@ paths:
         in: query
         name: symbol
         type: string
-      - description: Search by ticket / external_transaction_id
+      - description: Search part of the ticket, symbol, account number or trader name
         in: query
         name: search
+        type: string
+      - description: 'Tenant User UUID: only trades this member owns'
+        in: query
+        name: traderId
+        type: string
+      - description: 'F1 Tenant User UUID: its own trades and its downline''s since
+          they linked'
+        in: query
+        name: agentId
+        type: string
+      - description: Exact trading account number
+        in: query
+        name: account
         type: string
       - description: Filter close_time >= from (RFC3339 or YYYY-MM-DD)
         in: query
