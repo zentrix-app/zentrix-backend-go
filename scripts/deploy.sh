@@ -281,6 +281,42 @@ EOF
     mv -f "${tmp_file}" "${metrics_file}"
 }
 
+write_offsite_metrics() {
+    local exit_code="$1"
+    local metrics_file="${TEXTFILE_DIR}/zentrix_backup_offsite.prom"
+    local tmp_file="${metrics_file}.tmp.$$"
+    local last_success_ts=0
+    if [[ "${exit_code}" -eq 0 ]]; then
+        last_success_ts="$(date -u +%s)"
+    elif [[ -f "${metrics_file}" ]]; then
+        last_success_ts="$(awk '/^zentrix_backup_offsite_last_success_timestamp_seconds / {print $2}' "${metrics_file}")"
+    fi
+    cat <<EOF > "${tmp_file}"
+# HELP zentrix_backup_offsite_last_success_timestamp_seconds Unix timestamp of the most recent backup uploaded off the server.
+# TYPE zentrix_backup_offsite_last_success_timestamp_seconds gauge
+zentrix_backup_offsite_last_success_timestamp_seconds ${last_success_ts:-0}
+EOF
+    chmod 644 "${tmp_file}"
+    mv -f "${tmp_file}" "${metrics_file}"
+}
+
+# The local dump is already verified, so a failed upload alerts but never blocks a deploy.
+upload_backup_offsite() {
+    local dump_file="$1"
+    if [[ -z "${BACKUP_R2_BUCKET:-}" ]]; then
+        log_warn "BACKUP_R2_BUCKET is not set: this backup exists only on this server."
+        return 0
+    fi
+    if "${SCRIPT_DIR}/backup-offsite.sh" "${dump_file}"; then
+        write_offsite_metrics 0
+        log_succ "Encrypted backup uploaded to R2 bucket '${BACKUP_R2_BUCKET}'."
+    else
+        write_offsite_metrics 1
+        send_ops_alert $'🔴 <b>OFFSITE BACKUP FAILED</b>\n<b>Env:</b> production\n<b>File:</b> '"$(basename "${dump_file}")"$'\n<b>Reason:</b> encryption or R2 upload failed; the local dump is fine'
+        log_warn "Offsite backup failed; the local dump is kept."
+    fi
+}
+
 backup_database() {
     local prefix="${1:-manual}"
     local db_user="${DB_USER:-admin}"
@@ -336,6 +372,8 @@ backup_database() {
         rm -f "${old_dumps[@]}"
         log_info "Pruned ${#old_dumps[@]} old backup dump(s) (keeping latest 10)."
     fi
+
+    upload_backup_offsite "${dump_file}"
 }
 
 cleanup_repo_images() {

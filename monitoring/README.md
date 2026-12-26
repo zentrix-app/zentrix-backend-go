@@ -39,6 +39,37 @@ sudo bash /opt/zentrix-backend-go/production/monitoring/scripts/host-hardening.s
 - Cron `0 2 * * *` chạy `deploy.sh backup`.
 - Khi backup fail: gửi Telegram trực tiếp **và** ghi `zentrix_backup_last_exit_code=1` vào `monitoring/textfile_collector/zentrix_backup.prom` (Prometheus alert `BackupFailed` / `BackupStale` > 26h).
 
+### Bản sao lưu ngoài server (Cloudflare R2)
+
+Khi `BACKUP_R2_BUCKET` có giá trị, `deploy.sh` mã hóa mỗi bản sao lưu bằng khóa công khai GPG rồi tải lên `production/` trong bucket. Tải lên lỗi thì gửi cảnh báo nhưng không chặn deploy; quá 26 giờ không có bản nào lên thì Prometheus báo `BackupOffsiteStale`.
+
+**Khóa giải mã không được nằm trên server hay trong R2.** Mất khóa này là không mở được bản sao lưu nào.
+
+1. Trên máy cá nhân, tạo cặp khóa có mật khẩu rồi cất khóa riêng vào trình quản lý mật khẩu:
+   ```bash
+   gpg --quick-generate-key "Zentrix DB backup" rsa4096 encr never
+   gpg --armor --export "Zentrix DB backup" > backup_public.asc
+   gpg --armor --export-secret-keys "Zentrix DB backup" > backup_private.asc
+   ```
+2. Chép `backup_public.asc` vào `/opt/zentrix-backend-go/production/.keys/`.
+3. Tạo bucket, tự xóa bản cũ sau 30 ngày và cấm xóa trong 14 ngày đầu:
+   ```bash
+   wrangler r2 bucket create zentrix-db-backups
+   wrangler r2 bucket lifecycle add zentrix-db-backups --name expire-30-days --expire-days 30
+   wrangler r2 bucket lock add zentrix-db-backups --name keep-14-days --retention-days 14
+   ```
+4. Trong dashboard R2, tạo API token quyền **Object Read & Write** chỉ cho bucket này, rồi điền các biến `BACKUP_R2_*` (xem `.env.example`) vào `.env` production.
+5. Chạy `./scripts/deploy.sh backup` và kiểm tra file `.dump.gpg` đã có trong bucket.
+
+Khôi phục, sau khi tải file về máy có khóa riêng:
+
+```bash
+gpg --decrypt zentrix.dump.gpg > zentrix.dump
+pg_restore --no-owner --exit-on-error -d <database_trống> zentrix.dump
+```
+
+Database khôi phục vẫn cần `DATA_ENCRYPTION_KEY` cũ để đọc KYC, 2FA của admin và secret SSO.
+
 ## Telegram Alerts Setup (Alertmanager & Backup)
 
 Alertmanager (`zentrix-alertmanager`) chỉ gửi thông báo Telegram khi **cả 2 biến** `TELEGRAM_BOT_TOKEN` và `TELEGRAM_ADMIN_CHAT_ID` đều có giá trị (nếu thiếu, Alertmanager sẽ tự fallback về `dev-null`).
