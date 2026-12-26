@@ -297,12 +297,15 @@ func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTena
 	}
 
 	filter := repository.TransactionListFilter{
-		Type:   query.Type,
-		Status: query.Status,
-		Symbol: query.Symbol,
-		Search: query.Search,
-		From:   query.From,
-		To:     query.To,
+		Type:     query.Type,
+		Status:   query.Status,
+		Symbol:   query.Symbol,
+		Search:   query.Search,
+		TraderID: query.TraderID,
+		AgentID:  query.AgentID,
+		Account:  query.Account,
+		From:     query.From,
+		To:       query.To,
 	}
 	if viewer.Role == entity.RoleF1 && !isAdminViewer(ctx) {
 		filter.BranchViewer = &viewer.ID

@@ -229,7 +229,7 @@ func equal(t *testing.T, what string, got, want decimal.Decimal) {
 	}
 }
 
-var questions = []string{"clawback", "Top nhánh nào đóng góp nhiều nhất?", "rủi ro", "số dư khả dụng", "hiệu suất r1", "tóm tắt",
+var questions = []string{"clawback", "Top nhánh nào đóng góp nhiều nhất?", "rủi ro", "số dư khả dụng", "hiệu suất r1", "tóm tắt", "sản phẩm",
 	"How much does Minh Tran earn?", "Lan Pham", "Hoa Nguyen", "Binh Le"}
 
 // everything collects the briefing in every period and language plus all chat answers, as one searchable text.
@@ -471,6 +471,90 @@ func TestPG_ClawbackCountsTradesNotRows(t *testing.T) {
 	c := ok[insight.Briefing](t, code, body).Clawback
 	if c.AffectedTradesCount != 1 || c.BySymbol[0].ClawbackCount != 1 || c.Offenders[0].ClawbackCount != 1 {
 		t.Errorf("two recalls of one trade count as %+v", c)
+	}
+}
+
+func TestPG_ProductsComparePeriodsWithinScope(t *testing.T) {
+	f := newFixture(t)
+	hoaBinh := uuid.New()
+	f.exec(t, `INSERT INTO trading_accounts (id, tenant_id, tenant_user_id, account_number) VALUES ($1, $2, $3, $4)`, hoaBinh, f.tenant, f.binh, "999"+f.tenant.String()[:5])
+	slice := splitOf("10", "69", "41")
+	many := func(count int, symbol string, f1, f2, account uuid.UUID, daysAgo int) (last uuid.UUID) {
+		for i := range count {
+			last = f.trade(t, "TRADE", symbol, "2", 1, slice, f.minh, f1, f2, account, nil, f.now.AddDate(0, 0, -daysAgo).Add(time.Duration(i)*time.Minute))
+		}
+		return last
+	}
+	// Lan's trader falls from 30 trades to 5; Hoa's stays at 20.
+	many(1, "GBPUSD", f.lan, f.an, f.anAcc, 15)
+	old := many(30, "GBPUSD", f.lan, f.an, f.anAcc, 10)
+	many(5, "GBPUSD", f.lan, f.an, f.anAcc, 3)
+	many(20, "GBPUSD", f.hoa, f.binh, hoaBinh, 10)
+	many(20, "GBPUSD", f.hoa, f.binh, hoaBinh, 3)
+	// A recall counts in the period it is posted, for the branch of the original trade.
+	f.trade(t, "CLAWBACK", "GBPUSD", "0", -1, slice, f.minh, f.lan, f.an, f.anAcc, &old, f.now.Add(-time.Hour))
+
+	open := func(e *echo.Echo, member uuid.UUID, role string) (*insight.ProductAnalysis, string) {
+		code, body := post(e, "briefing", f.token(t, f.tenant, member, role), map[string]any{"period": "7d", "locale": "en"})
+		return ok[insight.Briefing](t, code, body).Products, body
+	}
+	metric := func(a *insight.ProductAnalysis) insight.ProductMetric {
+		for _, m := range a.Products {
+			if m.Symbol == "GBPUSD" {
+				return m
+			}
+		}
+		t.Fatalf("GBPUSD is missing: %+v", a.Products)
+		return insight.ProductMetric{}
+	}
+	e := f.server(nil, 1000, 0)
+
+	a, _ := open(e, f.minh, "F0")
+	m := metric(a)
+	if !a.Comparable || m.Trades != 25 || m.PreviousTrades != 50 {
+		t.Errorf("F0 trades = %d, before %d, comparable %v", m.Trades, m.PreviousTrades, a.Comparable)
+	}
+	equal(t, "F0 net", m.NetUSD, slice.f0.Mul(dec("24")))
+	equal(t, "F0 previous net", *m.PreviousNetUSD, slice.f0.Mul(dec("50")))
+	equal(t, "F0 lots", m.Lots, dec("50"))
+	equal(t, "F0 previous lots", m.PreviousLots, dec("100"))
+	if i := a.Insights[0]; i.ID != "product-down" || i.BranchID != f.lan.String() || !i.BranchUSD.Equal(slice.f0.Mul(dec("26"))) {
+		t.Errorf("F0 insight = %+v", i)
+	}
+
+	a, body := open(e, f.lan, "F1")
+	m = metric(a)
+	equal(t, "F1 net", m.NetUSD, slice.f1.Mul(dec("4")))
+	if m.Trades != 5 || m.PreviousTrades != 30 || a.Insights[0].BranchName != "An Vo" {
+		t.Errorf("F1 metric = %+v insight = %+v", m, a.Insights[0])
+	}
+	assertHidden(t, body, []string{"Minh Tran", "Hoa Nguyen", "Binh Le", f.binh.String()}, []decimal.Decimal{slice.f0, slice.f0.Mul(dec("24")), slice.f0.Mul(dec("50"))})
+
+	if a, _ := open(e, f.an, "F2"); a != nil {
+		t.Errorf("F2 gets a product analysis: %+v", a)
+	}
+
+	// The model may repeat every number of the rule-based answer, in both languages.
+	for _, locale := range []string{"vi", "en"} {
+		n, bodies := fakeClaude(t, func(w http.ResponseWriter, input map[string]any) {
+			message(w, map[string]any{"answer": input["draft"].(string) + " Echoed."})
+		})
+		for _, who := range []struct {
+			id   uuid.UUID
+			role string
+		}{{f.minh, "F0"}, {f.lan, "F1"}} {
+			code, body := post(f.server(n, 1000, 1000), "chat", f.token(t, f.tenant, who.id, who.role), map[string]any{"message": "sản phẩm", "period": "7d", "locale": locale})
+			if r := ok[insight.ChatReply](t, code, body); !strings.HasSuffix(r.Content, "Echoed.") {
+				t.Errorf("%s %s: the output check rejects our own numbers: %q", who.role, locale, r.Content)
+			}
+		}
+		for _, sent := range bodies() {
+			for _, secret := range []string{"An Vo", "Lan Pham", "Hoa Nguyen", f.an.String(), f.lan.String()} {
+				if strings.Contains(sent, secret) {
+					t.Errorf("%q reached the model", secret)
+				}
+			}
+		}
 	}
 }
 

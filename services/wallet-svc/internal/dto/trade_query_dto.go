@@ -69,6 +69,9 @@ type TradeListQuery struct {
 	Status   string
 	Symbol   string
 	Search   string
+	TraderID *uuid.UUID
+	AgentID  *uuid.UUID
+	Account  string
 	From     *time.Time
 	To       *time.Time
 }

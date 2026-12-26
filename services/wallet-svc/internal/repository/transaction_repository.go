@@ -107,6 +107,9 @@ const (
 		  AND t.type = 'TRADE' AND t.close_time >= $4 AND t.close_time < $5
 	`
 
+	// tradeOwner is the member a trade belongs to, for a query that does not join trading_accounts.
+	tradeOwner = `COALESCE(t.tenant_user_id, (SELECT tenant_user_id FROM trading_accounts WHERE id = t.trading_account_id))`
+
 	queryGetTradingAccountNumber = `
 		SELECT COALESCE((SELECT account_number FROM trading_accounts WHERE id = $1 LIMIT 1), '')
 	`
@@ -121,9 +124,15 @@ type TransactionListFilter struct {
 	Type   string
 	Status string
 	Symbol string
+	// Search matches part of the ticket, symbol, account number or the owner's displayed name.
 	Search string
-	From   *time.Time
-	To     *time.Time
+	// TraderID keeps the trades one member owns.
+	TraderID *uuid.UUID
+	// AgentID keeps an F1's own trades and its downline's since they linked, the rule of branchTradeScope.
+	AgentID *uuid.UUID
+	Account string
+	From    *time.Time
+	To      *time.Time
 	// BranchViewer hides a downline's trades closed before it linked, the rule of branchTradeScope; nil shows them all.
 	BranchViewer *uuid.UUID
 }
@@ -422,6 +431,9 @@ func (r *transactionRepository) ListTradesFiltered(
 	return result, total, nil
 }
 
+// likeEscaper makes user text literal in an ILIKE pattern.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 func buildTransactionFilterWhere(
 	tenantID uuid.UUID,
 	scopeUserIDs []uuid.UUID,
@@ -451,7 +463,7 @@ func buildTransactionFilterWhere(
 		args = append(args, *filter.BranchViewer)
 		clauses = append(clauses, fmt.Sprintf(`EXISTS (
 			SELECT 1 FROM tenant_users o
-			WHERE o.id = COALESCE(t.tenant_user_id, (SELECT tenant_user_id FROM trading_accounts WHERE id = t.trading_account_id))
+			WHERE o.id = `+tradeOwner+`
 			  AND (o.id = $%d OR t.close_time >= date_trunc('second', o.linked_at)))`, len(args)))
 	}
 
@@ -468,8 +480,30 @@ func buildTransactionFilterWhere(
 		clauses = append(clauses, fmt.Sprintf("UPPER(t.symbol) = $%d", len(args)))
 	}
 	if filter.Search != "" {
-		args = append(args, "%"+filter.Search+"%")
-		clauses = append(clauses, fmt.Sprintf("t.external_transaction_id ILIKE $%d", len(args)))
+		args = append(args, "%"+likeEscaper.Replace(filter.Search)+"%")
+		clauses = append(clauses, fmt.Sprintf(`(t.external_transaction_id ILIKE $%[1]d OR t.symbol ILIKE $%[1]d
+			OR t.trading_account_id IN (SELECT id FROM trading_accounts WHERE tenant_id = $1 AND account_number ILIKE $%[1]d)
+			OR `+tradeOwner+` IN (
+				SELECT o.id FROM tenant_users o JOIN users u ON u.id = o.user_id
+				WHERE o.tenant_id = $1 AND COALESCE(NULLIF(u.name, ''), u.email) ILIKE $%[1]d))`, len(args)))
+	}
+	if filter.TraderID != nil {
+		args = append(args, *filter.TraderID)
+		// tradeOwner spelled out so both owner indexes apply
+		clauses = append(clauses, fmt.Sprintf(`(t.tenant_user_id = $%[1]d OR (t.tenant_user_id IS NULL
+			AND t.trading_account_id IN (SELECT id FROM trading_accounts WHERE tenant_user_id = $%[1]d)))`, len(args)))
+	}
+	if filter.AgentID != nil {
+		args = append(args, *filter.AgentID)
+		clauses = append(clauses, fmt.Sprintf(`EXISTS (
+			SELECT 1 FROM tenant_users o
+			WHERE o.id = `+tradeOwner+`
+			  AND (o.id = $%[1]d OR (o.parent_tenant_user_id = $%[1]d AND t.close_time >= date_trunc('second', o.linked_at))))`, len(args)))
+	}
+	if filter.Account != "" {
+		args = append(args, filter.Account)
+		clauses = append(clauses, fmt.Sprintf(
+			"t.trading_account_id IN (SELECT id FROM trading_accounts WHERE tenant_id = $1 AND account_number = $%d)", len(args)))
 	}
 	if filter.From != nil {
 		args = append(args, *filter.From)

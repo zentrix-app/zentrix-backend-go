@@ -106,9 +106,11 @@ jobs:
             if (cd "$mod" && golangci-lint run ./...) > /tmp/lint.out 2>&1; then
               echo "No issues found." >> "$GITHUB_STEP_SUMMARY"
             else
-              echo '```text' >> "$GITHUB_STEP_SUMMARY"
-              head -n 60 /tmp/lint.out >> "$GITHUB_STEP_SUMMARY"
-              echo '```' >> "$GITHUB_STEP_SUMMARY"
+              {
+                echo '```text'
+                head -n 60 /tmp/lint.out
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
             fi
           done
 

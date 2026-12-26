@@ -234,6 +234,10 @@ Broker gọi `GET /notifications/service/templates/LOGIN_CODE` và `POST /notifi
 
 - `POST /ai/cashflow/briefing`, `POST /ai/cashflow/chat`: người dùng thường, chỉ dữ liệu của chính họ và tuyến dưới. Đường dẫn, body và kết quả theo schema có sẵn ở `zentrix-frontend/src/features/cashflow-agent`; nếu khác mục này thì frontend là chuẩn.
 - Mọi con số do backend tính. Mô hình ngôn ngữ chỉ diễn giải; thiếu `ANTHROPIC_API_KEY` thì trả bản tổng hợp theo quy tắc.
+- `product_analysis` trong kết quả `briefing` (chỉ F0 và F1; F2 nhận `null`) so hoa hồng của chính người xem theo sản phẩm với kỳ liền trước cùng độ dài, tính theo thời điểm ghi nhận hoa hồng:
+  - `comparable = false`: lịch sử chưa phủ hết kỳ trước, nên `previous_net_usd` và `change_percent` là `null`.
+  - `enough_data = false`: kỳ này dưới `min_trades` lệnh. Riêng cảnh báo giảm chỉ cần kỳ trước đủ `min_trades` lệnh.
+  - `insights[].kind`: `trend` (có `direction`, `cause` là `volume` hoặc `per_lot`), `quality`, `dependency`. `volume_effect_usd` cộng `per_lot_effect_usd` bằng tổng thay đổi. `title`, `summary`, `recommendation` đã theo `locale`.
 
 ## 9. Đối soát tiền với sàn (24/12)
 
