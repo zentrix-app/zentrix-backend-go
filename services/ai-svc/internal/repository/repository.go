@@ -52,6 +52,21 @@ type SymbolVolume struct {
 	Trades int
 }
 
+// ProductFlow is the viewer's own commission on one symbol from one direct downline, in the current and the previous period.
+// Trades, lots and money all follow the posting time, so amounts per lot compare the same trades.
+type ProductFlow struct {
+	// BranchID is nil for trades outside every branch, such as the viewer's own.
+	BranchID       *uuid.UUID
+	Symbol         string
+	Trades         int
+	PreviousTrades int
+	Lots           decimal.Decimal
+	PreviousLots   decimal.Decimal
+	Gross          decimal.Decimal
+	Clawback       decimal.Decimal
+	PreviousNet    decimal.Decimal
+}
+
 // Branch is one direct downline with everyone below it.
 type Branch struct {
 	ID           uuid.UUID
@@ -222,6 +237,60 @@ func (r *Repository) Branches(ctx context.Context, v *Viewer, w Window) ([]Branc
 			&b.ViewerRecent7d, &b.ViewerPrior7d, &b.ViewerClawback, &b.ViewerClawbacks)
 		return b, err
 	})
+}
+
+// ProductFlows assigns a trade to a branch by the same linking rule as Branches.
+func (r *Repository) ProductFlows(ctx context.Context, v *Viewer, previous, from, to time.Time) ([]ProductFlow, error) {
+	if v.Role != RoleF0 && v.Role != RoleF1 {
+		return nil, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		WITH member AS (
+			SELECT tu.id, CASE WHEN tu.parent_tenant_user_id = $2 THEN tu.id ELSE tu.parent_tenant_user_id END AS branch_id,
+			       date_trunc('second', CASE WHEN tu.role = 'F1' THEN COALESCE(tu.linked_at, '-infinity') ELSE tu.linked_at END) AS linked_at
+			FROM tenant_users tu LEFT JOIN tenant_users p ON p.id = tu.parent_tenant_user_id
+			WHERE tu.tenant_id = $1 AND (tu.parent_tenant_user_id = $2 OR p.parent_tenant_user_id = $2)
+		), entry AS (
+			SELECT ct.transaction_id, ct.commission_amount AS amount, ct.created_at >= $4 AS is_current
+			FROM commission_transactions ct
+			WHERE ct.tenant_id = $1 AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED'
+			  AND ct.created_at >= $3 AND ct.created_at < $5
+		), slice AS (
+			-- One row per trade, so its lots count once even if the viewer holds two slices of it.
+			SELECT transaction_id, is_current, SUM(amount) AS amount FROM entry GROUP BY 1, 2
+		)
+		SELECT m.branch_id, UPPER(t.symbol),
+		       COUNT(*) FILTER (WHERE t.type = 'TRADE' AND s.is_current),
+		       COUNT(*) FILTER (WHERE t.type = 'TRADE' AND NOT s.is_current),
+		       COALESCE(SUM(t.lots) FILTER (WHERE t.type = 'TRADE' AND s.is_current), 0),
+		       COALESCE(SUM(t.lots) FILTER (WHERE t.type = 'TRADE' AND NOT s.is_current), 0),
+		       COALESCE(SUM(s.amount) FILTER (WHERE s.amount > 0 AND s.is_current), 0),
+		       COALESCE(-SUM(s.amount) FILTER (WHERE s.amount < 0 AND s.is_current), 0),
+		       COALESCE(SUM(s.amount) FILTER (WHERE NOT s.is_current), 0)
+		FROM slice s
+		JOIN transactions t ON t.id = s.transaction_id
+		LEFT JOIN transactions original ON original.id = t.original_transaction_id
+		LEFT JOIN member m ON m.id = t.tenant_user_id AND COALESCE(original.close_time, t.close_time) >= m.linked_at
+		GROUP BY 1, 2 ORDER BY 2, 1`, v.TenantID, v.ID, previous, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("read commission by product: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (p ProductFlow, err error) {
+		err = row.Scan(&p.BranchID, &p.Symbol, &p.Trades, &p.PreviousTrades, &p.Lots, &p.PreviousLots, &p.Gross, &p.Clawback, &p.PreviousNet)
+		return p, err
+	})
+}
+
+// FirstCommission tells how far back the viewer's history goes; nil means there is none.
+func (r *Repository) FirstCommission(ctx context.Context, v *Viewer) (*time.Time, error) {
+	var at *time.Time
+	err := r.db.QueryRow(ctx, `
+		SELECT MIN(created_at) FROM commission_transactions
+		WHERE tenant_id = $1 AND beneficiary_tenant_user_id = $2 AND status = 'POSTED'`, v.TenantID, v.ID).Scan(&at)
+	if err != nil {
+		return nil, fmt.Errorf("read first commission: %w", err)
+	}
+	return at, nil
 }
 
 // UnlinkedCount is tenant-wide knowledge, so only F0 gets it.

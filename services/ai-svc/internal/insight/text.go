@@ -234,6 +234,8 @@ type prompt struct{ id, viLabel, viText, enLabel, enText string }
 var (
 	promptClawback = prompt{"clawback-audit", "Kiểm toán Clawback", "Phân tích chi tiết các lệnh bị clawback và cặp tiền gây thất thoát nhiều nhất",
 		"Clawback audit", "Analyze clawback trades and highest-leakage symbols in detail"}
+	promptProduct = prompt{"product-analysis", "Phân tích sản phẩm", "Sản phẩm nào đang tăng, giảm và nên làm gì tiếp theo?",
+		"Product analysis", "Which products are growing or falling, and what should I do next?"}
 	promptTop = prompt{"top-branches", "Xếp hạng đóng góp", "Nhánh tuyến dưới nào đang đóng góp dòng tiền lớn nhất?",
 		"Top contributors", "Which downline branches contribute the largest cashflow?"}
 	promptRisk = prompt{"risk-anomalies", "Rủi ro & Rời bỏ", "Có nhánh nào sụt giảm volume, ngủ đông hoặc rủi ro số dư không?",
@@ -245,7 +247,7 @@ var (
 )
 
 func suggestedPrompts(role string, english bool) []SuggestedPrompt {
-	list := []prompt{promptClawback, promptTop, promptRisk, promptLiquidity}
+	list := []prompt{promptProduct, promptClawback, promptTop, promptRisk, promptLiquidity}
 	if role == repository.RoleF2 {
 		list = []prompt{promptPersonal, promptClawback, promptLiquidity}
 	}
