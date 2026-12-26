@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/netguard"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/netguard"
 )
 
 // boundRedirect matches "code=https://host/path"; a plain URL never matches because of its colon.

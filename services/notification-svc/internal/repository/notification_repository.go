@@ -10,9 +10,15 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
 )
 
+const maxInboxTitle = 255
+
 type NotificationRepository interface {
+	// MemberContact is the member's current address and email choice; pgx.ErrNoRows when the tenant has no such member.
+	MemberContact(ctx context.Context, tenantID, tenantUserID uuid.UUID) (entity.MemberContact, error)
+	SetEmailEnabled(ctx context.Context, tenantUserID uuid.UUID, enabled bool) error
 	// ReceivedAmount is what this member received from their own withdrawal; pgx.ErrNoRows when it is not theirs.
 	ReceivedAmount(ctx context.Context, tenantID, tenantUserID, withdrawalID uuid.UUID) (string, error)
+	// Create keeps the first row when n.ID is already stored, so a redelivered event adds nothing.
 	Create(ctx context.Context, notif *entity.UserNotification) error
 	ListByUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.UserNotification, error)
 	MarkAsRead(ctx context.Context, tenantID, tenantUserID, id uuid.UUID) error
@@ -35,6 +41,24 @@ func (r *notificationRepository) ReceivedAmount(ctx context.Context, tenantID, t
 	return amount, err
 }
 
+func (r *notificationRepository) MemberContact(ctx context.Context, tenantID, tenantUserID uuid.UUID) (entity.MemberContact, error) {
+	var c entity.MemberContact
+	err := database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, `
+		SELECT COALESCE(tu.contact_email, u.email), COALESCE(p.email_enabled, TRUE)
+		FROM tenant_users tu
+		JOIN users u ON u.id = tu.user_id
+		LEFT JOIN notification_preferences p ON p.tenant_user_id = tu.id
+		WHERE tu.id = $1 AND tu.tenant_id = $2`, tenantUserID, tenantID).Scan(&c.Email, &c.EmailEnabled)
+	return c, err
+}
+
+func (r *notificationRepository) SetEmailEnabled(ctx context.Context, tenantUserID uuid.UUID, enabled bool) error {
+	_, err := database.ResolveExecutor(ctx, r.db, nil).Exec(ctx, `
+		INSERT INTO notification_preferences (tenant_user_id, email_enabled) VALUES ($1, $2)
+		ON CONFLICT (tenant_user_id) DO UPDATE SET email_enabled = $2, updated_at = NOW()`, tenantUserID, enabled)
+	return err
+}
+
 func (r *notificationRepository) Create(ctx context.Context, n *entity.UserNotification) error {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	if n.ID == uuid.Nil {
@@ -52,9 +76,10 @@ func (r *notificationRepository) Create(ctx context.Context, n *entity.UserNotif
 	metaJSON, _ := json.Marshal(n.Metadata)
 	query := `
 		INSERT INTO user_notifications (id, tenant_id, tenant_user_id, topic, title, message, channel, metadata, status, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		ON CONFLICT (id) DO NOTHING;
 	`
-	_, err := executor.Exec(ctx, query, n.ID, n.TenantID, n.TenantUserID, n.Topic, n.Title, n.Message, n.Channel, metaJSON, n.Status, n.CreatedAt)
+	_, err := executor.Exec(ctx, query, n.ID, n.TenantID, n.TenantUserID, n.Topic, truncate(n.Title, maxInboxTitle), n.Message, n.Channel, metaJSON, n.Status, n.CreatedAt)
 	return err
 }
 

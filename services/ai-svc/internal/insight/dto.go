@@ -22,14 +22,16 @@ type Briefing struct {
 }
 
 type Summary struct {
-	TotalCommission     decimal.Decimal  `json:"total_commission"`
-	GrossCommission     decimal.Decimal  `json:"gross_commission"`
-	ClawbackLoss        decimal.Decimal  `json:"clawback_loss"`
-	ClawbackRatePercent decimal.Decimal  `json:"clawback_rate_percent"`
-	TotalVolumeLots     decimal.Decimal  `json:"total_volume_lots"`
-	AvailableBalance    decimal.Decimal  `json:"available_balance"`
-	PendingPayout       decimal.Decimal  `json:"pending_payout"`
-	WithdrawnTotal      decimal.Decimal  `json:"withdrawn_total"`
+	TotalCommission     decimal.Decimal `json:"total_commission"`
+	GrossCommission     decimal.Decimal `json:"gross_commission"`
+	ClawbackLoss        decimal.Decimal `json:"clawback_loss"`
+	ClawbackRatePercent decimal.Decimal `json:"clawback_rate_percent"`
+	TotalVolumeLots     decimal.Decimal `json:"total_volume_lots"`
+	AvailableBalance    decimal.Decimal `json:"available_balance"`
+	PendingPayout       decimal.Decimal `json:"pending_payout"`
+	WithdrawnTotal      decimal.Decimal `json:"withdrawn_total"`
+	// HeldBalance is earned commission waiting for the broker's payment; NetCashflow leaves it out.
+	HeldBalance         decimal.Decimal  `json:"held_balance"`
 	NetCashflow         decimal.Decimal  `json:"net_cashflow"`
 	DailyRunRateUSD     decimal.Decimal  `json:"daily_run_rate_usd"`
 	Projected30dUSD     decimal.Decimal  `json:"projected_30d_usd"`

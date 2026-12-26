@@ -150,7 +150,7 @@ func (r *AutoWithdrawRunner) runUser(ctx context.Context, key repository.AutoWit
 func isWithdrawalRuleError(err error) bool {
 	for _, rule := range []error{
 		ErrInvalidWithdrawalAmount, ErrWithdrawalPrecision, ErrWithdrawalAboveMax, ErrIdempotencyKeyConflict,
-		ErrPayoutWalletNotActive, ErrMemberSuspended, repository.ErrWalletFrozen, repository.ErrNegativeBalanceBlock, repository.ErrInsufficientBalance,
+		ErrPayoutWalletNotActive, ErrPayoutWalletCoolingDown, ErrKYCRequired, ErrMemberSuspended, repository.ErrWalletFrozen, repository.ErrNegativeBalanceBlock, repository.ErrInsufficientBalance,
 	} {
 		if errors.Is(err, rule) {
 			return true

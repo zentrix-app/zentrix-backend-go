@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"math/big"
 	"sync"
 	"time"
@@ -64,6 +65,9 @@ type PayoutRequest struct {
 	Expiry       *big.Int
 }
 
+// ErrUnpayable marks a payout that can never be signed; any other SignPayout error may pass on a later try.
+var ErrUnpayable = errors.New("payout can never be signed")
+
 type ChainClient interface {
 	// SignTransfer signs a standard BEP-20 transfer; callers serialize signing across replicas (PayoutRepository.WithSignerLock).
 	SignTransfer(ctx context.Context, toAddress string, amount decimal.Decimal) (*SignedTx, error)
@@ -78,6 +82,14 @@ type ChainClient interface {
 	// VaultPaid asks the vault the payout was signed for, as of the block that is confirmations deep, whether it paid this withdrawal.
 	// asOf is that block's time: when it is past the signed deadline, an unpaid answer is final.
 	VaultPaid(ctx context.Context, vault Vault, withdrawalID uuid.UUID, confirmations int64) (paid bool, asOf time.Time, err error)
+	// VaultPaused reports whether the vault refuses every payout right now.
+	VaultPaused(ctx context.Context) (bool, error)
+	// VaultAvailable is what the vault can still pay, as of the latest block; signed payouts not mined yet are still in it.
+	VaultAvailable(ctx context.Context) (decimal.Decimal, error)
+	// VaultDailyRemaining is what the vault's own daily limit still allows, by the time of the latest block.
+	VaultDailyRemaining(ctx context.Context) (decimal.Decimal, error)
+	// IsSanctioned asks the sanctions oracle; always false when none is configured.
+	IsSanctioned(ctx context.Context, address common.Address) (bool, error)
 	GetHotWalletBalance(ctx context.Context) (nativeGas decimal.Decimal, usdtBalance decimal.Decimal, err error)
 }
 
@@ -164,5 +176,21 @@ func (m *MockChainClient) VaultPaid(_ context.Context, _ Vault, withdrawalID uui
 }
 
 func (m *MockChainClient) GetHotWalletBalance(ctx context.Context) (decimal.Decimal, decimal.Decimal, error) {
-	return decimal.RequireFromString("3.5"), decimal.RequireFromString("50000"), nil
+	return decimal.RequireFromString("3.5"), mockVaultFunds, nil
+}
+
+var mockVaultFunds = decimal.NewFromInt(50000)
+
+func (m *MockChainClient) VaultPaused(context.Context) (bool, error) { return false, nil }
+
+func (m *MockChainClient) VaultAvailable(context.Context) (decimal.Decimal, error) {
+	return mockVaultFunds, nil
+}
+
+func (m *MockChainClient) VaultDailyRemaining(context.Context) (decimal.Decimal, error) {
+	return mockVaultFunds, nil
+}
+
+func (m *MockChainClient) IsSanctioned(context.Context, common.Address) (bool, error) {
+	return false, nil
 }

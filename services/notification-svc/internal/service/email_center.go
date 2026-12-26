@@ -80,8 +80,10 @@ type Email struct {
 	To   string
 	Data map[string]any
 	// Draft replaces the saved text; only test emails use it.
-	Draft      *template.Content
-	Test       bool
+	Draft *template.Content
+	Test  bool
+	// Force sends even when an admin switched this email off; security notices use it.
+	Force      bool
 	ResentFrom *uuid.UUID
 }
 
@@ -116,7 +118,7 @@ func (c *EmailCenter) Send(ctx context.Context, m Email) error {
 		entry.Payload = d.Pick(data)
 	}
 	manual := m.Test || m.ResentFrom != nil
-	if !override.Enabled && !d.Required && !manual {
+	if !override.Enabled && !d.Required && !manual && !m.Force {
 		entry.Status = entity.EmailSkipped
 		c.record(ctx, entry)
 		return nil

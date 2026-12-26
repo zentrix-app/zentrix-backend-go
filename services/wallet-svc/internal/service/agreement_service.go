@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
@@ -31,17 +32,20 @@ type agreementService struct {
 	txManager      repository.TransactionManager
 	tenantUserRepo repository.TenantUserRepository
 	agreementRepo  repository.AgreementRepository
+	notifier       *Notifier
 }
 
 func NewAgreementService(
 	txManager repository.TransactionManager,
 	tenantUserRepo repository.TenantUserRepository,
 	agreementRepo repository.AgreementRepository,
+	notifier *Notifier,
 ) AgreementService {
 	return &agreementService{
 		txManager:      txManager,
 		tenantUserRepo: tenantUserRepo,
 		agreementRepo:  agreementRepo,
+		notifier:       notifier,
 	}
 }
 
@@ -75,6 +79,9 @@ func (s *agreementService) SetR1(
 	var newAg *entity.CommissionAgreement
 
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		if err := s.tenantUserRepo.LockTree(txCtx, tenantID); err != nil {
+			return err
+		}
 		f0, err := s.tenantUserRepo.FindByID(txCtx, f0TenantUserID)
 		if err != nil {
 			return err
@@ -93,9 +100,11 @@ func (s *agreementService) SetR1(
 
 		now := time.Now().UTC()
 
-		// Close any currently active agreement
 		active, err := s.agreementRepo.FindCurrentR1(txCtx, tenantID, f0.ID, f1.ID)
-		if err == nil && active != nil {
+		if err != nil && !errors.Is(err, repository.ErrAgreementNotFound) {
+			return err
+		}
+		if active != nil {
 			if err := s.agreementRepo.CloseAgreement(txCtx, active.ID, now); err != nil {
 				return err
 			}
@@ -112,7 +121,14 @@ func (s *agreementService) SetR1(
 			CreatedBy:          f0.ID,
 			CreatedAt:          now,
 		}
-		return s.agreementRepo.Create(txCtx, newAg)
+		if err := s.agreementRepo.Create(txCtx, newAg); err != nil || sameRate(active, rate) {
+			return err
+		}
+		return s.notifier.Member(txCtx, contracts.MemberNotice{
+			TenantID: tenantID, TenantUserID: f1.ID, Kind: contracts.NoticeRateChanged,
+			Title:   "Tỷ lệ hoa hồng của bạn đã thay đổi",
+			Message: fmt.Sprintf("Mức mới là %s%%, áp dụng cho các lệnh đóng từ bây giờ.", rate),
+		})
 	})
 
 	return newAg, err
@@ -132,6 +148,9 @@ func (s *agreementService) SetR2(
 	var newAg *entity.CommissionAgreement
 
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		if err := s.tenantUserRepo.LockTree(txCtx, tenantID); err != nil {
+			return err
+		}
 		f1, err := s.tenantUserRepo.FindByID(txCtx, f1TenantUserID)
 		if err != nil {
 			return err
@@ -142,9 +161,11 @@ func (s *agreementService) SetR2(
 
 		now := time.Now().UTC()
 
-		// Close any currently active agreement
 		active, err := s.agreementRepo.FindCurrentR2(txCtx, tenantID, f1.ID)
-		if err == nil && active != nil {
+		if err != nil && !errors.Is(err, repository.ErrAgreementNotFound) {
+			return err
+		}
+		if active != nil {
 			if err := s.agreementRepo.CloseAgreement(txCtx, active.ID, now); err != nil {
 				return err
 			}
@@ -161,10 +182,34 @@ func (s *agreementService) SetR2(
 			CreatedBy:          f1.ID,
 			CreatedAt:          now,
 		}
-		return s.agreementRepo.Create(txCtx, newAg)
+		if err := s.agreementRepo.Create(txCtx, newAg); err != nil || sameRate(active, rate) {
+			return err
+		}
+		return s.notifyRateOfF2s(txCtx, f1)
 	})
 
 	return newAg, err
+}
+
+func sameRate(active *entity.CommissionAgreement, rate decimal.Decimal) bool {
+	return active != nil && active.Rate.Equal(rate)
+}
+
+// notifyRateOfF2s leaves the number out: F2s may not read their F1's R2.
+func (s *agreementService) notifyRateOfF2s(ctx context.Context, f1 *entity.TenantUser) error {
+	f2s, err := s.tenantUserRepo.FindChildren(ctx, f1.ID)
+	if err != nil {
+		return err
+	}
+	notices := make([]contracts.MemberNotice, len(f2s))
+	for i, f2 := range f2s {
+		notices[i] = contracts.MemberNotice{
+			TenantID: f2.TenantID, TenantUserID: f2.ID, Kind: contracts.NoticeRateChanged,
+			Title:   "Tỷ lệ hoa hồng của bạn đã thay đổi",
+			Message: "Mức mới áp dụng cho các lệnh đóng từ bây giờ. Lệnh đã đóng trước đó không bị tính lại.",
+		}
+	}
+	return s.notifier.Members(ctx, notices)
 }
 
 func (s *agreementService) GetCurrentR1(ctx context.Context, tenantID, f0TenantUserID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error) {

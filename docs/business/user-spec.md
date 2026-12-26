@@ -1,5 +1,7 @@
 # Đặc tả nghiệp vụ – Zentrix Affiliate
 
+> **Bổ sung 24/12/2026**, Product Owner đã chốt: hoa hồng chờ đối soát (mục 4.6), chuyển nhánh và thay F0 (mục 2), giới hạn duyệt của vận hành viên và hàng đợi chi trả (mục 6), tài khoản của sàn (mục 1), KYC và ví bị cấm vận (mục 8). Các quy tắc này có nhãn **(24/12)**.
+
 > **Ghi chú:** Các quy tắc có nhãn **(mới)** được bổ sung ngày 24/10/2026, cần Product Owner xác nhận trước khi code.
 
 **Thuật ngữ**
@@ -22,6 +24,8 @@ Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.**
 | **F1**  | Đại lý cấp 1  | Chỉ nhánh của mình (F1 → F2). Không thấy gì về F0    | Đặt % chia cho các F2        |
 | **F2**  | Trader        | Không xem cây. Chỉ thấy volume (lot) và lịch sử của mình   | Nhập mã giới thiệu của F1    |
 
+**(24/12) Tài khoản của sàn (`TENANT`)** dùng trang quản trị, chỉ xem dữ liệu của sàn mình và gửi sao kê. Sao kê sàn gửi phải được `SUPER_ADMIN` duyệt mới cộng tiền. Tài khoản này không duyệt lệnh rút, không khóa ví, không sửa dữ liệu nào khác.
+
 Tiền của một lệnh: F0 thấy hoa hồng sàn (P), F1 chỉ thấy phần của nhánh mình (F1 + F2), F2 chỉ thấy phần của mình. Volume và danh sách lệnh F1 xem chỉ gồm lệnh của F2 đóng **từ lúc liên kết**.
 
 ---
@@ -37,7 +41,12 @@ Tiền của một lệnh: F0 thấy hoa hồng sàn (P), F1 chỉ thấy phần
 **Quy tắc:**
 
 - Mỗi F2 chỉ thuộc **một F1**, mỗi F1 chỉ thuộc **một F0**.
-- Đã vào cây thì **không đổi tuyến được**, và không được tự nhập mã của chính mình.
+- Đã vào cây thì **không tự đổi tuyến được**, và không được tự nhập mã của chính mình.
+- **(24/12) Ngoại lệ, chỉ `SUPER_ADMIN` làm được, phải có lý do và được ghi nhật ký:**
+  - **Chuyển nhánh:** khi một F1 nghỉ, chuyển toàn bộ F2 của F1 đó sang một F1 khác cùng sàn.
+  - **Thay F0:** chọn một thành viên chưa vào cây làm F0 mới. Mức R1 đang áp dụng được giữ nguyên. F0 cũ trở thành thành viên chưa liên kết và vẫn rút được số dư của mình.
+  - Mỗi lệnh chia theo **cây tại giờ đóng lệnh**: lệnh đóng trước lúc đổi vẫn thuộc tuyến cũ, dù dữ liệu về sau.
+- **(24/12) Khóa thành viên:** Admin khóa kèm lý do. Thành viên bị khóa không đăng nhập và không rút được, nhưng vẫn được ghi nhận hoa hồng. Không khóa F0 được, phải thay F0 trước.
 - **(mới)** F2 không có mã giới thiệu, nên không ai đứng dưới F2 được.
 - **(mới)** F2 không được gắn thẳng vào F0. Nếu F0 muốn có trader trực tiếp, F0 tự tạo một tài khoản F1 cho mình.
 - **(mới)** Quan hệ tính **riêng từng sàn**. Cùng một người có thể là F2 của anh A ở Exness và là F2 của chị B ở XM.
@@ -157,7 +166,7 @@ Sàn forex có thể **thu hồi hoa hồng** của lệnh đã trả trước �
 1. **Trừ cả 3 người (F0, F1, F2)**, theo đúng **tỷ lệ đã chia lúc đầu**.
    - Dùng **% tại thời điểm lệnh gốc**, không dùng % hiện tại (dù sau đó % đã đổi).
    - Sàn trừ một phần → mỗi người bị trừ phần tương ứng, làm tròn như mục 4.4.
-2. Tiền bị trừ vào số dư **Khả dụng**. Số dư này **có thể thành số âm** nếu user đã rút hết.
+2. **(24/12)** Hoa hồng của lệnh đó còn **Chờ đối soát** thì trừ vào Chờ đối soát. Đã giải ngân rồi thì trừ vào số dư **Khả dụng**. Khả dụng **có thể thành số âm** nếu user đã rút hết.
 3. Khi số dư Khả dụng **âm**:
    - User **không rút tiền được**.
    - Hoa hồng mới về sẽ **bù vào phần âm trước**, dương lại thì mới rút được.
@@ -170,6 +179,25 @@ Sàn forex có thể **thu hồi hoa hồng** của lệnh đã trả trước �
 > - Phần của F1 bị thu: 200 × 70% = 140, phần của F2 trong đó: 140 × 40% = 56
 > - **Bị trừ:** F0 = 200 − 140 = **60**, F1 = 140 − 56 = **84**, F2 = **56**
 > - Nếu F2 đang có Khả dụng = 50 → còn **−6**. F2 không rút được cho tới khi có thêm ít nhất 6 USD hoa hồng mới.
+
+### 4.6. (24/12) Chờ đối soát và giải ngân
+
+Hoa hồng mới **chưa rút được ngay**, vì sàn chưa chắc đã trả tiền cho Zentrix.
+
+1. Lệnh đóng → phần của mỗi người vào số dư **Chờ đối soát**.
+2. `SUPER_ADMIN` tạo **kỳ đối soát** cho một sàn đến hết một ngày (UTC). Kỳ gom mọi lệnh và khoản thu hồi chưa thuộc kỳ nào, có giờ đóng lệnh tới hết ngày đó. Số sàn phải trả = tổng hoa hồng − tổng thu hồi của kỳ.
+3. Admin ghi từng lần sàn chuyển tiền, kèm mã giao dịch ngân hàng. Mỗi mã chỉ ghi được một lần.
+4. Đủ tiền → toàn bộ hoa hồng của kỳ chuyển từ **Chờ đối soát** sang **Khả dụng**. Trả thiếu thì chưa ai được giải ngân.
+
+- Lệnh về trễ sau khi đã tạo kỳ thì thuộc **kỳ sau**.
+- Kỳ có tổng bằng 0 hoặc âm thì chưa tạo được, chờ gộp với kỳ sau.
+- Thu hồi lệnh chưa giải ngân làm giảm số sàn phải trả của đúng kỳ đó. Thu hồi lệnh đã giải ngân được cấn trừ vào kỳ sau.
+- Sàn đã trả một phần rồi mới thu hồi, làm số đã trả **vượt** số phải trả: phần dư được ghi có cho sàn và tự trừ vào kỳ sau.
+- Hoa hồng ghi nhận trước 24/12/2026 đã nằm ở Khả dụng và giữ nguyên, nhưng vẫn được tính vào số sàn phải trả của kỳ đầu tiên.
+
+> **Ví dụ:** ngày 10/10 lệnh P = 1,000 chia F0 = 300, F1 = 420, F2 = 280, cả ba ở **Chờ đối soát**.
+> Ngày 12/10 sàn thu hồi 200 của lệnh này → Chờ đối soát còn 240 / 336 / 224, sàn chỉ còn phải trả 800.
+> Ngày 15/10 sàn trả 500 → chưa giải ngân. Ngày 16/10 trả nốt 300 → cả ba khoản chuyển sang **Khả dụng**.
 
 ---
 
@@ -192,12 +220,20 @@ Sàn forex có thể **thu hồi hoa hồng** của lệnh đã trả trước �
 - Ví đã ACTIVE vẫn dùng và rút tiền bình thường, kể cả khi xin mã lại cho chính ví đó.
 - Chỉ chính user làm được các bước này, admin không làm thay.
 
+**(24/12) Đổi và gỡ ví:**
+
+- Người đã từng xác thực một ví mà xác thực thêm **địa chỉ khác** thì địa chỉ mới dùng được **sau 24 giờ**. Ví đầu tiên dùng được ngay. Ví cũ vẫn dùng bình thường trong lúc chờ.
+- Mỗi lần thêm hoặc gỡ ví đều gửi email, không tắt được.
+- User tự gỡ ví được, trừ khi còn lệnh rút về ví đó đang chạy.
+- OTP gửi tới email mà sàn đang xác nhận cho user. Khi email này đổi, địa chỉ cũ nhận được thông báo.
+
 ---
 
 ## 6. Rút tiền
 
-**Mỗi user có 3 loại số dư:**
+**Mỗi user có 4 loại số dư:**
 
+- **(24/12) Chờ đối soát (Held):** hoa hồng đã ghi nhận, chờ sàn trả tiền (mục 4.6). Không rút được.
 - **Khả dụng (Available):** số tiền có thể rút.
 - **Đang xử lý (Pending):** số tiền đang trong lệnh rút chưa xong.
 - **Đã rút (Total Withdrawn):** tổng số tiền đã rút thành công từ trước đến nay.
@@ -224,9 +260,13 @@ Sàn forex có thể **thu hồi hoa hồng** của lệnh đã trả trước �
 
 - Ngưỡng tính theo **tổng của user trên sàn đó trong 24 giờ qua**, gồm cả lệnh tự động, để chia nhỏ lệnh không tránh được duyệt. Không cộng lệnh thất bại và lệnh Admin đã duyệt.
 - Lệnh chờ duyệt đã giữ tiền nhưng **chưa gửi đi đâu**. Admin duyệt thì lệnh mới được gửi, và chỉ gửi **một lần**. Admin từ chối (phải có lý do) thì hoàn đủ tiền.
+- **(24/12)** Vận hành viên (`OPERATOR`) chỉ duyệt được lệnh tới **500 USDT** (`OPERATOR_APPROVAL_MAX`). Lệnh lớn hơn cần `SUPER_ADMIN`.
+- **(24/12)** User tự hủy được lệnh của mình khi còn chờ duyệt, tiền hoàn đủ về Khả dụng.
 - Lúc duyệt kiểm tra lại: hạn mức hiện tại, tính năng rút tiền đang bật, thành viên, user và sàn đều đang hoạt động, ví không bị khóa, Khả dụng không âm. Không đạt thì chưa duyệt được, nhưng vẫn từ chối được.
 - Chỉ `SUPER_ADMIN` được làm thay thành viên (tạo lệnh rút, đặt rút tự động, gắn mã giới thiệu, đặt R1/R2), có ghi nhật ký. Admin đã tạo lệnh rút thay thành viên, hoặc là người lưu cài đặt rút tự động đã sinh ra lệnh, thì **không được tự duyệt** lệnh đó.
 - Khác với "chưa rõ kết quả" bên dưới: loại đó có thể tiền **đã** đi.
+
+**(24/12) Xếp hàng chi trả.** Khi vault không đủ tiền, đang tạm dừng, hoặc đã chạm hạn mức chi trong ngày, lệnh **không bị hoàn** mà nằm trong hàng đợi, chưa ký gì. Lệnh vào trước được trả trước. Chạm hạn mức ngày thì chạy tiếp sau 00:00 UTC. Quá **72 giờ** vẫn chưa trả được thì hoàn tiền. User thấy lý do và lần thử kế tiếp.
 
 **(mới) Khóa ví.** Admin khóa ví kèm lý do. Ví khóa không tạo được lệnh rút mới (kể cả tự động) và không duyệt được lệnh đang chờ, nhưng vẫn nhận hoa hồng và thu hồi. Lệnh đã gửi đi chạy tiếp bình thường.
 
@@ -315,3 +355,19 @@ Có txHash **chưa** có nghĩa là thành công, và mất kết nối **chưa*
 - ✅ **Bình thường:** sàn kết toán đúng.
 - ❌ **Báo lỗi khi:** sàn gửi dữ liệu sai.
 - ⚠️ **Trường hợp đặc biệt:** sàn thu hồi hoa hồng đã trả trước đó → **(mới)** trừ cả F0, F1, F2 theo % lúc lệnh gốc, trừ vào số dư khả dụng (có thể âm). Chi tiết ở mục 4.5.
+
+---
+
+## 8. (24/12) KYC, ví bị cấm vận và hỗ trợ
+
+- **KYC:** user gửi họ tên, ngày sinh (từ 18 tuổi), quốc gia, số giấy tờ và ảnh; Admin duyệt hoặc từ chối kèm lý do. Bị từ chối thì gửi lại được. Khi cờ `kyc_required` bật, chỉ người đã được duyệt mới rút được tiền. Cờ mặc định **tắt**.
+- Dữ liệu và ảnh giấy tờ được mã hóa khi lưu. Mỗi lần Admin mở hồ sơ đều ghi nhật ký.
+- **Ví bị cấm vận:** khi cấu hình `SANCTIONS_ORACLE_ADDRESS`, địa chỉ nằm trong danh sách cấm vận không đăng ký được, và được kiểm lại trước khi chi. Phát hiện lúc chi thì hoàn tiền và báo Admin. Mặc định **tắt**: oracle công khai của Chainalysis đã ngừng cập nhật danh sách từ 18/03/2026, nên cần chọn một nguồn còn được duy trì trước khi dựa vào kiểm tra này.
+- **Hỗ trợ:** user gửi yêu cầu trong ứng dụng, tối đa 5 yêu cầu đang mở; Admin trả lời, user nhận thông báo.
+
+## 9. (24/12) Thông báo cho user
+
+User nhận thông báo trong ứng dụng và email khi: hoa hồng được giải ngân, bị thu hồi, tỷ lệ của mình thay đổi, có người vào nhánh, lệnh rút bị từ chối / hoàn / xếp hàng, ví bị khóa hoặc mở, số dư được điều chỉnh, ví nhận tiền thay đổi, tài khoản bị khóa hoặc mở, có kết quả KYC, có trả lời hỗ trợ.
+
+- User tắt được email, trừ các thông báo bảo mật: đổi ví nhận tiền, đổi email, khóa ví, khóa tài khoản.
+- Thông báo không bao giờ nêu tên hay tỷ lệ của tuyến trên.

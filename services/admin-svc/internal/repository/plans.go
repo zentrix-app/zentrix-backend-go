@@ -67,9 +67,13 @@ func scanPlan(row pgx.CollectableRow) (Plan, error) {
 	return p, err
 }
 
-// ListPlans returns the plans on offer, cheapest first.
-func (r *Repository) ListPlans(ctx context.Context, scope []uuid.UUID) ([]Plan, error) {
-	return collect(ctx, r, queryPlans+" ORDER BY p.monthly_price_usd, p.created_at", []any{scope}, scanPlan)
+// ListPlans returns the plans on offer, cheapest first; publicOnly keeps public plans and those the scope subscribes to.
+func (r *Repository) ListPlans(ctx context.Context, scope []uuid.UUID, publicOnly bool) ([]Plan, error) {
+	cond := ""
+	if publicOnly {
+		cond = " AND (p.is_public OR EXISTS (SELECT 1 FROM subscriptions s WHERE s.plan_id = p.id AND s.ended_at IS NULL AND s.tenant_id = ANY($1::uuid[])))"
+	}
+	return collect(ctx, r, queryPlans+cond+" ORDER BY p.monthly_price_usd, p.created_at", []any{scope}, scanPlan)
 }
 
 func (r *Repository) getPlan(ctx context.Context, id uuid.UUID) (*Plan, error) {

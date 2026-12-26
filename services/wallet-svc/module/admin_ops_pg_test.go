@@ -48,6 +48,8 @@ type pgEnv struct {
 	refundCheck service.RefundCheckFunc
 	// paymentCheck does the same for confirmations; nil answers paid in block 7.
 	paymentCheck service.PaymentCheckFunc
+	// screen stands in for payout-svc's sanctions lookup; nil accepts every address.
+	screen service.AddressScreenFunc
 }
 
 func newPgEnv(t *testing.T) *pgEnv {
@@ -70,7 +72,7 @@ func newPgEnv(t *testing.T) *pgEnv {
 
 	log := logger.NewNopLogger()
 	bus := messaging.NewMemoryBus(log)
-	m := wire(db, log, telemetry.NewMetrics("wallet_pg_test"), p.keys.Verifier, bus, bus, p.options()...)
+	m := wire(db, log, telemetry.NewMetrics("wallet_pg_test"), p.keys.Verifier, bus, bus, p.payoutWalletOptions(), p.options()...)
 	m.Mount(p.e)
 	return p
 }
@@ -276,9 +278,11 @@ func (m *pgMember) requireBalances(available, pending string) {
 		 FROM wallet_ledgers WHERE wallet_account_id = $1`, m.wallet), "ledger sum")
 	equal(m.p.t, 0, m.p.count(`
 		SELECT COUNT(*) FROM (
-			SELECT available_before, pending_before, LAG(available_after) OVER w AS prev_available, LAG(pending_after) OVER w AS prev_pending
+			SELECT available_before, pending_before, held_before, LAG(available_after) OVER w AS prev_available,
+			       LAG(pending_after) OVER w AS prev_pending, LAG(held_after) OVER w AS prev_held
 			FROM wallet_ledgers WHERE wallet_account_id = $1 WINDOW w AS (ORDER BY created_at, id)
-		) l WHERE prev_available <> available_before OR prev_pending <> pending_before`, m.wallet), "broken ledger chain")
+		) l WHERE prev_available <> available_before OR prev_pending <> pending_before OR prev_held <> held_before`, m.wallet), "broken ledger chain")
+	m.p.requireHeldInvariant(m.tenant)
 }
 
 // parallel starts every function at once and returns their results in order.
@@ -382,7 +386,7 @@ func TestPG_ApprovalIsAtomicWithAudit(t *testing.T) {
 	m := p.member("150")
 	id := uuid.MustParse(m.mustWithdraw("150", "k", "PENDING_APPROVAL"))
 	broken := p.walletService(func(context.Context, adminaccess.Entry) error { return errors.New("audit down") })
-	if _, err := broken.ApproveWithdrawal(context.Background(), id, p.super); err == nil {
+	if _, err := broken.ApproveWithdrawal(context.Background(), id, p.super, true); err == nil {
 		t.Fatal("approval must fail when it cannot be audited")
 	}
 	equal(t, "PENDING_APPROVAL", p.text(`SELECT status FROM withdrawals WHERE id = $1`, id))
@@ -685,7 +689,8 @@ func TestPG_TenantScopeAndAudit(t *testing.T) {
 	equal(t, http.StatusOK, code, body)
 	code, body = p.call(p.super, "POST", "/trades/clawback", clawback)
 	equal(t, http.StatusOK, code, body)
-	m.requireBalances("156", "150")
+	m.requireBalances("150", "150")
+	equal(t, "6", m.held())
 	for _, action := range []string{"trade.ingest", "trade.clawback"} {
 		equal(t, 1, p.count(`SELECT COUNT(*) FROM admin_audit_logs WHERE admin_id = $1 AND tenant_id = $2 AND action = $3`, p.super, m.tenant, action))
 	}

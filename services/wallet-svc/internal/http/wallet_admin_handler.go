@@ -143,6 +143,36 @@ func (h *WalletHandler) ListLedger(ctx echo.Context) error {
 	return response.SuccessPagination(ctx, http.StatusOK, "ledger retrieved", pagination, rows)
 }
 
+// ListMyLedger godoc
+// @Summary List My Wallet Ledger
+// @Description Every movement of the member's own wallet, newest first.
+// @Tags Wallet
+// @Produce json
+// @Security BearerAuth
+// @Param page query int false "Page number (1-indexed, default 1)"
+// @Param page_size query int false "Items per page (default 20, max 100)"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]dto.MemberLedgerRow} "Ledger retrieved"
+// @Failure 403 {object} response.ResponseModel "Not a member"
+// @Router /ledger [get]
+func (h *WalletHandler) ListMyLedger(ctx echo.Context) error {
+	tenantID, tenantUserID, ok := memberIDs(ctx)
+	if !ok {
+		return response.Forbidden(ctx, "access denied: token has no tenant membership")
+	}
+	pg := parsePaginationParams(ctx)
+	entries, total, err := h.walletSvc.ListLedger(ctx.Request().Context(), tenantID, tenantUserID, pg.Limit, pg.Offset)
+	if err != nil {
+		return response.InternalError(ctx, "failed to list ledger", err)
+	}
+	rows := make([]dto.MemberLedgerRow, len(entries))
+	for i, e := range entries {
+		rows[i] = dto.NewMemberLedgerRow(e)
+	}
+	pagination := response.NewPagination(pg.Page, pg.PageSize, total)
+	pagination.Offset = pg.Offset
+	return response.SuccessPagination(ctx, http.StatusOK, "ledger retrieved", pagination, rows)
+}
+
 // adminWalletTarget parses the route and re-checks identity and scope; handled means a response was written.
 func adminWalletTarget(ctx echo.Context) (tenantID, tenantUserID, adminID uuid.UUID, handled bool, err error) {
 	tenantID, pErr := uuid.Parse(ctx.Param("tenantId"))
@@ -171,6 +201,7 @@ var adminRefusals = []struct {
 	{service.ErrInvalidAdjustment, http.StatusBadRequest, "invalid_adjustment"},
 	{service.ErrInvalidIdempotencyKey, http.StatusBadRequest, "invalid_idempotency_key"},
 	{service.ErrOwnWithdrawal, http.StatusForbidden, "own_withdrawal"},
+	{service.ErrAboveOperatorLimit, http.StatusForbidden, "above_operator_limit"},
 	{service.ErrWithdrawalNotSettleable, http.StatusConflict, "withdrawal_state_changed"},
 	{service.ErrWalletAlreadyFrozen, http.StatusConflict, "wallet_already_frozen"},
 	{service.ErrWalletNotFrozen, http.StatusConflict, "wallet_not_frozen"},
@@ -181,6 +212,22 @@ var adminRefusals = []struct {
 	{service.ErrMemberSuspended, http.StatusUnprocessableEntity, "member_suspended"},
 	{repository.ErrWalletFrozen, http.StatusUnprocessableEntity, "wallet_frozen"},
 	{repository.ErrNegativeBalanceBlock, http.StatusUnprocessableEntity, "negative_balance"},
+	{service.ErrKYCRequired, http.StatusUnprocessableEntity, "kyc_required"},
+	{service.ErrPayoutWalletCoolingDown, http.StatusUnprocessableEntity, "payout_wallet_cooling_down"},
+	{service.ErrInvalidNote, http.StatusBadRequest, "invalid_note"},
+	{service.ErrInvalidPayment, http.StatusBadRequest, "invalid_payment"},
+	{repository.ErrSettlementNotFound, http.StatusNotFound, "settlement_not_found"},
+	{repository.ErrDuplicateReference, http.StatusConflict, "duplicate_reference"},
+	{service.ErrSettlementNotOpen, http.StatusConflict, "settlement_not_open"},
+	{service.ErrSettlementHasPayments, http.StatusConflict, "settlement_has_payments"},
+	{service.ErrSettlementUnderpaid, http.StatusConflict, "settlement_underpaid"},
+	{service.ErrCutoffNotPast, http.StatusUnprocessableEntity, "cutoff_not_past"},
+	{service.ErrNothingToSettle, http.StatusUnprocessableEntity, "nothing_to_settle"},
+	{service.ErrPaymentAboveOutstanding, http.StatusUnprocessableEntity, "payment_above_outstanding"},
+	{repository.ErrIngestFailureNotFound, http.StatusNotFound, "ingest_failure_not_found"},
+	{service.ErrIngestFailureNotOpen, http.StatusConflict, "ingest_failure_not_open"},
+	{service.ErrIngestFailureSource, http.StatusUnprocessableEntity, "ingest_failure_source"},
+	{service.ErrStillRefused, http.StatusUnprocessableEntity, "still_refused"},
 }
 
 // adminActionError maps admin action errors without leaking database details.

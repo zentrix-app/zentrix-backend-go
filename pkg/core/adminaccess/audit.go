@@ -22,6 +22,11 @@ const (
 	CategoryBilling    = "BILLING"
 	CategoryFlag       = "FLAG"
 	CategoryEmail      = "EMAIL"
+	CategorySettlement = "SETTLEMENT"
+	CategoryMember     = "MEMBER"
+	CategoryPartner    = "PARTNER"
+	CategoryKYC        = "KYC"
+	CategorySupport    = "SUPPORT"
 )
 
 const maxUserAgent = 500

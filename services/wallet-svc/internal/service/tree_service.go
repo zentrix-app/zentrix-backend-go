@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
@@ -31,6 +32,7 @@ var (
 )
 
 type TreeService interface {
+	TreeAdminService
 	CreateF0(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string, mayCreate bool) (*entity.TenantUser, error)
 	LinkReferral(ctx context.Context, tenantID uuid.UUID, tenantUserID uuid.UUID, referralCode string) (*entity.TenantUser, error)
 	GetDownline(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error)
@@ -44,17 +46,20 @@ type treeService struct {
 	txManager      repository.TransactionManager
 	tenantUserRepo repository.TenantUserRepository
 	agreementRepo  repository.AgreementRepository
+	notifier       *Notifier
 }
 
 func NewTreeService(
 	txManager repository.TransactionManager,
 	tenantUserRepo repository.TenantUserRepository,
 	agreementRepo repository.AgreementRepository,
+	notifier *Notifier,
 ) TreeService {
 	return &treeService{
 		txManager:      txManager,
 		tenantUserRepo: tenantUserRepo,
 		agreementRepo:  agreementRepo,
+		notifier:       notifier,
 	}
 }
 
@@ -82,85 +87,98 @@ func (s *treeService) CreateF0(
 
 	var f0 *entity.TenantUser
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
-		existing, err := s.findMembership(txCtx, tenantID, userID, externalUUID)
-		if err != nil {
+		if err := s.tenantUserRepo.LockTree(txCtx, tenantID); err != nil {
 			return err
 		}
-
-		now := time.Now().UTC()
-		if existing == nil {
-			if !mayCreate {
-				return ErrMembershipNotFound
-			}
-			if err := s.ensureNoF0(txCtx, tenantID); err != nil {
-				return err
-			}
-			if err := s.ensureCodeFree(txCtx, tenantID, code, uuid.Nil); err != nil {
-				return err
-			}
-			if externalUUID == "" {
-				return ErrExternalUUIDRequired
-			}
-			id := uuid.New()
-			f0 = &entity.TenantUser{
-				ID:               id,
-				TenantID:         tenantID,
-				UserID:           userID,
-				ExternalUserUUID: externalUUID,
-				Role:             entity.RoleF0,
-				ReferralCode:     &code,
-				TreePath:         id.String(),
-				Status:           "ACTIVE",
-				CreatedAt:        now,
-				UpdatedAt:        now,
-			}
-			if err := s.tenantUserRepo.Create(txCtx, f0); err != nil {
-				return fmt.Errorf("create F0 failed: %w", err)
-			}
-			return nil
-		}
-
-		if existing.Role == entity.RoleF0 {
-			return ErrAlreadyF0
-		}
-		if existing.ParentTenantUserID != nil || existing.LinkedAt != nil {
-			return ErrPromoteLinkedUser
-		}
-		children, err := s.tenantUserRepo.FindChildren(txCtx, existing.ID)
+		candidate, isNew, err := s.f0Candidate(txCtx, tenantID, userID, externalUUID, mayCreate)
 		if err != nil {
 			return err
-		}
-		if len(children) > 0 {
-			return ErrPromoteLinkedUser
 		}
 		if err := s.ensureNoF0(txCtx, tenantID); err != nil {
 			return err
 		}
-		if err := s.ensureCodeFree(txCtx, tenantID, code, existing.ID); err != nil {
+		if err := s.installF0(txCtx, candidate, isNew, code); err != nil {
 			return err
 		}
-
-		if err := s.tenantUserRepo.LoadTotals(txCtx, existing); err != nil {
-			return err
-		}
-		existing.Role = entity.RoleF0
-		existing.ReferralCode = &code
-		existing.TreePath = existing.ID.String()
-		existing.UpdatedAt = now
-		err = s.tenantUserRepo.Place(txCtx, existing)
-		if errors.Is(err, repository.ErrMemberAlreadyPlaced) {
-			return ErrPromoteLinkedUser
-		}
-		if err != nil {
-			return fmt.Errorf("promote to F0 failed: %w", err)
-		}
-		f0 = existing
+		f0 = candidate
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return f0, nil
+}
+
+// f0Candidate returns the membership to make F0: the user's own when it is outside the tree, else a new unsaved one.
+func (s *treeService) f0Candidate(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, mayCreate bool) (candidate *entity.TenantUser, isNew bool, err error) {
+	existing, err := s.findMembership(ctx, tenantID, userID, externalUUID)
+	if err != nil {
+		return nil, false, err
+	}
+	if existing == nil {
+		if !mayCreate {
+			return nil, false, ErrMembershipNotFound
+		}
+		if externalUUID == "" {
+			return nil, false, ErrExternalUUIDRequired
+		}
+		now := time.Now().UTC()
+		return &entity.TenantUser{
+			ID:               uuid.New(),
+			TenantID:         tenantID,
+			UserID:           userID,
+			ExternalUserUUID: externalUUID,
+			Status:           entity.MemberStatusActive,
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		}, true, nil
+	}
+
+	if existing.Role == entity.RoleF0 {
+		return nil, false, ErrAlreadyF0
+	}
+	if existing.ParentTenantUserID != nil || existing.LinkedAt != nil {
+		return nil, false, ErrPromoteLinkedUser
+	}
+	// An F0 cannot be suspended, so a suspended member cannot become one either.
+	if existing.Status != entity.MemberStatusActive {
+		return nil, false, ErrMemberSuspended
+	}
+	children, err := s.tenantUserRepo.FindChildren(ctx, existing.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(children) > 0 {
+		return nil, false, ErrPromoteLinkedUser
+	}
+	return existing, false, nil
+}
+
+// installF0 saves the candidate as the tenant's F0; the caller made sure there is no other.
+func (s *treeService) installF0(ctx context.Context, candidate *entity.TenantUser, isNew bool, code string) error {
+	if err := s.ensureCodeFree(ctx, candidate.TenantID, code, candidate.ID); err != nil {
+		return err
+	}
+	candidate.Role = entity.RoleF0
+	candidate.ReferralCode = &code
+	candidate.TreePath = candidate.ID.String()
+	if isNew {
+		if err := s.tenantUserRepo.Create(ctx, candidate); err != nil {
+			return fmt.Errorf("create F0 failed: %w", err)
+		}
+		return nil
+	}
+	if err := s.tenantUserRepo.LoadTotals(ctx, candidate); err != nil {
+		return err
+	}
+	err := s.tenantUserRepo.Place(ctx, candidate)
+	if errors.Is(err, repository.ErrMemberAlreadyPlaced) {
+		return ErrPromoteLinkedUser
+	}
+	if err != nil {
+		return fmt.Errorf("promote to F0 failed: %w", err)
+	}
+	return nil
 }
 
 // ensureNoF0 keeps one F0 per tenant: unlinked trades go to "the" F0 of the
@@ -272,6 +290,9 @@ func (s *treeService) LinkReferral(
 	var updatedUser *entity.TenantUser
 
 	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		if err := s.tenantUserRepo.LockTree(txCtx, tenantID); err != nil {
+			return err
+		}
 		user, err := s.tenantUserRepo.FindByID(txCtx, tenantUserID)
 		if err != nil {
 			return err
@@ -336,10 +357,26 @@ func (s *treeService) LinkReferral(
 			return err
 		}
 		updatedUser = user
-		return nil
+		return s.notifyLinked(txCtx, parent, user)
 	})
 
 	return updatedUser, err
+}
+
+// notifyLinked tells the direct upline and the broker about a new member.
+func (s *treeService) notifyLinked(ctx context.Context, parent, member *entity.TenantUser) error {
+	if err := s.notifier.Member(ctx, contracts.MemberNotice{
+		TenantID: parent.TenantID, TenantUserID: parent.ID, Kind: contracts.NoticeMemberLinked,
+		Title:   "Có thành viên mới trong nhánh của bạn",
+		Message: fmt.Sprintf("%s vừa nhập mã giới thiệu của bạn.", member.UserName),
+		Ref:     member.ID.String(),
+	}); err != nil {
+		return err
+	}
+	return s.notifier.Partner(ctx, contracts.PartnerEvent{
+		Type: contracts.PartnerMemberLinked, TenantID: member.TenantID,
+		Data: map[string]any{"member_id": member.ID, "role": member.Role, "linked_at": member.LinkedAt},
+	})
 }
 
 // GetDownline implements Section 1: "giấu tuyến trên, minh bạch tuyến dưới".
@@ -387,7 +424,7 @@ func (s *treeService) GetDownline(
 	if viewer.Role == entity.RoleF1 && !isAdminViewer(ctx) {
 		viewer.TotalLots = viewer.BranchLots
 		for _, node := range result {
-			node.TotalLots = node.BranchLots
+			node.TotalLots, node.TotalCommission = node.BranchLots, node.BranchCommission
 		}
 	}
 	if viewer.Role == entity.RoleF0 {

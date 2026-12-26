@@ -15,13 +15,14 @@ type CreateTenantRequest struct {
 	SSOClientSecret string `json:"sso_client_secret"`
 }
 
-// UpdateTenantRequest changes only the fields that are present; an empty sso_client_secret removes it.
+// UpdateTenantRequest changes only the fields that are present; an empty sso_client_secret or billing_email removes it.
 type UpdateTenantRequest struct {
 	Name            *string `json:"name"`
 	Status          *string `json:"status"`
 	SSOIssuer       *string `json:"sso_issuer"`
 	SSOClientID     *string `json:"sso_client_id"`
 	SSOClientSecret *string `json:"sso_client_secret"`
+	BillingEmail    *string `json:"billing_email"`
 }
 
 // TenantSSO never carries the client secret itself.
@@ -32,13 +33,15 @@ type TenantSSO struct {
 }
 
 type TenantResponse struct {
-	ID        uuid.UUID `json:"id"`
-	Code      string    `json:"code"`
-	Name      string    `json:"name"`
-	Status    string    `json:"status"`
-	SSO       TenantSSO `json:"sso"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID     uuid.UUID `json:"id"`
+	Code   string    `json:"code"`
+	Name   string    `json:"name"`
+	Status string    `json:"status"`
+	SSO    TenantSSO `json:"sso"`
+	// BillingEmail receives issued invoices; empty means they are not emailed.
+	BillingEmail string    `json:"billing_email"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type ConnectionWebhook struct {

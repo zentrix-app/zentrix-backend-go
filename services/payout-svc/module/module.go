@@ -33,6 +33,11 @@ import (
 // vaultLimitsRefresh bounds how long a limit changed by the vault admin goes unnoticed.
 const vaultLimitsRefresh = time.Minute
 
+const queuePoll = 5 * time.Second
+
+// minLedgerToken is the shortest PAYOUT_LEDGER_TOKEN accepted.
+const minLedgerToken = 32
+
 // Module is the payout bounded context: signing withdrawals and tracking on-chain confirmations.
 type Module struct {
 	cfg        *config.Config
@@ -50,7 +55,8 @@ type Module struct {
 	payoutWorker *worker.PayoutWorker
 	outboxWorker *database.OutboxWorker
 	notifyWorker *database.OutboxWorker
-	confWorker   *worker.ConfirmationWorker
+	confWorker   *worker.Poller
+	queueWorker  *worker.Poller
 	stopConsume  context.CancelFunc
 }
 
@@ -131,6 +137,10 @@ func New(opts ...Option) (*Module, error) {
 		logger.String("env", cfg.Environment),
 	)
 
+	if t := cfg.LedgerToken; t != "" && len(t) < minLedgerToken {
+		return nil, fmt.Errorf("PAYOUT_LEDGER_TOKEN needs at least %d characters", minLedgerToken)
+	}
+
 	configured := service.Limits{MaxPerPayout: cfg.Blockchain.MaxPayout(), Daily: cfg.Blockchain.DailyLimit()}
 	limits := service.NewVaultLimits(configured, nil, appLogger)
 	var chainClient blockchain.ChainClient
@@ -140,13 +150,14 @@ func New(opts ...Option) (*Module, error) {
 	} else if strings.EqualFold(cfg.Blockchain.Mode, "bsc") {
 		maxGasWei := new(big.Int).Mul(big.NewInt(cfg.Blockchain.MaxGasPriceGwei), big.NewInt(1_000_000_000))
 		bsc, err := blockchain.NewBscChainClient(blockchain.BscConfig{
-			RPCURL:               cfg.Blockchain.BSCRPCURL,
-			HotWalletPrivateKey:  cfg.Blockchain.HotWalletPrivateKey,
-			USDTContractAddress:  cfg.Blockchain.USDTContractAddress,
-			VaultContractAddress: cfg.Blockchain.VaultContractAddress,
-			USDTDecimals:         cfg.Blockchain.USDTDecimals,
-			ChainID:              big.NewInt(cfg.Blockchain.ChainID),
-			MaxGasPrice:          maxGasWei,
+			RPCURL:                 cfg.Blockchain.BSCRPCURL,
+			HotWalletPrivateKey:    cfg.Blockchain.HotWalletPrivateKey,
+			USDTContractAddress:    cfg.Blockchain.USDTContractAddress,
+			VaultContractAddress:   cfg.Blockchain.VaultContractAddress,
+			SanctionsOracleAddress: cfg.Blockchain.SanctionsOracleAddress,
+			USDTDecimals:           cfg.Blockchain.USDTDecimals,
+			ChainID:                big.NewInt(cfg.Blockchain.ChainID),
+			MaxGasPrice:            maxGasWei,
 		}, appLogger)
 		if err != nil {
 			return nil, fmt.Errorf("init bsc chain client: %w", err)
@@ -160,6 +171,7 @@ func New(opts ...Option) (*Module, error) {
 			logger.String("rpc_url", blockchain.RedactRPCURL(cfg.Blockchain.BSCRPCURL)),
 			logger.String("contract", cfg.Blockchain.USDTContractAddress),
 			logger.String("vault", cfg.Blockchain.VaultContractAddress),
+			logger.String("sanctions_oracle", cfg.Blockchain.SanctionsOracleAddress),
 		)
 	} else {
 		if strings.EqualFold(cfg.Environment, "production") {
@@ -249,11 +261,22 @@ func New(opts ...Option) (*Module, error) {
 		outboxWorker: database.NewOutboxWorker(contracts.ServicePayout, outboxRepo, pub, metrics, appLogger, time.Second),
 		notifyWorker: database.NewOutboxWorker(service.NotificationOutboxService, outboxRepo, pub, metrics, appLogger, time.Second),
 		confWorker:   worker.NewConfirmationWorker(payoutSvc, 3*time.Second, appLogger),
+		queueWorker:  worker.NewQueueWorker(payoutSvc, queuePoll, appLogger),
 	}, nil
 }
 
 // MaxPayoutAmount is the largest gross withdrawal payout-svc will sign right now (config clamped to the vault).
 func (m *Module) MaxPayoutAmount() decimal.Decimal { return m.limits.Current().MaxPerPayout }
+
+// ScreenAddress tells whether the sanctions oracle lists address; always false while SANCTIONS_ORACLE_ADDRESS is empty.
+func (m *Module) ScreenAddress(ctx context.Context, address string) (bool, error) {
+	return m.payoutSvc.ScreenAddress(ctx, address)
+}
+
+// VaultAvailable is the USDT the vault can still pay.
+func (m *Module) VaultAvailable(ctx context.Context) (decimal.Decimal, error) {
+	return m.payoutSvc.VaultAvailable(ctx)
+}
 
 // CheckRefund tells whether an admin may refund a withdrawal in review; see service.PayoutService.
 func (m *Module) CheckRefund(ctx context.Context, withdrawalID uuid.UUID) (contracts.ChainCheck, error) {
@@ -277,7 +300,7 @@ func (m *Module) ServerConfig() app.Config {
 }
 
 func (m *Module) Mount(e *echo.Echo) {
-	http.SetupRoutes(e, m.payoutSvc, m.cfg.Blockchain.Mode, m.log, m.jwtManager, useraccess.Callers(m.pool))
+	http.SetupRoutes(e, m.payoutSvc, m.cfg.Blockchain.Mode, m.cfg.LedgerToken, m.log, m.jwtManager, useraccess.Callers(m.pool))
 	e.GET("/metrics", m.metrics.Handler)
 }
 
@@ -295,16 +318,18 @@ func (m *Module) Start(ctx context.Context) error {
 	m.outboxWorker.Start(ctx)
 	m.notifyWorker.Start(ctx)
 	m.confWorker.Start(ctx)
+	m.queueWorker.Start(ctx)
 	m.limits.Start(ctx, vaultLimitsRefresh)
 	return nil
 }
 
-// Stop takes no new withdrawals, lets confirmations and the outbox finish their batch, then closes the bus.
+// Stop takes no new withdrawals, lets the queued payout being sent, confirmations and the outbox finish their batch, then closes the bus.
 func (m *Module) Stop(context.Context) error {
 	if m.stopConsume != nil {
 		m.stopConsume()
 	}
 	m.limits.Stop()
+	m.queueWorker.Stop()
 	m.confWorker.Stop()
 	m.outboxWorker.Stop()
 	m.notifyWorker.Stop()

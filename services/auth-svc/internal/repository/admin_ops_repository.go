@@ -15,7 +15,7 @@ import (
 
 // Rows are locked FOR NO KEY UPDATE (except LockMembers) so foreign key checks from other transactions never deadlock with them.
 const (
-	queryTenantColumns = `id, code, name, status, sso_issuer, sso_client_id, sso_client_secret_enc, created_at, updated_at, sessions_revoked_at`
+	queryTenantColumns = `id, code, name, status, sso_issuer, sso_client_id, sso_client_secret_enc, created_at, updated_at, sessions_revoked_at, billing_email`
 
 	queryAdminAccount = `
 		SELECT a.id, a.email, COALESCE(a.name, ''), a.role, a.status, a.all_tenants,
@@ -84,9 +84,9 @@ func (r *AdminOpsRepository) FindTenant(ctx context.Context, id uuid.UUID, lock 
 func (r *AdminOpsRepository) UpdateTenant(ctx context.Context, t *entity.Tenant) error {
 	return r.db(ctx).QueryRow(ctx, `
 		UPDATE tenants SET name = $2, status = $3, sso_issuer = $4, sso_client_id = $5, sso_client_secret_enc = $6,
-			sessions_revoked_at = $7, updated_at = NOW()
+			sessions_revoked_at = $7, billing_email = $8, updated_at = NOW()
 		WHERE id = $1 RETURNING updated_at`,
-		t.ID, t.Name, t.Status, t.SsoIssuer, t.SsoClientID, t.SsoClientSecretEnc, t.SessionsRevokedAt).Scan(&t.UpdatedAt)
+		t.ID, t.Name, t.Status, t.SsoIssuer, t.SsoClientID, t.SsoClientSecretEnc, t.SessionsRevokedAt, t.BillingEmail).Scan(&t.UpdatedAt)
 }
 
 // HasMembers is only reliable while the tenant is held with LockMembers.

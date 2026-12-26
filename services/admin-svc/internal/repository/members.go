@@ -8,11 +8,12 @@ import (
 
 // memberColumns aggregates only the members already chosen in the page CTE.
 var memberColumns = `
-SELECT tu.id, tu.tenant_id, t.code, u.id, ` + memberName("tu") + `, u.email, tu.role, tu.status, tu.referral_code,
+SELECT tu.id, tu.tenant_id, t.code, u.id, ` + memberName("tu") + `, ` + memberEmail("tu", "u") + `, tu.role, tu.status, tu.referral_code,
        tu.parent_tenant_user_id, ` + memberName("ptu") + `, tu.linked_at, tu.created_at,
        COALESCE(acc.numbers, '{}'), COALESCE(tr.trades, 0), COALESCE(tr.lots, 0), COALESCE(tr.month_lots, 0), COALESCE(tr.rebate, 0),
        COALESCE(cm.commission, 0), COALESCE(wa.available_balance, 0), COALESCE(wa.pending_balance, 0),
-       COALESCE(wa.total_withdrawn, 0), tr.last_at, wa.status, wa.frozen_reason
+       COALESCE(wa.total_withdrawn, 0), tr.last_at, wa.status, wa.frozen_reason,
+       COALESCE(wa.held_balance, 0), tu.status_reason
 FROM page p
 JOIN tenant_users tu ON tu.id = p.id
 JOIN tenants t ON t.id = tu.tenant_id
@@ -43,7 +44,7 @@ func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64
 	if f.Status != "" {
 		w.add("tu.status = %s", f.Status)
 	}
-	w.search(f.Search, memberName("tu"), "u.email", "tu.referral_code",
+	w.search(f.Search, memberName("tu"), memberEmail("tu", "u"), "tu.referral_code",
 		"(SELECT STRING_AGG(account_number, ' ') FROM trading_accounts ta2 WHERE ta2.tenant_user_id = tu.id)")
 	base := " FROM tenant_users tu JOIN users u ON u.id = tu.user_id JOIN tenants t ON t.id = tu.tenant_id " + w.sql()
 	var total int64
@@ -62,7 +63,7 @@ func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64
 			&m.Status, &m.ReferralCode, &m.ParentTenantUserID, &m.ParentName, &m.LinkedAt, &m.CreatedAt,
 			&m.Accounts, &m.Trades, &m.Lots, &m.MonthLots, &m.RebateUSD, &m.CommissionUSD,
 			&m.AvailableBalance, &m.PendingBalance, &m.TotalWithdrawn, &m.LastTradeAt,
-			&m.WalletStatus, &m.FrozenReason)
+			&m.WalletStatus, &m.FrozenReason, &m.HeldBalance, &m.StatusReason)
 		return m, err
 	})
 	return list, total, err

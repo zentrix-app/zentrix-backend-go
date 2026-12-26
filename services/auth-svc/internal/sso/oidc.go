@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/netguard"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/netguard"
 	"golang.org/x/oauth2"
 )
 

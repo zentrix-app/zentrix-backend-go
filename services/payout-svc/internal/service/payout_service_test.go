@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -33,6 +34,22 @@ type mockChainClient struct {
 	vaultPaid    bool
 	vaultAsOf    time.Time
 	vaultErr     error
+	sanctioned   bool
+	screenErr    error
+}
+
+func (m *mockChainClient) VaultPaused(context.Context) (bool, error) { return false, nil }
+
+func (m *mockChainClient) VaultAvailable(context.Context) (decimal.Decimal, error) {
+	return decimal.NewFromInt(1_000_000), nil
+}
+
+func (m *mockChainClient) VaultDailyRemaining(context.Context) (decimal.Decimal, error) {
+	return decimal.NewFromInt(1_000_000), nil
+}
+
+func (m *mockChainClient) IsSanctioned(context.Context, common.Address) (bool, error) {
+	return m.sanctioned, m.screenErr
 }
 
 func (m *mockChainClient) SignTransfer(ctx context.Context, toAddress string, amount decimal.Decimal) (*blockchain.SignedTx, error) {
@@ -238,7 +255,7 @@ func TestPayoutService_ProcessWithdrawalRequest_SignError(t *testing.T) {
 	repo := testutil.NewMockPayoutRepository()
 	chain := &mockChainClient{
 		signFn: func(ctx context.Context, toAddress string, amount decimal.Decimal) (*blockchain.SignedTx, error) {
-			return nil, errors.New("kms unavailable")
+			return nil, fmt.Errorf("%w: bad split", blockchain.ErrUnpayable)
 		},
 	}
 	outbox := &mockOutboxRepository{}

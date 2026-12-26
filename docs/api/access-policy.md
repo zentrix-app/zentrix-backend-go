@@ -49,6 +49,18 @@ Cần `Bearer EMAIL_SERVICE_TOKEN`. Nginx trả `404` cho mọi request đến t
 | --- | --- | --- | --- |
 | GET | `/api/v1/notifications/service/templates/:key` | SERVICE | Mẫu email mã đăng nhập |
 | POST | `/api/v1/notifications/service/logs` | SERVICE | Báo kết quả gửi |
+| GET | `/api/v1/payouts/service/ledger` | SERVICE | Sổ lệnh đã ký cho vault-watchdog; dùng `Bearer PAYOUT_LEDGER_TOKEN` |
+
+## Hệ thống của sàn (khóa API)
+
+Cần `Bearer zx_live_...`, khóa do quản trị cấp cao tạo. Chỉ đọc, và chỉ dữ liệu của sàn sở hữu khóa. Khóa đã thu hồi hoặc token đăng nhập: `401`. Khóa thiếu quyền, hoặc sàn đang bị khóa: `403`. Quá 120 lần/phút mỗi khóa: `429` kèm `Retry-After`.
+
+| Method | Path | Quyền | Ghi chú |
+| --- | --- | --- | --- |
+| GET | `/api/v1/partner/trades` | PARTNER_KEY | Lệnh; cần `trades:read` |
+| GET | `/api/v1/partner/members` | PARTNER_KEY | Thành viên; cần `members:read` |
+| GET | `/api/v1/partner/commissions` | PARTNER_KEY | Hoa hồng; cần `commissions:read` |
+| GET | `/api/v1/partner/withdrawals` | PARTNER_KEY | Lệnh rút; cần `withdrawals:read` |
 
 ## Chỉ thành viên (F0, F1, F2)
 
@@ -59,10 +71,22 @@ Admin bị từ chối `403`. Thành viên chỉ thao tác trên dữ liệu c�
 | GET | `/api/v1/auth/me` | MEMBER | Hồ sơ của mình |
 | POST | `/api/v1/wallet/payout-wallets` | MEMBER | Đăng ký ví nhận tiền |
 | POST | `/api/v1/wallet/payout-wallets/verify-otp` | MEMBER | Xác nhận ví bằng OTP |
+| GET | `/api/v1/wallet/ledger` | MEMBER | Lịch sử số dư của mình |
+| POST | `/api/v1/wallet/withdrawals/:id/cancel` | MEMBER | Hủy lệnh rút đang chờ duyệt của mình |
+| DELETE | `/api/v1/wallet/payout-wallets/:id` | MEMBER | Xóa ví nhận tiền của mình |
 | PATCH | `/api/v1/notifications/:id/read` | MEMBER | Đánh dấu đã đọc |
 | POST | `/api/v1/notifications/read-all` | MEMBER | Đánh dấu đọc hết |
+| GET | `/api/v1/notifications/preferences` | MEMBER | Xem lựa chọn nhận email |
+| PUT | `/api/v1/notifications/preferences` | MEMBER | Bật, tắt email thông báo; thông báo bảo mật luôn gửi |
 | POST | `/api/v1/ai/cashflow/briefing` | MEMBER | Tóm tắt dòng tiền |
 | POST | `/api/v1/ai/cashflow/chat` | MEMBER | Hỏi đáp dòng tiền |
+| GET | `/api/v1/kyc` | MEMBER | Trạng thái KYC của mình |
+| POST | `/api/v1/kyc` | MEMBER | Gửi hồ sơ KYC |
+| GET | `/api/v1/support/tickets` | MEMBER | Yêu cầu hỗ trợ của mình |
+| POST | `/api/v1/support/tickets` | MEMBER | Tạo yêu cầu hỗ trợ |
+| GET | `/api/v1/support/tickets/:id` | MEMBER | Một yêu cầu của mình |
+| POST | `/api/v1/support/tickets/:id/messages` | MEMBER | Nhắn thêm |
+| POST | `/api/v1/support/tickets/:id/close` | MEMBER | Đóng yêu cầu |
 
 ## Thành viên hoặc quản trị cấp cao
 
@@ -110,6 +134,8 @@ Thành viên chỉ thấy dữ liệu của mình (F0 và F1 thấy thêm tuyế
 
 Vận hành viên và quản trị cấp cao, trong phạm vi sàn được giao. Thành viên bị từ chối `403`.
 
+Tài khoản của sàn (`TENANT`) chỉ đọc dữ liệu của sàn mình và chỉ gọi được các API liệt kê trong `pkg/core/adminaccess/tenant.go`; mọi API khác trả `403`, kể cả API mới thêm.
+
 | Method | Path | Quyền | Ghi chú |
 | --- | --- | --- | --- |
 | GET | `/api/v1/admin/tenants` | ADMIN | Danh sách sàn |
@@ -123,23 +149,41 @@ Vận hành viên và quản trị cấp cao, trong phạm vi sàn được giao
 | GET | `/api/v1/admin/analytics` | ADMIN | Thống kê |
 | GET | `/api/v1/admin/agents` | ADMIN | Đại lý |
 | GET | `/api/v1/admin/activity` | ADMIN | Hoạt động |
+| GET | `/api/v1/admin/settlements` | ADMIN | Kỳ thanh toán của sàn |
+| GET | `/api/v1/admin/receivables` | ADMIN | Sàn còn phải trả |
+| GET | `/api/v1/admin/reconciliation` | ADMIN | Đối chiếu sao kê |
+| GET | `/api/v1/admin/ingest-failures` | ADMIN | Dữ liệu sàn bị từ chối |
+| GET | `/api/v1/admin/notices` | ADMIN | Cảnh báo đang có |
 | GET | `/api/v1/admin/audit-logs` | ADMIN | Nhật ký |
 | GET | `/api/v1/admin/plans` | ADMIN | Gói dịch vụ |
 | GET | `/api/v1/admin/subscriptions` | ADMIN | Thuê bao |
 | GET | `/api/v1/admin/usage` | ADMIN | Mức dùng |
 | GET | `/api/v1/admin/invoices` | ADMIN | Hóa đơn |
 | GET | `/api/v1/admin/invoices/:id` | ADMIN | Một hóa đơn |
+| GET | `/api/v1/admin/kyc` | ADMIN | Hồ sơ KYC, không có số giấy tờ |
+| GET | `/api/v1/admin/kyc/:tenantUserId` | ADMIN | Xem hồ sơ KYC; mỗi lần xem đều ghi nhật ký |
+| GET | `/api/v1/admin/kyc/:tenantUserId/documents/:kind` | ADMIN | Xem ảnh giấy tờ; mỗi lần xem đều ghi nhật ký |
+| POST | `/api/v1/admin/kyc/:tenantUserId/approve` | ADMIN | Duyệt KYC |
+| POST | `/api/v1/admin/kyc/:tenantUserId/reject` | ADMIN | Từ chối KYC |
+| GET | `/api/v1/admin/support/tickets` | ADMIN | Yêu cầu hỗ trợ |
+| GET | `/api/v1/admin/support/tickets/:id` | ADMIN | Một yêu cầu |
+| POST | `/api/v1/admin/support/tickets/:id/messages` | ADMIN | Trả lời thành viên |
+| POST | `/api/v1/admin/support/tickets/:id/close` | ADMIN | Đóng yêu cầu |
 | GET | `/api/v1/admin/feature-flags` | ADMIN | Cờ tính năng |
 | GET | `/api/v1/auth/admin/me` | ADMIN | Hồ sơ admin |
 | POST | `/api/v1/auth/admin/me/password` | ADMIN | Đổi mật khẩu của mình |
 | GET | `/api/v1/auth/admin/tenants/:id/connection` | ADMIN | Kết nối sàn, không trả khóa bí mật |
+| POST | `/api/v1/wallet/members/:tenantId/:tenantUserId/suspend` | ADMIN | Tạm khóa thành viên, vẫn nhận hoa hồng |
+| POST | `/api/v1/wallet/members/:tenantId/:tenantUserId/activate` | ADMIN | Mở khóa thành viên |
 | POST | `/api/v1/wallet/accounts/:tenantId/:tenantUserId/freeze` | ADMIN | Khóa ví |
 | POST | `/api/v1/wallet/accounts/:tenantId/:tenantUserId/unfreeze` | ADMIN | Mở khóa ví |
 | GET | `/api/v1/wallet/accounts/:tenantId/:tenantUserId/ledger` | ADMIN | Sổ cái |
-| POST | `/api/v1/wallet/withdrawals/:id/approve` | ADMIN | Duyệt lệnh rút |
+| POST | `/api/v1/wallet/withdrawals/:id/approve` | ADMIN | Duyệt lệnh rút; trên `OPERATOR_APPROVAL_MAX` cần cấp cao |
 | POST | `/api/v1/wallet/withdrawals/:id/reject` | ADMIN | Từ chối lệnh rút |
 | POST | `/api/v1/wallet/withdrawals/:id/confirm` | ADMIN | Chốt đã trả; bỏ qua kiểm tra blockchain cần cấp cao |
 | POST | `/api/v1/wallet/withdrawals/:id/fail` | ADMIN | Hoàn tiền; bỏ qua kiểm tra blockchain cần cấp cao |
+| POST | `/api/v1/wallet/ingest-failures/:id/retry` | ADMIN | Chạy lại dữ liệu bị từ chối |
+| POST | `/api/v1/wallet/ingest-failures/:id/ignore` | ADMIN | Bỏ qua dữ liệu bị từ chối, cần lý do |
 | GET | `/api/v1/payouts/hot-wallet/balance` | ADMIN | Chỉ admin thấy mọi sàn |
 | POST | `/api/v1/notifications/preview` | ADMIN | Xem trước mẫu |
 
@@ -149,6 +193,7 @@ Mọi thay đổi đều ghi nhật ký.
 
 | Method | Path | Quyền | Ghi chú |
 | --- | --- | --- | --- |
+| GET | `/api/v1/admin/solvency` | SUPER_ADMIN | Vault so với số phải trả |
 | POST | `/api/v1/admin/plans` | SUPER_ADMIN | Tạo gói |
 | PATCH | `/api/v1/admin/plans/:id` | SUPER_ADMIN | Sửa gói |
 | DELETE | `/api/v1/admin/plans/:id` | SUPER_ADMIN | Xóa gói |
@@ -182,9 +227,26 @@ Mọi thay đổi đều ghi nhật ký.
 | POST | `/api/v1/auth/admin/admins/:id/reset-credentials` | SUPER_ADMIN | Đặt lại mật khẩu và 2FA |
 | POST | `/api/v1/wallet/trades/ingest` | SUPER_ADMIN | Nhập lệnh |
 | POST | `/api/v1/wallet/trades/clawback` | SUPER_ADMIN | Nhập thu hồi |
+| POST | `/api/v1/wallet/settlements` | SUPER_ADMIN | Tạo kỳ thanh toán của sàn |
+| POST | `/api/v1/wallet/settlements/:id/payments` | SUPER_ADMIN | Ghi nhận sàn trả tiền; trả đủ thì mở khóa hoa hồng |
+| POST | `/api/v1/wallet/settlements/:id/release` | SUPER_ADMIN | Mở khóa hoa hồng khi số phải trả đã giảm |
+| DELETE | `/api/v1/wallet/settlements/:id` | SUPER_ADMIN | Xóa kỳ chưa nhận tiền |
 | POST | `/api/v1/wallet/tree/f0` | SUPER_ADMIN | Gán F0 |
+| POST | `/api/v1/wallet/tree/move-branch` | SUPER_ADMIN | Chuyển mọi F2 của một F1 sang F1 khác |
+| POST | `/api/v1/wallet/tree/replace-f0` | SUPER_ADMIN | Thay F0 của sàn |
 | POST | `/api/v1/wallet/accounts/:tenantId/:tenantUserId/adjust` | SUPER_ADMIN | Điều chỉnh số dư |
 | POST | `/api/v1/notifications/test-send` | SUPER_ADMIN | Gửi thử thông báo |
+| GET | `/api/v1/admin/partner/:tenantId/keys` | SUPER_ADMIN | Khóa API của sàn |
+| POST | `/api/v1/admin/partner/:tenantId/keys` | SUPER_ADMIN | Tạo khóa; khóa chỉ hiện một lần |
+| DELETE | `/api/v1/admin/partner/:tenantId/keys/:id` | SUPER_ADMIN | Thu hồi khóa |
+| GET | `/api/v1/admin/partner/:tenantId/webhooks` | SUPER_ADMIN | Webhook của sàn |
+| POST | `/api/v1/admin/partner/:tenantId/webhooks` | SUPER_ADMIN | Thêm webhook; khóa ký chỉ hiện một lần |
+| PATCH | `/api/v1/admin/partner/:tenantId/webhooks/:id` | SUPER_ADMIN | Sửa, bật tắt webhook |
+| DELETE | `/api/v1/admin/partner/:tenantId/webhooks/:id` | SUPER_ADMIN | Xóa webhook |
+| POST | `/api/v1/admin/partner/:tenantId/webhooks/:id/rotate-secret` | SUPER_ADMIN | Đổi khóa ký |
+| POST | `/api/v1/admin/partner/:tenantId/webhooks/:id/test` | SUPER_ADMIN | Gửi thử |
+| GET | `/api/v1/admin/partner/:tenantId/deliveries` | SUPER_ADMIN | Lịch sử gửi webhook |
+| POST | `/api/v1/admin/partner/:tenantId/deliveries/:id/retry` | SUPER_ADMIN | Gửi lại |
 
 ## Broker (`zentrix-broker`)
 
@@ -194,8 +256,11 @@ Phần này không nằm trong test ở trên vì là repo khác; quyền đư�
 | --- | --- |
 | `GET /api/v1/brokers`, `GET /health` | Công khai |
 | `POST /api/v1/brokers/webhooks/:broker` | Sàn, bằng chữ ký HMAC và thời gian |
-| `POST /api/v1/brokers/:broker/statements/pull`, `GET /api/v1/brokers/:broker/partners` | Mọi admin, trong phạm vi sàn |
+| `POST /api/v1/brokers/:broker/statements/pull`, `GET /api/v1/brokers/:broker/partners` | Quản trị cấp cao và nhân viên vận hành, trong phạm vi sàn |
 | `POST /api/v1/brokers/:broker/statements`, `POST /api/v1/brokers/reports/csv` | Chỉ quản trị cấp cao |
+| `POST /api/v1/brokers/ingest-failures/:id/retry` | Quản trị cấp cao và nhân viên vận hành, trong phạm vi sàn |
+| `GET`, `POST /api/v1/brokers/:broker/submissions` | Mọi admin trong phạm vi sàn, kể cả tài khoản của chính sàn (TENANT) |
+| `POST /api/v1/brokers/submissions/:id/approve`, `/reject` | Chỉ quản trị cấp cao |
 | broker-sim `/sim/*` | Người có `SIM_ADMIN_TOKEN` |
 | broker-sim `GET /statements` | broker-svc, bằng `SIM_STATEMENT_TOKEN` |
 | broker-sim `/authorize`, `/token`, `/jwks`, `/.well-known/*` | Công khai, đăng nhập bằng mã gửi về email |

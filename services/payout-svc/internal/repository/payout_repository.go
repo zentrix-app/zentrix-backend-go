@@ -23,7 +23,7 @@ var (
 
 const payoutColumns = `withdrawal_id, tenant_id, tenant_user_id, recipient_email, to_address,
 	amount, fee, receive_amount, tx_hash, status, broadcast_at, confirmed_block, failure_reason, updated_at, expires_at,
-	COALESCE(vault_address, ''), COALESCE(chain_id, 0)`
+	COALESCE(vault_address, ''), COALESCE(chain_id, 0), queued_since, next_attempt_at, queue_reason`
 
 const (
 	sqlClaimPayout = `
@@ -40,9 +40,9 @@ const (
 		FROM withdrawals WHERE id = $1
 	`
 	sqlSetSigned = `
-		UPDATE payout_transactions SET tx_hash = $2, updated_at = $3, expires_at = $4,
-			vault_address = NULLIF($5, ''), chain_id = NULLIF($6::bigint, 0)
-		WHERE withdrawal_id = $1 AND status = 'SIGNING' AND tx_hash = ''
+		UPDATE payout_transactions SET status = 'SIGNING', tx_hash = $2, broadcast_at = $3, updated_at = $3, expires_at = $4,
+			vault_address = NULLIF($5, ''), chain_id = NULLIF($6::bigint, 0), next_attempt_at = NULL, queue_reason = NULL
+		WHERE withdrawal_id = $1 AND status IN ('SIGNING', 'QUEUED') AND tx_hash = ''
 	`
 	sqlTransition = `
 		UPDATE payout_transactions SET
@@ -50,7 +50,9 @@ const (
 			broadcast_at = COALESCE($4, broadcast_at),
 			confirmed_block = $5,
 			failure_reason = $6,
-			updated_at = $7
+			updated_at = $7,
+			next_attempt_at = NULL,
+			queue_reason = NULL
 		WHERE withdrawal_id = $1 AND status = ANY($2)
 	`
 	// Oldest first; rows checked in this cycle move to the back via Touch.
@@ -69,6 +71,37 @@ const (
 	sqlSumSignedSince = `
 		SELECT COALESCE(SUM(amount), 0) FROM payout_transactions
 		WHERE broadcast_at >= $1 AND tx_hash <> '' AND status <> 'FAILED'
+	`
+	sqlInFlight = `SELECT ` + payoutColumns + ` FROM payout_transactions WHERE status IN ('SIGNING', 'BROADCAST') AND tx_hash <> ''`
+	sqlQueue    = `
+		UPDATE payout_transactions SET status = 'QUEUED', queue_reason = $2, next_attempt_at = $3,
+			queued_since = COALESCE(queued_since, $4), updated_at = $4
+		WHERE withdrawal_id = $1 AND status IN ('SIGNING', 'QUEUED') AND tx_hash = ''
+	`
+	sqlHoldVaultQueue = `
+		UPDATE payout_transactions SET queue_reason = $1, next_attempt_at = $2
+		WHERE status = 'QUEUED' AND queue_reason LIKE 'VAULT\_%'
+	`
+	sqlWakeVaultQueue = `
+		UPDATE payout_transactions SET next_attempt_at = $1
+		WHERE status = 'QUEUED' AND queue_reason LIKE 'VAULT\_%' AND next_attempt_at > $1
+	`
+	sqlQueueDue = ` FROM payout_transactions WHERE status = 'QUEUED' AND (next_attempt_at <= $1 OR queued_since <= $2)`
+	sqlHasDue   = `SELECT EXISTS (SELECT 1` + sqlQueueDue + `)`
+	// No SKIP LOCKED: skipping the oldest row would let a younger one overtake it.
+	sqlNextQueued = `SELECT ` + payoutColumns + sqlQueueDue + ` ORDER BY queued_since, withdrawal_id LIMIT 1 FOR UPDATE`
+	sqlQueueAhead = `
+		SELECT ` + payoutColumns + ` FROM payout_transactions
+		WHERE status = 'QUEUED' AND withdrawal_id <> $1
+		  AND (queue_reason LIKE 'VAULT\_%' OR next_attempt_at <= $2)
+		  AND ($3::timestamptz IS NULL OR (queued_since, withdrawal_id) < ($3, $1))
+		ORDER BY queued_since, withdrawal_id
+		LIMIT 1
+	`
+	sqlSignedSince = `
+		SELECT withdrawal_id, to_address, amount FROM payout_transactions
+		WHERE tx_hash <> '' AND broadcast_at >= $1
+		ORDER BY broadcast_at, withdrawal_id
 	`
 	sqlSignerLock   = `SELECT pg_advisory_lock($1)`
 	sqlSignerUnlock = `SELECT pg_advisory_unlock($1)`
@@ -98,7 +131,7 @@ type PayoutRepository interface {
 	Claim(ctx context.Context, p *entity.TrackedPayout) (*entity.TrackedPayout, error)
 	// Lock returns the payout locked for the rest of the transaction.
 	Lock(ctx context.Context, withdrawalID uuid.UUID) (*entity.TrackedPayout, error)
-	// SetSigned records the signed transfer, its deadline and the vault it was signed for.
+	// SetSigned moves an unsigned payout to SIGNING with its signed transfer, deadline and vault.
 	SetSigned(ctx context.Context, withdrawalID uuid.UUID, tx entity.SignedTransfer, at time.Time) error
 	Transition(ctx context.Context, withdrawalID uuid.UUID, t Transition) error
 	// NextBroadcast locks the oldest payout to check (BROADCAST, or SIGNING with a hash idle since staleBefore); nil when none.
@@ -110,6 +143,22 @@ type PayoutRepository interface {
 	CountActive(ctx context.Context) (int, error)
 	// SumSignedSince totals the gross amount of signed, not FAILED payouts broadcast at or after since.
 	SumSignedSince(ctx context.Context, since time.Time) (decimal.Decimal, error)
+	// InFlight lists signed payouts that the vault may not have paid yet.
+	InFlight(ctx context.Context) ([]*entity.TrackedPayout, error)
+	// Queue parks an unsigned payout until next; queued_since keeps the first time.
+	Queue(ctx context.Context, withdrawalID uuid.UUID, reason string, next, at time.Time) error
+	// HoldVaultQueue gives every payout waiting for the vault the same reason and next attempt, so they stay in order.
+	HoldVaultQueue(ctx context.Context, reason string, next time.Time) error
+	// WakeVaultQueue makes every payout waiting for the vault due at once.
+	WakeVaultQueue(ctx context.Context, at time.Time) error
+	// HasDueQueued reports whether NextQueued would find a payout.
+	HasDueQueued(ctx context.Context, now, expiredBefore time.Time) (bool, error)
+	// NextQueued locks the oldest queued payout that is due or queued since expiredBefore; nil when none.
+	NextQueued(ctx context.Context, now, expiredBefore time.Time) (*entity.TrackedPayout, error)
+	// QueuedAhead is the oldest payout this one must not overtake: older, and waiting for the vault or due by dueBy; nil when none.
+	QueuedAhead(ctx context.Context, p *entity.TrackedPayout, dueBy time.Time) (*entity.TrackedPayout, error)
+	// SignedSince lists every payout signed at or after since, whatever became of it.
+	SignedSince(ctx context.Context, since time.Time) ([]entity.SignedPayout, error)
 	// WithSignerLock runs fn under the cluster-wide signer lock so signing never interleaves across replicas.
 	WithSignerLock(ctx context.Context, fn func(ctx context.Context) error) error
 }
@@ -137,7 +186,8 @@ func scanPayout(row pgx.Row) (*entity.TrackedPayout, error) {
 	var email *string
 	err := row.Scan(&p.WithdrawalID, &p.TenantID, &p.TenantUserID, &email, &p.ToAddress,
 		&p.Amount, &p.Fee, &p.ReceiveAmount, &p.TxHash, &p.Status, &p.BroadcastAt,
-		&p.ConfirmedBlock, &p.FailureReason, &p.UpdatedAt, &p.ExpiresAt, &p.VaultAddress, &p.ChainID)
+		&p.ConfirmedBlock, &p.FailureReason, &p.UpdatedAt, &p.ExpiresAt, &p.VaultAddress, &p.ChainID,
+		&p.QueuedSince, &p.NextAttemptAt, &p.QueueReason)
 	if err != nil {
 		return nil, err
 	}
@@ -173,11 +223,7 @@ func (r *payoutRepository) Transition(ctx context.Context, withdrawalID uuid.UUI
 }
 
 func (r *payoutRepository) NextBroadcast(ctx context.Context, before, staleBefore time.Time) (*entity.TrackedPayout, error) {
-	p, err := scanPayout(r.exec(ctx).QueryRow(ctx, sqlNextBroadcast, before, staleBefore))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	return p, err
+	return optionalPayout(r.exec(ctx).QueryRow(ctx, sqlNextBroadcast, before, staleBefore))
 }
 
 func (r *payoutRepository) Touch(ctx context.Context, withdrawalID uuid.UUID, at time.Time) error {
@@ -216,6 +262,58 @@ func (r *payoutRepository) SumSignedSince(ctx context.Context, since time.Time) 
 	var total decimal.Decimal
 	err := r.exec(ctx).QueryRow(ctx, sqlSumSignedSince, since).Scan(&total)
 	return total, err
+}
+
+func (r *payoutRepository) InFlight(ctx context.Context) ([]*entity.TrackedPayout, error) {
+	rows, err := r.exec(ctx).Query(ctx, sqlInFlight)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*entity.TrackedPayout, error) { return scanPayout(row) })
+}
+
+func (r *payoutRepository) Queue(ctx context.Context, withdrawalID uuid.UUID, reason string, next, at time.Time) error {
+	return r.mustAffect(r.exec(ctx).Exec(ctx, sqlQueue, withdrawalID, reason, next, at))
+}
+
+func (r *payoutRepository) HoldVaultQueue(ctx context.Context, reason string, next time.Time) error {
+	_, err := r.exec(ctx).Exec(ctx, sqlHoldVaultQueue, reason, next)
+	return err
+}
+
+func (r *payoutRepository) WakeVaultQueue(ctx context.Context, at time.Time) error {
+	_, err := r.exec(ctx).Exec(ctx, sqlWakeVaultQueue, at)
+	return err
+}
+
+func (r *payoutRepository) HasDueQueued(ctx context.Context, now, expiredBefore time.Time) (bool, error) {
+	var due bool
+	err := r.exec(ctx).QueryRow(ctx, sqlHasDue, now, expiredBefore).Scan(&due)
+	return due, err
+}
+
+func (r *payoutRepository) NextQueued(ctx context.Context, now, expiredBefore time.Time) (*entity.TrackedPayout, error) {
+	return optionalPayout(r.exec(ctx).QueryRow(ctx, sqlNextQueued, now, expiredBefore))
+}
+
+func (r *payoutRepository) QueuedAhead(ctx context.Context, p *entity.TrackedPayout, dueBy time.Time) (*entity.TrackedPayout, error) {
+	return optionalPayout(r.exec(ctx).QueryRow(ctx, sqlQueueAhead, p.WithdrawalID, dueBy, p.QueuedSince))
+}
+
+func (r *payoutRepository) SignedSince(ctx context.Context, since time.Time) ([]entity.SignedPayout, error) {
+	rows, err := r.exec(ctx).Query(ctx, sqlSignedSince, since)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[entity.SignedPayout])
+}
+
+func optionalPayout(row pgx.Row) (*entity.TrackedPayout, error) {
+	p, err := scanPayout(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return p, err
 }
 
 func (r *payoutRepository) WithSignerLock(ctx context.Context, fn func(ctx context.Context) error) error {

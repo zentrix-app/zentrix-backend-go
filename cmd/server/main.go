@@ -28,7 +28,9 @@ import (
 	adminModule "github.com/zentrix-app/zentrix-backend-go/services/admin-svc/module"
 	aiModule "github.com/zentrix-app/zentrix-backend-go/services/ai-svc/module"
 	authModule "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/module"
+	complianceModule "github.com/zentrix-app/zentrix-backend-go/services/compliance-svc/module"
 	notifModule "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/module"
+	partnerModule "github.com/zentrix-app/zentrix-backend-go/services/partner-svc/module"
 	payoutModule "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/module"
 	walletModule "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/module"
 )
@@ -131,6 +133,7 @@ func main() {
 		walletModule.WithPayoutLimit(payoutMod.MaxPayoutAmount),
 		walletModule.WithRefundCheck(payoutMod.CheckRefund),
 		walletModule.WithPaymentCheck(payoutMod.CheckPayment),
+		walletModule.WithAddressScreen(payoutMod.ScreenAddress),
 	)
 	if err != nil {
 		log.Fatalf("failed to initialize wallet module: %v", err)
@@ -147,6 +150,7 @@ func main() {
 
 	adminMod, err := adminModule.New(
 		adminModule.WithDatabase(sharedPool),
+		adminModule.WithVaultBalance(payoutMod.VaultAvailable),
 		adminModule.WithLogger(appLogger),
 	)
 	if err != nil {
@@ -156,6 +160,25 @@ func main() {
 	aiMod, err := aiModule.New(aiModule.WithDatabase(sharedPool), aiModule.WithLogger(appLogger))
 	if err != nil {
 		log.Fatalf("failed to initialize ai module: %v", err)
+	}
+
+	partnerMod, err := partnerModule.New(
+		partnerModule.WithDatabase(sharedPool),
+		partnerModule.WithSubscriber(sharedBus),
+		partnerModule.WithLogger(appLogger),
+	)
+	if err != nil {
+		log.Fatalf("failed to initialize partner module: %v", err)
+	}
+
+	complianceMod, err := complianceModule.New(
+		complianceModule.WithDatabase(sharedPool),
+		complianceModule.WithPublisher(sharedBus),
+		complianceModule.WithMetrics(sharedMetrics),
+		complianceModule.WithLogger(appLogger),
+	)
+	if err != nil {
+		log.Fatalf("failed to initialize compliance module: %v", err)
 	}
 
 	serverPort := getEnv("PORT", getEnv("SERVER_PORT", "8080"))
@@ -187,8 +210,12 @@ func main() {
 	}
 	monolithMetricsWrapper := newInvariantMetricsModule(sharedPool, sharedMetrics, appLogger)
 	monolithSwaggerPortal := &swaggerPortalModuleWrapper{}
+	businessMetrics, err := newBusinessMetricsModule(sharedPool, sharedMetrics, adminMod.NoticeCounts, payoutMod.VaultAvailable, appLogger)
+	if err != nil {
+		log.Fatalf("failed to register business metrics: %v", err)
+	}
 
-	appLogger.Info("all 6 modules wired successfully, starting server...",
+	appLogger.Info("all 8 modules wired successfully, starting server...",
 		logger.String("addr", cfg.Addr),
 	)
 
@@ -197,13 +224,18 @@ func main() {
 
 	if err := app.Run(ctx, cfg,
 		authMod,
+		// Before walletMod: the bus drops an event nobody subscribed to yet, and wallet's outbox workers publish partner events.
+		partnerMod,
 		walletMod,
 		payoutMod,
 		notifMod,
 		adminMod,
 		aiMod,
+		// After notifMod, for the same reason: its worker publishes member notices.
+		complianceMod,
 		monolithHealthWrapper,
 		monolithMetricsWrapper,
+		businessMetrics,
 		monolithSwaggerPortal,
 	); err != nil {
 		log.Fatalf("server stopped with error: %v", err)
@@ -247,7 +279,7 @@ func (h *healthModuleWrapper) Mount(e *echo.Echo) {
 			"status":   "UP",
 			"database": "UP",
 			"mode":     "monoservice",
-			"modules":  []string{"auth", "wallet", "payout", "notification", "admin", "ai"},
+			"modules":  []string{"auth", "wallet", "payout", "notification", "admin", "ai", "partner", "compliance"},
 			"time":     time.Now().UTC().Format(time.RFC3339),
 		})
 	})

@@ -32,7 +32,13 @@ var (
 	ErrWithdrawalsDisabled     = errors.New("withdrawals are temporarily disabled")
 	ErrMemberSuspended         = errors.New("account is locked: the member, user or tenant is not active")
 	ErrReservedIdempotencyKey  = errors.New("idempotency key prefix is reserved")
+	ErrKYCRequired             = errors.New("an approved identity check is required to withdraw")
+	ErrPayoutWalletCoolingDown = errors.New("payout wallet was added recently and cannot be used yet")
+	ErrAboveOperatorLimit      = errors.New("withdrawal is above what an operator may approve, a super admin must approve it")
 )
+
+// DefaultOperatorApprovalMax is the largest withdrawal an operator may approve when no limit is configured.
+var DefaultOperatorApprovalMax = decimal.NewFromInt(500)
 
 // DefaultMaxWithdrawal is used when no limit is configured; WithPayoutLimit lowers it to what the vault pays.
 var DefaultMaxWithdrawal = decimal.NewFromInt(1000)
@@ -75,6 +81,8 @@ type WithdrawalLimits struct {
 	MaxAmount         decimal.Decimal `json:"max_amount"`
 	ApprovalThreshold decimal.Decimal `json:"approval_threshold"` // 0 = no manual approval
 	Fee               decimal.Decimal `json:"fee"`
+	// OperatorApprovalMax is shown to admins only.
+	OperatorApprovalMax decimal.Decimal `json:"-"`
 }
 
 type (
@@ -92,6 +100,8 @@ type WalletService interface {
 	GetWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error)
 	ListWithdrawals(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]entity.Withdrawal, int64, error)
 	RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error)
+	// CancelWithdrawal refunds the member's own withdrawal while no admin has approved it.
+	CancelWithdrawal(ctx context.Context, withdrawalID, tenantID, tenantUserID uuid.UUID) (*entity.Withdrawal, error)
 	ConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error)
 	FailWithdrawal(ctx context.Context, withdrawalID uuid.UUID, reason string) (*entity.Withdrawal, error)
 	BroadcastWithdrawal(ctx context.Context, withdrawalID uuid.UUID, txHash *string) error
@@ -141,7 +151,12 @@ func WithApprovalThreshold(threshold decimal.Decimal) WalletOption {
 	return func(s *walletService) { s.approvalThreshold = threshold }
 }
 
-// WithFlags enforces feature flags; without it every flag counts as on.
+// WithOperatorApprovalMax caps what an operator may approve; a super admin has no cap.
+func WithOperatorApprovalMax(max decimal.Decimal) WalletOption {
+	return func(s *walletService) { s.operatorApprovalMax = max }
+}
+
+// WithFlags enforces feature flags; without it withdrawals are open and no identity check is asked for.
 func WithFlags(flags FlagFunc) WalletOption {
 	return func(s *walletService) { s.flags = flags }
 }
@@ -180,6 +195,9 @@ type walletService struct {
 	approvalThreshold decimal.Decimal
 	flags             FlagFunc
 	audit             AuditFunc
+	notifier          *Notifier
+
+	operatorApprovalMax decimal.Decimal
 
 	txManager      repository.TransactionManager
 	walletRepo     repository.WalletRepository
@@ -215,6 +233,9 @@ func NewWalletService(
 		userRepo:       userRepo,
 		publisher:      publisher,
 		outboxRepo:     outboxRepo,
+		notifier:       NewNotifier(outboxRepo),
+
+		operatorApprovalMax: DefaultOperatorApprovalMax,
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -233,6 +254,8 @@ func (s *walletService) WithdrawalLimits() WithdrawalLimits {
 		MaxAmount:         maxAmount,
 		ApprovalThreshold: s.approvalThreshold,
 		Fee:               entity.DefaultWithdrawalFee,
+
+		OperatorApprovalMax: s.operatorApprovalMax,
 	}
 }
 
@@ -265,6 +288,36 @@ func (s *walletService) checkPayoutAllowed(ctx context.Context, tenantID uuid.UU
 	return nil
 }
 
+// checkMayPay refuses a member without the identity check the tenant asks for, an address still in its waiting period, and
+// a wallet that is frozen or in debt after a clawback.
+func (s *walletService) checkMayPay(ctx context.Context, wallet *entity.WalletAccount, payout *entity.UserWallet) error {
+	if s.flags != nil {
+		required, err := s.flags(ctx, featureflag.KYCRequired, wallet.TenantID)
+		if err != nil {
+			return err
+		}
+		if required {
+			approved, err := s.withdrawalRepo.KYCApproved(ctx, wallet.TenantUserID)
+			if err != nil {
+				return fmt.Errorf("read identity check: %w", err)
+			}
+			if !approved {
+				return ErrKYCRequired
+			}
+		}
+	}
+	if payout.UsableAt != nil && time.Now().Before(*payout.UsableAt) {
+		return ErrPayoutWalletCoolingDown
+	}
+	if wallet.Status == entity.WalletStatusFrozen {
+		return repository.ErrWalletFrozen
+	}
+	if wallet.AvailableBalance.IsNegative() {
+		return repository.ErrNegativeBalanceBlock
+	}
+	return nil
+}
+
 func (s *walletService) GetWallet(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.WalletAccount, error) {
 	return s.walletRepo.GetOrCreate(ctx, tenantID, tenantUserID, contracts.CurrencyUSD)
 }
@@ -293,23 +346,48 @@ func (s *walletService) checkMemberActive(ctx context.Context, tenantUserID uuid
 	return nil
 }
 
-func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error) {
+func (cmd RequestWithdrawalCommand) validate() error {
 	if cmd.Amount.LessThan(entity.DefaultMinWithdrawal) {
-		return nil, ErrInvalidWithdrawalAmount
+		return ErrInvalidWithdrawalAmount
 	}
 	// The ledger stores 6 dp; more precision would make the chain pay a different amount than debited.
 	if !cmd.Amount.Equal(cmd.Amount.Truncate(withdrawalAmountDecimalPlaces)) {
-		return nil, ErrWithdrawalPrecision
+		return ErrWithdrawalPrecision
 	}
 	if cmd.IdempotencyKey == "" || len(cmd.IdempotencyKey) > maxIdempotencyKey {
-		return nil, ErrInvalidIdempotencyKey
-	}
-	if cmd.Source == "" {
-		cmd.Source = entity.WithdrawalSourceManual
+		return ErrInvalidIdempotencyKey
 	}
 	// Otherwise anyone in the tenant could take another user's daily auto key.
 	if cmd.Source != entity.WithdrawalSourceAuto && strings.HasPrefix(cmd.IdempotencyKey, autoWithdrawKeyPrefix) {
-		return nil, ErrReservedIdempotencyKey
+		return ErrReservedIdempotencyKey
+	}
+	return nil
+}
+
+// requestedPayoutWallet returns the member's own verified address the request names.
+func (s *walletService) requestedPayoutWallet(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.UserWallet, error) {
+	payout, err := s.userWalletRepo.FindByID(ctx, cmd.UserWalletID)
+	if errors.Is(err, repository.ErrWalletNotFound) {
+		return nil, ErrPayoutWalletNotActive
+	}
+	if err != nil {
+		return nil, err
+	}
+	if payout.TenantID != cmd.TenantID || payout.TenantUserID != cmd.TenantUserID || payout.Status != entity.UserWalletStatusActive {
+		return nil, ErrPayoutWalletNotActive
+	}
+	if cmd.WalletAddress != "" && !strings.EqualFold(cmd.WalletAddress, payout.WalletAddress) {
+		return nil, ErrPayoutWalletNotActive
+	}
+	return payout, nil
+}
+
+func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdrawalCommand) (*entity.Withdrawal, error) {
+	if cmd.Source == "" {
+		cmd.Source = entity.WithdrawalSourceManual
+	}
+	if err := cmd.validate(); err != nil {
+		return nil, err
 	}
 
 	var withdrawal *entity.Withdrawal
@@ -344,28 +422,13 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return err
 		}
 
-		payout, err := s.userWalletRepo.FindByID(txCtx, cmd.UserWalletID)
-		if errors.Is(err, repository.ErrWalletNotFound) {
-			return ErrPayoutWalletNotActive
-		}
+		payout, err := s.requestedPayoutWallet(txCtx, cmd)
 		if err != nil {
 			return err
 		}
-		if payout.TenantID != cmd.TenantID || payout.TenantUserID != cmd.TenantUserID || payout.Status != entity.UserWalletStatusActive {
-			return ErrPayoutWalletNotActive
+		if err := s.checkMayPay(txCtx, wallet, payout); err != nil {
+			return err
 		}
-		if cmd.WalletAddress != "" && !strings.EqualFold(cmd.WalletAddress, payout.WalletAddress) {
-			return ErrPayoutWalletNotActive
-		}
-
-		if wallet.Status == entity.WalletStatusFrozen {
-			return repository.ErrWalletFrozen
-		}
-
-		if wallet.AvailableBalance.IsNegative() {
-			return repository.ErrNegativeBalanceBlock
-		}
-
 		if wallet.AvailableBalance.LessThan(cmd.Amount) {
 			return repository.ErrInsufficientBalance
 		}
@@ -382,13 +445,8 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 			return err
 		}
 
-		updatedWallet, err := s.walletRepo.AdjustBalances(
-			txCtx,
-			wallet.ID,
-			cmd.Amount.Neg(),
-			cmd.Amount,
-			decimal.Zero,
-		)
+		delta := balanceDelta{available: cmd.Amount.Neg(), pending: cmd.Amount}
+		updatedWallet, err := s.walletRepo.AdjustBalances(txCtx, wallet.ID, delta.available, delta.pending, decimal.Zero)
 		if err != nil {
 			return err
 		}
@@ -422,21 +480,8 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 		}
 		created = true
 
-		ledger := &entity.WalletLedger{
-			ID:              uuid.New(),
-			TenantID:        cmd.TenantID,
-			WalletAccountID: wallet.ID,
-			Type:            entity.LedgerTypeWithdrawHold,
-			Amount:          cmd.Amount,
-			AvailableBefore: wallet.AvailableBalance,
-			AvailableAfter:  updatedWallet.AvailableBalance,
-			PendingBefore:   wallet.PendingBalance,
-			PendingAfter:    updatedWallet.PendingBalance,
-			ReferenceType:   entity.LedgerRefWithdrawal,
-			ReferenceID:     withdrawal.ID,
-			CreatedAt:       time.Now().UTC(),
-		}
-		if err := s.walletRepo.CreateLedger(txCtx, ledger); err != nil {
+		if err := s.walletRepo.CreateLedger(txCtx,
+			newLedger(updatedWallet, entity.LedgerTypeWithdrawHold, cmd.Amount, delta, entity.LedgerRefWithdrawal, withdrawal.ID)); err != nil {
 			return err
 		}
 
@@ -459,25 +504,7 @@ func (s *walletService) RequestWithdrawal(ctx context.Context, cmd RequestWithdr
 
 // enqueuePayout hands a PENDING withdrawal to payout-svc; it commits with the caller's transaction.
 func (s *walletService) enqueuePayout(ctx context.Context, w *entity.Withdrawal) error {
-	if s.outboxRepo == nil {
-		return nil
-	}
-	payload, err := s.payoutRequest(ctx, w)
-	if err != nil {
-		return err
-	}
-	if err := s.outboxRepo.Save(ctx, nil, &database.OutboxMessage{
-		ID:        uuid.New(),
-		Service:   contracts.ServiceWallet,
-		Topic:     contracts.TopicWithdrawalsRequested,
-		Key:       w.TenantUserID.String(),
-		Payload:   payload,
-		Status:    database.OutboxStatusPending,
-		CreatedAt: time.Now().UTC(),
-	}); err != nil {
-		return fmt.Errorf("failed to save withdrawal outbox message: %w", err)
-	}
-	return nil
+	return saveOutbox(ctx, s.outboxRepo, contracts.ServiceWallet, contracts.TopicWithdrawalsRequested, w.TenantUserID.String(), s.payoutRequest(ctx, w))
 }
 
 // publishPayoutWithoutOutbox publishes directly only when no outbox is configured (e.g. mock test environment).
@@ -485,21 +512,25 @@ func (s *walletService) publishPayoutWithoutOutbox(ctx context.Context, w *entit
 	if s.outboxRepo != nil || s.publisher == nil {
 		return
 	}
-	if payload, err := s.payoutRequest(ctx, w); err == nil {
+	if payload, err := json.Marshal(s.payoutRequest(ctx, w)); err == nil {
 		_ = s.publisher.Publish(ctx, contracts.TopicWithdrawalsRequested, w.TenantUserID.String(), payload)
 	}
 }
 
-func (s *walletService) payoutRequest(ctx context.Context, w *entity.Withdrawal) ([]byte, error) {
+func (s *walletService) payoutRequest(ctx context.Context, w *entity.Withdrawal) contracts.WithdrawalRequestEvent {
 	var recipientEmail string
 	if s.tenantUserRepo != nil && s.userRepo != nil {
 		if tu, err := s.tenantUserRepo.FindByID(ctx, w.TenantUserID); err == nil && tu != nil {
 			if u, err := s.userRepo.FindByID(ctx, tu.UserID); err == nil && u != nil {
 				recipientEmail = u.Email
 			}
+			// The broker reports a newer address for this membership; users.email stays the shared sign-in identity.
+			if tu.ContactEmail != "" {
+				recipientEmail = tu.ContactEmail
+			}
 		}
 	}
-	return json.Marshal(contracts.WithdrawalRequestEvent{
+	return contracts.WithdrawalRequestEvent{
 		WithdrawalID:   w.ID,
 		TenantID:       w.TenantID,
 		TenantUserID:   w.TenantUserID,
@@ -510,16 +541,12 @@ func (s *walletService) payoutRequest(ctx context.Context, w *entity.Withdrawal)
 		ReceiveAmount:  w.ReceiveAmount,
 		Network:        w.Network,
 		IdempotencyKey: w.IdempotencyKey,
-	})
+	}
 }
 
 // alertPendingApproval uses the same admin alert as payout-svc's NEEDS_REVIEW.
 func (s *walletService) alertPendingApproval(ctx context.Context, w *entity.Withdrawal) error {
-	if s.outboxRepo == nil {
-		return nil
-	}
-	now := time.Now().UTC()
-	payload, err := json.Marshal(contracts.NotificationEvent{
+	return saveOutbox(ctx, s.outboxRepo, NotificationOutboxService, NotificationTopic, w.ID.String(), contracts.NotificationEvent{
 		ID:        uuid.NewString(),
 		Channel:   contracts.ChannelAdminAlert,
 		Template:  contracts.TemplateAdminAlert,
@@ -531,23 +558,8 @@ func (s *walletService) alertPendingApproval(ctx context.Context, w *entity.With
 			"reason":         fmt.Sprintf("withdrawal of %s USDT is waiting for approval", w.Amount.StringFixed(withdrawalAmountDecimalPlaces)),
 			"severity":       adminAlertSeverity,
 		},
-		CreatedAt: now.Format(time.RFC3339),
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	})
-	if err != nil {
-		return err
-	}
-	if err := s.outboxRepo.Save(ctx, nil, &database.OutboxMessage{
-		ID:        uuid.New(),
-		Service:   NotificationOutboxService,
-		Topic:     NotificationTopic,
-		Key:       w.ID.String(),
-		Payload:   payload,
-		Status:    database.OutboxStatusPending,
-		CreatedAt: now,
-	}); err != nil {
-		return fmt.Errorf("failed to save approval alert outbox message: %w", err)
-	}
-	return nil
 }
 
 func (s *walletService) ConfirmWithdrawal(ctx context.Context, withdrawalID uuid.UUID, blockNumber int64, txHash string) (*entity.Withdrawal, error) {
@@ -567,6 +579,27 @@ func (s *walletService) FailWithdrawal(ctx context.Context, withdrawalID uuid.UU
 		ledgerType: entity.LedgerTypeWithdrawRefund,
 		refund:     true,
 		reason:     &reason,
+		notice:     contracts.NoticeWithdrawalFailed,
+	})
+}
+
+func (s *walletService) CancelWithdrawal(ctx context.Context, withdrawalID, tenantID, tenantUserID uuid.UUID) (*entity.Withdrawal, error) {
+	w, err := s.withdrawalRepo.FindByID(ctx, withdrawalID)
+	if err != nil {
+		return nil, err
+	}
+	if w.TenantID != tenantID || w.TenantUserID != tenantUserID {
+		return nil, repository.ErrWithdrawalNotFound
+	}
+	reason := entity.FailureCanceledByMember
+	return s.settleWithdrawal(ctx, withdrawalID, withdrawalSettlement{
+		verb:       "cancel",
+		from:       pendingApprovalStatuses,
+		target:     entity.WithdrawalStatusFailed,
+		ledgerType: entity.LedgerTypeWithdrawRefund,
+		refund:     true,
+		reason:     &reason,
+		strict:     true,
 	})
 }
 
@@ -634,6 +667,7 @@ func (s *walletService) AdminFailWithdrawal(ctx context.Context, withdrawalID uu
 		ledgerType:  entity.LedgerTypeWithdrawRefund,
 		refund:      true,
 		reason:      &reason,
+		notice:      contracts.NoticeWithdrawalFailed,
 		reviewedBy:  &adminID,
 		auditAction: "withdrawal.fail",
 		auditExtra:  chain,
@@ -731,7 +765,8 @@ type withdrawalSettlement struct {
 	reviewedBy  *uuid.UUID
 	auditAction string // set for admin settlements
 	auditExtra  map[string]any
-	strict      bool // a repeated call is a conflict instead of a no-op
+	strict      bool                 // a repeated call is a conflict instead of a no-op
+	notice      contracts.NoticeKind // sent to the member after a refund; empty sends none
 }
 
 // settleWithdrawal settles a held withdrawal exactly once: the row lock serializes
@@ -773,12 +808,11 @@ func (s *walletService) settleWithdrawal(ctx context.Context, withdrawalID uuid.
 
 		// Step 3 (confirm): Pending - W, TotalWithdrawn + W
 		// Step 4 (fail):    Pending - W, Available + W (refund)
-		availDelta, withDelta := decimal.Zero, w.Amount
+		delta, withdrawn := balanceDelta{pending: w.Amount.Neg()}, w.Amount
 		if st.refund {
-			availDelta, withDelta = w.Amount, decimal.Zero
+			delta.available, withdrawn = w.Amount, decimal.Zero
 		}
-		pendDelta := w.Amount.Neg()
-		updatedWallet, err := s.walletRepo.AdjustBalances(txCtx, w.WalletAccountID, availDelta, pendDelta, withDelta)
+		updatedWallet, err := s.walletRepo.AdjustBalances(txCtx, w.WalletAccountID, delta.available, delta.pending, withdrawn)
 		if err != nil {
 			return err
 		}
@@ -801,23 +835,12 @@ func (s *walletService) settleWithdrawal(ctx context.Context, withdrawalID uuid.
 		}
 		w.CompletedAt = &now
 
-		// Before-balances derive from the UPDATE result so interleaved credits can't skew them.
-		ledger := &entity.WalletLedger{
-			ID:              uuid.New(),
-			TenantID:        w.TenantID,
-			WalletAccountID: w.WalletAccountID,
-			Type:            st.ledgerType,
-			Amount:          w.Amount,
-			AvailableBefore: updatedWallet.AvailableBalance.Sub(availDelta),
-			AvailableAfter:  updatedWallet.AvailableBalance,
-			PendingBefore:   updatedWallet.PendingBalance.Sub(pendDelta),
-			PendingAfter:    updatedWallet.PendingBalance,
-			ReferenceType:   entity.LedgerRefWithdrawal,
-			ReferenceID:     w.ID,
-			CreatedAt:       time.Now().UTC(), // after the wallet lock, so rows sort in chain order
-		}
 		withdrawal = w
-		if err := s.walletRepo.CreateLedger(txCtx, ledger); err != nil {
+		if err := s.walletRepo.CreateLedger(txCtx,
+			newLedger(updatedWallet, st.ledgerType, w.Amount, delta, entity.LedgerRefWithdrawal, w.ID)); err != nil {
+			return err
+		}
+		if err := s.announceSettled(txCtx, w, st.notice); err != nil {
 			return err
 		}
 		if st.auditAction == "" || st.reviewedBy == nil {
@@ -834,6 +857,28 @@ func (s *walletService) settleWithdrawal(ctx context.Context, withdrawalID uuid.
 	}
 	s.recordWithdrawal(strings.ToLower(st.target), withdrawal.Amount)
 	return withdrawal, nil
+}
+
+// announceSettled tells the broker about a paid withdrawal, and the member about a refunded one.
+func (s *walletService) announceSettled(ctx context.Context, w *entity.Withdrawal, kind contracts.NoticeKind) error {
+	if w.Status == entity.WithdrawalStatusConfirmed {
+		return s.notifier.Partner(ctx, contracts.PartnerEvent{
+			Type: contracts.PartnerWithdrawalConfirmed, TenantID: w.TenantID,
+			Data: map[string]any{"withdrawal_id": w.ID, "amount": w.Amount, "receive_amount": w.ReceiveAmount, "tx_hash": w.TxHash},
+		})
+	}
+	notice := contracts.MemberNotice{TenantID: w.TenantID, TenantUserID: w.TenantUserID, Kind: kind, Ref: w.ID.String()}
+	switch kind {
+	case contracts.NoticeWithdrawalRejected:
+		notice.Title = "Lệnh rút bị từ chối"
+		notice.Message = fmt.Sprintf("Lệnh rút %s USDT bị từ chối. Lý do: %s. Tiền đã được hoàn vào số dư khả dụng.", moneyText(w.Amount), *w.FailureReason)
+	case contracts.NoticeWithdrawalFailed:
+		notice.Title = "Lệnh rút không thành công"
+		notice.Message = fmt.Sprintf("Lệnh rút %s USDT không chuyển được. Tiền đã được hoàn vào số dư khả dụng, bạn có thể rút lại.", moneyText(w.Amount))
+	default:
+		return nil
+	}
+	return s.notifier.Member(ctx, notice)
 }
 
 func (s *walletService) recordWithdrawal(status string, amount decimal.Decimal) {

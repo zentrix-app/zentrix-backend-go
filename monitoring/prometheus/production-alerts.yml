@@ -141,6 +141,110 @@ groups:
           summary: "Elevated admin login failures / throttling"
           description: "Admin login failures or throttles exceeded threshold in the last 5 minutes."
 
+  # Fed by cmd/server/business_metrics.go every 5 minutes; the kinds are the ones of GET /api/v1/admin/notices.
+  # Quota and overdue invoice warnings stay in the admin UI: they are follow-ups with the broker, not incidents.
+  - name: zentrix-broker-money
+    interval: 1m
+    rules:
+      - alert: BrokerStatementMissingOrFailed
+        expr: zentrix_admin_notices{kind="statement",env!="staging"} > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.tenant }}: no usable statement for yesterday"
+          description: "The daily statement is missing or failed. Pull it again or ask the broker, see /statements in the admin UI."
+
+      - alert: BrokerFeedSilent
+        expr: zentrix_admin_notices{kind="silent",env!="staging"} > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.tenant }}: no trade received for 6 hours on a weekday"
+          description: "Check the webhook secret and the broker connection."
+
+      - alert: IngestFailuresOpen
+        expr: zentrix_admin_notices{kind="ingest",env!="staging"} > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.tenant }}: broker data was refused"
+          description: "Open rows are waiting for a retry or a decision, see /ingest-failures in the admin UI."
+
+      - alert: BrokerStatementAwaitingApproval
+        expr: zentrix_admin_notices{kind="submission",env!="staging"} > 0
+        for: 4h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.tenant }}: an uploaded statement waits for approval"
+          description: "A super admin has to approve or reject it, see /statements in the admin UI."
+
+      - alert: BrokerSettlementUnpaid
+        expr: zentrix_admin_notices{kind="settlement",env!="staging"} > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.tenant }}: settlement unpaid more than 7 days after its cutoff"
+          description: "{{ $value }} settlement(s) are not fully paid, so member commission stays held."
+
+      - alert: StatementReconciliationMismatch
+        expr: zentrix_admin_notices{kind="reconciliation",env!="staging"} > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.tenant }}: statement differs from recorded trades"
+          description: "{{ $value }} day(s) of the last week do not match, see /reconciliation in the admin UI."
+
+      - alert: WithdrawalsWaitingTooLong
+        expr: zentrix_admin_notices{kind="withdrawal",env!="staging"} > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.tenant }}: withdrawals unfinished for more than 24 hours"
+          description: "Approve, reject or investigate them, see /withdrawals in the admin UI."
+
+      - alert: VaultBelowPayable
+        expr: zentrix_admin_notices{kind="vault",env!="staging"} > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Payout vault cannot cover what members may withdraw"
+          description: "Available plus pending balances exceed the USDT in the vault. Top up the vault."
+
+      - alert: VaultUSDTLow
+        expr: zentrix_vault_available_usdt{env!="staging"} < 5000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Payout vault is below 5000 USDT"
+          description: "The vault can pay {{ $value | printf \"%.2f\" }} USDT. Top it up before payouts are queued."
+
+      - alert: TradingVolumeSpike
+        expr: zentrix_account_volume_spike_lots{env!="staging"} > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.tenant }}: unusual volume on account {{ $labels.account }}"
+          description: "{{ $value | printf \"%.2f\" }} lots in the last hour, more than 10 times the 30-day hourly average. Check for abuse before the commission is released."
+
+      - alert: BusinessChecksStale
+        expr: time() - zentrix_business_checks_last_success_timestamp_seconds{env!="staging"} > 1200
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Broker and vault checks have stopped"
+          description: "No business check finished for 20 minutes, so the alerts of this group may show old data."
+
   - name: zentrix-database-and-storage
     interval: 30s
     rules:

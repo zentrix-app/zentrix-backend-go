@@ -14,8 +14,9 @@ GOHAWK          ?= $(shell which gohawk 2>/dev/null || echo $(shell go env GOPAT
 HAWK_FLAGS      ?=
 
 SERVICES     := auth-svc wallet-svc payout-svc notification-svc
-# admin-svc and ai-svc are library modules (no cmd/ or swagger), so they are tested but not in SERVICES
-TEST_MODULES := pkg/core cmd/server cmd/migrate $(addprefix services/,$(SERVICES)) services/admin-svc services/ai-svc
+# Library modules have no cmd/ or swagger, so they are tested but not in SERVICES
+LIB_SERVICES := admin-svc ai-svc partner-svc compliance-svc
+TEST_MODULES := pkg/core cmd/server cmd/migrate $(addprefix services/,$(SERVICES) $(LIB_SERVICES))
 ALL_MODULES  := $(TEST_MODULES) migrations
 
 all: build
@@ -127,7 +128,7 @@ hawk-install:
 	fi
 
 hawk: hawk-install
-	@for mod in pkg/core $(addprefix services/,$(SERVICES)) services/admin-svc services/ai-svc; do \
+	@for mod in pkg/core $(addprefix services/,$(SERVICES) $(LIB_SERVICES)); do \
 		echo "  -> Scanning $$mod..."; \
 		(cd $$mod && $(GOHAWK) $(HAWK_FLAGS) ./...) || exit 1; \
 	done

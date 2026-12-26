@@ -136,6 +136,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      # The VPS pulls the images with this job's token
+      packages: read
     env:
       DEPLOY_PATH: ${{ secrets.PROD_VPS_DEPLOY_PATH || '/opt/zentrix-backend-go/production' }}
     steps:

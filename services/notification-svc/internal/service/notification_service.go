@@ -30,6 +30,8 @@ type NotificationService interface {
 	ListNotifications(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.UserNotification, error)
 	MarkAsRead(ctx context.Context, tenantID, tenantUserID, id uuid.UUID) error
 	MarkAllAsRead(ctx context.Context, tenantID, tenantUserID uuid.UUID) error
+	Preferences(ctx context.Context, tenantID, tenantUserID uuid.UUID) (entity.NotificationPreferences, error)
+	SetEmailEnabled(ctx context.Context, tenantUserID uuid.UUID, enabled bool) error
 	SetRepository(repo repository.NotificationRepository)
 	SetAdminAlertConfig(webhookSender sender.WebhookSender, fallbackEmail string)
 	SetEmailCenter(center *EmailCenter)
@@ -103,6 +105,14 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 		return fmt.Errorf("%w: notification event is nil", ErrPermanent)
 	}
 
+	var notice *Email
+	if event.Channel == contracts.ChannelMember {
+		var err error
+		if notice, err = s.acceptMemberNotice(ctx, event); err != nil || notice == nil {
+			return err
+		}
+	}
+
 	if event.ID != "" && s.deduplicator != nil {
 		shouldProcess, err := s.deduplicator.ShouldProcess(ctx, event.ID)
 		if err != nil {
@@ -131,6 +141,8 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 	switch event.Channel {
 	case contracts.ChannelEmail:
 		dispatchErr = s.handleEmailNotification(ctx, event)
+	case contracts.ChannelMember:
+		dispatchErr = s.sendMemberNotice(ctx, event, *notice)
 	case contracts.ChannelTelegram:
 		dispatchErr = s.handleAlertChain(ctx, event, contracts.ChannelTelegram)
 	case contracts.ChannelDiscord, contracts.ChannelWebhook:
@@ -160,14 +172,16 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 				)
 			}
 		}
-		return dispatchErr
 	}
 
-	s.saveToInbox(ctx, event)
-	return nil
+	// A mailbox that does not exist ends the email, not the notification: the member still reads it in the app.
+	if notice == nil && (dispatchErr == nil || errors.Is(dispatchErr, sender.ErrRecipientRefused)) {
+		s.saveToInbox(ctx, event)
+	}
+	return dispatchErr
 }
 
-// saveToInbox stores a delivered notification; failures are logged since delivery already succeeded.
+// saveToInbox stores a settled notification; failures are only logged since it will not be delivered again.
 func (s *notificationService) saveToInbox(ctx context.Context, event *contracts.NotificationEvent) {
 	if s.repo == nil {
 		return
@@ -192,12 +206,14 @@ func (s *notificationService) saveToInbox(ctx context.Context, event *contracts.
 		case contracts.TemplatePayoutReceipt:
 			title = "Giải ngân hoa hồng thành công"
 		default:
-			title = "Thông báo hệ thống"
+			title = defaultInboxTitle
 		}
 	}
 	// Without a text of its own the body stays empty: repeating the title tells the member nothing.
 	msg, _ := event.Data["message"].(string)
+	metadata := inboxMetadata(event.Data)
 	if event.Template == contracts.TemplatePayoutReceipt {
+		metadata["kind"], metadata["ref"] = string(event.Template), event.Data["withdrawal_id"]
 		var err error
 		if msg, err = s.payoutBody(ctx, tenantID, tenantUserID, event.Data); err != nil {
 			if s.logger != nil {
@@ -209,14 +225,14 @@ func (s *notificationService) saveToInbox(ctx context.Context, event *contracts.
 	}
 
 	if err := s.repo.Create(ctx, &entity.UserNotification{
-		ID:           uuid.New(),
+		ID:           inboxID(event.ID),
 		TenantID:     tenantID,
 		TenantUserID: tenantUserID,
 		Topic:        string(event.Template),
 		Title:        title,
 		Message:      msg,
 		Channel:      string(event.Channel),
-		Metadata:     inboxMetadata(event.Data),
+		Metadata:     metadata,
 		Status:       "UNREAD",
 		CreatedAt:    time.Now().UTC(),
 	}); err != nil && s.logger != nil {
@@ -246,30 +262,48 @@ func (s *notificationService) payoutBody(ctx context.Context, tenantID, tenantUs
 
 // RenderPreview renders an email preview for admin inspection.
 func (s *notificationService) RenderPreview(templateID contracts.TemplateID, data map[string]interface{}) (*template.RenderedEmail, error) {
-	switch templateID {
-	case contracts.TemplateWalletOtp:
-		return template.RenderWalletOtp(data)
-	case contracts.TemplatePayoutReceipt:
-		return template.RenderPayoutReceipt(data)
-	case contracts.TemplateAdminAlert:
+	if templateID == contracts.TemplateAdminAlert {
 		alert, err := template.RenderAdminAlert(data)
 		if err != nil {
 			return nil, err
 		}
 		return alert.ToRenderedEmail(), nil
-	default:
-		message := "Thông báo mẫu Zentrix"
-		if data != nil {
-			if m, ok := data["message"].(string); ok && m != "" {
-				message = m
-			}
-		}
-		return &template.RenderedEmail{
-			Subject:  "Thông báo mẫu Zentrix",
-			HTMLBody: "<p>" + html.EscapeString(message) + "</p>",
-			TextBody: message,
-		}, nil
 	}
+	if _, known := template.Lookup(templateID); known {
+		return template.RenderDefault(templateID, data)
+	}
+	message := "Thông báo mẫu Zentrix"
+	if m, ok := data["message"].(string); ok && m != "" {
+		message = m
+	}
+	return &template.RenderedEmail{
+		Subject:  "Thông báo mẫu Zentrix",
+		HTMLBody: "<p>" + html.EscapeString(message) + "</p>",
+		TextBody: message,
+	}, nil
+}
+
+// sendEmail sends a catalog email through the console's text and sender when there is one.
+func (s *notificationService) sendEmail(ctx context.Context, m Email) error {
+	if s.emailSender == nil {
+		return errors.New("email sender is not configured")
+	}
+	if s.emails != nil {
+		return refusedForGood(s.emails.Send(ctx, m))
+	}
+	rendered, err := s.RenderPreview(m.Key, m.Data)
+	if err != nil {
+		return fmt.Errorf("%w: render email template %s: %w", ErrPermanent, m.Key, err)
+	}
+	return refusedForGood(s.emailSender.SendEmail(ctx, m.To, rendered.Subject, rendered.HTMLBody, rendered.TextBody))
+}
+
+// refusedForGood makes a mailbox that does not exist permanent, so the event is not retried forever.
+func refusedForGood(err error) error {
+	if errors.Is(err, sender.ErrRecipientRefused) {
+		return fmt.Errorf("%w: %w", ErrPermanent, err)
+	}
+	return err
 }
 
 // handleEmailNotification renders email templates and dispatches via EmailSender.
@@ -283,50 +317,19 @@ func (s *notificationService) handleEmailNotification(ctx context.Context, event
 		return fmt.Errorf("%w: recipient email address cannot be empty", ErrPermanent)
 	}
 
-	if _, known := template.Lookup(event.Template); known && s.emails != nil {
-		return s.emails.Send(ctx, Email{Key: event.Template, To: cleanRecipient, Data: event.Data})
+	if _, known := template.Lookup(event.Template); known {
+		return s.sendEmail(ctx, Email{Key: event.Template, To: cleanRecipient, Data: event.Data})
 	}
 
-	var rendered *template.RenderedEmail
-	var err error
-
-	switch event.Template {
-	case contracts.TemplateWalletOtp:
-		rendered, err = template.RenderWalletOtp(event.Data)
-	case contracts.TemplatePayoutReceipt:
-		rendered, err = template.RenderPayoutReceipt(event.Data)
-	case contracts.TemplateAdminAlert:
-		alert, alertErr := template.RenderAdminAlert(event.Data)
-		if alertErr != nil {
-			err = alertErr
-		} else {
-			rendered = alert.ToRenderedEmail()
-		}
-	default:
-		subject := event.Subject
-		if subject == "" {
-			subject = "Thông báo từ hệ thống Zentrix"
-		}
-		var message string
-		if event.Data != nil {
-			if m, ok := event.Data["message"].(string); ok {
-				message = m
-			} else if mVal, ok := event.Data["message"]; ok && mVal != nil {
-				message = fmt.Sprintf("%v", mVal)
-			}
-		}
-		rendered = &template.RenderedEmail{
-			Subject:  subject,
-			HTMLBody: "<p>" + html.EscapeString(message) + "</p>",
-			TextBody: message,
-		}
+	subject := event.Subject
+	if subject == "" {
+		subject = "Thông báo từ hệ thống Zentrix"
 	}
-
-	if err != nil {
-		return fmt.Errorf("%w: render email template %s: %w", ErrPermanent, event.Template, err)
+	var message string
+	if m := event.Data["message"]; m != nil {
+		message = fmt.Sprintf("%v", m)
 	}
-
-	return s.emailSender.SendEmail(ctx, cleanRecipient, rendered.Subject, rendered.HTMLBody, rendered.TextBody)
+	return refusedForGood(s.emailSender.SendEmail(ctx, cleanRecipient, subject, "<p>"+html.EscapeString(message)+"</p>", message))
 }
 
 func (s *notificationService) handleAlertChain(ctx context.Context, event *contracts.NotificationEvent, primary contracts.Channel) error {

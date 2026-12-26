@@ -13,25 +13,25 @@ import (
 )
 
 const (
+	userWalletColumns = `id, tenant_id, tenant_user_id, network, wallet_address, status,
+		       verified_at, is_default, created_at, updated_at, usable_at`
+
 	queryUserWalletFindByID = `
-		SELECT id, tenant_id, tenant_user_id, network, wallet_address, status,
-		       verified_at, is_default, created_at, updated_at
+		SELECT ` + userWalletColumns + `
 		FROM user_wallets
 		WHERE id = $1
 		LIMIT 1
 	`
 
 	queryUserWalletFindByTenantUser = `
-		SELECT id, tenant_id, tenant_user_id, network, wallet_address, status,
-		       verified_at, is_default, created_at, updated_at
+		SELECT ` + userWalletColumns + `
 		FROM user_wallets
 		WHERE tenant_id = $1 AND tenant_user_id = $2
 		ORDER BY created_at DESC
 	`
 
 	queryUserWalletFindActiveDefault = `
-		SELECT id, tenant_id, tenant_user_id, network, wallet_address, status,
-		       verified_at, is_default, created_at, updated_at
+		SELECT ` + userWalletColumns + `
 		FROM user_wallets
 		WHERE tenant_id = $1 AND tenant_user_id = $2 AND status = '` + entity.UserWalletStatusActive + `' AND is_default = true
 		ORDER BY updated_at DESC
@@ -39,8 +39,7 @@ const (
 	`
 
 	queryUserWalletFindActive = `
-		SELECT id, tenant_id, tenant_user_id, network, wallet_address, status,
-		       verified_at, is_default, created_at, updated_at
+		SELECT ` + userWalletColumns + `
 		FROM user_wallets
 		WHERE tenant_id = $1 AND tenant_user_id = $2 AND status = '` + entity.UserWalletStatusActive + `'
 		ORDER BY updated_at DESC
@@ -48,35 +47,62 @@ const (
 	`
 
 	queryUserWalletFindByAddress = `
-		SELECT id, tenant_id, tenant_user_id, network, wallet_address, status,
-		       verified_at, is_default, created_at, updated_at
+		SELECT ` + userWalletColumns + `
 		FROM user_wallets
 		WHERE tenant_id = $1 AND tenant_user_id = $2 AND LOWER(wallet_address) = LOWER($3)
 		LIMIT 1
 	`
 
 	queryUserWalletCreate = `
-		INSERT INTO user_wallets (
-			id, tenant_id, tenant_user_id, network, wallet_address, status,
-			verified_at, is_default, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-		RETURNING id, tenant_id, tenant_user_id, network, wallet_address, status,
-		          verified_at, is_default, created_at, updated_at
+		INSERT INTO user_wallets (` + userWalletColumns + `)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		RETURNING ` + userWalletColumns + `
 	`
 
 	queryUserWalletUpdate = `
 		UPDATE user_wallets
 		SET tenant_id = $1, tenant_user_id = $2, network = $3, wallet_address = $4,
-		    status = $5, verified_at = $6, is_default = $7, updated_at = $8
+		    status = $5, verified_at = $6, is_default = $7, updated_at = $8, usable_at = $10
 		WHERE id = $9
-		RETURNING id, tenant_id, tenant_user_id, network, wallet_address, status,
-		          verified_at, is_default, created_at, updated_at
+		RETURNING ` + userWalletColumns + `
 	`
 
 	queryUserWalletClearDefaults = `
 		UPDATE user_wallets
 		SET is_default = false, updated_at = $1
 		WHERE tenant_id = $2 AND tenant_user_id = $3 AND id != $4 AND is_default = true
+	`
+
+	queryUserWalletOtherVerified = `
+		SELECT EXISTS (
+			SELECT 1 FROM user_wallets
+			WHERE tenant_id = $1 AND tenant_user_id = $2 AND id <> $3
+			  AND (verified_at IS NOT NULL OR status = '` + entity.UserWalletStatusActive + `')
+		)
+	`
+
+	queryUserWalletInFlight = `
+		SELECT EXISTS (SELECT 1 FROM withdrawals WHERE user_wallet_id = $1 AND status = ANY($2))
+	`
+
+	queryUserWalletDisableAutoWithdraw = `
+		UPDATE auto_withdraw_configs
+		SET enabled = FALSE, user_wallet_id = NULL, updated_at = $4
+		WHERE tenant_id = $1 AND tenant_user_id = $2 AND user_wallet_id = $3
+	`
+
+	queryUserWalletPromoteNewest = `
+		UPDATE user_wallets
+		SET is_default = TRUE, updated_at = $3
+		WHERE id = (
+			SELECT id FROM user_wallets
+			WHERE tenant_id = $1 AND tenant_user_id = $2 AND status = '` + entity.UserWalletStatusActive + `'
+			ORDER BY verified_at DESC NULLS LAST, created_at DESC
+			LIMIT 1
+		) AND NOT EXISTS (
+			SELECT 1 FROM user_wallets
+			WHERE tenant_id = $1 AND tenant_user_id = $2 AND status = '` + entity.UserWalletStatusActive + `' AND is_default
+		)
 	`
 
 	// NO KEY UPDATE serializes callers without blocking FK inserts that reference tenant_users.
@@ -124,6 +150,7 @@ func scanUserWallet(s rowScanner) (*entity.UserWallet, error) {
 		&w.IsDefault,
 		&w.CreatedAt,
 		&w.UpdatedAt,
+		&w.UsableAt,
 	); err != nil {
 		return nil, err
 	}
@@ -138,6 +165,13 @@ type UserWalletRepository interface {
 	Create(ctx context.Context, w *entity.UserWallet) error
 	Update(ctx context.Context, w *entity.UserWallet) error
 	ClearDefaults(ctx context.Context, tenantID, tenantUserID, exceptWalletID uuid.UUID) error
+	// HasOtherVerified reports whether the member ever verified an address other than this wallet's.
+	HasOtherVerified(ctx context.Context, tenantID, tenantUserID, walletID uuid.UUID) (bool, error)
+	// HasInFlight reports a withdrawal to the wallet that is not CONFIRMED or FAILED yet.
+	HasInFlight(ctx context.Context, walletID uuid.UUID) (bool, error)
+	// Remove disables the wallet and the auto-withdraw config that pays to it, and leaves the newest ACTIVE wallet as
+	// default; call it under LockByTenantUser.
+	Remove(ctx context.Context, w *entity.UserWallet) error
 	// LockByTenantUser serializes payout-wallet changes of one user; call inside a transaction before reading.
 	LockByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID) error
 }
@@ -250,6 +284,7 @@ func (r *userWalletRepository) Create(ctx context.Context, w *entity.UserWallet)
 		w.IsDefault,
 		w.CreatedAt,
 		w.UpdatedAt,
+		w.UsableAt,
 	))
 	if err != nil {
 		return err
@@ -271,6 +306,7 @@ func (r *userWalletRepository) Update(ctx context.Context, w *entity.UserWallet)
 		w.IsDefault,
 		w.UpdatedAt,
 		w.ID,
+		w.UsableAt,
 	))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -286,6 +322,31 @@ func (r *userWalletRepository) ClearDefaults(ctx context.Context, tenantID, tena
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	now := time.Now().UTC()
 	_, err := executor.Exec(ctx, queryUserWalletClearDefaults, now, tenantID, tenantUserID, exceptWalletID)
+	return err
+}
+
+func (r *userWalletRepository) HasOtherVerified(ctx context.Context, tenantID, tenantUserID, walletID uuid.UUID) (bool, error) {
+	var found bool
+	err := database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, queryUserWalletOtherVerified, tenantID, tenantUserID, walletID).Scan(&found)
+	return found, err
+}
+
+func (r *userWalletRepository) HasInFlight(ctx context.Context, walletID uuid.UUID) (bool, error) {
+	var found bool
+	err := database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, queryUserWalletInFlight, walletID, entity.InFlightWithdrawalStatuses).Scan(&found)
+	return found, err
+}
+
+func (r *userWalletRepository) Remove(ctx context.Context, w *entity.UserWallet) error {
+	w.Status, w.IsDefault = entity.UserWalletStatusDisabled, false
+	if err := r.Update(ctx, w); err != nil {
+		return err
+	}
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	if _, err := executor.Exec(ctx, queryUserWalletDisableAutoWithdraw, w.TenantID, w.TenantUserID, w.ID, w.UpdatedAt); err != nil {
+		return err
+	}
+	_, err := executor.Exec(ctx, queryUserWalletPromoteNewest, w.TenantID, w.TenantUserID, w.UpdatedAt)
 	return err
 }
 

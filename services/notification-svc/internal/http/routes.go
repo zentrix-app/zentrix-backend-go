@@ -41,4 +41,6 @@ func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvid
 	notifications.GET("", handler.ListNotifications, userAuth, access)
 	notifications.PATCH("/:id/read", handler.MarkAsRead, userAuth, access)
 	notifications.POST("/read-all", handler.MarkAllAsRead, userAuth, access)
+	notifications.GET("/preferences", handler.GetPreferences, userAuth, access)
+	notifications.PUT("/preferences", handler.UpdatePreferences, userAuth, access)
 }

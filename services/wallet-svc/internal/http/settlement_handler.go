@@ -1,0 +1,159 @@
+package http
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
+	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
+)
+
+// SettlementHandler serves the super admin's side of what brokers owe; admin-svc serves the lists.
+type SettlementHandler struct {
+	svc *service.SettlementService
+}
+
+func NewSettlementHandler(svc *service.SettlementService) *SettlementHandler {
+	return &SettlementHandler{svc: svc}
+}
+
+// CreateSettlement godoc
+// @Summary Create Broker Settlement (Super Admin)
+// @Description Takes every unsettled transaction of the tenant closed up to the end of cutoff_date (UTC).
+// @Tags Settlements
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body dto.CreateSettlementRequest true "Settlement"
+// @Success 201 {object} response.ResponseModel{data=entity.Settlement} "Settlement created"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 422 {object} response.ResponseModel "cutoff_not_past or nothing_to_settle"
+// @Router /settlements [post]
+func (h *SettlementHandler) CreateSettlement(ctx echo.Context) error {
+	var body dto.CreateSettlementRequest
+	if err := ctx.Bind(&body); err != nil {
+		return response.BadRequest(ctx, "invalid request body")
+	}
+	tenantID, err := uuid.Parse(body.TenantID)
+	if err != nil {
+		return response.BadRequest(ctx, "invalid tenant_id")
+	}
+	cutoffDate, err := time.Parse(time.DateOnly, body.CutoffDate)
+	if err != nil {
+		return response.BadRequest(ctx, "cutoff_date must be YYYY-MM-DD")
+	}
+	adminID, ok := reviewerID(ctx)
+	if !ok {
+		return response.Forbidden(ctx, "admin identity required")
+	}
+	settlement, err := h.svc.Create(ctx.Request().Context(), tenantID, cutoffDate, body.Note, adminID)
+	if err != nil {
+		return adminActionError(ctx, err, "failed to create settlement")
+	}
+	return response.Success(ctx, http.StatusCreated, "settlement created", settlement)
+}
+
+// AddPayment godoc
+// @Summary Record Broker Payment (Super Admin)
+// @Description The payment that completes the expected amount releases the held commission in the same transaction.
+// @Tags Settlements
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Settlement UUID"
+// @Param request body dto.SettlementPaymentRequest true "Payment"
+// @Success 200 {object} response.ResponseModel{data=entity.Settlement} "Payment recorded"
+// @Failure 400 {object} response.ResponseModel "invalid_payment"
+// @Failure 404 {object} response.ResponseModel "settlement_not_found"
+// @Failure 409 {object} response.ResponseModel "duplicate_reference or settlement_not_open"
+// @Failure 422 {object} response.ResponseModel "payment_above_outstanding"
+// @Router /settlements/{id}/payments [post]
+func (h *SettlementHandler) AddPayment(ctx echo.Context) error {
+	id, adminID, handled, err := adminTarget(ctx)
+	if handled {
+		return err
+	}
+	var body dto.SettlementPaymentRequest
+	if err := ctx.Bind(&body); err != nil {
+		return response.BadRequest(ctx, "invalid request body")
+	}
+	amount, err := decimal.NewFromString(body.AmountUsd)
+	if err != nil {
+		return response.BadRequest(ctx, "invalid amount_usd")
+	}
+	paidAt, ok := parseOptionalTimeParam(body.PaidAt, false)
+	if !ok || paidAt == nil {
+		return response.BadRequest(ctx, "paid_at must be an RFC3339 time or YYYY-MM-DD")
+	}
+	settlement, err := h.svc.AddPayment(ctx.Request().Context(), service.SettlementPaymentCommand{
+		SettlementID: id, Amount: amount, Reference: body.Reference, Note: body.Note, PaidAt: *paidAt, AdminID: adminID,
+	})
+	if err != nil {
+		return adminActionError(ctx, err, "failed to record payment")
+	}
+	return response.Success(ctx, http.StatusOK, "payment recorded", settlement)
+}
+
+// ReleaseSettlement godoc
+// @Summary Release Settlement (Super Admin)
+// @Description For a settlement whose expected amount fell to what was already paid because of clawbacks.
+// @Tags Settlements
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Settlement UUID"
+// @Success 200 {object} response.ResponseModel{data=entity.Settlement} "Settlement released"
+// @Failure 404 {object} response.ResponseModel "settlement_not_found"
+// @Failure 409 {object} response.ResponseModel "settlement_underpaid or settlement_not_open"
+// @Router /settlements/{id}/release [post]
+func (h *SettlementHandler) ReleaseSettlement(ctx echo.Context) error {
+	id, adminID, handled, err := adminTarget(ctx)
+	if handled {
+		return err
+	}
+	settlement, err := h.svc.Release(ctx.Request().Context(), id, adminID)
+	if err != nil {
+		return adminActionError(ctx, err, "failed to release settlement")
+	}
+	return response.Success(ctx, http.StatusOK, "settlement released", settlement)
+}
+
+// DeleteSettlement godoc
+// @Summary Delete Settlement (Super Admin)
+// @Description Only an open settlement without payments; its transactions fall into the next one.
+// @Tags Settlements
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Settlement UUID"
+// @Success 200 {object} response.ResponseModel "Settlement deleted"
+// @Failure 404 {object} response.ResponseModel "settlement_not_found"
+// @Failure 409 {object} response.ResponseModel "settlement_has_payments or settlement_not_open"
+// @Router /settlements/{id} [delete]
+func (h *SettlementHandler) DeleteSettlement(ctx echo.Context) error {
+	id, adminID, handled, err := adminTarget(ctx)
+	if handled {
+		return err
+	}
+	if err := h.svc.Delete(ctx.Request().Context(), id, adminID); err != nil {
+		return adminActionError(ctx, err, "failed to delete settlement")
+	}
+	return response.Success(ctx, http.StatusOK, "settlement deleted", nil)
+}
+
+// adminTarget parses the :id of an admin action; handled means a response was written.
+func adminTarget(ctx echo.Context) (id, adminID uuid.UUID, handled bool, err error) {
+	id, pErr := uuid.Parse(ctx.Param("id"))
+	if pErr != nil {
+		return id, adminID, true, response.BadRequest(ctx, "invalid id")
+	}
+	adminID, ok := reviewerID(ctx)
+	if !ok {
+		return id, adminID, true, response.Forbidden(ctx, "admin identity required")
+	}
+	return id, adminID, false, nil
+}
