@@ -117,7 +117,7 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 		shouldProcess, err := s.deduplicator.ShouldProcess(ctx, event.ID)
 		if err != nil {
 			if s.logger != nil {
-				s.logger.Error("deduplication check error",
+				s.logger.WithContext(ctx).Error("deduplication check error",
 					logger.String("event_id", event.ID),
 					logger.Error(err),
 				)
@@ -127,7 +127,7 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 
 		if !shouldProcess {
 			if s.logger != nil {
-				s.logger.Info("duplicate notification skipped",
+				s.logger.WithContext(ctx).Info("duplicate notification skipped",
 					logger.String("event_id", event.ID),
 					logger.String("channel", string(event.Channel)),
 					logger.String("template", string(event.Template)),
@@ -151,7 +151,7 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 		dispatchErr = s.handleAlertChain(ctx, event, contracts.ChannelAdminAlert)
 	default:
 		if s.logger != nil {
-			s.logger.Warn("unsupported notification channel",
+			s.logger.WithContext(ctx).Warn("unsupported notification channel",
 				logger.String("channel", string(event.Channel)),
 				logger.String("event_id", event.ID),
 			)
@@ -166,7 +166,7 @@ func (s *notificationService) ProcessNotification(ctx context.Context, event *co
 			relErr := s.deduplicator.Release(relCtx, event.ID)
 			cancel()
 			if relErr != nil && s.logger != nil {
-				s.logger.Warn("failed to release idempotency key after dispatch failure",
+				s.logger.WithContext(ctx).Warn("failed to release idempotency key after dispatch failure",
 					logger.String("event_id", event.ID),
 					logger.Error(relErr),
 				)
@@ -192,7 +192,7 @@ func (s *notificationService) saveToInbox(ctx context.Context, event *contracts.
 	tenantID, tenantUserID, ok := inboxRecipient(event.Data)
 	if !ok {
 		if s.logger != nil {
-			s.logger.Debug("notification has no tenant recipient, not saved to inbox",
+			s.logger.WithContext(ctx).Debug("notification has no tenant recipient, not saved to inbox",
 				logger.String("event_id", event.ID),
 				logger.String("template", string(event.Template)),
 			)
@@ -217,7 +217,7 @@ func (s *notificationService) saveToInbox(ctx context.Context, event *contracts.
 		var err error
 		if msg, err = s.payoutBody(ctx, tenantID, tenantUserID, event.Data); err != nil {
 			if s.logger != nil {
-				s.logger.Error("payout receipt not saved to inbox, its withdrawal could not be read for this member",
+				s.logger.WithContext(ctx).Error("payout receipt not saved to inbox, its withdrawal could not be read for this member",
 					logger.String("event_id", event.ID), logger.Error(err))
 			}
 			return
@@ -236,7 +236,7 @@ func (s *notificationService) saveToInbox(ctx context.Context, event *contracts.
 		Status:       "UNREAD",
 		CreatedAt:    time.Now().UTC(),
 	}); err != nil && s.logger != nil {
-		s.logger.Error("failed to save notification to inbox",
+		s.logger.WithContext(ctx).Error("failed to save notification to inbox",
 			logger.String("event_id", event.ID),
 			logger.String("template", string(event.Template)),
 			logger.Error(err),

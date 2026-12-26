@@ -49,7 +49,7 @@ func Fail(c echo.Context, log logger.Logger, message string, err error) error {
 	if errors.As(err, &r) {
 		return response.ErrorWithCode(c, r.Status, r.Code, r.Message, nil)
 	}
-	log.Error(message, logger.String("path", c.Path()), logger.Error(err))
+	log.WithContext(c.Request().Context()).Error(message, logger.String("path", c.Path()), logger.Error(err))
 	return response.Error(c, http.StatusInternalServerError, message, nil)
 }
 

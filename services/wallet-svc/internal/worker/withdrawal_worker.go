@@ -56,13 +56,13 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 		var event WithdrawalStatusUpdateEvent
 		if err := json.Unmarshal(payload, &event); err != nil {
 			if w.logger != nil {
-				w.logger.Error("failed to unmarshal withdrawal status update event", logger.Error(err))
+				w.logger.WithContext(msgCtx).Error("failed to unmarshal withdrawal status update event", logger.Error(err))
 			}
 			return nil
 		}
 
 		if w.logger != nil {
-			w.logger.Info("received withdrawal status update from payout-svc",
+			w.logger.WithContext(msgCtx).Info("received withdrawal status update from payout-svc",
 				logger.String("withdrawal_id", event.WithdrawalID.String()),
 				logger.String("status", event.Status),
 			)
@@ -87,7 +87,7 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 			}
 			_, err := w.walletSvc.ConfirmWithdrawal(msgCtx, event.WithdrawalID, blockNum, txHash)
 			if err != nil {
-				return w.settleError(event, err)
+				return w.settleError(msgCtx, event, err)
 			}
 
 		case entity.WithdrawalStatusFailed:
@@ -97,7 +97,7 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 			}
 			_, err := w.walletSvc.FailWithdrawal(msgCtx, event.WithdrawalID, reason)
 			if err != nil {
-				return w.settleError(event, err)
+				return w.settleError(msgCtx, event, err)
 			}
 
 		case entity.WithdrawalStatusNeedsReview:
@@ -107,7 +107,7 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 			}
 			if err := w.walletSvc.MarkWithdrawalNeedsReview(msgCtx, event.WithdrawalID, reason); err != nil {
 				if w.logger != nil {
-					w.logger.Error("failed to mark withdrawal for review", logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()))
+					w.logger.WithContext(msgCtx).Error("failed to mark withdrawal for review", logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()))
 				}
 				return err
 			}
@@ -119,14 +119,14 @@ func (w *WithdrawalStatusWorker) Start(ctx context.Context) error {
 
 // settleError commits events that can never apply (the withdrawal is already final or unknown),
 // so they do not block the partition; everything else is retried.
-func (w *WithdrawalStatusWorker) settleError(event WithdrawalStatusUpdateEvent, err error) error {
+func (w *WithdrawalStatusWorker) settleError(ctx context.Context, event WithdrawalStatusUpdateEvent, err error) error {
 	permanent := errors.Is(err, service.ErrWithdrawalNotSettleable) || errors.Is(err, repository.ErrWithdrawalNotFound)
 	if w.logger != nil {
 		msg := "failed to settle withdrawal, will retry"
 		if permanent {
 			msg = "withdrawal status event conflicts with a final state, manual review required"
 		}
-		w.logger.Error(msg, logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()), logger.String("status", event.Status))
+		w.logger.WithContext(ctx).Error(msg, logger.Error(err), logger.String("withdrawal_id", event.WithdrawalID.String()), logger.String("status", event.Status))
 	}
 	if permanent {
 		return nil

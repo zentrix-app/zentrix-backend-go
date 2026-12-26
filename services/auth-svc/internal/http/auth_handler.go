@@ -54,7 +54,7 @@ func (h *AuthHandler) Login(ctx echo.Context) error {
 
 	result, err := h.authService.Login(ctx.Request().Context(), &req)
 	if err != nil {
-		h.logger.Warn("login failed", logger.Error(err), logger.String("email", req.Email))
+		h.logger.WithContext(ctx.Request().Context()).Warn("login failed", logger.Error(err), logger.String("email", req.Email))
 		return mapAuthError(ctx, err)
 	}
 
@@ -89,7 +89,7 @@ func (h *AuthHandler) AdminLogin(ctx echo.Context) error {
 
 	result, err := h.authService.AdminLogin(ctx.Request().Context(), &req)
 	if err != nil {
-		h.logger.Warn("admin login failed", logger.Error(err), logger.String("email", req.Email))
+		h.logger.WithContext(ctx.Request().Context()).Warn("admin login failed", logger.Error(err), logger.String("email", req.Email))
 		return mapAuthError(ctx, err)
 	}
 
@@ -253,7 +253,7 @@ func (h *AuthHandler) GetProfile(ctx echo.Context) error {
 
 	profile, err := h.authService.GetProfile(ctx.Request().Context(), userID, tenantUserID)
 	if err != nil {
-		h.logger.Warn("get profile failed", logger.Error(err), logger.UserID(strconv.FormatUint(uint64(userID), 10)))
+		h.logger.WithContext(ctx.Request().Context()).Warn("get profile failed", logger.Error(err), logger.UserID(strconv.FormatUint(uint64(userID), 10)))
 		return mapAuthError(ctx, err)
 	}
 

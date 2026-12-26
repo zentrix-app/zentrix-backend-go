@@ -67,7 +67,7 @@ func (v *VaultLimits) Refresh(ctx context.Context) error {
 	v.current = next
 	v.mu.Unlock()
 	if !prev.MaxPerPayout.Equal(next.MaxPerPayout) || !prev.Daily.Equal(next.Daily) {
-		v.log.Warn("effective payout limits changed",
+		v.log.WithContext(ctx).Warn("effective payout limits changed",
 			logger.String("max_per_payout", next.MaxPerPayout.String()), logger.String("daily", next.Daily.String()),
 			logger.String("configured_max", v.configured.MaxPerPayout.String()), logger.String("vault_max", maxPayout.String()))
 	}
@@ -92,7 +92,7 @@ func (v *VaultLimits) Start(ctx context.Context, interval time.Duration) {
 				return
 			case <-ticker.C:
 				if err := v.Refresh(ctx); err != nil {
-					v.log.Warn("vault limits refresh failed, keeping the last known values", logger.Error(err))
+					v.log.WithContext(ctx).Warn("vault limits refresh failed, keeping the last known values", logger.Error(err))
 				}
 			}
 		}

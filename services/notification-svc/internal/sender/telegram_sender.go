@@ -140,7 +140,7 @@ func (s *HTTPTelegramSender) SendMessage(ctx context.Context, chatID string, tex
 	if err != nil {
 		sanitizedErr := maskToken(err, cleanToken)
 		if s.logger != nil {
-			s.logger.Error("telegram request execution failed",
+			s.logger.WithContext(ctx).Error("telegram request execution failed",
 				logger.String("chat_id", cleanChatID),
 				logger.Error(sanitizedErr),
 			)
@@ -171,7 +171,7 @@ func (s *HTTPTelegramSender) SendMessage(ctx context.Context, chatID string, tex
 			errMsg = fmt.Sprintf("%s (retry after %d seconds)", errMsg, apiResp.Parameters.RetryAfter)
 		}
 		if s.logger != nil {
-			s.logger.Error("telegram api returned error",
+			s.logger.WithContext(ctx).Error("telegram api returned error",
 				logger.String("chat_id", cleanChatID),
 				logger.Int("status_code", resp.StatusCode),
 				logger.Int("error_code", apiResp.ErrorCode),
@@ -182,7 +182,7 @@ func (s *HTTPTelegramSender) SendMessage(ctx context.Context, chatID string, tex
 	}
 
 	if s.logger != nil {
-		s.logger.Info("telegram message sent successfully",
+		s.logger.WithContext(ctx).Info("telegram message sent successfully",
 			logger.String("chat_id", cleanChatID),
 		)
 	}
@@ -242,7 +242,7 @@ func (m *MockTelegramSender) SendMessage(ctx context.Context, chatID string, tex
 	})
 
 	if m.logger != nil {
-		m.logger.Info("MockTelegramSender sent message",
+		m.logger.WithContext(ctx).Info("MockTelegramSender sent message",
 			logger.String("chat_id", chatID),
 		)
 	}

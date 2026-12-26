@@ -87,9 +87,9 @@ type Email struct {
 	ResentFrom *uuid.UUID
 }
 
-func (c *EmailCenter) warn(msg string, err error) {
+func (c *EmailCenter) warn(ctx context.Context, msg string, err error) {
 	if c.log != nil {
-		c.log.Warn(msg, logger.Error(err))
+		c.log.WithContext(ctx).Warn(msg, logger.Error(err))
 	}
 }
 
@@ -101,12 +101,12 @@ func (c *EmailCenter) Send(ctx context.Context, m Email) error {
 	}
 	override, err := c.store.Override(ctx, string(m.Key))
 	if err != nil {
-		c.warn("email text could not be read, using the default", err)
+		c.warn(ctx, "email text could not be read, using the default", err)
 		override = entity.EmailOverride{Enabled: true}
 	}
 	settings, err := c.store.Settings(ctx)
 	if err != nil {
-		c.warn("email sender could not be read, using the default", err)
+		c.warn(ctx, "email sender could not be read, using the default", err)
 	}
 	content := repository.EffectiveContent(d, override)
 	if m.Draft != nil {
@@ -159,7 +159,7 @@ func (c *EmailCenter) deliver(ctx context.Context, s entity.EmailSettings, to st
 	if err == nil || from.Email == c.fallback.Email || !sender.Rejected(err) {
 		return from, "", err
 	}
-	c.warn("the chosen email sender was refused, using the default", err)
+	c.warn(ctx, "the chosen email sender was refused, using the default", err)
 	note = defaultSenderErr + err.Error()
 	from.Email = c.fallback.Email
 	return from, note, custom.SendEmailFrom(ctx, from, to, r.Subject, r.HTMLBody, r.TextBody)
@@ -170,7 +170,7 @@ func (c *EmailCenter) record(ctx context.Context, l entity.EmailLog) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), emailLogTimeout)
 	defer cancel()
 	if err := c.store.InsertLog(ctx, l); err != nil {
-		c.warn("email history row not saved", err)
+		c.warn(ctx, "email history row not saved", err)
 	}
 }
 
@@ -367,7 +367,7 @@ func (c *EmailCenter) PruneLoop(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if _, err := c.store.PruneLogs(ctx, c.now().Add(-emailLogRetention)); err != nil && ctx.Err() == nil {
-			c.warn("old email history not deleted", err)
+			c.warn(ctx, "old email history not deleted", err)
 		}
 		select {
 		case <-ctx.Done():

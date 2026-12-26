@@ -91,7 +91,7 @@ func (h *EmailHandler) failSend(c echo.Context, err error) error {
 	if h.known(err) {
 		return h.fail(c, err)
 	}
-	h.log.Warn("email sent by an admin failed", logger.Error(err))
+	h.log.WithContext(c.Request().Context()).Warn("email sent by an admin failed", logger.Error(err))
 	return response.UnprocessableEntity(c, "máy chủ email từ chối, xem lý do trong lịch sử gửi")
 }
 
