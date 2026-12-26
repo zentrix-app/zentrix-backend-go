@@ -1,9 +1,11 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,13 +14,14 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 )
 
 var (
-	// Permanent errors: retrying the same message can never succeed.
+	// Permanent errors: waiting for the same message to succeed is pointless.
 	ErrInvalidTradeInput       = errors.New("invalid trade input")
 	ErrClawbackExceedsOriginal = errors.New("clawback exceeds the rebate still left on the original trade")
 	ErrTraderTenantMismatch    = errors.New("trader does not belong to the trade's tenant")
@@ -26,15 +29,16 @@ var (
 	ErrInvalidCurrency         = errors.New("currency must be USD or USC")
 	ErrClawbackCurrency        = errors.New("clawback currency differs from the original trade")
 	ErrTradingAccountMismatch  = errors.New("trading account does not match the trade's tenant and member")
+	// ErrOriginalTradeNotFound counts as permanent because a trade always precedes its recall in the account's queue;
+	// IngestFailureService.ApplyRecalls runs the recall if the trade still arrives.
+	ErrOriginalTradeNotFound = errors.New("original trade not received")
 
-	// Transient errors: the message is retried (e.g. the original trade or the
-	// tenant's F0 may not exist yet).
-	ErrOriginalTradeNotFound = errors.New("original trade for clawback not found")
-	ErrParentNotFound        = errors.New("parent tenant user not found in tree")
-	ErrF0NotFound            = errors.New("master F0 not found for tenant")
+	// Transient errors: the message is retried (e.g. the tenant's F0 may not exist yet).
+	ErrParentNotFound = errors.New("parent tenant user not found in tree")
+	ErrF0NotFound     = errors.New("master F0 not found for tenant")
 )
 
-// IsPermanent reports whether retrying the same input can never succeed.
+// IsPermanent reports whether the queue should record the event and move on instead of retrying it.
 func IsPermanent(err error) bool {
 	return errors.Is(err, ErrInvalidTradeInput) ||
 		errors.Is(err, ErrClawbackExceedsOriginal) ||
@@ -42,13 +46,21 @@ func IsPermanent(err error) bool {
 		errors.Is(err, ErrTransactionConflict) ||
 		errors.Is(err, ErrInvalidCurrency) ||
 		errors.Is(err, ErrClawbackCurrency) ||
-		errors.Is(err, ErrTradingAccountMismatch)
+		errors.Is(err, ErrTradingAccountMismatch) ||
+		errors.Is(err, ErrOriginalTradeNotFound) ||
+		isDataException(err)
+}
+
+// isDataException is SQLSTATE class 22: a value its column cannot hold, such as a NUL character.
+func isDataException(err error) bool {
+	return strings.HasPrefix(database.PgErrorCode(err), "22")
 }
 
 // Column sizes of transactions.external_transaction_id and symbol, and its largest amounts.
 const (
 	maxExternalTransactionID = 120
 	maxSymbol                = 20
+	maxClawbackReason        = 32
 )
 
 var (
@@ -92,9 +104,9 @@ type IngestClawbackCommand struct {
 	TenantID                      uuid.UUID
 	ExternalTransactionID         string
 	OriginalExternalTransactionID string
-	CloseTime                     time.Time
 	RecallAmount                  decimal.Decimal // Positive amount being recalled by broker
 	Currency                      string          // "USD" or "USC"
+	Reason                        string          // broker's reason code, optional
 }
 
 type CommissionSplitResult struct {
@@ -144,6 +156,11 @@ func WithAffiliateMetrics(m *telemetry.Metrics) AffiliateOption {
 	}
 }
 
+// WithAffiliateNotifier tells members about recalls and brokers about new trades.
+func WithAffiliateNotifier(n *Notifier) AffiliateOption {
+	return func(s *affiliateService) { s.notifier = n }
+}
+
 type affiliateService struct {
 	txManager      repository.TransactionManager
 	tenantUserRepo repository.TenantUserRepository
@@ -152,6 +169,7 @@ type affiliateService struct {
 	commRepo       repository.CommissionRepository
 	walletRepo     repository.WalletRepository
 	accountRepo    repository.TradingAccountRepository
+	notifier       *Notifier
 
 	tradesTotal        *prometheus.CounterVec
 	clawbacksTotal     *prometheus.CounterVec
@@ -203,18 +221,23 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 	return tx, comms, err
 }
 
-func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
+func (cmd IngestTradeCommand) validate() error {
 	if cmd.TenantID == uuid.Nil || cmd.TradingAccountID == uuid.Nil || !validExternalID(cmd.ExternalTransactionID) || utf8.RuneCountInString(cmd.Symbol) > maxSymbol || cmd.CloseTime.IsZero() {
-		return nil, nil, ErrInvalidTradeInput
+		return ErrInvalidTradeInput
 	}
-
 	// broker-data-contract 4.3: rebate_amount >= 0; recalls arrive as clawbacks.
 	if cmd.RebateAmount.IsNegative() {
-		return nil, nil, fmt.Errorf("%w: rebate amount must not be negative", ErrInvalidTradeInput)
+		return fmt.Errorf("%w: rebate amount must not be negative", ErrInvalidTradeInput)
 	}
-
 	if cmd.RebateAmount.GreaterThanOrEqual(maxRebateAmount) || cmd.Lots.IsNegative() || cmd.Lots.GreaterThanOrEqual(maxLots) {
-		return nil, nil, fmt.Errorf("%w: rebate amount or lots out of range", ErrInvalidTradeInput)
+		return fmt.Errorf("%w: rebate amount or lots out of range", ErrInvalidTradeInput)
+	}
+	return nil
+}
+
+func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
+	if err := cmd.validate(); err != nil {
+		return nil, nil, err
 	}
 	currency, rebateUsd, err := toUSD(cmd.RebateCurrency, cmd.RebateAmount)
 	if err != nil {
@@ -283,78 +306,58 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 			return err
 		}
 
-		commTxs = make([]*entity.CommissionTransaction, 0, 3)
-
-		if split.F0Amount.IsPositive() {
-			f0Comm := &entity.CommissionTransaction{
-				ID:                      uuid.New(),
-				TenantID:                cmd.TenantID,
-				TransactionID:           transaction.ID,
-				BeneficiaryTenantUserID: split.F0UserID,
-				Role:                    entity.RoleF0,
-				R1AgreementID:           split.R1AgreementID,
-				R2AgreementID:           split.R2AgreementID,
-				R1Used:                  split.R1Rate,
-				R2Used:                  split.R2Rate,
-				BaseAmount:              rebateUsd,
-				CommissionAmount:        split.F0Amount,
-				Currency:                contracts.CurrencyUSD,
-				Status:                  entity.CommissionStatusPosted,
-			}
-			commTxs = append(commTxs, f0Comm)
-			if err := s.postCommissionToWallet(txCtx, cmd.TenantID, split.F0UserID, split.F0Amount, f0Comm.ID); err != nil {
-				return err
-			}
+		commTxs = heldCommissions(transaction, split)
+		if err := s.postToWallets(txCtx, entity.LedgerTypeCommission, commTxs); err != nil {
+			return err
 		}
-
-		if split.F1UserID != nil && split.F1Amount.IsPositive() {
-			f1Comm := &entity.CommissionTransaction{
-				ID:                      uuid.New(),
-				TenantID:                cmd.TenantID,
-				TransactionID:           transaction.ID,
-				BeneficiaryTenantUserID: *split.F1UserID,
-				Role:                    entity.RoleF1,
-				R1AgreementID:           split.R1AgreementID,
-				R2AgreementID:           split.R2AgreementID,
-				R1Used:                  split.R1Rate,
-				R2Used:                  split.R2Rate,
-				BaseAmount:              rebateUsd,
-				CommissionAmount:        split.F1Amount,
-				Currency:                contracts.CurrencyUSD,
-				Status:                  entity.CommissionStatusPosted,
-			}
-			commTxs = append(commTxs, f1Comm)
-			if err := s.postCommissionToWallet(txCtx, cmd.TenantID, *split.F1UserID, split.F1Amount, f1Comm.ID); err != nil {
-				return err
-			}
+		if err := s.commRepo.CreateCommissionTransactions(txCtx, commTxs); err != nil {
+			return err
 		}
-
-		if split.F2UserID != nil && split.F2Amount.IsPositive() {
-			f2Comm := &entity.CommissionTransaction{
-				ID:                      uuid.New(),
-				TenantID:                cmd.TenantID,
-				TransactionID:           transaction.ID,
-				BeneficiaryTenantUserID: *split.F2UserID,
-				Role:                    entity.RoleF2,
-				R1AgreementID:           split.R1AgreementID,
-				R2AgreementID:           split.R2AgreementID,
-				R1Used:                  split.R1Rate,
-				R2Used:                  split.R2Rate,
-				BaseAmount:              rebateUsd,
-				CommissionAmount:        split.F2Amount,
-				Currency:                contracts.CurrencyUSD,
-				Status:                  entity.CommissionStatusPosted,
-			}
-			commTxs = append(commTxs, f2Comm)
-			if err := s.postCommissionToWallet(txCtx, cmd.TenantID, *split.F2UserID, split.F2Amount, f2Comm.ID); err != nil {
-				return err
-			}
-		}
-
-		return s.commRepo.CreateCommissionTransactions(txCtx, commTxs)
+		return s.notifier.Partner(txCtx, contracts.PartnerEvent{
+			Type: contracts.PartnerTradeCreated, TenantID: cmd.TenantID,
+			Data: map[string]any{
+				"ticket": transaction.ExternalTransactionID, "symbol": transaction.Symbol, "lots": transaction.Lots,
+				"rebate_usd": transaction.RebateUsd, "close_time": transaction.CloseTime,
+			},
+		})
 	})
 
 	return transaction, commTxs, err
+}
+
+// heldCommissions are the rows of a new trade, one per member who gets a share.
+func heldCommissions(trade *entity.Transaction, split *CommissionSplitResult) []*entity.CommissionTransaction {
+	rows := make([]*entity.CommissionTransaction, 0, 3)
+	for _, share := range []struct {
+		role   string
+		userID *uuid.UUID
+		amount decimal.Decimal
+	}{
+		{entity.RoleF0, &split.F0UserID, split.F0Amount},
+		{entity.RoleF1, split.F1UserID, split.F1Amount},
+		{entity.RoleF2, split.F2UserID, split.F2Amount},
+	} {
+		if share.userID == nil || !share.amount.IsPositive() {
+			continue
+		}
+		rows = append(rows, &entity.CommissionTransaction{
+			ID:                      uuid.New(),
+			TenantID:                trade.TenantID,
+			TransactionID:           trade.ID,
+			BeneficiaryTenantUserID: *share.userID,
+			Role:                    share.role,
+			R1AgreementID:           split.R1AgreementID,
+			R2AgreementID:           split.R2AgreementID,
+			R1Used:                  split.R1Rate,
+			R2Used:                  split.R2Rate,
+			BaseAmount:              trade.RebateUsd,
+			CommissionAmount:        share.amount,
+			Currency:                contracts.CurrencyUSD,
+			Status:                  entity.CommissionStatusPosted,
+			Held:                    true,
+		})
+	}
+	return rows
 }
 
 // findProcessed returns the transaction already stored under an external id, nil if none, or a conflict if it is a different one.
@@ -405,171 +408,118 @@ func (s *affiliateService) calculateTradeSplit(
 	p decimal.Decimal,
 	closeTime time.Time,
 ) (*CommissionSplitResult, error) {
-	// Case 0: the account has no Zentrix member yet -> the tenant's F0 keeps 100%
+	// The account has no Zentrix member yet.
 	if trader == nil {
-		return s.tenantF0Keeps(ctx, tenantID, p)
+		return s.tenantF0Keeps(ctx, tenantID, p, closeTime)
 	}
 
-	// Case 1: Trader is F0 trading for themselves
-	if trader.Role == entity.RoleF0 {
-		return &CommissionSplitResult{
-			F0UserID: trader.ID,
-			F0Amount: p,
-		}, nil
-	}
-
-	// Case 2: Trader is F1 trading for themselves (Section 4.2)
-	// F1 receives P * R1, F0 keeps remainder P * (1 - R1)
-	if trader.Role == entity.RoleF1 {
-		if trader.ParentTenantUserID == nil {
-			return nil, ErrParentNotFound
-		}
-		f0ID := *trader.ParentTenantUserID
-		// Section 2: a trade closed before the user joined the tree is not split.
-		if trader.LinkedAt != nil && closeTime.Before(trader.LinkedAt.Truncate(time.Second)) {
-			return &CommissionSplitResult{F0UserID: f0ID, F0Amount: p}, nil
-		}
-		r1Ag, err := s.effectiveR1(ctx, tenantID, f0ID, trader.ID, closeTime)
-		if err != nil {
-			return nil, fmt.Errorf("lookup R1 for F1 self-trade: %w", err)
-		}
-
-		// Step 1 calculation
-		f1Amount := entity.Truncate6(p.Mul(agreementRate(r1Ag)).Div(entity.Hundred))
-		f0Amount := p.Sub(f1Amount)
-
-		res := &CommissionSplitResult{
-			F0UserID: f0ID,
-			F0Amount: f0Amount,
-			F1UserID: &trader.ID,
-			F1Amount: f1Amount,
-		}
-		if r1Ag != nil {
-			res.R1AgreementID, res.R1Rate = &r1Ag.ID, &r1Ag.Rate
-		}
-		return res, nil
-	}
-
-	// Case 3: Trader is F2 (Standard 3-tier)
-	// Rule: If trader is not linked or trade closed BEFORE LinkedAt -> F0 keeps 100%
-	// (Section 2: "F0 của sàn đó giữ 100%", the unlinked trader has no upline to walk.)
-	if trader.LinkedAt == nil || trader.ParentTenantUserID == nil || closeTime.Before(trader.LinkedAt.Truncate(time.Second)) {
-		return s.tenantF0Keeps(ctx, tenantID, p)
-	}
-
-	// Trader is linked F2.
-	f1ID := *trader.ParentTenantUserID
-	f1, err := s.tenantUserRepo.FindByID(ctx, f1ID)
+	// The tree at close time decides, so data that arrives after a move still pays the upline of that moment.
+	pos, err := s.tenantUserRepo.PositionAt(ctx, trader.ID, closeTime)
 	if err != nil {
-		return nil, fmt.Errorf("find F1 parent: %w", err)
+		return nil, fmt.Errorf("find trader position at %s: %w", closeTime, err)
 	}
-	if f1.ParentTenantUserID == nil {
-		return nil, fmt.Errorf("F1 %s has no F0 parent", f1ID)
-	}
-	f0ID := *f1.ParentTenantUserID
 
-	// Lookup effective rates at CloseTime
-	r1Ag, err := s.effectiveR1(ctx, tenantID, f0ID, f1ID, closeTime)
+	if pos.Role == entity.RoleF1 && pos.ParentTenantUserID == nil {
+		return nil, ErrParentNotFound
+	}
+	// Section 2: the F0 trades for himself, or the trade closed before its trader was linked.
+	if pos.Role == entity.RoleF0 || !pos.LinkedBy(closeTime) {
+		return s.tenantF0Keeps(ctx, tenantID, p, closeTime)
+	}
+
+	// An F1 trading for himself is paid like a direct trader of the F0 (Section 4.2): no second step.
+	f1ID, f1 := trader.ID, pos
+	if pos.Role == entity.RoleF2 {
+		f1ID = *pos.ParentTenantUserID
+		if f1, err = s.tenantUserRepo.PositionAt(ctx, f1ID, closeTime); err != nil {
+			return nil, fmt.Errorf("find F1 parent: %w", err)
+		}
+		if f1.ParentTenantUserID == nil {
+			return nil, fmt.Errorf("F1 %s has no F0 parent", f1ID)
+		}
+	}
+	res := &CommissionSplitResult{F0UserID: *f1.ParentTenantUserID, F1UserID: &f1ID}
+
+	r1, err := orNoDeal(s.agreementRepo.FindEffectiveR1(ctx, tenantID, res.F0UserID, f1ID, closeTime))
 	if err != nil {
 		return nil, fmt.Errorf("lookup R1 agreement at %s: %w", closeTime, err)
 	}
-
-	r2Ag, err := s.effectiveR2(ctx, tenantID, f1ID, closeTime)
-	if err != nil {
-		return nil, fmt.Errorf("lookup R2 agreement at %s: %w", closeTime, err)
+	if r1 != nil {
+		res.R1AgreementID, res.R1Rate = &r1.ID, &r1.Rate
+	}
+	if pos.Role == entity.RoleF2 {
+		res.F2UserID = &trader.ID
+		r2, err := orNoDeal(s.agreementRepo.FindEffectiveR2(ctx, tenantID, f1ID, closeTime))
+		if err != nil {
+			return nil, fmt.Errorf("lookup R2 agreement at %s: %w", closeTime, err)
+		}
+		if r2 != nil {
+			res.R2AgreementID, res.R2Rate = &r2.ID, &r2.Rate
+		}
 	}
 
-	// 2-Step division per Section 4.1 & 4.4:
-	// Step 1: F1 part = Truncate6(P * R1 / 100), F0 keeps remainder
-	f1Part := entity.Truncate6(p.Mul(agreementRate(r1Ag)).Div(entity.Hundred))
-	f0Part := p.Sub(f1Part)
-
-	// Step 2: F2 part = Truncate6(f1Part * R2 / 100), F1 keeps remainder
-	f2Part := entity.Truncate6(f1Part.Mul(agreementRate(r2Ag)).Div(entity.Hundred))
-	f1PartFinal := f1Part.Sub(f2Part)
-
-	res := &CommissionSplitResult{
-		F0UserID: f0ID,
-		F0Amount: f0Part,
-		F1UserID: &f1ID,
-		F1Amount: f1PartFinal,
-		F2UserID: &trader.ID,
-		F2Amount: f2Part,
-	}
-	if r1Ag != nil {
-		res.R1AgreementID, res.R1Rate = &r1Ag.ID, &r1Ag.Rate
-	}
-	if r2Ag != nil {
-		res.R2AgreementID, res.R2Rate = &r2Ag.ID, &r2Ag.Rate
-	}
+	f1Part, f2Part := splitRebate(p, res.R1Rate, res.R2Rate)
+	res.F0Amount, res.F1Amount, res.F2Amount = p.Sub(f1Part), f1Part.Sub(f2Part), f2Part
 	return res, nil
 }
 
-// effectiveR1 returns the R1 in force at closeTime, or nil when none was set yet.
-func (s *affiliateService) effectiveR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error) {
-	ag, err := s.agreementRepo.FindEffectiveR1(ctx, tenantID, f0ID, f1ID, closeTime)
+// splitRebate applies Sections 4.1 and 4.4: f1Part is R1 of the total and f2Part is R2 of f1Part, both rounded down, so
+// the upline keeps the remainder of each step. No deal (nil) counts as 0%.
+func splitRebate(total decimal.Decimal, r1, r2 *decimal.Decimal) (f1Part, f2Part decimal.Decimal) {
+	if r1 != nil {
+		f1Part = entity.Truncate6(total.Mul(*r1).Div(entity.Hundred))
+	}
+	if r2 != nil {
+		f2Part = entity.Truncate6(f1Part.Mul(*r2).Div(entity.Hundred))
+	}
+	return f1Part, f2Part
+}
+
+// orNoDeal turns a missing agreement into nil.
+func orNoDeal(ag *entity.CommissionAgreement, err error) (*entity.CommissionAgreement, error) {
 	if errors.Is(err, repository.ErrAgreementNotFound) {
 		return nil, nil
 	}
 	return ag, err
 }
 
-// effectiveR2 returns the R2 in force at closeTime, or nil when none was set yet.
-func (s *affiliateService) effectiveR2(ctx context.Context, tenantID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error) {
-	ag, err := s.agreementRepo.FindEffectiveR2(ctx, tenantID, f1ID, closeTime)
-	if errors.Is(err, repository.ErrAgreementNotFound) {
-		return nil, nil
-	}
-	return ag, err
-}
-
-// agreementRate treats "no agreement at close time" as 0%: the upline keeps the share (Section 3).
-func agreementRate(ag *entity.CommissionAgreement) decimal.Decimal {
-	if ag == nil {
-		return decimal.Zero
-	}
-	return ag.Rate
-}
-
-// tenantF0Keeps gives the whole rebate to the tenant's single F0.
-func (s *affiliateService) tenantF0Keeps(ctx context.Context, tenantID uuid.UUID, p decimal.Decimal) (*CommissionSplitResult, error) {
-	f0, err := s.tenantUserRepo.FindF0ByTenant(ctx, tenantID)
+// tenantF0Keeps gives the whole rebate to whoever was the tenant's single F0 at close time.
+func (s *affiliateService) tenantF0Keeps(ctx context.Context, tenantID uuid.UUID, p decimal.Decimal, closeTime time.Time) (*CommissionSplitResult, error) {
+	f0ID, err := s.tenantUserRepo.F0At(ctx, tenantID, closeTime)
 	if errors.Is(err, repository.ErrTenantUserNotFound) {
 		return nil, ErrF0NotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &CommissionSplitResult{F0UserID: f0.ID, F0Amount: p}, nil
+	return &CommissionSplitResult{F0UserID: f0ID, F0Amount: p}, nil
 }
 
-func (s *affiliateService) postCommissionToWallet(
-	ctx context.Context,
-	tenantID, tenantUserID uuid.UUID,
-	amount decimal.Decimal,
-	commTxID uuid.UUID,
-) error {
-	// Create-or-credit in one statement: AvailableBalance += amount
-	updatedWallet, err := s.walletRepo.ApplyAvailableDelta(ctx, tenantID, tenantUserID, contracts.CurrencyUSD, amount)
-	if err != nil {
-		return fmt.Errorf("post commission to wallet failed: %w", err)
+// postToWallets books the rows of one trade or recall in member id order, the order every writer locks wallets in: roles
+// change when an F0 is replaced, so ordering by role could deadlock with a release.
+func (s *affiliateService) postToWallets(ctx context.Context, ledgerType string, rows []*entity.CommissionTransaction) error {
+	ordered := slices.SortedFunc(slices.Values(rows), func(a, b *entity.CommissionTransaction) int {
+		return bytes.Compare(a.BeneficiaryTenantUserID[:], b.BeneficiaryTenantUserID[:])
+	})
+	for _, row := range ordered {
+		if err := s.postToWallet(ctx, ledgerType, row); err != nil {
+			return err
+		}
 	}
+	return nil
+}
 
-	ledger := &entity.WalletLedger{
-		ID:              uuid.New(),
-		TenantID:        tenantID,
-		WalletAccountID: updatedWallet.ID,
-		Type:            entity.LedgerTypeCommission,
-		Amount:          amount,
-		AvailableBefore: updatedWallet.AvailableBalance.Sub(amount),
-		AvailableAfter:  updatedWallet.AvailableBalance,
-		PendingBefore:   updatedWallet.PendingBalance,
-		PendingAfter:    updatedWallet.PendingBalance,
-		ReferenceType:   entity.LedgerRefCommissionTx,
-		ReferenceID:     commTxID,
-		CreatedAt:       time.Now().UTC(),
+// postToWallet books a commission row: a held one on held_balance, any other on available_balance, which may go negative.
+func (s *affiliateService) postToWallet(ctx context.Context, ledgerType string, comm *entity.CommissionTransaction) error {
+	delta := balanceDelta{available: comm.CommissionAmount}
+	if comm.Held {
+		delta = balanceDelta{held: comm.CommissionAmount}
 	}
-	return s.walletRepo.CreateLedger(ctx, ledger)
+	wallet, err := s.walletRepo.ApplyDeltas(ctx, comm.TenantID, comm.BeneficiaryTenantUserID, contracts.CurrencyUSD, delta.available, delta.held)
+	if err != nil {
+		return fmt.Errorf("post %s to wallet: %w", strings.ToLower(ledgerType), err)
+	}
+	return s.walletRepo.CreateLedger(ctx, newLedger(wallet, ledgerType, comm.CommissionAmount.Abs(), delta, entity.LedgerRefCommissionTx, comm.ID))
 }
 
 func (s *affiliateService) ProcessClawback(ctx context.Context, cmd IngestClawbackCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
@@ -592,11 +542,20 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 		return nil, nil, fmt.Errorf("%w: clawback amount must be positive", ErrInvalidTradeInput)
 	}
 
+	var reason *string
+	if code := []rune(strings.TrimSpace(cmd.Reason)); len(code) > 0 {
+		text := string(code[:min(len(code), maxClawbackReason)])
+		reason = &text
+	}
+
 	var clawbackTx *entity.Transaction
 	var commTxs []*entity.CommissionTransaction
 
 	err = s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
-		// Lock order: original trade -> wallets F0, F1, F2; withdrawals never lock a trade.
+		// Lock order: new settlements out -> original trade -> its settlement -> wallets by member id; withdrawals never lock a trade.
+		if err := s.txRepo.LockRecalls(txCtx, cmd.TenantID); err != nil {
+			return err
+		}
 		origTx, err := s.txRepo.FindByExternalIDForUpdate(txCtx, cmd.TenantID, cmd.OriginalExternalTransactionID)
 		if errors.Is(err, repository.ErrTransactionNotFound) {
 			return ErrOriginalTradeNotFound
@@ -629,9 +588,24 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 				ErrClawbackExceedsOriginal, origTx.RebateUsd, alreadyRecalled, recallAmount)
 		}
 
+		// Read the slices after this lock: a release running now has then moved them to available, or waits.
+		if origTx.SettlementID != nil {
+			if err := s.txRepo.LockSettlement(txCtx, *origTx.SettlementID); err != nil {
+				return err
+			}
+		}
 		origComms, err := s.commRepo.FindOriginalCommissionTransactions(txCtx, origTx.ID)
-		if err != nil || len(origComms) == 0 {
+		if err != nil {
+			return err
+		}
+		if len(origComms) == 0 {
 			return errors.New("no original commission slices found to reverse")
+		}
+		// Every slice of a trade is held or released together. A recall of held money lowers what the broker owes for that
+		// settlement; a recall of released money is netted by the next one.
+		var settlementID *uuid.UUID
+		if origComms[0].Held {
+			settlementID = origTx.SettlementID
 		}
 
 		// Create CLAWBACK Transaction record (RebateAmount and RebateUsd stored as negative)
@@ -651,6 +625,8 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 			RebateCurrency:        contracts.CurrencyUSD,
 			RebateUsd:             negativeRebate,
 			Status:                entity.TransactionStatusProcessed,
+			SettlementID:          settlementID,
+			ClawbackReason:        reason,
 			ReceivedAt:            time.Now().UTC(),
 		}
 		if err := s.txRepo.Create(txCtx, clawbackTx); err != nil {
@@ -661,50 +637,70 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 			return err
 		}
 
-		// Section 4.5: reverse with the original rates; every slice of a trade carries the same rates.
-		var r1Used, r2Used *decimal.Decimal
-		slices := make(map[string]*entity.CommissionTransaction, len(origComms))
-		for _, c := range origComms {
-			slices[c.Role] = c
-			if c.R1Used != nil {
-				r1Used = c.R1Used
-			}
-			if c.R2Used != nil {
-				r2Used = c.R2Used
-			}
+		if commTxs, err = reversals(clawbackTx, origComms, alreadyRecalled, recallAmount); err != nil {
+			return err
 		}
-
-		commTxs = make([]*entity.CommissionTransaction, 0, len(origComms))
-
-		if r1Used == nil {
-			// Single beneficiary (F0 kept 100%)
-			rev, err := s.reverseSlice(txCtx, clawbackTx, origComms[0], recallAmount, nil, nil)
-			if err != nil {
-				return err
-			}
-			commTxs = append(commTxs, rev)
-			return s.commRepo.CreateCommissionTransactions(txCtx, commTxs)
-		}
-
-		for _, share := range clawbackShares(recallAmount, *r1Used, r2Used) {
-			if !share.amount.IsPositive() {
-				continue
-			}
-			orig := slices[share.role]
-			if orig == nil {
-				return fmt.Errorf("clawback share %s for role %s has no original commission slice", share.amount, share.role)
-			}
-			rev, err := s.reverseSlice(txCtx, clawbackTx, orig, share.amount, r1Used, r2Used)
-			if err != nil {
-				return err
-			}
-			commTxs = append(commTxs, rev)
-		}
-
-		return s.commRepo.CreateCommissionTransactions(txCtx, commTxs)
+		return s.saveRecall(txCtx, origTx, commTxs)
 	})
 
 	return clawbackTx, commTxs, err
+}
+
+// reversals takes a recall back from everyone the trade paid, at the original rates (Section 4.5); every slice of a trade
+// carries the same rates.
+func reversals(clawbackTx *entity.Transaction, origComms []*entity.CommissionTransaction, already, recall decimal.Decimal) ([]*entity.CommissionTransaction, error) {
+	var r1Used, r2Used *decimal.Decimal
+	origByRole := make(map[string]*entity.CommissionTransaction, len(origComms))
+	for _, c := range origComms {
+		origByRole[c.Role] = c
+		if c.R1Used != nil {
+			r1Used = c.R1Used
+		}
+		if c.R2Used != nil {
+			r2Used = c.R2Used
+		}
+	}
+	if r1Used == nil { // the F0 kept everything
+		return []*entity.CommissionTransaction{reverseSlice(clawbackTx, origComms[0], recall, nil, nil)}, nil
+	}
+
+	rows := make([]*entity.CommissionTransaction, 0, len(origComms))
+	for _, share := range clawbackShares(already, recall, r1Used, r2Used) {
+		if !share.amount.IsPositive() {
+			continue
+		}
+		orig := origByRole[share.role]
+		if orig == nil {
+			return nil, fmt.Errorf("clawback share %s for role %s has no original commission slice", share.amount, share.role)
+		}
+		rows = append(rows, reverseSlice(clawbackTx, orig, share.amount, r1Used, r2Used))
+	}
+	return rows, nil
+}
+
+// saveRecall books the reversal rows and tells each member only their own part.
+func (s *affiliateService) saveRecall(ctx context.Context, trade *entity.Transaction, rows []*entity.CommissionTransaction) error {
+	if err := s.postToWallets(ctx, entity.LedgerTypeClawback, rows); err != nil {
+		return err
+	}
+	if err := s.commRepo.CreateCommissionTransactions(ctx, rows); err != nil {
+		return err
+	}
+	notices := make([]contracts.MemberNotice, len(rows))
+	for i, c := range rows {
+		from := "số dư khả dụng"
+		if c.Held {
+			from = "số dư chờ đối soát"
+		}
+		notices[i] = contracts.MemberNotice{
+			TenantID: c.TenantID, TenantUserID: c.BeneficiaryTenantUserID, Kind: contracts.NoticeClawback,
+			Title: "Sàn thu hồi hoa hồng",
+			Message: fmt.Sprintf("Sàn đã thu hồi %s USD hoa hồng của lệnh %s. Số tiền được trừ vào %s của bạn.",
+				moneyText(c.CommissionAmount.Abs()), trade.ExternalTransactionID, from),
+			Ref: trade.ExternalTransactionID,
+		}
+	}
+	return s.notifier.Members(ctx, notices)
 }
 
 type clawbackShare struct {
@@ -712,13 +708,12 @@ type clawbackShare struct {
 	amount decimal.Decimal
 }
 
-// clawbackShares splits a recall exactly like the original trade (Sections 4.4, 4.5).
-func clawbackShares(recall, r1 decimal.Decimal, r2 *decimal.Decimal) []clawbackShare {
-	f1Claw := entity.Truncate6(recall.Mul(r1).Div(entity.Hundred))
-	f2Claw := decimal.Zero
-	if r2 != nil {
-		f2Claw = entity.Truncate6(f1Claw.Mul(*r2).Div(entity.Hundred))
-	}
+// clawbackShares splits a recall exactly like the original trade (Sections 4.4, 4.5). It splits the running total and
+// takes the difference, so however many partial recalls there are, rounding never takes more than a slice holds.
+func clawbackShares(already, recall decimal.Decimal, r1, r2 *decimal.Decimal) []clawbackShare {
+	f1Before, f2Before := splitRebate(already, r1, r2)
+	f1After, f2After := splitRebate(already.Add(recall), r1, r2)
+	f1Claw, f2Claw := f1After.Sub(f1Before), f2After.Sub(f2Before)
 	return []clawbackShare{
 		{entity.RoleF0, recall.Sub(f1Claw)},
 		{entity.RoleF1, f1Claw.Sub(f2Claw)},
@@ -726,14 +721,13 @@ func clawbackShares(recall, r1 decimal.Decimal, r2 *decimal.Decimal) []clawbackS
 	}
 }
 
-func (s *affiliateService) reverseSlice(
-	ctx context.Context,
+func reverseSlice(
 	clawbackTx *entity.Transaction,
 	orig *entity.CommissionTransaction,
 	amount decimal.Decimal,
 	r1Used, r2Used *decimal.Decimal,
-) (*entity.CommissionTransaction, error) {
-	rev := &entity.CommissionTransaction{
+) *entity.CommissionTransaction {
+	return &entity.CommissionTransaction{
 		ID:                      uuid.New(),
 		TenantID:                clawbackTx.TenantID,
 		TransactionID:           clawbackTx.ID,
@@ -748,38 +742,6 @@ func (s *affiliateService) reverseSlice(
 		Currency:                contracts.CurrencyUSD,
 		Status:                  entity.CommissionStatusPosted,
 		ReversalOfID:            &orig.ID,
+		Held:                    orig.Held,
 	}
-	if err := s.postClawbackToWallet(ctx, clawbackTx.TenantID, orig.BeneficiaryTenantUserID, amount, rev.ID); err != nil {
-		return nil, err
-	}
-	return rev, nil
-}
-
-func (s *affiliateService) postClawbackToWallet(
-	ctx context.Context,
-	tenantID, tenantUserID uuid.UUID,
-	deductAmount decimal.Decimal,
-	commTxID uuid.UUID,
-) error {
-	// Create-or-debit in one statement: AvailableBalance -= deductAmount (can go negative!)
-	updatedWallet, err := s.walletRepo.ApplyAvailableDelta(ctx, tenantID, tenantUserID, contracts.CurrencyUSD, deductAmount.Neg())
-	if err != nil {
-		return fmt.Errorf("post clawback to wallet failed: %w", err)
-	}
-
-	ledger := &entity.WalletLedger{
-		ID:              uuid.New(),
-		TenantID:        tenantID,
-		WalletAccountID: updatedWallet.ID,
-		Type:            entity.LedgerTypeClawback,
-		Amount:          deductAmount, // stored positive
-		AvailableBefore: updatedWallet.AvailableBalance.Add(deductAmount),
-		AvailableAfter:  updatedWallet.AvailableBalance,
-		PendingBefore:   updatedWallet.PendingBalance,
-		PendingAfter:    updatedWallet.PendingBalance,
-		ReferenceType:   entity.LedgerRefCommissionTx,
-		ReferenceID:     commTxID,
-		CreatedAt:       time.Now().UTC(),
-	}
-	return s.walletRepo.CreateLedger(ctx, ledger)
 }

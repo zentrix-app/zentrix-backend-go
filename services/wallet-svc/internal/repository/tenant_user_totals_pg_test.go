@@ -21,7 +21,8 @@ const referenceTotals = `
 	SELECT tu.id,
 	       COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE (ta.tenant_user_id = tu.id OR (tu.role = 'F1' AND ta.tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = tu.id))) AND t.type = 'TRADE'), 0),
 	       COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id) WHERE (o.id = tu.id OR (tu.role = 'F1' AND o.parent_tenant_user_id = tu.id)) AND (o.role = 'F1' OR t.close_time >= date_trunc('second', o.linked_at)) AND t.type = 'TRADE'), 0),
-	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED'), 0)
+	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED'), 0),
+	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED' AND (tu.role <> 'F2' OR t.close_time >= date_trunc('second', tu.linked_at))), 0)
 	FROM tenant_users tu WHERE tu.tenant_id = $1`
 
 func TestPG_TotalsMatchTheReference(t *testing.T) {
@@ -38,7 +39,7 @@ func TestPG_TotalsMatchTheReference(t *testing.T) {
 	seed := time.Now().UnixNano()
 	t.Logf("seed %d", seed)
 	rnd := rand.New(rand.NewSource(seed))
-	var compared, withLots, narrower int
+	var compared, withLots, narrower, lessCommission int
 	for range 25 {
 		tx, err := conn.Begin(ctx)
 		if err != nil {
@@ -47,15 +48,15 @@ func TestPG_TotalsMatchTheReference(t *testing.T) {
 		tenant := randomTree(t, tx, rnd)
 
 		var users []*entity.TenantUser
-		want := map[uuid.UUID][3]decimal.Decimal{}
+		want := map[uuid.UUID][4]decimal.Decimal{}
 		rows, err := tx.Query(ctx, referenceTotals, tenant)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for rows.Next() {
 			var id uuid.UUID
-			var w [3]decimal.Decimal
-			if err := rows.Scan(&id, &w[0], &w[1], &w[2]); err != nil {
+			var w [4]decimal.Decimal
+			if err := rows.Scan(&id, &w[0], &w[1], &w[2], &w[3]); err != nil {
 				t.Fatal(err)
 			}
 			want[id] = w
@@ -67,8 +68,8 @@ func TestPG_TotalsMatchTheReference(t *testing.T) {
 		repo := NewTenantUserRepository(tx)
 		check := func(how string, u *entity.TenantUser) {
 			w := want[u.ID]
-			if !u.TotalLots.Equal(w[0]) || !u.BranchLots.Equal(w[1]) || !u.TotalCommission.Equal(w[2]) {
-				t.Fatalf("seed %d %s %s: got %s/%s/%s, want %v", seed, how, u.ID, u.TotalLots, u.BranchLots, u.TotalCommission, w)
+			if !u.TotalLots.Equal(w[0]) || !u.BranchLots.Equal(w[1]) || !u.TotalCommission.Equal(w[2]) || !u.BranchCommission.Equal(w[3]) {
+				t.Fatalf("seed %d %s %s: got %s/%s/%s/%s, want %v", seed, how, u.ID, u.TotalLots, u.BranchLots, u.TotalCommission, u.BranchCommission, w)
 			}
 			compared++
 			if w[0].IsPositive() {
@@ -76,6 +77,9 @@ func TestPG_TotalsMatchTheReference(t *testing.T) {
 			}
 			if !w[0].Equal(w[1]) {
 				narrower++
+			}
+			if !w[2].Equal(w[3]) {
+				lessCommission++
 			}
 		}
 		if err := repo.LoadTotals(ctx, users...); err != nil {
@@ -95,7 +99,7 @@ func TestPG_TotalsMatchTheReference(t *testing.T) {
 		_ = tx.Rollback(ctx)
 	}
 	t.Logf("%d comparisons, %d with lots, %d where the branch view differs", compared, withLots, narrower)
-	if withLots == 0 || narrower == 0 {
+	if withLots == 0 || narrower == 0 || lessCommission == 0 {
 		t.Fatal("the random data exercised nothing")
 	}
 }

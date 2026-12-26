@@ -24,6 +24,15 @@ func denyForeignBody(c echo.Context, tenantID, tenantUserID uuid.UUID) (denied b
 	return false, nil
 }
 
+// memberIDs is the membership a member's token was issued for; admins have none.
+func memberIDs(c echo.Context) (tenantID, tenantUserID uuid.UUID, ok bool) {
+	caller, _ := c.Get(coremw.LocalsCaller).(*security.CallerClaims)
+	if caller == nil || caller.IsAdmin || caller.TenantID == uuid.Nil || caller.TenantUserID == uuid.Nil {
+		return uuid.Nil, uuid.Nil, false
+	}
+	return caller.TenantID, caller.TenantUserID, true
+}
+
 func isAdminCaller(c echo.Context) bool {
 	caller, _ := c.Get(coremw.LocalsCaller).(*security.CallerClaims)
 	return caller != nil && caller.IsAdmin

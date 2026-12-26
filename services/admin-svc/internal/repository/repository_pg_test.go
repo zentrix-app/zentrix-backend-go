@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 )
 
 type seeded struct {
@@ -80,6 +81,9 @@ func seed(t *testing.T, pool *pgxpool.Pool, now time.Time) seeded {
 	mustExec(t, pool, `INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, base_amount, commission_amount, created_at) VALUES
 		($1, $2, $3, 'F0', 40, 20, $7), ($1, $2, $4, 'F1', 40, 8.8, $7), ($1, $2, $5, 'F2', 40, 11.2, $7),
 		($1, $6, $4, 'F1', -10, -2.2, $8)`, s.tenant, s.trade1, s.f0, s.f1, s.f2, s.cb, now.Add(-48*time.Hour), now.Add(-time.Hour))
+	// T2 went through the F1's branch without paying anyone
+	mustExec(t, pool, `INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, base_amount, commission_amount) VALUES ($1, $2, $3, 'F1', 16, 0)`,
+		s.tenant, s.trade2, s.f1)
 
 	wallet, userWallet := uuid.New(), uuid.New()
 	mustExec(t, pool, `INSERT INTO wallet_accounts (id, tenant_id, tenant_user_id, available_balance, pending_balance)
@@ -309,5 +313,145 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 	act, err := repo.Activity(ctx, nil, 120, now)
 	if err != nil || len(act.Buckets) != 120 || act.Trades < 2 {
 		t.Fatalf("activity = %+v %v", act, err)
+	}
+}
+
+// A repeatable-read transaction keeps rows of other tests out of the platform-wide totals.
+func TestPG_SolvencyIgnoresDebts(t *testing.T) {
+	pool := open(t)
+	repo := New(pool)
+	err := database.WithinTransaction(context.Background(), pool, func(ctx context.Context) error {
+		if _, err := repo.q(ctx).Exec(ctx, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`); err != nil {
+			return err
+		}
+		before, err := repo.Solvency(ctx, nil)
+		if err != nil {
+			return err
+		}
+		tenant := uuid.New()
+		if _, err := repo.q(ctx).Exec(ctx, `INSERT INTO tenants (id, code, name) VALUES ($1, $2, 'n')`, tenant, "s"+tenant.String()[:12]); err != nil {
+			return err
+		}
+		for i, w := range [][3]string{{"100", "7", "3"}, {"-40", "2", "0"}} {
+			var user int64
+			if err := repo.q(ctx).QueryRow(ctx, `INSERT INTO users (email) VALUES ($1) RETURNING id`, uuid.NewString()+"@s.local").Scan(&user); err != nil {
+				return err
+			}
+			member := uuid.New()
+			if _, err := repo.q(ctx).Exec(ctx, `INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role) VALUES ($1, $2, $3, $4, 'F2')`, member, tenant, user, string(rune('a'+i))); err != nil {
+				return err
+			}
+			if _, err := repo.q(ctx).Exec(ctx, `INSERT INTO wallet_accounts (tenant_id, tenant_user_id, available_balance, pending_balance, held_balance) VALUES ($1, $2, $3, $4, $5)`,
+				tenant, member, w[0], w[1], w[2]); err != nil {
+				return err
+			}
+		}
+		payable := before.PayableUSD.Add(decimal.NewFromInt(109))
+		after, err := repo.Solvency(ctx, &payable)
+		if err != nil {
+			return err
+		}
+		eq(t, "available", after.AvailableUSD.Sub(before.AvailableUSD), "100")
+		eq(t, "pending", after.PendingUSD.Sub(before.PendingUSD), "9")
+		eq(t, "held", after.HeldUSD.Sub(before.HeldUSD), "3")
+		eq(t, "payable", after.PayableUSD.Sub(before.PayableUSD), "109")
+		if !after.Covered {
+			t.Error("a vault holding exactly the payable amount is not covered")
+		}
+		short := payable.Sub(decimal.New(1, -6))
+		if after, err = repo.Solvency(ctx, &short); err == nil && after.Covered {
+			t.Error("a short vault is covered")
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An F2 changes branch and the F0 is replaced: past trades stay with the people who earned from them.
+func TestPG_ReportsKeepTheTreeOfEachTrade(t *testing.T) {
+	pool := open(t)
+	ctx, now := context.Background(), time.Now().UTC()
+	repo, tenant := New(pool), uuid.New()
+	mustExec(t, pool, `INSERT INTO tenants (id, code, name) VALUES ($1, $2, 'n')`, tenant, "m"+tenant.String()[:12])
+	oldF0 := member(t, pool, tenant, "F0", "Old", nil, nil)
+	x, y := member(t, pool, tenant, "F1", "X", &oldF0, nil), member(t, pool, tenant, "F1", "Y", &oldF0, nil)
+	trader, account, deal := member(t, pool, tenant, "F2", "T", &x, nil), uuid.New(), uuid.New()
+	mustExec(t, pool, `INSERT INTO trading_accounts (id, tenant_id, tenant_user_id, account_number) VALUES ($1, $2, $3, '1')`, account, tenant, trader)
+	mustExec(t, pool, `INSERT INTO commission_agreements (id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, created_by) VALUES ($1, $2, $3, $4, 70, $5, $3)`,
+		deal, tenant, oldF0, x, now.AddDate(0, 0, -30))
+
+	type slice struct {
+		who    uuid.UUID
+		role   string
+		amount string
+	}
+	record := func(kind string, by uuid.UUID, lots, usd string, original, r1 *uuid.UUID, slices ...slice) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		mustExec(t, pool, `INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, original_transaction_id, symbol, lots, close_time, rebate_amount, rebate_usd, status)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 'EURUSD', $8, $9, $10, $10, 'PROCESSED')`, id, tenant, by, account, id.String(), kind, original, lots, now.Add(-time.Hour), usd)
+		for _, s := range slices {
+			mustExec(t, pool, `INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, r1_agreement_id, base_amount, commission_amount) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+				tenant, id, s.who, s.role, r1, usd, s.amount)
+		}
+		return id
+	}
+	first := record("TRADE", trader, "1", "100", nil, &deal, slice{oldF0, "F0", "30"}, slice{x, "F1", "42"}, slice{trader, "F2", "28"})
+	// R2 = 100%: the F1 earned nothing, so only the R1 deal shows whose branch it was
+	record("TRADE", trader, "2", "10", nil, &deal, slice{oldF0, "F0", "3"}, slice{trader, "F2", "7"})
+	// A recall so small that only the F0's part survives rounding
+	record("CLAWBACK", trader, "0", "-0.000001", &first, &deal, slice{oldF0, "F0", "-0.000001"})
+	record("TRADE", oldF0, "4", "8", nil, nil, slice{oldF0, "F0", "8"})
+	// Closed before the trader linked
+	record("TRADE", trader, "8", "5", nil, nil, slice{oldF0, "F0", "5"})
+
+	mustExec(t, pool, `UPDATE tenant_users SET parent_tenant_user_id = $2 WHERE id = $1`, trader, y)
+	record("TRADE", trader, "16", "50", nil, nil, slice{oldF0, "F0", "20"}, slice{y, "F1", "30"})
+	mustExec(t, pool, `UPDATE tenant_users SET role = 'F2' WHERE id = $1`, oldF0)
+	newF0 := member(t, pool, tenant, "F0", "New", nil, nil)
+	mustExec(t, pool, `UPDATE tenant_users SET parent_tenant_user_id = $2 WHERE id = ANY($1)`, []uuid.UUID{x, y}, newF0)
+
+	facts, err := repo.AnalyticsFacts(ctx, []uuid.UUID{tenant}, now.AddDate(0, 0, -7), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commission, clawback, lots := map[string]decimal.Decimal{}, map[string]decimal.Decimal{}, map[string]decimal.Decimal{}
+	for _, c := range facts.Commission {
+		commission[c.Tier+" "+c.Agent] = commission[c.Tier+" "+c.Agent].Add(c.Commission)
+		clawback[c.Tier+" "+c.Agent] = clawback[c.Tier+" "+c.Agent].Add(c.Clawback)
+	}
+	for _, f := range facts.Trades {
+		lots[f.Tier+" "+f.Agent] = lots[f.Tier+" "+f.Agent].Add(f.Lots)
+	}
+	same := func(what string, got map[string]decimal.Decimal, want map[string]string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Errorf("%s = %v, want %v", what, got, want)
+		}
+		for key, amount := range want {
+			eq(t, what+" "+key, got[key], amount)
+		}
+	}
+	bx, by := x.String(), y.String()
+	same("commission", commission, map[string]string{"F0 " + bx: "33", "F1 " + bx: "42", "F2 " + bx: "35", "F0 ": "13", "F0 " + by: "20", "F1 " + by: "30"})
+	eq(t, "clawback in the old branch", clawback["F0 "+bx], "0.000001")
+	same("lots", lots, map[string]string{"F2 " + bx: "3", "F0 ": "4", "F2 ": "8", "F2 " + by: "16"})
+
+	agents, err := repo.ListAgents(ctx, []uuid.UUID{tenant}, now.AddDate(0, 0, -7), now)
+	if err != nil || len(agents) != 2 {
+		t.Fatalf("agents = %+v %v", agents, err)
+	}
+	for _, a := range agents {
+		want := map[uuid.UUID][5]string{x: {"2", "3", "110", "42", "0"}, y: {"1", "16", "50", "30", "1"}}[a.TenantUserID]
+		eq(t, a.Name+" trades", decimal.NewFromInt(a.Trades), want[0])
+		eq(t, a.Name+" lots", a.Lots, want[1])
+		eq(t, a.Name+" rebate", a.RebateUSD, want[2])
+		eq(t, a.Name+" commission", a.CommissionUSD, want[3])
+		eq(t, a.Name+" downline now", decimal.NewFromInt(a.Traders), want[4])
+		if a.ActiveTraders != 1 {
+			t.Errorf("%s active traders = %d", a.Name, a.ActiveTraders)
+		}
 	}
 }

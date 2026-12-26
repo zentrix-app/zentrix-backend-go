@@ -20,6 +20,12 @@ type recordingRepo struct {
 	received  map[[3]uuid.UUID]string // tenant, member, withdrawal
 }
 
+func (r *recordingRepo) MemberContact(context.Context, uuid.UUID, uuid.UUID) (entity.MemberContact, error) {
+	return entity.MemberContact{}, errors.New("not used here")
+}
+
+func (r *recordingRepo) SetEmailEnabled(context.Context, uuid.UUID, bool) error { return nil }
+
 func (r *recordingRepo) ReceivedAmount(_ context.Context, tenantID, tenantUserID, withdrawalID uuid.UUID) (string, error) {
 	if amount, ok := r.received[[3]uuid.UUID{tenantID, tenantUserID, withdrawalID}]; ok {
 		return amount, nil
@@ -189,6 +195,30 @@ func TestInbox_PayoutBodyNamesTheMembersOwnWithdrawal(t *testing.T) {
 	}
 	if len(mockEmail.GetSentMails()) != 4 {
 		t.Fatal("the inbox must not stop the email")
+	}
+}
+
+func TestInbox_PayoutReceiptOutlivesADeadMailbox(t *testing.T) {
+	tenant, member, withdrawal := uuid.New(), uuid.New(), uuid.New()
+	repo := &recordingRepo{received: map[[3]uuid.UUID]string{{tenant, member, withdrawal}: "99.8"}}
+	svc, mockEmail := newInboxService(repo)
+	event := &contracts.NotificationEvent{
+		ID: uuid.NewString(), Channel: contracts.ChannelEmail, Template: contracts.TemplatePayoutReceipt, Recipient: "gone@example.com",
+		Data: map[string]any{
+			"tenant_id": tenant.String(), "tenant_user_id": member.String(), "withdrawal_id": withdrawal.String(),
+			"amount": "100.000000", "fee": "0.200000", "receive_amount": "99.800000", "wallet_address": "0xabc", "tx_hash": "0x1",
+		},
+	}
+	mockEmail.SetSimulateError(errors.New("smtp down"))
+	if err := svc.ProcessNotification(context.Background(), event); err == nil || errors.Is(err, service.ErrPermanent) || len(repo.created) != 0 {
+		t.Fatalf("a mail server that is down: err = %v, rows = %d", err, len(repo.created))
+	}
+	mockEmail.SetSimulateError(sender.ErrRecipientRefused)
+	if err := svc.ProcessNotification(context.Background(), event); !errors.Is(err, service.ErrPermanent) {
+		t.Fatalf("err = %v, want permanent", err)
+	}
+	if len(repo.created) != 1 {
+		t.Fatalf("got %d inbox rows, want the receipt", len(repo.created))
 	}
 }
 

@@ -20,6 +20,7 @@ type WalletAccount struct {
 	Currency         string          `json:"currency"`
 	AvailableBalance decimal.Decimal `json:"available_balance"` // CAN BE NEGATIVE after clawback
 	PendingBalance   decimal.Decimal `json:"pending_balance"`   // locked in pending withdrawal
+	HeldBalance      decimal.Decimal `json:"held_balance"`      // commission waiting for the broker's payment
 	TotalWithdrawn   decimal.Decimal `json:"total_withdrawn"`
 	RowVersion       int64           `json:"row_version"`
 	Status           string          `json:"status"`

@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -198,6 +199,11 @@ func (w *OutboxWorker) publishWithBackoff(ctx context.Context, msg *OutboxMessag
 		w.pubTotal.WithLabelValues(w.service, msg.Topic, "failed").Inc()
 	}
 	delay := w.backoffDelay(msg.RetryCount + 1)
+	// A handler that knows when to try again overrides the exponential backoff.
+	var retryErr *RetryAfterError
+	if errors.As(err, &retryErr) && retryErr.Delay > 0 {
+		delay = retryErr.Delay
+	}
 	w.retryAt[msg.ID] = now.Add(delay)
 	if w.logger != nil {
 		w.logger.Error("outbox message publish failed, will retry",

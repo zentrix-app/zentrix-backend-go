@@ -58,6 +58,7 @@ func scanTenant(s rowScanner) (*entity.Tenant, error) {
 		&tenant.CreatedAt,
 		&tenant.UpdatedAt,
 		&tenant.SessionsRevokedAt,
+		&tenant.BillingEmail,
 	); err != nil {
 		return nil, err
 	}
@@ -76,6 +77,7 @@ func scanTenantUser(s rowScanner) (*entity.TenantUser, error) {
 		&tu.Status,
 		&tu.CreatedAt,
 		&tu.UpdatedAt,
+		&tu.ContactEmail,
 	); err != nil {
 		return nil, err
 	}

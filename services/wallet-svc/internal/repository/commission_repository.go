@@ -3,9 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,41 +14,42 @@ import (
 )
 
 const (
+	commissionColumns = `id, tenant_id, transaction_id, beneficiary_tenant_user_id, role,
+		       r1_agreement_id, r2_agreement_id, r1_used, r2_used, base_amount,
+		       commission_amount, currency, status, reversal_of_id, held, created_at`
+
 	queryCommissionCreateTransactions = `
-		INSERT INTO commission_transactions (
-			id, tenant_id, transaction_id, beneficiary_tenant_user_id, role,
-			r1_agreement_id, r2_agreement_id, r1_used, r2_used, base_amount,
-			commission_amount, currency, status, reversal_of_id, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		INSERT INTO commission_transactions (` + commissionColumns + `)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 	`
 
 	queryCommissionFindByTransactionID = `
-		SELECT id, tenant_id, transaction_id, beneficiary_tenant_user_id, role,
-		       r1_agreement_id, r2_agreement_id, r1_used, r2_used, base_amount,
-		       commission_amount, currency, status, reversal_of_id, created_at
+		SELECT ` + commissionColumns + `
 		FROM commission_transactions
 		WHERE transaction_id = $1
 	`
 
 	queryCommissionFindOriginalTransactions = `
-		SELECT id, tenant_id, transaction_id, beneficiary_tenant_user_id, role,
-		       r1_agreement_id, r2_agreement_id, r1_used, r2_used, base_amount,
-		       commission_amount, currency, status, reversal_of_id, created_at
+		SELECT ` + commissionColumns + `
 		FROM commission_transactions
 		WHERE transaction_id = $1 AND status = '` + entity.CommissionStatusPosted + `'
 	`
 )
 
 type CommissionRepository interface {
-	// SumSlices totals the F1/F2 slices these beneficiaries hold per transaction; a transaction without any is absent.
-	SumSlices(ctx context.Context, transactionIDs, beneficiaryIDs []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error)
+	// SumSlices totals the slices these beneficiaries hold per transaction; a transaction without any is absent. An F0
+	// slice counts only when it is the viewer's: he may have been the F0 before, and so may a member of his branch.
+	SumSlices(ctx context.Context, viewerID uuid.UUID, transactionIDs, beneficiaryIDs []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error)
 	CreateCommissionTransactions(ctx context.Context, items []*entity.CommissionTransaction) error
 	FindByTransactionID(ctx context.Context, transactionID uuid.UUID) ([]*entity.CommissionTransaction, error)
 	FindOriginalCommissionTransactions(ctx context.Context, originalTxID uuid.UUID) ([]*entity.CommissionTransaction, error)
 	GetDailyCommissionSums(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (map[string]decimal.Decimal, error)
+	// GetTopAgents counts each F1's downline from its link time on, like LoadViewerIncome.
 	GetTopAgents(ctx context.Context, tenantID, f0ID uuid.UUID) ([]dto.TopAgentDTO, error)
 	GetTopTraders(ctx context.Context, tenantID, f1ID uuid.UUID) ([]dto.TopTraderDTO, error)
-	GetCommissionSplitF0(ctx context.Context, tenantID uuid.UUID) (*dto.CommissionSplitDTO, error)
+	// GetCommissionSplitF0 leaves out what an earlier F0 of the tenant earned.
+	GetCommissionSplitF0(ctx context.Context, tenantID, viewerID uuid.UUID) (*dto.CommissionSplitDTO, error)
+	// GetCommissionSplitF1 counts the F1's own commission and what their F2s earned since linking to them.
 	GetCommissionSplitF1(ctx context.Context, tenantID, f1ID uuid.UUID) (*dto.CommissionSplitDTO, error)
 	GetUnlinkedCount(ctx context.Context, tenantID uuid.UUID) (int, error)
 	GetAccumulatedCommission(ctx context.Context, tenantID, tenantUserID uuid.UUID) (decimal.Decimal, error)
@@ -93,6 +92,7 @@ func (r *commissionRepository) CreateCommissionTransactions(ctx context.Context,
 			item.Currency,
 			item.Status,
 			item.ReversalOfID,
+			item.Held,
 			item.CreatedAt,
 		)
 		if err != nil {
@@ -103,8 +103,11 @@ func (r *commissionRepository) CreateCommissionTransactions(ctx context.Context,
 }
 
 func (r *commissionRepository) FindByTransactionID(ctx context.Context, transactionID uuid.UUID) ([]*entity.CommissionTransaction, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	rows, err := executor.Query(ctx, queryCommissionFindByTransactionID, transactionID)
+	return r.queryCommissions(ctx, queryCommissionFindByTransactionID, transactionID)
+}
+
+func (r *commissionRepository) queryCommissions(ctx context.Context, query string, transactionID uuid.UUID) ([]*entity.CommissionTransaction, error) {
+	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx, query, transactionID)
 	if err != nil {
 		return nil, err
 	}
@@ -128,6 +131,7 @@ func (r *commissionRepository) FindByTransactionID(ctx context.Context, transact
 			&item.Currency,
 			&item.Status,
 			&item.ReversalOfID,
+			&item.Held,
 			&item.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -137,7 +141,7 @@ func (r *commissionRepository) FindByTransactionID(ctx context.Context, transact
 	return items, rows.Err()
 }
 
-func (r *commissionRepository) SumSlices(ctx context.Context, transactionIDs, beneficiaryIDs []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) {
+func (r *commissionRepository) SumSlices(ctx context.Context, viewerID uuid.UUID, transactionIDs, beneficiaryIDs []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) {
 	sums := make(map[uuid.UUID]decimal.Decimal, len(transactionIDs))
 	if len(transactionIDs) == 0 || len(beneficiaryIDs) == 0 {
 		return sums, nil
@@ -145,9 +149,9 @@ func (r *commissionRepository) SumSlices(ctx context.Context, transactionIDs, be
 	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx, `
 		SELECT transaction_id, SUM(commission_amount)
 		FROM commission_transactions
-		WHERE transaction_id = ANY($1) AND beneficiary_tenant_user_id = ANY($2) AND role <> 'F0'
+		WHERE transaction_id = ANY($1) AND beneficiary_tenant_user_id = ANY($2) AND (role <> 'F0' OR beneficiary_tenant_user_id = $3)
 		GROUP BY transaction_id
-	`, transactionIDs, beneficiaryIDs)
+	`, transactionIDs, beneficiaryIDs, viewerID)
 	if err != nil {
 		return nil, err
 	}
@@ -164,38 +168,7 @@ func (r *commissionRepository) SumSlices(ctx context.Context, transactionIDs, be
 }
 
 func (r *commissionRepository) FindOriginalCommissionTransactions(ctx context.Context, originalTxID uuid.UUID) ([]*entity.CommissionTransaction, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	rows, err := executor.Query(ctx, queryCommissionFindOriginalTransactions, originalTxID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var items []*entity.CommissionTransaction
-	for rows.Next() {
-		var item entity.CommissionTransaction
-		if err := rows.Scan(
-			&item.ID,
-			&item.TenantID,
-			&item.TransactionID,
-			&item.BeneficiaryTenantUserID,
-			&item.Role,
-			&item.R1AgreementID,
-			&item.R2AgreementID,
-			&item.R1Used,
-			&item.R2Used,
-			&item.BaseAmount,
-			&item.CommissionAmount,
-			&item.Currency,
-			&item.Status,
-			&item.ReversalOfID,
-			&item.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, &item)
-	}
-	return items, rows.Err()
+	return r.queryCommissions(ctx, queryCommissionFindOriginalTransactions, originalTxID)
 }
 
 func (r *commissionRepository) GetDailyCommissionSums(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (map[string]decimal.Decimal, error) {
@@ -232,8 +205,8 @@ func (r *commissionRepository) GetTopAgents(ctx context.Context, tenantID, f0ID 
 			tu.id,
 			COALESCE(NULLIF(tu.display_name, ''), tu.external_user_uuid),
 			(SELECT rate FROM commission_agreements ca WHERE ca.tenant_id = tu.tenant_id AND ca.parent_tenant_user_id = tu.parent_tenant_user_id AND ca.child_tenant_user_id = tu.id AND ca.effective_from <= NOW() AND (ca.effective_to IS NULL OR ca.effective_to > NOW()) ORDER BY effective_from DESC LIMIT 1) as r1_rate,
-			COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE ta.tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = tu.id)), 0) as total_lots,
-			COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON ct.transaction_id = t.id JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE ct.beneficiary_tenant_user_id = $2 AND ta.tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = tu.id) AND ct.status = 'POSTED'), 0) as keep_amount
+			COALESCE((SELECT SUM(t.lots) FROM tenant_users c JOIN trading_accounts ta ON ta.tenant_user_id = c.id JOIN transactions t ON t.trading_account_id = ta.id WHERE c.parent_tenant_user_id = tu.id AND t.close_time >= date_trunc('second', c.linked_at)), 0) as total_lots,
+			COALESCE((SELECT SUM(ct.commission_amount) FROM tenant_users c JOIN trading_accounts ta ON ta.tenant_user_id = c.id JOIN transactions t ON t.trading_account_id = ta.id JOIN commission_transactions ct ON ct.transaction_id = t.id WHERE c.parent_tenant_user_id = tu.id AND t.close_time >= date_trunc('second', c.linked_at) AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED'), 0) as keep_amount
 		FROM tenant_users tu
 		WHERE tu.tenant_id = $1
 		  AND tu.parent_tenant_user_id = $2
@@ -259,7 +232,7 @@ func (r *commissionRepository) GetTopAgents(ctx context.Context, tenantID, f0ID 
 		agents = append(agents, dto.TopAgentDTO{
 			ID:         id.String(),
 			Name:       name,
-			Initials:   initialsFromName(name),
+			Initials:   dto.Initials(name),
 			Tone:       (i % 5) + 1,
 			R1Rate:     r1Rate,
 			Lots:       lots,
@@ -277,7 +250,7 @@ func (r *commissionRepository) GetTopTraders(ctx context.Context, tenantID, f1ID
 			tu.id,
 			COALESCE(NULLIF(tu.display_name, ''), tu.external_user_uuid),
 			COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE COALESCE(t.tenant_user_id, ta.tenant_user_id) = tu.id AND t.close_time >= date_trunc('second', tu.linked_at)), 0) as total_lots,
-			COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED'), 0) as trader_amount,
+			COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED' AND t.close_time >= date_trunc('second', tu.linked_at)), 0) as trader_amount,
 			COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON ct.transaction_id = t.id JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE ct.beneficiary_tenant_user_id = $2 AND ta.tenant_user_id = tu.id AND ct.status = 'POSTED'), 0) as keep_amount,
 			(tu.created_at >= NOW() - INTERVAL '30 days') as is_new
 		FROM tenant_users tu
@@ -305,7 +278,7 @@ func (r *commissionRepository) GetTopTraders(ctx context.Context, tenantID, f1ID
 		traders = append(traders, dto.TopTraderDTO{
 			ID:           id.String(),
 			Name:         name,
-			Initials:     initialsFromName(name),
+			Initials:     dto.Initials(name),
 			Tone:         (i % 5) + 1,
 			Lots:         lots,
 			TraderAmount: traderAmount,
@@ -317,7 +290,7 @@ func (r *commissionRepository) GetTopTraders(ctx context.Context, tenantID, f1ID
 	return traders, rows.Err()
 }
 
-func (r *commissionRepository) GetCommissionSplitF0(ctx context.Context, tenantID uuid.UUID) (*dto.CommissionSplitDTO, error) {
+func (r *commissionRepository) GetCommissionSplitF0(ctx context.Context, tenantID, viewerID uuid.UUID) (*dto.CommissionSplitDTO, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	query := `
 		SELECT 
@@ -325,10 +298,10 @@ func (r *commissionRepository) GetCommissionSplitF0(ctx context.Context, tenantI
 			COUNT(DISTINCT beneficiary_tenant_user_id) as member_count,
 			COALESCE(SUM(commission_amount), 0) as total_amount
 		FROM commission_transactions
-		WHERE tenant_id = $1 AND status = 'POSTED'
+		WHERE tenant_id = $1 AND status = 'POSTED' AND (role <> 'F0' OR beneficiary_tenant_user_id = $2)
 		GROUP BY role;
 	`
-	rows, err := executor.Query(ctx, query, tenantID)
+	rows, err := executor.Query(ctx, query, tenantID, viewerID)
 	if err != nil {
 		return nil, err
 	}
@@ -397,42 +370,17 @@ func (r *commissionRepository) GetCommissionSplitF0(ctx context.Context, tenantI
 
 func (r *commissionRepository) GetCommissionSplitF1(ctx context.Context, tenantID, f1ID uuid.UUID) (*dto.CommissionSplitDTO, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	query := `
-		SELECT 
-			ct.role,
-			COUNT(DISTINCT ct.beneficiary_tenant_user_id) as member_count,
-			COALESCE(SUM(ct.commission_amount), 0) as total_amount
-		FROM commission_transactions ct
-		JOIN transactions t ON ct.transaction_id = t.id
-		JOIN trading_accounts ta ON t.trading_account_id = ta.id
-		WHERE ct.tenant_id = $1 
-		  AND ct.status = 'POSTED'
-		  AND (ct.beneficiary_tenant_user_id = $2 OR ta.tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = $2))
-		GROUP BY ct.role;
-	`
-	rows, err := executor.Query(ctx, query, tenantID, f1ID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
 	var youAmount, tradersAmount decimal.Decimal
 	var tradersCount int
-	for rows.Next() {
-		var role string
-		var count int
-		var amount decimal.Decimal
-		if err := rows.Scan(&role, &count, &amount); err != nil {
-			return nil, err
-		}
-		if role == entity.RoleF1 {
-			youAmount = amount
-		} else if role == entity.RoleF2 {
-			tradersAmount = amount
-			tradersCount = count
-		}
-	}
-	if err := rows.Err(); err != nil {
+	if err := executor.QueryRow(ctx, `
+		SELECT (SELECT COALESCE(SUM(commission_amount), 0) FROM commission_transactions
+		        WHERE tenant_id = $1 AND beneficiary_tenant_user_id = $2 AND status = 'POSTED'),
+		       COALESCE(SUM(ct.commission_amount), 0), COUNT(DISTINCT o.id)
+		FROM tenant_users o
+		JOIN commission_transactions ct ON ct.beneficiary_tenant_user_id = o.id AND ct.role = 'F2' AND ct.status = 'POSTED'
+		JOIN transactions t ON t.id = ct.transaction_id AND t.close_time >= date_trunc('second', o.linked_at)
+		WHERE o.tenant_id = $1 AND o.parent_tenant_user_id = $2
+	`, tenantID, f1ID).Scan(&youAmount, &tradersAmount, &tradersCount); err != nil {
 		return nil, err
 	}
 
@@ -456,7 +404,7 @@ func (r *commissionRepository) GetCommissionSplitF1(ctx context.Context, tenantI
 
 	// Only a trade the F1 may open: closed since its trader linked.
 	var sampleTicket string
-	err = executor.QueryRow(ctx, `
+	err := executor.QueryRow(ctx, `
 		SELECT t.external_transaction_id
 		FROM tenant_users o
 		JOIN trading_accounts ta ON ta.tenant_user_id = o.id
@@ -515,21 +463,4 @@ func (r *commissionRepository) GetPeriodCommissionSum(ctx context.Context, tenan
 	var sum decimal.Decimal
 	err := executor.QueryRow(ctx, query, tenantID, tenantUserID, from, to).Scan(&sum)
 	return sum, err
-}
-
-func initialsFromName(fullName string) string {
-	parts := strings.Fields(fullName)
-	if len(parts) == 0 {
-		return "MB"
-	}
-	if len(parts) == 1 {
-		return strings.ToUpper(firstRune(parts[0]))
-	}
-	return strings.ToUpper(firstRune(parts[0]) + firstRune(parts[len(parts)-1]))
-}
-
-// firstRune keeps letters such as "Đ" whole, which a byte slice would cut in half.
-func firstRune(s string) string {
-	r, _ := utf8.DecodeRuneInString(s)
-	return string(r)
 }

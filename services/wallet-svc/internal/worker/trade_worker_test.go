@@ -31,6 +31,23 @@ func (r *recordingAffiliate) ProcessClawback(_ context.Context, cmd service.Inge
 	return nil, nil, r.err
 }
 
+type fakeFailures struct {
+	refs      []string
+	recalls   int
+	err       error
+	recallErr error
+}
+
+func (f *fakeFailures) Record(_ context.Context, ev *contracts.RebateEvent, _ []byte, _ error) error {
+	f.refs = append(f.refs, string(ev.Type))
+	return f.err
+}
+
+func (f *fakeFailures) ApplyRecalls(context.Context, uuid.UUID, string) error {
+	f.recalls++
+	return f.recallErr
+}
+
 func encode(t *testing.T, ev contracts.RebateEvent) []byte {
 	t.Helper()
 	raw, err := json.Marshal(ev)
@@ -53,7 +70,7 @@ func TestHandleDecodesEveryTradeField(t *testing.T) {
 	})
 
 	rec := &recordingAffiliate{}
-	w := NewTradeIngestionWorker(nil, rec, nil)
+	w := NewTradeIngestionWorker(nil, rec, &fakeFailures{}, nil)
 	if err := w.Handle(context.Background(), "k", raw); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +88,7 @@ func TestHandleClawback(t *testing.T) {
 			Amount: decimal.RequireFromString("200"), Currency: "USD"},
 	})
 	rec := &recordingAffiliate{}
-	if err := NewTradeIngestionWorker(nil, rec, nil).Handle(context.Background(), "k", raw); err != nil {
+	if err := NewTradeIngestionWorker(nil, rec, &fakeFailures{}, nil).Handle(context.Background(), "k", raw); err != nil {
 		t.Fatal(err)
 	}
 	if c := rec.clawbacks[0]; c.OriginalExternalTransactionID != "88812345" || c.ExternalTransactionID != "CB-1" {
@@ -84,25 +101,37 @@ func TestHandleRetryPolicy(t *testing.T) {
 		SchemaVersion: contracts.CurrentSchemaVersion, Type: contracts.RebateEventClawback, TenantID: uuid.New(),
 		Clawback: &contracts.RebateClawback{ClawbackID: "CB-1", OriginalTicket: "1", AccountNumber: "1", Amount: decimal.NewFromInt(1), Currency: "USD"},
 	})
+	noTicket := []byte(`{"schema_version":1,"type":"TRADE","tenant_id":"` + uuid.NewString() + `"}`)
+	trade := encode(t, contracts.RebateEvent{
+		SchemaVersion: contracts.CurrentSchemaVersion, Type: contracts.RebateEventTrade, TenantID: uuid.New(),
+		Trade: &contracts.TradeClosed{TradingAccountID: uuid.New(), AccountNumber: "1", Ticket: "1", Lots: decimal.NewFromInt(1),
+			CloseTime: time.Now(), RebateAmount: decimal.NewFromInt(1), RebateCurrency: "USD"},
+	})
+	recordErr := errors.New("database down")
 	cases := []struct {
-		name      string
-		payload   []byte
-		svcErr    error
-		wantRetry bool
+		name       string
+		payload    []byte
+		svcErr     error
+		failures   fakeFailures
+		wantErr    error // the event is retried
+		wantRecord bool
 	}{
-		{"malformed json is dropped", []byte("{"), nil, false},
-		{"invalid event is dropped", []byte(`{"schema_version":1,"type":"TRADE"}`), nil, false},
-		{"permanent rejection is dropped", valid, service.ErrClawbackExceedsOriginal, false},
-		{"original trade not there yet is retried", valid, service.ErrOriginalTradeNotFound, true},
-		{"no F0 yet is retried", valid, service.ErrF0NotFound, true},
+		{"malformed json is dropped", []byte("{"), nil, fakeFailures{}, nil, false},
+		{"event without a tenant is dropped", []byte(`{"schema_version":1,"type":"TRADE"}`), nil, fakeFailures{}, nil, false},
+		{"invalid event of a tenant is recorded", noTicket, nil, fakeFailures{}, nil, true},
+		{"permanent rejection is recorded", valid, service.ErrClawbackExceedsOriginal, fakeFailures{}, nil, true},
+		{"rejection that cannot be recorded is retried", valid, service.ErrClawbackExceedsOriginal, fakeFailures{err: recordErr}, recordErr, true},
+		{"recall of a missing trade is recorded", valid, service.ErrOriginalTradeNotFound, fakeFailures{}, nil, true},
+		{"trade whose recalls cannot be applied is retried", trade, nil, fakeFailures{recallErr: recordErr}, recordErr, false},
+		{"no F0 yet is retried", valid, service.ErrF0NotFound, fakeFailures{}, service.ErrF0NotFound, false},
 	}
 	for _, tc := range cases {
-		err := NewTradeIngestionWorker(nil, &recordingAffiliate{err: tc.svcErr}, nil).Handle(context.Background(), "k", tc.payload)
-		if (err != nil) != tc.wantRetry {
-			t.Errorf("%s: err = %v, want retry %v", tc.name, err, tc.wantRetry)
+		err := NewTradeIngestionWorker(nil, &recordingAffiliate{err: tc.svcErr}, &tc.failures, nil).Handle(context.Background(), "k", tc.payload)
+		if !errors.Is(err, tc.wantErr) {
+			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.wantErr)
 		}
-		if tc.wantRetry && !errors.Is(err, tc.svcErr) {
-			t.Errorf("%s: wrong error %v", tc.name, err)
+		if recorded := len(tc.failures.refs) > 0; recorded != tc.wantRecord {
+			t.Errorf("%s: recorded = %v, want %v", tc.name, recorded, tc.wantRecord)
 		}
 	}
 }
@@ -110,7 +139,7 @@ func TestHandleRetryPolicy(t *testing.T) {
 func TestTradeIngestionWorker_StartAndStop(t *testing.T) {
 	bus := messaging.NewMemoryBus()
 	rec := &recordingAffiliate{}
-	w := NewTradeIngestionWorker(bus, rec, nil)
+	w := NewTradeIngestionWorker(bus, rec, &fakeFailures{}, nil)
 
 	w.Stop()
 

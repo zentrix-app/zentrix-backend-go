@@ -14,8 +14,9 @@ GOHAWK          ?= $(shell which gohawk 2>/dev/null || echo $(shell go env GOPAT
 HAWK_FLAGS      ?=
 
 SERVICES     := auth-svc wallet-svc payout-svc notification-svc
-# admin-svc and ai-svc are library modules (no cmd/ or swagger), so they are tested but not in SERVICES
-TEST_MODULES := pkg/core cmd/server cmd/migrate $(addprefix services/,$(SERVICES)) services/admin-svc services/ai-svc
+# Library modules have no cmd/ or swagger, so they are tested but not in SERVICES
+LIB_SERVICES := admin-svc ai-svc partner-svc compliance-svc
+TEST_MODULES := pkg/core cmd/server cmd/migrate $(addprefix services/,$(SERVICES) $(LIB_SERVICES))
 ALL_MODULES  := $(TEST_MODULES) migrations
 
 all: build
@@ -106,11 +107,13 @@ test-pg:
 	done
 	@cd services/auth-svc && AUTH_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./module/
 	@cd pkg/core && OUTBOX_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./database/
-	@cd services/notification-svc && NOTIFICATION_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/repository/
+	@cd services/notification-svc && NOTIFICATION_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 -p 1 ./internal/repository/ ./internal/http/ ./module/
 	@cd services/admin-svc && ADMIN_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/...
 	@cd cmd/server && SERVER_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 .
-	@cd services/wallet-svc && WALLET_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./module/ ./internal/repository/
+	@cd services/wallet-svc && WALLET_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 -p 1 ./internal/repository/ ./module/
 	@cd services/ai-svc && AI_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/http/
+	@cd services/partner-svc && PARTNER_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/http/
+	@cd services/compliance-svc && COMPLIANCE_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/http/
 
 lint:
 	@for mod in $(TEST_MODULES); do \
@@ -125,7 +128,7 @@ hawk-install:
 	fi
 
 hawk: hawk-install
-	@for mod in pkg/core $(addprefix services/,$(SERVICES)) services/admin-svc services/ai-svc; do \
+	@for mod in pkg/core $(addprefix services/,$(SERVICES) $(LIB_SERVICES)); do \
 		echo "  -> Scanning $$mod..."; \
 		(cd $$mod && $(GOHAWK) $(HAWK_FLAGS) ./...) || exit 1; \
 	done

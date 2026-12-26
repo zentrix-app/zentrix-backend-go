@@ -23,6 +23,9 @@ type Handlers struct {
 	WalletHandler       *WalletHandler
 	WithdrawalHandler   *WithdrawalHandler
 	AutoWithdrawHandler *AutoWithdrawHandler
+
+	SettlementHandler    *SettlementHandler
+	IngestFailureHandler *IngestFailureHandler
 }
 
 func SetupRoutes(
@@ -52,8 +55,14 @@ func SetupRoutes(
 	wallet.POST("/tree/f0", h.TreeHandler.CreateF0, mw.RequireAdmin(), adminaccess.RequireSuperAdmin())
 	wallet.POST("/tree/register-trader", h.TreeHandler.RegisterTrader, mw.MemberOrSuperAdmin(), mw.ValidateRegisterTrader(tenantUserRepo))
 	wallet.POST("/tree/link", h.TreeHandler.LinkReferral, mw.MemberOrSuperAdmin(), mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
+	wallet.POST("/tree/move-branch", h.TreeHandler.MoveBranch, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
+	wallet.POST("/tree/replace-f0", h.TreeHandler.ReplaceF0, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
 	wallet.GET("/tree/me", h.TreeHandler.GetMyNode)
 	wallet.GET("/tree/:tenantId/:tenantUserId", h.TreeHandler.GetDownline, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
+
+	member := mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId")
+	wallet.POST("/members/:tenantId/:tenantUserId/suspend", h.TreeHandler.SuspendMember, mw.RequireAdmin(), requireJSON, member)
+	wallet.POST("/members/:tenantId/:tenantUserId/activate", h.TreeHandler.ActivateMember, mw.RequireAdmin(), requireJSON, member)
 
 	wallet.POST("/agreements/r1", h.AgreementHandler.SetR1, mw.MemberOrSuperAdmin(), mw.ValidateTenantUserBody(tenantUserRepo, "f0_tenant_user_id"))
 	wallet.POST("/agreements/r2", h.AgreementHandler.SetR2, mw.MemberOrSuperAdmin(), mw.ValidateTenantUserBody(tenantUserRepo, "f1_tenant_user_id"))
@@ -62,20 +71,33 @@ func SetupRoutes(
 	wallet.GET("/agreements/history/:tenantId/:parentTenantUserId", h.AgreementHandler.ListHistory, mw.ValidateTenantUserParam(tenantUserRepo, "parentTenantUserId"))
 
 	wallet.GET("/balances/:tenantId/:tenantUserId", h.WalletHandler.GetBalance, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
-	accountUser := mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId")
-	wallet.POST("/accounts/:tenantId/:tenantUserId/freeze", h.WalletHandler.FreezeWallet, mw.RequireAdmin(), requireJSON, accountUser)
-	wallet.POST("/accounts/:tenantId/:tenantUserId/unfreeze", h.WalletHandler.UnfreezeWallet, mw.RequireAdmin(), requireJSON, accountUser)
-	wallet.POST("/accounts/:tenantId/:tenantUserId/adjust", h.WalletHandler.AdjustWallet, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin(), accountUser)
-	wallet.GET("/accounts/:tenantId/:tenantUserId/ledger", h.WalletHandler.ListLedger, mw.RequireAdmin(), accountUser)
+	wallet.POST("/accounts/:tenantId/:tenantUserId/freeze", h.WalletHandler.FreezeWallet, mw.RequireAdmin(), requireJSON, member)
+	wallet.POST("/accounts/:tenantId/:tenantUserId/unfreeze", h.WalletHandler.UnfreezeWallet, mw.RequireAdmin(), requireJSON, member)
+	wallet.POST("/accounts/:tenantId/:tenantUserId/adjust", h.WalletHandler.AdjustWallet, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin(), member)
+	wallet.GET("/accounts/:tenantId/:tenantUserId/ledger", h.WalletHandler.ListLedger, mw.RequireAdmin(), member)
+	wallet.GET("/ledger", h.WalletHandler.ListMyLedger, mw.RequireMember())
+
+	if h.SettlementHandler != nil {
+		wallet.POST("/settlements", h.SettlementHandler.CreateSettlement, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
+		wallet.POST("/settlements/:id/payments", h.SettlementHandler.AddPayment, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
+		wallet.POST("/settlements/:id/release", h.SettlementHandler.ReleaseSettlement, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
+		wallet.DELETE("/settlements/:id", h.SettlementHandler.DeleteSettlement, mw.RequireAdmin(), adminaccess.RequireSuperAdmin())
+	}
+	if h.IngestFailureHandler != nil {
+		wallet.POST("/ingest-failures/:id/retry", h.IngestFailureHandler.RetryIngestFailure, mw.RequireAdmin(), requireJSON)
+		wallet.POST("/ingest-failures/:id/ignore", h.IngestFailureHandler.IgnoreIngestFailure, mw.RequireAdmin(), requireJSON)
+	}
 
 	wallet.POST("/payout-wallets", h.WalletHandler.RegisterPayoutWallet, mw.RequireMember(), mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
 	wallet.POST("/payout-wallets/verify-otp", h.WalletHandler.VerifyPayoutWalletOtp, mw.RequireMember(), mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
+	wallet.DELETE("/payout-wallets/:id", h.WalletHandler.RemovePayoutWallet, mw.RequireMember())
 	wallet.GET("/payout-wallets/:tenantId/:tenantUserId", h.WalletHandler.ListPayoutWallets, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 
 	wallet.GET("/withdrawals", h.WithdrawalHandler.ListWithdrawals)
 	wallet.GET("/withdrawals/limits", h.WithdrawalHandler.GetLimits)
 	wallet.GET("/withdrawals/:tenantId/:tenantUserId", h.WithdrawalHandler.ListWithdrawals, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 	wallet.POST("/withdrawals/request", h.WithdrawalHandler.RequestWithdrawal, mw.MemberOrSuperAdmin(), mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
+	wallet.POST("/withdrawals/:id/cancel", h.WithdrawalHandler.CancelWithdrawal, mw.RequireMember())
 	wallet.POST("/withdrawals/:id/approve", h.WithdrawalHandler.ApproveWithdrawal, mw.RequireAdmin(), requireJSON)
 	wallet.POST("/withdrawals/:id/reject", h.WithdrawalHandler.RejectWithdrawal, mw.RequireAdmin(), requireJSON)
 	wallet.POST("/withdrawals/:id/confirm", h.WithdrawalHandler.ConfirmWithdrawal, mw.RequireAdmin(), requireJSON)

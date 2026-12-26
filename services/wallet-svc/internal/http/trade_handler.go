@@ -19,6 +19,13 @@ import (
 type TradeHandler struct {
 	logger       logger.Logger
 	affiliateSvc service.AffiliateService
+	recalls      *service.IngestFailureService
+}
+
+// WithRecalls applies clawbacks that arrived before the trade an admin ingests.
+func (h *TradeHandler) WithRecalls(failures *service.IngestFailureService) *TradeHandler {
+	h.recalls = failures
+	return h
 }
 
 func NewTradeHandler(log logger.Logger, affiliateSvc service.AffiliateService) *TradeHandler {
@@ -100,6 +107,9 @@ func (h *TradeHandler) IngestTrade(ctx echo.Context) error {
 	if err != nil {
 		return requestError(ctx, http.StatusBadRequest, err)
 	}
+	if h.recalls != nil {
+		applyRecalls(ctx, h.logger, h.recalls, tx.TenantID, tx.ExternalTransactionID)
+	}
 
 	return response.Success(ctx, http.StatusOK, "trade processed", echo.Map{
 		"transaction": tx,
@@ -134,13 +144,11 @@ func (h *TradeHandler) IngestClawback(ctx echo.Context) error {
 	if denied, err := denyOutOfScope(ctx, tID); denied {
 		return err
 	}
-	var closeTime time.Time
+	// Checked but not used: a recall takes the close time of its trade.
 	if body.CloseTime != "" {
-		parsedTime, err := time.Parse(time.RFC3339, body.CloseTime)
-		if err != nil {
+		if _, err := time.Parse(time.RFC3339, body.CloseTime); err != nil {
 			return response.BadRequest(ctx, "invalid close_time format (RFC3339 required)")
 		}
-		closeTime = parsedTime
 	}
 	recall, err := decimal.NewFromString(body.RecallAmount)
 	if err != nil {
@@ -151,9 +159,9 @@ func (h *TradeHandler) IngestClawback(ctx echo.Context) error {
 		TenantID:                      tID,
 		ExternalTransactionID:         body.ExternalTransactionID,
 		OriginalExternalTransactionID: body.OriginalExternalTransactionID,
-		CloseTime:                     closeTime,
 		RecallAmount:                  recall,
 		Currency:                      body.Currency,
+		Reason:                        body.Reason,
 	}
 	var tx *entity.Transaction
 	var comms []*entity.CommissionTransaction
@@ -174,6 +182,13 @@ func (h *TradeHandler) IngestClawback(ctx echo.Context) error {
 	})
 }
 
+// applyRecalls runs after the trade committed: on an error the recalls stay OPEN for an admin, and the trade stands.
+func applyRecalls(ctx echo.Context, log logger.Logger, failures *service.IngestFailureService, tenantID uuid.UUID, ticket string) {
+	if err := failures.ApplyRecalls(ctx.Request().Context(), tenantID, ticket); err != nil && log != nil {
+		log.Error("recorded recalls not applied", logger.Error(err), logger.String("ticket", ticket))
+	}
+}
+
 func tradeAudit(action string, tx *entity.Transaction) adminaccess.Entry {
 	return adminaccess.Entry{
 		Action:     action,
@@ -183,7 +198,7 @@ func tradeAudit(action string, tx *entity.Transaction) adminaccess.Entry {
 		TargetID:   tx.ID.String(),
 		NewValue: map[string]any{
 			"external_transaction_id": tx.ExternalTransactionID, "original_transaction_id": tx.OriginalTransactionID,
-			"rebate_usd": tx.RebateUsd, "tenant_user_id": tx.TenantUserID,
+			"rebate_usd": tx.RebateUsd, "tenant_user_id": tx.TenantUserID, "clawback_reason": tx.ClawbackReason,
 		},
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -14,8 +15,10 @@ import (
 
 // Config holds all payout-svc configuration.
 type Config struct {
-	Environment string           `yaml:"environment"`
-	Server      ServerConfig     `yaml:"server"`
+	Environment string       `yaml:"environment"`
+	Server      ServerConfig `yaml:"server"`
+	// LedgerToken lets vault-watchdog read the service ledger; empty turns the route off. Environment only.
+	LedgerToken string           `yaml:"-"`
 	Logger      LoggerConfig     `yaml:"logger"`
 	Database    DatabaseConfig   `yaml:"database"`
 	Events      EventsConfig     `yaml:"events"`
@@ -71,6 +74,8 @@ type BlockchainConfig struct {
 	DailyPayoutLimit string `yaml:"daily_payout_limit"`
 	// MaxGasPriceGwei caps suggested gas price to protect the hot wallet from RPC anomalies.
 	MaxGasPriceGwei int64 `yaml:"max_gas_price_gwei"`
+	// SanctionsOracleAddress is a contract with isSanctioned(address) on the same chain; empty turns screening off.
+	SanctionsOracleAddress string `yaml:"sanctions_oracle_address"`
 }
 
 // Defaults match the deployed testnet vault (zentrix-contract/docs/testnet.md).
@@ -139,6 +144,8 @@ func LoadConfig() *Config {
 		config.Server.ReadBufferSize = 16384
 	}
 
+	config.LedgerToken = strings.TrimSpace(os.Getenv("PAYOUT_LEDGER_TOKEN"))
+
 	config.Logger.Level = getEnv("LOG_LEVEL", defaultString(config.Logger.Level, "info"))
 
 	config.Database.Host = getEnv("DB_HOST", defaultString(config.Database.Host, "127.0.0.1"))
@@ -185,6 +192,7 @@ func LoadConfig() *Config {
 	config.Blockchain.HotWalletPrivateKey = getEnv("HOT_WALLET_PRIVATE_KEY", config.Blockchain.HotWalletPrivateKey)
 	config.Blockchain.USDTContractAddress = getEnv("USDT_CONTRACT_ADDRESS", defaultString(config.Blockchain.USDTContractAddress, "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd"))
 	config.Blockchain.VaultContractAddress = getEnv("VAULT_CONTRACT_ADDRESS", config.Blockchain.VaultContractAddress)
+	config.Blockchain.SanctionsOracleAddress = strings.TrimSpace(getEnv("SANCTIONS_ORACLE_ADDRESS", config.Blockchain.SanctionsOracleAddress))
 
 	if dec := os.Getenv("USDT_DECIMALS"); dec != "" {
 		if val, err := strconv.Atoi(dec); err == nil && val > 0 {

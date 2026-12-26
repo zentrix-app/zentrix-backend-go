@@ -178,3 +178,29 @@ func TestOutboxWorker_PublishWithBackoffReturnsRetryAfterError(t *testing.T) {
 		t.Fatalf("error = %q, want %q", retryErr.Error(), "handler failed")
 	}
 }
+
+type erringPublisher struct{ err error }
+
+func (p erringPublisher) Publish(context.Context, string, string, []byte) error { return p.err }
+
+func (p erringPublisher) Close() error { return nil }
+
+func TestOutboxWorker_KeepsTheDelayTheHandlerAskedFor(t *testing.T) {
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		asked, want time.Duration
+	}{"asked": {15 * time.Second, 15 * time.Second}, "no delay asked": {0, 4 * time.Second}} {
+		// The memory bus joins the errors of its handlers.
+		inner := errors.Join(&RetryAfterError{Err: errors.New("rpc down"), Delay: tc.asked})
+		w := NewOutboxWorker("svc", nil, erringPublisher{inner}, nil, nil, time.Second).WithBackoff(time.Second, 8*time.Second)
+		w.now = func() time.Time { return clock }
+		msg := &OutboxMessage{ID: uuid.New(), RetryCount: 2}
+		var got *RetryAfterError
+		if err := w.publishWithBackoff(context.Background(), msg); !errors.As(err, &got) || got.Delay != tc.want {
+			t.Errorf("%s: %+v, want a delay of %s", name, got, tc.want)
+		}
+		if next := w.retryAt[msg.ID]; !next.Equal(clock.Add(tc.want)) {
+			t.Errorf("%s: next try at %s", name, next)
+		}
+	}
+}

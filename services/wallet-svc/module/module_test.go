@@ -62,7 +62,7 @@ func TestStopWithWorkersClosesSharedBusOnce(t *testing.T) {
 	m := &Module{
 		pub:              bus,
 		sub:              bus,
-		tradeWorker:      worker.NewTradeIngestionWorker(bus, nil, nil),
+		tradeWorker:      worker.NewTradeIngestionWorker(bus, nil, nil, nil),
 		withdrawalWorker: worker.NewWithdrawalStatusWorker(bus, nil, nil),
 	}
 	if err := m.Stop(context.Background()); err != nil {
@@ -71,7 +71,7 @@ func TestStopWithWorkersClosesSharedBusOnce(t *testing.T) {
 }
 
 func TestDegradedModeServesNoRoutes(t *testing.T) {
-	m := wire(nil, nil, nil, nil, nil, nil)
+	m := wire(nil, nil, nil, nil, nil, nil, nil)
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

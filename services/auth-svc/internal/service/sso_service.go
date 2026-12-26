@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
@@ -172,22 +173,9 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant,
 	membership, err := s.tenantUserRepo.FindByExternalUUID(ctx, tenant.ID, identity.Subject)
 	switch {
 	case err == nil:
-		user, err := s.userRepo.FindByIDAnyStatus(ctx, membership.UserID)
+		user, err := s.returningMember(ctx, tenant, membership, identity, displayName, now)
 		if err != nil {
-			s.logger.Error("find user of tenant membership failed", logger.Error(err))
-			return nil, nil, ErrDBError
-		}
-		if user.Status != entity.UserStatusActive || membership.Status != entity.TenantUserStatusActive {
-			return nil, nil, ErrAccountLocked
-		}
-		// users is shared by every broker of this person, so only this membership takes the provider's name.
-		if err := s.userRepo.RecordLogin(ctx, user.ID, now, identity.EmailVerified && strings.EqualFold(identity.Email, user.Email)); err != nil {
-			s.logger.Warn("record sso login failed", logger.Error(err))
-		}
-		if displayName != "" && displayName != membership.DisplayName {
-			if err := s.tenantUserRepo.SetDisplayName(ctx, membership.ID, displayName); err != nil {
-				s.logger.Warn("update member display name failed", logger.Error(err))
-			}
+			return nil, nil, err
 		}
 		return user, membership, nil
 
@@ -237,6 +225,9 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant,
 		CreatedAt:        now,
 		UpdatedAt:        now,
 	}
+	if identity.EmailVerified {
+		membership.ContactEmail = identity.Email
+	}
 	isNewUser := user.ID == 0
 	err = s.tenantUserRepo.CreateMembership(ctx, tenant, user, membership)
 	if errors.Is(err, repository.ErrTenantChanged) {
@@ -261,6 +252,57 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant,
 		}
 	}
 	return user, membership, nil
+}
+
+// returningMember finds the user behind a known membership and takes over the name and email the provider reports now.
+func (s *authService) returningMember(ctx context.Context, tenant *entity.Tenant, membership *entity.TenantUser, identity *sso.Identity, displayName string, now time.Time) (*entity.User, error) {
+	user, err := s.userRepo.FindByIDAnyStatus(ctx, membership.UserID)
+	if err != nil {
+		s.logger.Error("find user of tenant membership failed", logger.Error(err))
+		return nil, ErrDBError
+	}
+	if user.Status != entity.UserStatusActive || membership.Status != entity.TenantUserStatusActive {
+		return nil, ErrAccountLocked
+	}
+	// users is shared by every broker of this person, so only this membership takes the provider's name.
+	if err := s.userRepo.RecordLogin(ctx, user.ID, now, identity.EmailVerified && strings.EqualFold(identity.Email, user.Email)); err != nil {
+		s.logger.Warn("record sso login failed", logger.Error(err))
+	}
+	if displayName != "" && displayName != membership.DisplayName {
+		if err := s.tenantUserRepo.SetDisplayName(ctx, membership.ID, displayName); err != nil {
+			s.logger.Warn("update member display name failed", logger.Error(err))
+		}
+	}
+	if identity.EmailVerified && identity.Email != "" && !strings.EqualFold(identity.Email, membership.ContactEmail) {
+		if err := s.tenantUserRepo.SetContactEmail(ctx, tenant, membership.ID, identity.Email, func(previous string) contracts.MemberNotice {
+			return contactEmailNotice(membership, previous, identity.Email)
+		}); err != nil {
+			s.logger.Warn("update member contact email failed", logger.Error(err))
+		}
+	}
+	return user, nil
+}
+
+// contactEmailNotice goes to the previous address, whose reader may be someone else, so the new one is masked.
+func contactEmailNotice(m *entity.TenantUser, previous, next string) contracts.MemberNotice {
+	return contracts.MemberNotice{
+		TenantID:     m.TenantID,
+		TenantUserID: m.ID,
+		Kind:         contracts.NoticeContactEmail,
+		Title:        "Email nhận thông báo đã thay đổi",
+		Message: "Sàn vừa báo email mới của bạn là " + maskEmail(next) + ". Mã xác nhận và thông báo từ nay được gửi tới email mới. " +
+			"Nếu bạn không đổi email, hãy liên hệ sàn và bộ phận hỗ trợ ngay.",
+		Email: previous,
+	}
+}
+
+// maskEmail keeps the first character and the domain.
+func maskEmail(email string) string {
+	local, domain, ok := strings.Cut(email, "@")
+	if r := []rune(local); ok && len(r) > 0 {
+		return string(r[0]) + "***@" + domain
+	}
+	return "***"
 }
 
 // mapSSOError logs the detailed cause and returns a client-safe error.

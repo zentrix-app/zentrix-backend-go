@@ -139,10 +139,10 @@ func TestSettleWithdrawal_SameTargetIsIdempotent(t *testing.T) {
 
 func TestSettleWithdrawal_LedgerBeforeValuesSurviveInterleavedCredit(t *testing.T) {
 	f := newSettleFixture()
-	// A commission of 30 commits right before our UPDATE runs.
+	// A release of 30 commits right before our UPDATE runs.
 	f.wallets.AdjustBalancesFn = func(ctx context.Context, id uuid.UUID, a, p, w decimal.Decimal) (*entity.WalletAccount, error) {
 		f.wallets.AdjustBalancesFn = nil
-		if _, err := f.wallets.ApplyAvailableDelta(ctx, f.wallet.TenantID, f.wallet.TenantUserID, contracts.CurrencyUSD, decimal.NewFromInt(30)); err != nil {
+		if _, err := f.wallets.ApplyDeltas(ctx, f.wallet.TenantID, f.wallet.TenantUserID, contracts.CurrencyUSD, decimal.NewFromInt(30), decimal.Zero); err != nil {
 			return nil, err
 		}
 		return f.wallets.AdjustBalances(ctx, id, a, p, w)

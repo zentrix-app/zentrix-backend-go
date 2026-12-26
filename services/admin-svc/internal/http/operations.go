@@ -95,7 +95,7 @@ func (h *Handler) ListAuditLogs(c echo.Context) error {
 
 // ListPlans handles GET /api/v1/admin/plans
 func (h *Handler) ListPlans(c echo.Context) error {
-	list, err := h.repo.ListPlans(c.Request().Context(), adminaccess.From(c).TenantFilter())
+	list, err := h.repo.ListPlans(c.Request().Context(), adminaccess.From(c).TenantFilter(), adminaccess.From(c).IsTenant())
 	return respond(c, h, http.StatusOK, list, err)
 }
 
@@ -313,7 +313,14 @@ func (h *Handler) ListInvoices(c echo.Context) error {
 	if err != nil {
 		return h.fail(c, err)
 	}
+	broker := adminaccess.From(c).IsTenant()
+	f.Issued = broker
 	list, total, err := h.repo.ListInvoices(c.Request().Context(), f, h.clock())
+	if broker {
+		for i := range list {
+			hideInvoiceInternals(&list[i])
+		}
+	}
 	return paged(c, list, total, page, f, err, h)
 }
 
@@ -326,6 +333,12 @@ func (h *Handler) GetInvoice(c echo.Context) error {
 	v, err := h.repo.InvoiceDetail(c.Request().Context(), id, h.clock())
 	if err == nil {
 		err = inScope(c, v.TenantID)
+	}
+	if err == nil && adminaccess.From(c).IsTenant() {
+		if v.IssuedAt == nil {
+			err = repository.ErrNotFound
+		}
+		hideInvoiceInternals(v)
 	}
 	return respond(c, h, http.StatusOK, v, err)
 }

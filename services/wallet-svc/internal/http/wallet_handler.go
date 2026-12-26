@@ -8,7 +8,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	coremw "github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
@@ -75,7 +77,9 @@ func (h *WalletHandler) GetBalance(ctx echo.Context) error {
 // @Success 201 {object} response.ResponseModel "Wallet registered, OTP sent"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 403 {object} response.ResponseModel "Not the member"
+// @Failure 422 {object} response.ResponseModel "The address is on a sanctions list"
 // @Failure 429 {object} response.ResponseModel "A code was just sent, or the 24-hour limit is reached"
+// @Failure 503 {object} response.ResponseModel "The sanctions list cannot be read right now"
 // @Router /payout-wallets [post]
 func (h *WalletHandler) RegisterPayoutWallet(ctx echo.Context) error {
 	var body dto.RegisterPayoutWalletRequest
@@ -153,6 +157,33 @@ func (h *WalletHandler) VerifyPayoutWalletOtp(ctx echo.Context) error {
 	return response.Success(ctx, http.StatusOK, "payout wallet verified and activated", wallet)
 }
 
+// RemovePayoutWallet godoc
+// @Summary Remove a Payout Wallet
+// @Description Disables the caller's own address and any auto-withdraw that pays to it; the newest other verified address becomes the default.
+// @Tags Wallet
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Payout Wallet UUID"
+// @Success 200 {object} response.ResponseModel "Payout wallet removed"
+// @Failure 404 {object} response.ResponseModel "Not one of the caller's wallets"
+// @Failure 409 {object} response.ResponseModel "A withdrawal to it is still running"
+// @Router /payout-wallets/{id} [delete]
+func (h *WalletHandler) RemovePayoutWallet(ctx echo.Context) error {
+	id, err := uuid.Parse(ctx.Param("id"))
+	if err != nil {
+		return response.BadRequest(ctx, "invalid id")
+	}
+	caller, _ := ctx.Get(coremw.LocalsCaller).(*security.CallerClaims)
+	if caller == nil {
+		return response.Unauthorized(ctx, "Authentication required")
+	}
+	wallet, err := h.payoutWalletSvc.RemoveWallet(ctx.Request().Context(), caller.TenantID, caller.TenantUserID, id)
+	if err != nil {
+		return memberActionError(ctx, http.StatusBadRequest, err)
+	}
+	return response.Success(ctx, http.StatusOK, "payout wallet removed", wallet)
+}
+
 // ListPayoutWallets godoc
 // @Summary List User Payout Wallets
 // @Tags Wallet
@@ -185,6 +216,9 @@ func otpError(ctx echo.Context, err error) error {
 	status := http.StatusBadRequest
 	if errors.Is(err, service.ErrOtpCooldown) || errors.Is(err, service.ErrOtpDailyLimit) {
 		status = http.StatusTooManyRequests
+	}
+	if errors.Is(err, service.ErrAddressSanctioned) || errors.Is(err, service.ErrAddressScreenUnavailable) {
+		return memberActionError(ctx, status, err)
 	}
 	return requestError(ctx, status, err)
 }

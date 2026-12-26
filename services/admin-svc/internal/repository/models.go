@@ -50,6 +50,7 @@ type Tenant struct {
 	Code                string          `json:"code"`
 	Name                string          `json:"name"`
 	Status              string          `json:"status"`
+	BillingEmail        string          `json:"billing_email"`
 	CreatedAt           time.Time       `json:"created_at"`
 	SSOConfigured       bool            `json:"sso_configured"`
 	Members             MemberCounts    `json:"members"`
@@ -96,6 +97,9 @@ type Member struct {
 	// WalletStatus is ACTIVE or FROZEN, nil while the member has no wallet yet.
 	WalletStatus *string `json:"wallet_status"`
 	FrozenReason *string `json:"frozen_reason"`
+	// HeldBalance is commission waiting for the broker's payment.
+	HeldBalance  decimal.Decimal `json:"held_balance"`
+	StatusReason *string         `json:"status_reason"`
 }
 
 // UnownedAccount is an MT account the broker reported that no member has claimed.
@@ -146,6 +150,9 @@ type PayoutState struct {
 	FailureReason  *string    `json:"failure_reason"`
 	BroadcastAt    time.Time  `json:"broadcast_at"`
 	UpdatedAt      *time.Time `json:"updated_at"`
+	// QueueReason and NextAttemptAt are set only while Status is QUEUED.
+	QueueReason   *string    `json:"queue_reason"`
+	NextAttemptAt *time.Time `json:"next_attempt_at"`
 }
 
 // Withdrawal is a withdrawal request with its member and on-chain payout state.

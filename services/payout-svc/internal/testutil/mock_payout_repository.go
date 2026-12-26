@@ -2,7 +2,10 @@
 package testutil
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -112,9 +115,10 @@ func (m *MockPayoutRepository) SetSigned(ctx context.Context, withdrawalID uuid.
 	if !ok {
 		return repository.ErrPayoutNotFound
 	}
-	if p.Status != entity.StatusSigning || p.TxHash != "" {
+	if (p.Status != entity.StatusSigning && p.Status != entity.StatusQueued) || p.TxHash != "" {
 		return repository.ErrStateConflict
 	}
+	p.Status, p.BroadcastAt, p.NextAttemptAt, p.QueueReason = entity.StatusSigning, at, nil, nil
 	p.TxHash, p.ExpiresAt, p.VaultAddress, p.ChainID = tx.TxHash, &tx.ExpiresAt, tx.VaultAddress, tx.ChainID
 	p.UpdatedAt = at
 	return nil
@@ -144,7 +148,7 @@ func (m *MockPayoutRepository) Transition(ctx context.Context, withdrawalID uuid
 		return repository.ErrStateConflict
 	}
 
-	p.Status = t.Status
+	p.Status, p.NextAttemptAt, p.QueueReason = t.Status, nil, nil
 	if t.BroadcastAt != nil {
 		p.BroadcastAt = *t.BroadcastAt
 	}
@@ -275,6 +279,101 @@ func (m *MockPayoutRepository) SumSignedSince(ctx context.Context, since time.Ti
 		}
 	}
 	return total, nil
+}
+
+func (m *MockPayoutRepository) InFlight(context.Context) ([]*entity.TrackedPayout, error) {
+	return m.filter(func(p *entity.TrackedPayout) bool {
+		return p.TxHash != "" && (p.Status == entity.StatusSigning || p.Status == "BROADCAST")
+	}), nil
+}
+
+func (m *MockPayoutRepository) Queue(_ context.Context, id uuid.UUID, reason string, next, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.payouts[id]
+	if !ok || p.TxHash != "" || (p.Status != entity.StatusSigning && p.Status != entity.StatusQueued) {
+		return repository.ErrStateConflict
+	}
+	p.Status, p.QueueReason, p.NextAttemptAt, p.UpdatedAt = entity.StatusQueued, &reason, &next, at
+	if p.QueuedSince == nil {
+		p.QueuedSince = &at
+	}
+	return nil
+}
+
+func (m *MockPayoutRepository) HoldVaultQueue(_ context.Context, reason string, next time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.payouts {
+		if p.Status == entity.StatusQueued && *p.QueueReason != entity.QueueDailyLimit {
+			p.QueueReason, p.NextAttemptAt = &reason, &next
+		}
+	}
+	return nil
+}
+
+func (m *MockPayoutRepository) WakeVaultQueue(_ context.Context, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.payouts {
+		if p.Status == entity.StatusQueued && *p.QueueReason != entity.QueueDailyLimit && p.NextAttemptAt.After(at) {
+			p.NextAttemptAt = &at
+		}
+	}
+	return nil
+}
+
+func (m *MockPayoutRepository) HasDueQueued(ctx context.Context, now, expiredBefore time.Time) (bool, error) {
+	p, err := m.NextQueued(ctx, now, expiredBefore)
+	return p != nil, err
+}
+
+func (m *MockPayoutRepository) NextQueued(_ context.Context, now, expiredBefore time.Time) (*entity.TrackedPayout, error) {
+	return first(m.filter(func(p *entity.TrackedPayout) bool {
+		return p.Status == entity.StatusQueued && (!p.NextAttemptAt.After(now) || !p.QueuedSince.After(expiredBefore))
+	})), nil
+}
+
+func (m *MockPayoutRepository) QueuedAhead(_ context.Context, me *entity.TrackedPayout, now time.Time) (*entity.TrackedPayout, error) {
+	return first(m.filter(func(p *entity.TrackedPayout) bool {
+		return p.Status == entity.StatusQueued && p.WithdrawalID != me.WithdrawalID &&
+			(*p.QueueReason != entity.QueueDailyLimit || !p.NextAttemptAt.After(now)) &&
+			(me.QueuedSince == nil || byQueue(p, me) < 0)
+	})), nil
+}
+
+func (m *MockPayoutRepository) SignedSince(_ context.Context, since time.Time) ([]entity.SignedPayout, error) {
+	var out []entity.SignedPayout
+	for _, p := range m.filter(func(p *entity.TrackedPayout) bool { return p.TxHash != "" && !p.BroadcastAt.Before(since) }) {
+		out = append(out, entity.SignedPayout{WithdrawalID: p.WithdrawalID, Wallet: p.ToAddress, Gross: p.Amount})
+	}
+	return out, nil
+}
+
+// filter returns copies of the matching payouts.
+func (m *MockPayoutRepository) filter(keep func(*entity.TrackedPayout) bool) []*entity.TrackedPayout {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*entity.TrackedPayout
+	for _, p := range m.payouts {
+		if keep(p) {
+			cp := *p
+			out = append(out, &cp)
+		}
+	}
+	return out
+}
+
+// first is the payout that has been queued the longest, nil when there is none.
+func first(queued []*entity.TrackedPayout) *entity.TrackedPayout {
+	if len(queued) == 0 {
+		return nil
+	}
+	return slices.MinFunc(queued, byQueue)
+}
+
+func byQueue(a, b *entity.TrackedPayout) int {
+	return cmp.Or(a.QueuedSince.Compare(*b.QueuedSince), bytes.Compare(a.WithdrawalID[:], b.WithdrawalID[:]))
 }
 
 func (m *MockPayoutRepository) WithSignerLock(ctx context.Context, fn func(ctx context.Context) error) error {

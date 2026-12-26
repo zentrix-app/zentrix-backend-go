@@ -1,13 +1,15 @@
 # API vận hành cho Admin (v1)
 
 > Bổ sung ngày 22/12/2026, đi kèm migration `000006` đến `000026`. Các quy tắc nghiệp vụ mới ở đây **(mới)** cần Product Owner xác nhận.
+> Bổ sung ngày 24/12/2026: mục 9 đến 14, đi kèm migration `000028` đến `000046`.
 > API chỉ đọc sẵn có: xem [`admin-read-api.md`](./admin-read-api.md).
 
 ## 1. Quy ước
 
 - Mọi route cần admin access token. Quyền đọc từ database ở **mỗi request** (`pkg/core/adminaccess`), nên khóa admin có hiệu lực ngay.
 - `SUPER_ADMIN`: toàn quyền. `OPERATOR`: chỉ các sàn được giao (`all_tenants` hoặc `admin_tenant_scopes`). Ngoài phạm vi: `403` với một tài nguyên, bị lọc bỏ trong danh sách.
-- Ký hiệu cột Quyền: **S** = chỉ SUPER_ADMIN, **T** = SUPER_ADMIN hoặc OPERATOR có quyền trên sàn đó.
+- **(24/12)** `TENANT`: tài khoản của sàn, chỉ gọi được các route liệt kê trong `pkg/core/adminaccess/tenant.go`, luôn giới hạn theo sàn được giao. Route mới mặc định bị chặn (`403`) cho tới khi thêm vào danh sách.
+- Ký hiệu cột Quyền: **S** = chỉ SUPER_ADMIN, **T** = SUPER_ADMIN hoặc OPERATOR có quyền trên sàn đó. **V** = T và thêm TENANT của sàn đó. **M** = thành viên, dữ liệu của chính mình.
 - Mọi thao tác ghi thêm một dòng `admin_audit_logs` trong **cùng transaction**. Không ghi secret, mật khẩu, TOTP vào nhật ký.
 - Tiền, lot, % là chuỗi thập phân. JSON dùng `snake_case`, bọc trong `data` như các API hiện có; danh sách có `pagination` dùng `page`, `page_size`.
 - Lỗi: `400` sai định dạng, `403` thiếu quyền, `404` không có, `409` sai trạng thái hoặc trùng, `422` sai quy tắc nghiệp vụ.
@@ -96,7 +98,7 @@
 - **(mới)** Chi tiết lệnh: mọi số tiền là USD và `currency` luôn là `USD`, kể cả tài khoản cent.
 - **(mới)** Chi tiết lệnh và phân tích lấy tên sàn (`broker`) từ sàn của chính lệnh hoặc thành viên đó. Không còn trường `brokerUrl` vì hệ thống chưa lưu địa chỉ web của sàn.
 - Chi tiết lệnh: `clawback.amount` là **tổng** mọi lần thu hồi, `reference` và `at` theo lần gần nhất. **(mới)** Không có `reason`: lý do sàn gửi chưa được lưu, nên không hiển thị lý do nào.
-- **(mới)** `GET /wallet/analytics/overview`: số liệu là số thật, không tính được thì **bỏ trường**, không điền số mặc định. Trường có thể vắng: `metrics.totalVolumeChangePercent`, `metrics.actualProfitChangePercent`, `commission.changePct` (kỳ trước không dương), `topAgents[].r1Rate`, `split.r2Rate` (chưa có deal; `0` là deal 0% thật), `split.sampleTicket` (chưa có lệnh), `actions[].keepPct` (chỉ có ở `unlinked`), `actions[].linkedThisMonth` (chỉ có ở `invite`, có cả khi bằng `0`). `metrics.totalVolume` là khối lượng **30 ngày gần nhất**, cùng kỳ với phần trăm thay đổi. `linkedThisMonth` đếm theo tháng giờ Việt Nam. Lỗi đọc dữ liệu trả `500`, không trả số `0`.
+- **(mới)** `GET /wallet/analytics/overview`: số liệu là số thật, không tính được thì **bỏ trường**, không điền số mặc định. Trường có thể vắng: `metrics.totalVolumeChangePercent`, `metrics.actualProfitChangePercent`, `commission.changePct` (kỳ trước không dương), `topAgents[].r1Rate`, `split.r2Rate` (chưa có deal; `0` là deal 0% thật), `split.sampleTicket` (chưa có lệnh), `actions[].keepPct` (chỉ có ở `unlinked`), `actions[].linkedThisMonth` (chỉ có ở `invite`, có cả khi bằng `0`). `metrics.totalVolume` là khối lượng **30 ngày gần nhất**, cùng kỳ với phần trăm thay đổi. **(24/12)** `metrics.actualProfit` là hoa hồng trừ thu hồi trong **30 ngày gần nhất**, gồm cả phần Chờ đối soát, không còn là số dư khả dụng. `linkedThisMonth` đếm theo tháng giờ Việt Nam. Lỗi đọc dữ liệu trả `500`, không trả số `0`.
 - **(mới)** `GET /wallet/tree/:tenantId/:tenantUserId` khi người xem là F0 (hoặc admin được xem sàn, mở theo F0): mỗi F1 trong `downlines` có `branch_rebate` (rebate gộp của nhánh, gồm lệnh của chính F1, từ lúc gắn, đã trừ clawback) và `viewer_commission` (phần F0 đã nhận từ các lệnh đó); mỗi người trong `unlinked` có `viewer_commission`. F1 và F2 không bao giờ nhận hai trường này, kể cả dạng `null`. `splitRates`, `traderRate` bị bỏ trống khi lệnh không chia theo giao kèo.
 - Lỗi nội bộ (database, mạng) không bao giờ trả chi tiết: `500` với thông báo chung, hoặc `400` khi giá trị gửi lên không lưu được.
 
@@ -157,7 +159,7 @@
 | `GET /admin/billing/overview?months=12` | S | MRR theo tháng và chia sẻ doanh thu tính từ dữ liệu thật |
 | `GET /admin/invoices`, `GET /admin/invoices/:id` | T | Lọc `status`, `tenant_id`; `OVERDUE` suy ra từ `SENT` quá `due_at` |
 | `POST /admin/invoices/generate` | S | `{month}`; tạo hóa đơn `DRAFT` cho mọi gói `ACTIVE`/`PAST_DUE`, chạy lại không tạo trùng |
-| `POST /admin/invoices/:id/send`, `/void`, `/payments` | S | `send` đánh dấu đã phát hành (không gửi email). `payments`: `{amount_usd, method, reference, note?, paid_at}`; đủ tiền → `PAID` |
+| `POST /admin/invoices/:id/send`, `/void`, `/payments` | S | `send` đánh dấu đã phát hành và gửi email khi sàn có `billing_email`. `payments`: `{amount_usd, method, reference, note?, paid_at}`; đủ tiền → `PAID` |
 | `GET /admin/feature-flags` | T | `{key, name, description, enabled, overrides: [{tenant_id, enabled}], updated_by, updated_at}` |
 | `PATCH /admin/feature-flags/:key` | S | `{enabled}` |
 | `PUT` / `DELETE /admin/feature-flags/:key/overrides/:tenantId` | S | `{enabled}` |
@@ -236,3 +238,67 @@ Broker gọi `GET /notifications/service/templates/LOGIN_CODE` và `POST /notifi
   - `comparable = false`: lịch sử chưa phủ hết kỳ trước, nên `previous_net_usd` và `change_percent` là `null`.
   - `enough_data = false`: kỳ này dưới `min_trades` lệnh. Riêng cảnh báo giảm chỉ cần kỳ trước đủ `min_trades` lệnh.
   - `insights[].kind`: `trend` (có `direction`, `cause` là `volume` hoặc `per_lot`), `quality`, `dependency`. `volume_effect_usd` cộng `per_lot_effect_usd` bằng tổng thay đổi. `title`, `summary`, `recommendation` đã theo `locale`.
+
+## 9. Đối soát tiền với sàn (24/12)
+
+Nghiệp vụ: mục 4.6 của [`user-spec.md`](../business/user-spec.md).
+
+| Endpoint | Quyền | Body / Kết quả |
+| :--- | :--- | :--- |
+| `GET /admin/receivables` | V | Theo sàn: chưa vào kỳ (`unsettled_usd`), kỳ đang mở, đã trả, còn thiếu, đang chờ đối soát (`held_usd`) |
+| `GET /admin/settlements` | V | Danh sách kỳ, kèm các lần trả. Lọc `tenant_id`, `status` |
+| `POST /wallet/settlements` | S | `{tenant_id, cutoff_date, note?}`; `cutoff_date` là ngày UTC đã kết thúc và được tính trọn. `422` khi tổng kỳ không dương |
+| `POST /wallet/settlements/:id/payments` | S | `{amount_usd, reference, note?, paid_at}`. Đủ tiền thì giải ngân trong cùng transaction. `409` `duplicate_reference`, `settlement_not_open`; `422` `payment_above_outstanding` |
+| `POST /wallet/settlements/:id/release` | S | Dùng khi thu hồi làm số phải trả giảm xuống bằng hoặc dưới số đã trả. `409` `settlement_underpaid` |
+| `DELETE /wallet/settlements/:id` | S | Chỉ kỳ đang mở và chưa có tiền trả |
+| `GET /admin/reconciliation?date=` | V | So sao kê với lệnh đã ghi: thiếu, lệch tiền, không có trong sao kê |
+| `GET /admin/solvency` | S | Số dư vault so với số phải chi (`payable_usd` = Khả dụng dương + Đang xử lý) |
+
+- Ngày xử lý trước khi có `broker_statement_lines` sẽ hiện mọi lệnh là "không có trong sao kê"; cảnh báo tự bỏ qua các ngày đó.
+
+## 10. Dữ liệu sàn bị từ chối (24/12)
+
+| Endpoint | Quyền | Ghi chú |
+| :--- | :--- | :--- |
+| `GET /admin/ingest-failures` | V | Lọc `status`, `source`, `tenant_id`, `date` |
+| `POST /wallet/ingest-failures/:id/retry` | T | Nguồn `WALLET` |
+| `POST /brokers/ingest-failures/:id/retry` | T | Nguồn `STATEMENT`, `WEBHOOK` |
+| `POST /wallet/ingest-failures/:id/ignore` | T | `{reason}`, mọi nguồn |
+| `POST /brokers/:broker/submissions`, `GET /brokers/:broker/submissions` | V | Sàn gửi sao kê và xem lịch sử; chưa cộng tiền |
+| `POST /brokers/submissions/:id/approve`, `/reject` | S | Duyệt thì xử lý như sao kê tải lên |
+
+- Thu hồi về trước lệnh gốc được ghi vào đây ngay, không chặn các lệnh sau của tài khoản; khi lệnh gốc được nhận, hệ thống tự áp dụng.
+- Dòng bị từ chối tự đóng khi cùng mã đó được nhận sau này. Ngày có sao kê `PARTIAL` được tự kéo lại mỗi ngày một lần, trong 7 ngày.
+
+## 11. Thành viên, cây và ví nhận (24/12)
+
+| Endpoint | Quyền | Ghi chú |
+| :--- | :--- | :--- |
+| `POST /wallet/members/:tenantId/:tenantUserId/suspend`, `/activate` | T | `{reason}`. `409` `member_is_f0`, `member_state_unchanged` |
+| `POST /wallet/tree/move-branch` | S | `{tenant_id, from_f1_id, to_f1_id, reason}` |
+| `POST /wallet/tree/replace-f0` | S | `{tenant_id, new_user_id, external_uuid?, referral_code?, reason}`; bỏ trống mã thì giữ mã của F0 cũ |
+| `GET /wallet/ledger` | M | Sổ cái của mình, kèm lý do điều chỉnh và thu hồi |
+| `POST /wallet/withdrawals/:id/cancel` | M | Chỉ lệnh `PENDING_APPROVAL` của mình |
+| `DELETE /wallet/payout-wallets/:id` | M | `409` `wallet_in_use` khi còn lệnh đang chạy về ví đó |
+
+- `approve` với OPERATOR trên `OPERATOR_APPROVAL_MAX` (mặc định 500): `403` `above_operator_limit`.
+- Rút tiền có thêm `422`: `payout_wallet_cooling_down` (ví mới chưa tới `usable_at`, cấu hình `PAYOUT_WALLET_COOLDOWN`, mặc định `24h`) và `kyc_required`. Đăng ký ví có thêm `422` `address_sanctioned`.
+
+## 12. Hàng đợi chi trả (24/12)
+
+- Payout có thêm trạng thái `QUEUED`: chưa ký, chờ tiền vault (`VAULT_FUNDS`), vault mở lại (`VAULT_PAUSED`) hoặc hạn mức ngày (`DAILY_LIMIT`). Lệnh rút vẫn là `PENDING`. Sau 72 giờ thì hoàn tiền. Admin không hoàn tay được khi còn trong hàng đợi.
+- `GET /payouts/service/ledger` dành cho vault-watchdog, Bearer `PAYOUT_LEDGER_TOKEN`. **Bắt buộc cấu hình khi payout-svc dùng chung vault với broker-sim**, nếu không watchdog coi lệnh rút hợp lệ là bất thường và tạm dừng vault.
+
+## 13. API và webhook cho đối tác (24/12, partner-svc)
+
+- Quản lý (S), prefix `/admin/partner/:tenantId`: `/keys`, `/webhooks`, `/deliveries`. Khóa API và khóa ký chỉ trả **một lần**.
+- Đối tác gọi `GET /partner/trades`, `/members`, `/commissions`, `/withdrawals` bằng `Authorization: Bearer zx_live_...`. Chỉ đọc, sàn lấy từ khóa, 120 request mỗi phút.
+- Webhook ký như webhook sàn gửi vào: `X-Zentrix-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body))`. Gửi lại sau 1 phút, 5 phút, 30 phút, 2 giờ, 12 giờ. `X-Zentrix-Event-Id` không đổi giữa các lần gửi, dùng để bỏ trùng.
+- Sự kiện: `trade.created`, `commission.settled`, `withdrawal.confirmed`, `member.linked`, `statement.processed`.
+
+## 14. KYC, hỗ trợ và cảnh báo (24/12)
+
+- Admin (T): `/admin/kyc` (hàng chờ, hồ sơ, ảnh, `approve`, `reject`), `/admin/support/tickets` (danh sách, trả lời, đóng). Thành viên: `/kyc`, `/support/tickets`.
+- Mỗi lần mở hồ sơ hoặc ảnh ghi nhật ký loại `KYC`. Dữ liệu giấy tờ không bao giờ nằm trong nhật ký. Mất `DATA_ENCRYPTION_KEY` là mất hồ sơ KYC.
+- `GET /admin/notices` (V): cảnh báo đang hiệu lực. Vượt hạn mức gói và quá hạn hóa đơn **chỉ cảnh báo**, không chặn gì.
+- `POST /admin/invoices/:id/send` gửi email tới `billing_email` của sàn; kết quả có `emailed`.

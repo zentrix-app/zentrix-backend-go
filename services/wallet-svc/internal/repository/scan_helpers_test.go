@@ -31,8 +31,8 @@ func TestScanWalletAccount_Success(t *testing.T) {
 
 	scanner := &mockRowScanner{
 		scanFn: func(dest ...any) error {
-			if len(dest) != 12 {
-				t.Fatalf("expected 12 scan destinations, got %d", len(dest))
+			if len(dest) != 13 {
+				t.Fatalf("expected 13 scan destinations, got %d", len(dest))
 			}
 			*(dest[0].(*uuid.UUID)) = expectedID
 			*(dest[1].(*uuid.UUID)) = expectedTenantID
@@ -95,8 +95,8 @@ func TestScanUserWallet_Success(t *testing.T) {
 
 	scanner := &mockRowScanner{
 		scanFn: func(dest ...any) error {
-			if len(dest) != 10 {
-				t.Fatalf("expected 10 scan destinations, got %d", len(dest))
+			if len(dest) != 11 {
+				t.Fatalf("expected 11 scan destinations, got %d", len(dest))
 			}
 			*(dest[0].(*uuid.UUID)) = expectedID
 			*(dest[1].(*uuid.UUID)) = expectedTenantID

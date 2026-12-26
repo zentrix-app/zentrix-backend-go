@@ -12,9 +12,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/netguard"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/netguard"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/sso"
 )
@@ -46,13 +46,14 @@ type tenantAudit struct {
 	SSOIssuer        string `json:"sso_issuer"`
 	SSOClientID      string `json:"sso_client_id"`
 	HasSSOSecret     bool   `json:"has_sso_secret"`
+	BillingEmail     string `json:"billing_email"`
 	SSOSecretChanged bool   `json:"sso_secret_changed,omitempty"`
 	SessionsRevoked  bool   `json:"sessions_revoked,omitempty"`
 }
 
 func auditTenant(t *entity.Tenant) tenantAudit {
 	return tenantAudit{Code: t.Code, Name: t.Name, Status: t.Status, SSOIssuer: t.SsoIssuer,
-		SSOClientID: t.SsoClientID, HasSSOSecret: t.SsoClientSecretEnc != ""}
+		SSOClientID: t.SsoClientID, HasSSOSecret: t.SsoClientSecretEnc != "", BillingEmail: t.BillingEmail}
 }
 
 func tenantSSO(t *entity.Tenant) dto.TenantSSO {
@@ -60,7 +61,7 @@ func tenantSSO(t *entity.Tenant) dto.TenantSSO {
 }
 
 func tenantResponse(t *entity.Tenant) *dto.TenantResponse {
-	return &dto.TenantResponse{ID: t.ID, Code: t.Code, Name: t.Name, Status: t.Status, SSO: tenantSSO(t),
+	return &dto.TenantResponse{ID: t.ID, Code: t.Code, Name: t.Name, Status: t.Status, SSO: tenantSSO(t), BillingEmail: t.BillingEmail,
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 }
 
@@ -130,38 +131,66 @@ func (s *AdminOps) CreateTenant(ctx context.Context, actor uuid.UUID, req *dto.C
 	return tenantResponse(t), nil
 }
 
-func (s *AdminOps) UpdateTenant(ctx context.Context, actor, id uuid.UUID, req *dto.UpdateTenantRequest) (*dto.TenantResponse, error) {
-	if *req == (dto.UpdateTenantRequest{}) {
+// cleanTenantUpdate validates the fields that are present and returns them as they are stored: trimmed, the secret encrypted.
+func (s *AdminOps) cleanTenantUpdate(ctx context.Context, req dto.UpdateTenantRequest) (*dto.UpdateTenantRequest, error) {
+	if req == (dto.UpdateTenantRequest{}) {
 		return nil, errNothingToDo
 	}
-	var name, status, issuer, clientID, secretEnc string
-	var err error
 	if req.Name != nil {
-		if name, err = cleanText("name", *req.Name, 1, maxTenantName); err != nil {
+		name, err := cleanText("name", *req.Name, 1, maxTenantName)
+		if err != nil {
 			return nil, err
 		}
+		req.Name = &name
 	}
 	if req.Status != nil {
-		switch status = *req.Status; status {
+		switch *req.Status {
 		case entity.TenantStatusActive, entity.TenantStatusSuspended, entity.TenantStatusDisabled:
 		default:
 			return nil, adminErr(KindInvalid, "status must be ACTIVE, SUSPENDED or DISABLED")
 		}
 	}
+	if req.BillingEmail != nil {
+		email := strings.TrimSpace(*req.BillingEmail)
+		if email != "" && !validEmail(email) {
+			return nil, adminErr(KindInvalid, "billing_email is not valid")
+		}
+		req.BillingEmail = &email
+	}
 	if req.SSOClientID != nil {
-		if clientID, err = cleanText("sso_client_id", *req.SSOClientID, 0, maxSSOField); err != nil {
+		clientID, err := cleanText("sso_client_id", *req.SSOClientID, 0, maxSSOField)
+		if err != nil {
 			return nil, err
 		}
+		req.SSOClientID = &clientID
 	}
 	if req.SSOIssuer != nil {
-		if issuer, err = s.ssoIssuer(ctx, *req.SSOIssuer); err != nil {
+		issuer, err := s.ssoIssuer(ctx, *req.SSOIssuer)
+		if err != nil {
 			return nil, err
 		}
+		req.SSOIssuer = &issuer
 	}
 	if req.SSOClientSecret != nil {
-		if secretEnc, err = s.ssoSecret(*req.SSOClientSecret); err != nil {
+		secretEnc, err := s.ssoSecret(*req.SSOClientSecret)
+		if err != nil {
 			return nil, s.fail("encrypt sso secret", err)
 		}
+		req.SSOClientSecret = &secretEnc
+	}
+	return &req, nil
+}
+
+func setIfPresent(dst, v *string) {
+	if v != nil {
+		*dst = *v
+	}
+}
+
+func (s *AdminOps) UpdateTenant(ctx context.Context, actor, id uuid.UUID, in *dto.UpdateTenantRequest) (*dto.TenantResponse, error) {
+	req, err := s.cleanTenantUpdate(ctx, *in)
+	if err != nil {
+		return nil, err
 	}
 
 	var t *entity.Tenant
@@ -175,7 +204,7 @@ func (s *AdminOps) UpdateTenant(ctx context.Context, actor, id uuid.UUID, req *d
 			return err
 		}
 		before, oldClientID := auditTenant(t), t.SsoClientID
-		issuerChanged := req.SSOIssuer != nil && issuer != t.SsoIssuer
+		issuerChanged := req.SSOIssuer != nil && *req.SSOIssuer != t.SsoIssuer
 		if issuerChanged {
 			// Members are matched by the provider's sub, which means nothing at another provider.
 			hasMembers, err := s.repo.HasMembers(ctx, id)
@@ -189,21 +218,12 @@ func (s *AdminOps) UpdateTenant(ctx context.Context, actor, id uuid.UUID, req *d
 				return adminErr(KindRule, "changing sso_issuer needs sso_client_secret in the same request (an empty string for a public client)")
 			}
 		}
-		if req.Name != nil {
-			t.Name = name
-		}
-		if req.Status != nil {
-			t.Status = status
-		}
-		if req.SSOIssuer != nil {
-			t.SsoIssuer = issuer
-		}
-		if req.SSOClientID != nil {
-			t.SsoClientID = clientID
-		}
-		if req.SSOClientSecret != nil {
-			t.SsoClientSecretEnc = secretEnc
-		}
+		setIfPresent(&t.Name, req.Name)
+		setIfPresent(&t.Status, req.Status)
+		setIfPresent(&t.BillingEmail, req.BillingEmail)
+		setIfPresent(&t.SsoIssuer, req.SSOIssuer)
+		setIfPresent(&t.SsoClientID, req.SSOClientID)
+		setIfPresent(&t.SsoClientSecretEnc, req.SSOClientSecret)
 		sessionsRevoked := issuerChanged || t.SsoClientID != oldClientID
 		if sessionsRevoked {
 			now := time.Now()

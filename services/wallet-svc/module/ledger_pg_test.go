@@ -47,16 +47,19 @@ func (m *pgMember) balance() string {
 }
 
 func (p *pgEnv) tradeWorker() *worker.TradeIngestionWorker {
-	return worker.NewTradeIngestionWorker(nil, service.NewAffiliateService(repository.NewTransactionManager(p.db), repository.NewTenantUserRepository(p.db),
+	affiliate := service.NewAffiliateService(repository.NewTransactionManager(p.db), repository.NewTenantUserRepository(p.db),
 		repository.NewAgreementRepository(p.db), repository.NewTransactionRepository(p.db), repository.NewCommissionRepository(p.db),
-		repository.NewWalletRepository(p.db), repository.NewTradingAccountRepository(p.db)), nil)
+		repository.NewWalletRepository(p.db), repository.NewTradingAccountRepository(p.db))
+	return worker.NewTradeIngestionWorker(nil, affiliate,
+		service.NewIngestFailureService(repository.NewTransactionManager(p.db), repository.NewIngestFailureRepository(p.db), affiliate, nil), nil)
 }
 
 func TestPG_ParallelClawbacksNeverRecallMoreThanTheRebate(t *testing.T) {
 	p := newPgEnv(t)
 	for i := range 5 {
 		f0, f1, f2 := p.branch()
-		f2.trade("t", "1", time.Now())
+		f2.trade("t", "1", yesterday())
+		f0.settleAll("1000")
 		var fns []func() int
 		for n := range 6 {
 			fns = append(fns, func() int {
@@ -73,6 +76,7 @@ func TestPG_ParallelClawbacksNeverRecallMoreThanTheRebate(t *testing.T) {
 		equal(t, "0/0", f1.balance()+"/"+f2.balance())
 		equal(t, 0, p.count(`SELECT COUNT(*) FROM wallet_accounts a WHERE tenant_id = $1 AND available_balance + pending_balance <>
 			(SELECT SUM(available_after - available_before + pending_after - pending_before) FROM wallet_ledgers WHERE wallet_account_id = a.id)`, f0.tenant))
+		p.requireHeldInvariant(f0.tenant)
 	}
 }
 
@@ -120,7 +124,8 @@ func TestPG_ReusedIDsAreConflictsNotSuccesses(t *testing.T) {
 		}
 	}
 	equal(t, 1, p.count(`SELECT COUNT(*) FROM transactions WHERE tenant_id = $1 AND type = 'CLAWBACK'`, f0.tenant))
-	equal(t, "541", f0.balance()) // 1 + 300 + 300 - 60
+	equal(t, "1/540", f0.balance()+"/"+f0.held()) // 300 + 300 - 60
+	equal(t, 3, p.count(`SELECT COUNT(*) FROM ingest_failures WHERE tenant_id = $1 AND kind = 'CLAWBACK' AND status = 'OPEN' AND char_length(ref) <= 120`, f0.tenant))
 }
 
 func (m *pgMember) ingestOn(account uuid.UUID, ticket string) (int, string) {
@@ -143,7 +148,8 @@ func TestPG_ParallelDuplicateTradeIsAlreadyProcessed(t *testing.T) {
 	})...)
 	equal(t, 8, tally(codes, http.StatusOK), codes)
 	equal(t, 5, p.count(`SELECT COUNT(*) FROM transactions WHERE tenant_id = $1`, f0.tenant))
-	f0.requireBalances("1171", "0") // 1 + 4*300 - 30
+	f0.requireBalances("1", "0")
+	equal(t, "1170", f0.held()) // 4*300 - 30
 }
 
 func TestPG_OnlyBrokerCurrencies(t *testing.T) {
@@ -163,6 +169,7 @@ func TestPG_OnlyBrokerCurrencies(t *testing.T) {
 	code, body = f0.clawback("cb", "cent", "500", "usc")
 	equal(t, http.StatusOK, code, body)
 	f0.requireBalances("1", "0")
+	equal(t, "0", f0.held())
 }
 
 func TestPG_ParallelLinksKeepTheFirstUpline(t *testing.T) {

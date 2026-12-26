@@ -17,7 +17,7 @@ const (
 	queryTenantUserSelect = `
 		SELECT tu.id, tu.tenant_id, tu.user_id, tu.external_user_uuid, tu.role, tu.referral_code,
 		       tu.parent_tenant_user_id, tu.tree_path, tu.linked_at, tu.status, tu.created_at, tu.updated_at,
-		       COALESCE(NULLIF(tu.display_name, ''), tu.external_user_uuid), COALESCE(u.email, ''),
+		       COALESCE(NULLIF(tu.display_name, ''), tu.external_user_uuid), COALESCE(u.email, ''), COALESCE(tu.contact_email, ''),
 		       COALESCE((SELECT account_number FROM trading_accounts ta WHERE ta.tenant_user_id = tu.id LIMIT 1), '')
 		FROM tenant_users tu
 		LEFT JOIN users u ON u.id = tu.user_id
@@ -79,10 +79,14 @@ const (
 
 	// queryTenantUserTotals visits a member and, for an F1, its downline; each scalar subquery is driven by an index on one owner.
 	// Lots follow the account's owner. Branch lots follow the trade's own owner, the account's only when it has none,
-	// and count a non-F1 owner only from its link time on.
+	// and count a non-F1 owner only from its link time on. An F2's branch commission follows the same rule: what he earned
+	// under an earlier F1 is not the current one's to see. Clawbacks keep the close time of their trade.
 	queryTenantUserTotals = `
 		SELECT m.id, COALESCE(x.total, 0), COALESCE(x.branch, 0),
-		       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = m.id AND ct.status = 'POSTED'), 0)
+		       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = m.id AND ct.status = 'POSTED'), 0),
+		       CASE WHEN m.role = 'F2' THEN COALESCE((
+		            SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id
+		            WHERE ct.beneficiary_tenant_user_id = m.id AND ct.status = 'POSTED' AND t.close_time >= date_trunc('second', m.linked_at)), 0) END
 		FROM tenant_users m
 		CROSS JOIN LATERAL (
 			SELECT SUM(l.total) AS total, SUM(l.branch) AS branch
@@ -144,6 +148,7 @@ const (
 )
 
 type TenantUserRepository interface {
+	TreeHistoryRepository
 	// IsActive is true only while the membership, its user and its tenant are all ACTIVE.
 	IsActive(ctx context.Context, id uuid.UUID) (bool, error)
 	FindByID(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error)
@@ -157,7 +162,7 @@ type TenantUserRepository interface {
 	FindChildren(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
 	FindChildrenByParentIDs(ctx context.Context, parentIDs []uuid.UUID) ([]*entity.TenantUser, error)
 	FindUnlinkedByTenant(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
-	// LoadTotals fills TotalLots, BranchLots and TotalCommission, which every other lookup leaves at zero.
+	// LoadTotals fills TotalLots, TotalCommission and their branch views, which every other lookup leaves at zero.
 	LoadTotals(ctx context.Context, users ...*entity.TenantUser) error
 	// LoadViewerIncome fills ViewerCommission, and BranchRebate on F1 nodes, with what the F0 may see of each node.
 	LoadViewerIncome(ctx context.Context, f0 *entity.TenantUser, nodes ...*entity.TenantUser) error
@@ -308,11 +313,15 @@ func (r *tenantUserRepository) LoadTotals(ctx context.Context, users ...*entity.
 	for rows.Next() {
 		var id uuid.UUID
 		var total, branch, commission decimal.Decimal
-		if err := rows.Scan(&id, &total, &branch, &commission); err != nil {
+		var branchCommission *decimal.Decimal
+		if err := rows.Scan(&id, &total, &branch, &commission, &branchCommission); err != nil {
 			return err
 		}
+		if branchCommission == nil { // only an F2 can have earned under another F1
+			branchCommission = &commission
+		}
 		for _, u := range byID[id] {
-			u.TotalLots, u.BranchLots, u.TotalCommission = total, branch, commission
+			u.TotalLots, u.BranchLots, u.TotalCommission, u.BranchCommission = total, branch, commission, *branchCommission
 		}
 	}
 	return rows.Err()
@@ -371,6 +380,7 @@ func scanTenantUserRow(row interface{ Scan(...any) error }) (*entity.TenantUser,
 		&user.UpdatedAt,
 		&user.UserName,
 		&user.UserEmail,
+		&user.ContactEmail,
 		&user.AccountNumber,
 	)
 	if err != nil {

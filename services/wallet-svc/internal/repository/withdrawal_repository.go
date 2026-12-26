@@ -73,7 +73,7 @@ const (
 		SELECT ` + withdrawalColumns + `
 		FROM withdrawals
 		WHERE tenant_id = $1 AND tenant_user_id = $2
-		ORDER BY requested_at DESC
+		ORDER BY requested_at DESC, id DESC
 		LIMIT $3 OFFSET $4
 	`
 
@@ -85,6 +85,10 @@ const (
 
 	queryWithdrawalHasInFlight = `
 		SELECT EXISTS (SELECT 1 FROM withdrawals WHERE tenant_id = $1 AND tenant_user_id = $2 AND status = ANY($3))
+	`
+
+	queryWithdrawalKYCApproved = `
+		SELECT EXISTS (SELECT 1 FROM kyc_profiles WHERE tenant_user_id = $1 AND status = 'APPROVED')
 	`
 
 	queryWithdrawalSumUnapprovedSince = `
@@ -153,6 +157,8 @@ type WithdrawalRepository interface {
 	CountByTenantUserID(ctx context.Context, tenantID, tenantUserID uuid.UUID) (int64, error)
 	// HasInFlight reports a withdrawal that is not CONFIRMED or FAILED yet.
 	HasInFlight(ctx context.Context, tenantID, tenantUserID uuid.UUID) (bool, error)
+	// KYCApproved reports whether the member's identity check was approved.
+	KYCApproved(ctx context.Context, tenantUserID uuid.UUID) (bool, error)
 	// SumUnapprovedSince totals withdrawals requested since then, without FAILED ones and those an admin approved.
 	SumUnapprovedSince(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (decimal.Decimal, error)
 	// TransitionStatus applies t only if the current status is in from, else ErrWithdrawalStateConflict.
@@ -297,6 +303,12 @@ func (r *withdrawalRepository) HasInFlight(ctx context.Context, tenantID, tenant
 	var found bool
 	err := executor.QueryRow(ctx, queryWithdrawalHasInFlight, tenantID, tenantUserID, entity.InFlightWithdrawalStatuses).Scan(&found)
 	return found, err
+}
+
+func (r *withdrawalRepository) KYCApproved(ctx context.Context, tenantUserID uuid.UUID) (bool, error) {
+	var approved bool
+	err := database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, queryWithdrawalKYCApproved, tenantUserID).Scan(&approved)
+	return approved, err
 }
 
 func (r *withdrawalRepository) SumUnapprovedSince(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (decimal.Decimal, error) {

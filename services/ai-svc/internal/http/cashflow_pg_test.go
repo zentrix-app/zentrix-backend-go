@@ -335,8 +335,8 @@ func TestPG_F0SeesTenantTree(t *testing.T) {
 	// The amount belongs to the agent and the trader together, so it is never told as Hoa's own.
 	total := insight.Amount(f.binhTrade.f1.Add(f.binhTrade.f2))
 	for locale, want := range map[string]string{
-		"vi": "Nhánh Hoa Nguyen (" + hoa.Code + ") nhận " + total + " USD hoa hồng cho đại lý và trader",
-		"en": "Hoa Nguyen's branch (" + hoa.Code + ") received " + total + " USD commission for the agent and traders together",
+		"vi": "Nhánh Hoa Nguyen (" + hoa.Code + ") được ghi nhận " + total + " USD hoa hồng cho đại lý và trader",
+		"en": "Hoa Nguyen's branch (" + hoa.Code + ") earned " + total + " USD commission for the agent and traders together",
 	} {
 		code, body := post(e, "chat", token, map[string]any{"message": "tóm tắt", "branch_id": f.hoa, "locale": locale})
 		if r := ok[insight.ChatReply](t, code, body); !strings.Contains(r.Content, want) {
@@ -810,4 +810,23 @@ func TestPG_BriefingTextIsCachedUntilFactsChange(t *testing.T) {
 	equal(t, "balance", open(f.lan, "F1", "30d", "en", 5).Summary.AvailableBalance, dec("200.02"))
 	now = now.Add(briefingTTL)
 	open(f.lan, "F1", "30d", "en", 6)
+}
+
+// Earned commission stays out of the cash figures, and every text that names it says it is not payable yet.
+func TestPG_HeldCommissionIsNotCash(t *testing.T) {
+	f := newFixture(t)
+	e := f.server(nil, 1000, 1000)
+	token := f.token(t, f.tenant, f.hoa, "F1")
+	f.exec(t, `INSERT INTO wallet_accounts (tenant_id, tenant_user_id, held_balance) VALUES ($1, $2, 1000.5)`, f.tenant, f.hoa)
+	code, body := post(e, "briefing", token, map[string]any{"period": "30d", "locale": "vi"})
+	b := ok[insight.Briefing](t, code, body)
+	equal(t, "held", b.Summary.HeldBalance, dec("1000.5"))
+	equal(t, "net cashflow", b.Summary.NetCashflow, dec("0"))
+	if !strings.Contains(b.Headline, "đang chờ đối soát") || strings.Contains(b.Headline, "bạn nhận") {
+		t.Errorf("headline = %q", b.Headline)
+	}
+	code, body = post(e, "chat", token, map[string]any{"period": "30d", "locale": "en", "message": "How much can I withdraw?"})
+	if r := ok[insight.ChatReply](t, code, body); !strings.Contains(r.Content, "is still held: it cannot be withdrawn until the broker pays") {
+		t.Errorf("reply = %q", r.Content)
+	}
 }

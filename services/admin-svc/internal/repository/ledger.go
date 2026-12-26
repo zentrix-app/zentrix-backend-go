@@ -11,7 +11,7 @@ var queryTrades = `
 SELECT x.id, x.tenant_id, t.code, x.external_transaction_id, x.type, x.symbol, x.lots, x.open_time, x.close_time,
        x.rebate_amount, x.rebate_currency, x.rebate_usd,
        COALESCE((SELECT SUM(commission_amount) FROM commission_transactions ct WHERE ct.transaction_id = x.id), 0),
-       x.status, x.received_at, ta.account_number, x.tenant_user_id, ` + memberName("tu") + `, u.email, tu.role
+       x.status, x.received_at, ta.account_number, x.tenant_user_id, ` + memberName("tu") + `, ` + memberEmail("tu", "u") + `, tu.role
 FROM transactions x
 JOIN tenants t ON t.id = x.tenant_id
 JOIN trading_accounts ta ON ta.id = x.trading_account_id
@@ -37,7 +37,7 @@ func tradeWhere(f Filter) *where {
 	if f.To != nil {
 		w.add("x.close_time < %s", *f.To)
 	}
-	w.search(f.Search, "x.external_transaction_id", "ta.account_number", "u.email", memberName("tu"))
+	w.search(f.Search, "x.external_transaction_id", "ta.account_number", memberEmail("tu", "u"), memberName("tu"))
 	return w
 }
 
@@ -65,16 +65,19 @@ func (r *Repository) ListTrades(ctx context.Context, f Filter) ([]Trade, int64, 
 }
 
 var queryWithdrawals = `
-SELECT w.id, w.tenant_id, t.code, w.tenant_user_id, ` + memberName("tu") + `, u.email, tu.role, w.amount, w.fee, w.receive_amount,
+SELECT w.id, w.tenant_id, t.code, w.tenant_user_id, ` + memberName("tu") + `, ` + memberEmail("tu", "u") + `, tu.role, w.amount, w.fee, w.receive_amount,
        w.network, w.wallet_address, w.status, w.tx_hash, w.requested_at, w.broadcast_at, w.confirmed_block,
        w.completed_at, w.failure_reason, w.reviewed_by, w.source, w.approved_by, w.approved_at,
-       p.status, p.tx_hash, p.confirmed_block, p.failure_reason, p.broadcast_at, p.updated_at
+       p.status, p.tx_hash, p.confirmed_block, p.failure_reason, p.broadcast_at, p.updated_at, p.queue_reason, p.next_attempt_at
 FROM withdrawals w
 JOIN tenants t ON t.id = w.tenant_id
 JOIN tenant_users tu ON tu.id = w.tenant_user_id
 JOIN users u ON u.id = tu.user_id
 LEFT JOIN payout_transactions p ON p.withdrawal_id = w.id
 `
+
+// payoutQueued is an unsigned payout waiting for vault funds or the next daily limit.
+const payoutQueued = "QUEUED"
 
 func withdrawalWhere(f Filter) *where {
 	w := &where{}
@@ -88,7 +91,7 @@ func withdrawalWhere(f Filter) *where {
 	if f.To != nil {
 		w.add("w.requested_at < %s", *f.To)
 	}
-	w.search(f.Search, memberName("tu"), "u.email", "w.wallet_address", "w.tx_hash", "w.id::text")
+	w.search(f.Search, memberName("tu"), memberEmail("tu", "u"), "w.wallet_address", "w.tx_hash", "w.id::text")
 	return w
 }
 
@@ -110,15 +113,19 @@ func (r *Repository) ListWithdrawals(ctx context.Context, f Filter) ([]Withdrawa
 		var pStatus, pTx *string
 		var pBlock *int64
 		var pReason *string
-		var pAt, pUpdated *time.Time
+		var pAt, pUpdated, pNext *time.Time
+		var pQueue *string
 		err := row.Scan(&d.ID, &d.TenantID, &d.TenantCode, &d.TenantUserID, &d.UserName, &d.UserEmail, &d.Role,
 			&d.Amount, &d.Fee, &d.ReceiveAmount, &d.Network, &d.WalletAddress, &d.Status, &d.TxHash,
 			&d.RequestedAt, &d.BroadcastAt, &d.ConfirmedBlock, &d.CompletedAt, &d.FailureReason, &d.ReviewedBy,
 			&d.Source, &d.ApprovedBy, &d.ApprovedAt,
-			&pStatus, &pTx, &pBlock, &pReason, &pAt, &pUpdated)
+			&pStatus, &pTx, &pBlock, &pReason, &pAt, &pUpdated, &pQueue, &pNext)
 		if pStatus != nil && pAt != nil {
 			d.Payout = &PayoutState{Status: *pStatus, TxHash: deref(pTx), ConfirmedBlock: pBlock,
 				FailureReason: pReason, BroadcastAt: *pAt, UpdatedAt: pUpdated}
+			if *pStatus == payoutQueued {
+				d.Payout.QueueReason, d.Payout.NextAttemptAt = pQueue, pNext
+			}
 		}
 		return d, err
 	})

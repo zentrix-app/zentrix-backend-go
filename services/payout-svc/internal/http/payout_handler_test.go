@@ -7,10 +7,13 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
@@ -24,6 +27,22 @@ import (
 type stubService struct {
 	payouts map[uuid.UUID]*entity.TrackedPayout
 	err     error
+	since   time.Time
+}
+
+const ledgerToken = "ledger-token-for-tests-0123456789"
+
+func (s *stubService) ProcessQueue(context.Context) {}
+
+func (s *stubService) ScreenAddress(context.Context, string) (bool, error) { return false, nil }
+
+func (s *stubService) VaultAvailable(context.Context) (decimal.Decimal, error) {
+	return decimal.Zero, nil
+}
+
+func (s *stubService) Ledger(_ context.Context, since time.Time) (entity.PayoutLedger, error) {
+	s.since = since
+	return entity.PayoutLedger{Payouts: []entity.LedgerPayout{{PayoutID: "0xab", Wallet: "0xcd", Gross: decimal.RequireFromString("400.5")}}}, s.err
 }
 
 func (s *stubService) ProcessWithdrawalRequest(context.Context, *entity.WithdrawalRequestEvent) error {
@@ -63,7 +82,7 @@ func setupAs(t *testing.T, access *adminaccess.Access) (*echo.Echo, *stubService
 	e := echo.New()
 	keys := jwttest.NewPair(t)
 	svc := &stubService{payouts: map[uuid.UUID]*entity.TrackedPayout{}}
-	SetupRoutes(e, svc, "mock", logger.NewZapLogger(zap.NewNop()), keys.Verifier,
+	SetupRoutes(e, svc, "mock", ledgerToken, logger.NewZapLogger(zap.NewNop()), keys.Verifier,
 		func(next echo.HandlerFunc) echo.HandlerFunc {
 			return func(c echo.Context) error {
 				if caller, ok := middleware.GetCaller(c.Request().Context()); ok && caller.IsAdmin {
@@ -185,5 +204,43 @@ func TestOperatorIsLimitedToItsTenants(t *testing.T) {
 		if code := call(e, http.MethodGet, path, keys.AdminToken(t)); code != want {
 			t.Errorf("%s: got %d, want %d", path, code, want)
 		}
+	}
+}
+
+func TestServiceLedger(t *testing.T) {
+	e, svc, keys := setup(t)
+	const path = "/api/v1/payouts/service/ledger"
+	for name, tc := range map[string]struct {
+		path, token string
+		want        int
+	}{
+		"anonymous": {path, "", http.StatusUnauthorized},
+		"admin":     {path, keys.AdminToken(t), http.StatusUnauthorized},
+		"bad since": {path + "?since=yesterday", ledgerToken, http.StatusBadRequest},
+		"since":     {path + "?since=2026-01-02T03:04:05Z", ledgerToken, http.StatusOK},
+	} {
+		if code := call(e, http.MethodGet, tc.path, tc.token); code != tc.want {
+			t.Errorf("%s: got %d, want %d", name, code, tc.want)
+		}
+	}
+	if want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC); !svc.since.Equal(want) {
+		t.Errorf("since = %v", svc.since)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Header.Set("Authorization", "Bearer "+ledgerToken)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if got, want := strings.TrimSpace(rec.Body.String()), `{"payouts":[{"payout_id":"0xab","wallet":"0xcd","gross":"400.5"}]}`; got != want {
+		t.Errorf("body = %s, want %s", got, want)
+	}
+	if age := time.Since(svc.since); age < 90*24*time.Hour || age > 91*24*time.Hour {
+		t.Errorf("default window = %v, want 90 days", age)
+	}
+
+	off := echo.New()
+	SetupRoutes(off, svc, "mock", "", logger.NewNopLogger(), keys.Verifier, func(next echo.HandlerFunc) echo.HandlerFunc { return next })
+	if code := call(off, http.MethodGet, path, ""); code != http.StatusNotFound {
+		t.Errorf("without a configured token = %d, want 404", code)
 	}
 }
