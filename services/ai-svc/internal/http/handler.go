@@ -157,7 +157,7 @@ func (h *Handler) load(ctx context.Context, caller *security.CallerClaims, s *se
 		s.language = "English"
 	}
 	w := repository.Window{
-		From: now.AddDate(0, 0, -insight.PeriodDays(in.Period)), Prior: now.AddDate(0, 0, -14), Recent: now.AddDate(0, 0, -7), To: now,
+		Previous: insight.PreviousStart(in.Period, now), From: now.AddDate(0, 0, -insight.PeriodDays(in.Period)), Prior: now.AddDate(0, 0, -14), Recent: now.AddDate(0, 0, -7), To: now,
 	}
 	var err error
 	if in.Viewer, err = h.repo.Viewer(ctx, caller.TenantID, caller.TenantUserID, now); err != nil {
@@ -166,25 +166,36 @@ func (h *Handler) load(ctx context.Context, caller *security.CallerClaims, s *se
 	if in.Balance, err = h.repo.Balance(ctx, in.Viewer); err != nil {
 		return err
 	}
-	if in.Flows, err = h.repo.SymbolFlows(ctx, in.Viewer, w); err != nil {
+	if err = h.loadFlows(ctx, &in, w); err != nil {
 		return err
 	}
 	if in.Volumes, err = h.repo.SymbolVolumes(ctx, in.Viewer, w); err != nil {
 		return err
 	}
-	if in.Branches, err = h.repo.Branches(ctx, in.Viewer, w); err != nil {
-		return err
-	}
 	if in.Unlinked, err = h.repo.UnlinkedCount(ctx, in.Viewer); err != nil {
-		return err
-	}
-	if in.Products, err = h.repo.ProductFlows(ctx, in.Viewer, insight.PreviousStart(in.Period, now), w.From, now); err != nil {
 		return err
 	}
 	if in.FirstCommission, err = h.repo.FirstCommission(ctx, in.Viewer); err != nil {
 		return err
 	}
 	s.input, s.report = in, insight.Build(in)
+	return nil
+}
+
+// loadFlows reads an agent's commission once and derives the totals per symbol and per branch from it; a trader has no branches.
+func (h *Handler) loadFlows(ctx context.Context, in *insight.Input, w repository.Window) (err error) {
+	if in.Viewer.Role != repository.RoleF0 && in.Viewer.Role != repository.RoleF1 {
+		in.Flows, err = h.repo.SymbolFlows(ctx, in.Viewer, w)
+		return err
+	}
+	if in.Products, err = h.repo.ProductFlows(ctx, in.Viewer, w); err != nil {
+		return err
+	}
+	if in.Branches, err = h.repo.Branches(ctx, in.Viewer, w); err != nil {
+		return err
+	}
+	in.Flows = repository.SumSymbols(in.Products)
+	repository.AddViewerFlows(in.Branches, in.Products)
 	return nil
 }
 
