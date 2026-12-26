@@ -75,8 +75,10 @@ func (r *AutoWithdrawRunner) RunOnce(ctx context.Context) error {
 			if !on {
 				continue
 			}
-			if err := r.runUser(ctx, key); err != nil {
-				r.log.Error("auto withdrawal failed, will retry",
+			// No HTTP request started this, so the withdrawal gets an ID of its own to follow through the payout.
+			userCtx := logger.ContextWithRequestID(ctx, "auto-"+uuid.NewString())
+			if err := r.runUser(userCtx, key); err != nil {
+				r.log.WithContext(userCtx).Error("auto withdrawal failed, will retry",
 					logger.String("tenant_user_id", key.TenantUserID.String()), logger.Error(err))
 			}
 		}

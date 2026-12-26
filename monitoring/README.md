@@ -34,6 +34,17 @@ docker compose -f docker-compose.observability.yml up -d
 sudo bash /opt/zentrix-backend-go/production/monitoring/scripts/host-hardening.sh
 ```
 
+## Tra log theo request
+
+Mỗi response có header `X-Request-ID`. ID này đi theo log HTTP, service, SQL chậm hoặc lỗi, outbox và payout, kể cả khi poller xác nhận giao dịch sau đó. Lệnh rút tự động có ID dạng `auto-<uuid>`. Lệnh rút cần duyệt mang ID của request duyệt. Trong Grafana, mở **Explore → Loki**:
+
+```logql
+{env="production"} | request_id="<id>"   # log của server
+{service="ingress"} |= "rid=<id>"        # access log của Nginx, gồm cả 429 và 502
+```
+
+Tìm ID từ một lệnh rút: `SELECT request_id FROM payout_transactions WHERE withdrawal_id = '<id>'`.
+
 ## Backup Alert & Metrics
 
 - Cron `0 2 * * *` chạy `deploy.sh backup`.

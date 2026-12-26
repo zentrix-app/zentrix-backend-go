@@ -84,7 +84,7 @@ func (s *AdminOps) encrypt(plain, aad string) (string, error) {
 }
 
 // fail keeps client-safe errors and logs everything else as a database failure.
-func (s *AdminOps) fail(op string, err error) error {
+func (s *AdminOps) fail(ctx context.Context, op string, err error) error {
 	var ae *AdminError
 	if err == nil || errors.As(err, &ae) {
 		return err
@@ -97,7 +97,7 @@ func (s *AdminOps) fail(op string, err error) error {
 	case errors.Is(err, ErrInvalidCredentials), errors.Is(err, ErrInternal):
 		return err
 	}
-	s.auth.logger.Error(op+" failed", logger.Error(err))
+	s.auth.logger.WithContext(ctx).Error(op+" failed", logger.Error(err))
 	return ErrDBError
 }
 

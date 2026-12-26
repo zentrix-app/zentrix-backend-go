@@ -66,7 +66,7 @@ func (h *Handler) fail(c echo.Context, err error) error {
 	case errors.Is(err, repository.ErrNotFound):
 		return response.Error(c, http.StatusNotFound, "not found", err)
 	}
-	h.log.Error("admin query failed", logger.String("path", c.Path()), logger.Error(err))
+	h.log.WithContext(c.Request().Context()).Error("admin query failed", logger.String("path", c.Path()), logger.Error(err))
 	return response.Error(c, http.StatusInternalServerError, "admin query failed", nil)
 }
 

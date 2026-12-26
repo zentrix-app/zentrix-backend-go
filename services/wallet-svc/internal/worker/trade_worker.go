@@ -65,12 +65,12 @@ func (w *TradeIngestionWorker) Start(ctx context.Context) error {
 func (w *TradeIngestionWorker) Handle(ctx context.Context, key string, payload []byte) error {
 	var ev contracts.RebateEvent
 	if err := json.Unmarshal(payload, &ev); err != nil {
-		w.logError("drop malformed rebate event", err, key)
+		w.logError(ctx, "drop malformed rebate event", err, key)
 		return nil
 	}
 	if err := ev.Validate(); err != nil {
 		if ev.TenantID == uuid.Nil || (ev.Type != contracts.RebateEventTrade && ev.Type != contracts.RebateEventClawback) {
-			w.logError("drop invalid rebate event", err, key)
+			w.logError(ctx, "drop invalid rebate event", err, key)
 			return nil
 		}
 		return w.reject(ctx, key, &ev, payload, err)
@@ -83,7 +83,7 @@ func (w *TradeIngestionWorker) Handle(ctx context.Context, key string, payload [
 	case err == nil:
 		return nil
 	case !service.IsPermanent(err):
-		w.logError("rebate event failed, will retry", err, key)
+		w.logError(ctx, "rebate event failed, will retry", err, key)
 		return err
 	}
 	if rejectErr := w.reject(ctx, key, &ev, payload, err); rejectErr != nil {
@@ -100,23 +100,23 @@ func (w *TradeIngestionWorker) Handle(ctx context.Context, key string, payload [
 func (w *TradeIngestionWorker) applyRecalls(ctx context.Context, key string, tenantID uuid.UUID, ticket string) error {
 	err := w.failures.ApplyRecalls(ctx, tenantID, ticket)
 	if err != nil {
-		w.logError("recorded recalls not applied, will retry", err, key)
+		w.logError(ctx, "recorded recalls not applied, will retry", err, key)
 	}
 	return err
 }
 
 func (w *TradeIngestionWorker) reject(ctx context.Context, key string, ev *contracts.RebateEvent, payload []byte, cause error) error {
-	w.logError("rebate event rejected permanently", cause, key)
+	w.logError(ctx, "rebate event rejected permanently", cause, key)
 	if err := w.failures.Record(ctx, ev, payload, cause); err != nil {
-		w.logError("rejected rebate event not recorded, will retry", err, key)
+		w.logError(ctx, "rejected rebate event not recorded, will retry", err, key)
 		return err
 	}
 	return nil
 }
 
-func (w *TradeIngestionWorker) logError(msg string, err error, key string) {
+func (w *TradeIngestionWorker) logError(ctx context.Context, msg string, err error, key string) {
 	if w.logger != nil {
-		w.logger.Error(msg, logger.Error(err), logger.String("key", key))
+		w.logger.WithContext(ctx).Error(msg, logger.Error(err), logger.String("key", key))
 	}
 }
 

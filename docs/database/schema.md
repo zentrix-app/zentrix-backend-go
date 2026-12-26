@@ -428,6 +428,7 @@ Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) đ
 | LastError   | TEXT         | Chi tiết lỗi nếu publish thất bại                         | `null`                 |
 | CreatedAt   | TIMESTAMPTZ  | Lúc tạo sự kiện (cùng transaction nghiệp vụ)              | `2026-10-12 09:00`     |
 | PublishedAt | TIMESTAMPTZ  | Lúc xuất bản thành công qua EventBus                      | `2026-10-12 09:00:01`  |
+| RequestId   | TEXT         | `X-Request-ID` của request tạo ra sự kiện, để tra log; `null` nếu không có | `0199a1b2-...` |
 ---
 
 ## 14. PayoutTransaction – Quản lý trạng thái lệnh rút trên blockchain BSC (EVM BEP-20)
@@ -450,6 +451,7 @@ Bảng quản lý việc ký và theo dõi phát lệnh rút từ ví nóng (`pa
 | ConfirmedBlock | BIGINT        | Số block BSC khi đủ 15 confirmations                               | `43521000`                                     |
 | FailureReason  | VARCHAR(500)  | Lý do lỗi nếu revert / out of gas                                  | `null`                                         |
 | UpdatedAt      | TIMESTAMPTZ   | Lúc cập nhật trạng thái gần nhất                                   | `2026-10-12 09:02`                             |
+| RequestId      | TEXT          | Request yêu cầu chi trả (`auto-...` nếu là rút tự động), để tra log | `0199a1b2-...`                                 |
 
 - Mỗi lệnh rút chỉ được ký và gửi **một lần**: `SIGNING` được ghi và TxHash được lưu trước khi gửi. Nếu xử lý lại một lệnh đã có TxHash thì chỉ theo dõi hash đó, không ký lệnh mới. Lệnh `SIGNING` đã có TxHash mà đứng yên quá 5 phút sẽ được poller chuyển sang `BROADCAST` để theo dõi.
 - `FAILED` (wallet-svc hoàn tiền) chỉ khi chắc chắn tiền chưa đi: ký lỗi, mạng từ chối giao dịch, hoặc chain báo revert. Lỗi mạng không rõ kết quả thì giữ `BROADCAST`.

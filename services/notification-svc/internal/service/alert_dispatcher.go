@@ -61,7 +61,7 @@ func (d *AdminAlertDispatcher) Dispatch(ctx context.Context, eventID string, msg
 		}
 		errs = append(errs, fmt.Errorf("%s: %w", target.Name(), err))
 		if d.logger != nil && idx < len(d.targets)-1 {
-			d.logger.Warn("alert target failed; trying next fallback target",
+			d.logger.WithContext(ctx).Warn("alert target failed; trying next fallback target",
 				logger.String("event_id", eventID),
 				logger.String("failed_target", target.Name()),
 				logger.String("next_target", d.targets[idx+1].Name()),

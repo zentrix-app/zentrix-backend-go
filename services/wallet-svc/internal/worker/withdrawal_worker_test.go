@@ -10,11 +10,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/worker"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 // mockWalletService records calls made from the subscriber goroutine.
@@ -246,4 +249,28 @@ func TestWithdrawalStatusWorker_StartAndStop(t *testing.T) {
 		t.Fatalf("Start failed: %v", err)
 	}
 	w.Stop()
+}
+
+func TestWithdrawalStatusWorker_LogsWithTheRequestOfTheMessage(t *testing.T) {
+	core, logs := observer.New(zap.InfoLevel)
+	bus := messaging.NewMemoryBus().WithOptions(messaging.WithSyncDispatch(true))
+	svc := &mockWalletService{settleErr: errors.New("db down")}
+	w := worker.NewWithdrawalStatusWorker(bus, svc, logger.NewZapLogger(zap.New(core)))
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop()
+	payload, err := json.Marshal(worker.WithdrawalStatusUpdateEvent{WithdrawalID: uuid.New(), Status: entity.WithdrawalStatusConfirmed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = bus.Publish(logger.ContextWithRequestID(context.Background(), "req-1"), worker.WithdrawalStatusTopic, "k", payload)
+	if logs.Len() != 2 {
+		t.Fatalf("%d log lines, want the update and its failure", logs.Len())
+	}
+	for _, l := range logs.All() {
+		if l.ContextMap()["request_id"] != "req-1" {
+			t.Errorf("%q has no request ID", l.Message)
+		}
+	}
 }

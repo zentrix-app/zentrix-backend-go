@@ -54,6 +54,8 @@ type TrackedPayout struct {
 	// NextAttemptAt and QueueReason (DAILY_LIMIT, VAULT_FUNDS, VAULT_PAUSED) are set only while QUEUED.
 	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
 	QueueReason   *string    `json:"queue_reason,omitempty"`
+	// RequestID is the request that asked for the payout; the poller and the queue log with it.
+	RequestID string `json:"-"`
 }
 
 // SignedPayout is what payout-svc signed the vault to pay for one withdrawal.

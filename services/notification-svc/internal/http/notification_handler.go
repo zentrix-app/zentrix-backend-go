@@ -159,7 +159,7 @@ func (h *NotificationHandler) SendTestNotification(c echo.Context) error {
 
 	if err := h.notifSvc.ProcessNotification(c.Request().Context(), event); err != nil {
 		if h.log != nil {
-			h.log.Error("failed to process test notification",
+			h.log.WithContext(c.Request().Context()).Error("failed to process test notification",
 				logger.String("channel", string(channel)),
 				logger.String("recipient", recipient),
 				logger.Error(err),

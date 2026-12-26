@@ -63,7 +63,7 @@ func validateWithdrawalRequest(req *entity.WithdrawalRequestEvent) error {
 func (w *PayoutWorker) Start(ctx context.Context) error {
 	if w.subscriber == nil {
 		if w.logger != nil {
-			w.logger.Warn("subscriber is nil, payout worker will not start")
+			w.logger.WithContext(ctx).Warn("subscriber is nil, payout worker will not start")
 		}
 		return nil
 	}
@@ -72,7 +72,7 @@ func (w *PayoutWorker) Start(ctx context.Context) error {
 		var req entity.WithdrawalRequestEvent
 		if err := json.Unmarshal(payload, &req); err != nil {
 			if w.logger != nil {
-				w.logger.Error("poison pill: failed to unmarshal withdrawal request event, dropping message",
+				w.logger.WithContext(msgCtx).Error("poison pill: failed to unmarshal withdrawal request event, dropping message",
 					logger.Error(err),
 					logger.String("key", key),
 				)
@@ -82,7 +82,7 @@ func (w *PayoutWorker) Start(ctx context.Context) error {
 
 		if err := validateWithdrawalRequest(&req); err != nil {
 			if w.logger != nil {
-				w.logger.Error("poison pill: invalid withdrawal request fields, dropping message",
+				w.logger.WithContext(msgCtx).Error("poison pill: invalid withdrawal request fields, dropping message",
 					logger.Error(err),
 					logger.String("withdrawal_id", req.WithdrawalID.String()),
 					logger.String("key", key),
@@ -96,7 +96,7 @@ func (w *PayoutWorker) Start(ctx context.Context) error {
 
 		if err := w.payoutSvc.ProcessWithdrawalRequest(processCtx, &req); err != nil {
 			if w.logger != nil {
-				w.logger.Error("failed to process withdrawal payout request, triggering retry",
+				w.logger.WithContext(msgCtx).Error("failed to process withdrawal payout request, triggering retry",
 					logger.Error(err),
 					logger.String("withdrawal_id", req.WithdrawalID.String()),
 				)
