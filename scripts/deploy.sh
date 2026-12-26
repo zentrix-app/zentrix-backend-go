@@ -393,6 +393,16 @@ cmd_status() {
     echo "=========================================================="
 }
 
+# A deploy replaces config files, but a container keeps the file it mounted at start: a reload reads the old content again.
+has_stale_mounts() {
+    local container="$1" src dst
+    while IFS='|' read -r src dst; do
+        [[ -f "${src}" ]] || continue
+        docker exec "${container}" cat "${dst}" 2>/dev/null | cmp -s - "${src}" || return 0
+    done < <(docker inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}|{{.Destination}}{{println}}{{end}}{{end}}' "${container}")
+    return 1
+}
+
 cmd_deploy() {
     local tag="${1:-}"
     if [[ -z "${tag}" ]]; then
@@ -476,10 +486,6 @@ cmd_deploy() {
     log_info "Switching Nginx Upstream to 'server-${target_slot}:8080'..."
     update_nginx_upstream "${target_slot}"
 
-    log_info "Ensuring Nginx ingress is running and reloading configuration..."
-    docker compose up -d --no-deps ingress
-    docker compose exec -T ingress nginx -s reload
-
     revert_upstream() {
         log_warn "Reverting Nginx upstream back to '${old_slot}'..."
         update_nginx_upstream "${old_slot}"
@@ -487,7 +493,22 @@ cmd_deploy() {
         docker compose stop "server-${target_slot}" || true
     }
 
-    if ! curl -sf -m 3 "http://127.0.0.1:${PORT_INGRESS}/health" >/dev/null 2>&1; then
+    log_info "Ensuring Nginx ingress is running and reloading configuration..."
+    docker compose up -d --no-deps ingress
+    if has_stale_mounts zentrix-ingress; then
+        log_info "nginx.conf changed; validating it, then restarting the ingress..."
+        if ! docker compose run --rm --no-deps -T ingress nginx -t </dev/null; then
+            log_error "New nginx.conf is invalid; the ingress keeps running the previous one."
+            revert_upstream
+            exit 1
+        fi
+        docker compose restart ingress
+    else
+        docker compose exec -T ingress nginx -s reload
+    fi
+
+    # Retries cover the moment a restarted ingress is not listening yet
+    if ! curl -sf -m 3 --retry 5 --retry-delay 1 --retry-all-errors "http://127.0.0.1:${PORT_INGRESS}/health" >/dev/null 2>&1; then
         log_error "Ingress healthcheck failed on http://127.0.0.1:${PORT_INGRESS}/health after reload!"
         revert_upstream
         exit 1
@@ -516,7 +537,21 @@ cmd_deploy() {
     # 8. Update Prometheus active target & ensure monitoring stack is up/reloaded
     update_prometheus_target "${target_slot}"
     docker compose up -d --no-deps postgres-exporter redis-exporter prometheus alertmanager
-    docker compose kill -s SIGHUP prometheus 2>/dev/null || true
+    # The new version is already live, so a monitoring problem must not fail the deploy
+    if has_stale_mounts zentrix-prometheus; then
+        log_info "Prometheus configuration changed; validating it, then restarting Prometheus..."
+        if docker compose run --rm --no-deps -T --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml </dev/null; then
+            docker compose restart prometheus || log_warn "Prometheus restart failed."
+        else
+            log_warn "New Prometheus configuration is invalid; Prometheus keeps running the previous one."
+        fi
+    else
+        docker compose kill -s SIGHUP prometheus 2>/dev/null || true
+    fi
+    if has_stale_mounts zentrix-alertmanager; then
+        log_info "Alertmanager configuration changed; restarting Alertmanager..."
+        docker compose restart alertmanager || log_warn "Alertmanager restart failed."
+    fi
 
     # 8. Persist deploy state
     PREVIOUS_SLOT="${old_slot}"
