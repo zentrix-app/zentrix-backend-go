@@ -296,7 +296,7 @@ Nghiệp vụ: mục 4.6 của [`user-spec.md`](../business/user-spec.md).
 - Quản lý (S), prefix `/admin/partner/:tenantId`: `/keys`, `/webhooks`, `/deliveries`. Khóa API và khóa ký chỉ trả **một lần**.
 - Đối tác gọi `GET /partner/trades`, `/members`, `/commissions`, `/withdrawals` bằng `Authorization: Bearer zx_live_...`. Chỉ đọc, sàn lấy từ khóa, 120 request mỗi phút.
 - Webhook ký như webhook sàn gửi vào: `X-Zentrix-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body))`. Gửi lại sau 1 phút, 5 phút, 30 phút, 2 giờ, 12 giờ. `X-Zentrix-Event-Id` không đổi giữa các lần gửi, dùng để bỏ trùng.
-- Sự kiện: `trade.created`, `commission.settled`, `withdrawal.confirmed`, `member.linked`. Đăng ký được cả `statement.processed` nhưng hiện chưa có code nào phát sự kiện này.
+- Sự kiện: `trade.created`, `commission.settled`, `withdrawal.confirmed`, `member.linked`. Tên khác bị từ chối `422`.
 
 ## 14. KYC, hỗ trợ và cảnh báo (24/12)
 

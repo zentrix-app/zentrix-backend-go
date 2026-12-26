@@ -540,7 +540,7 @@ paths:
       - application/json
       description: |-
         The signing secret is in this answer only. url and events are required; enabled defaults to true. The URL must be public https, at most 500 characters.
-        Events: trade.created, commission.settled, withdrawal.confirmed, member.linked, statement.processed.
+        Events: trade.created, commission.settled, withdrawal.confirmed, member.linked.
         Each delivery carries X-Zentrix-Timestamp, X-Zentrix-Event-Id and X-Zentrix-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body)).
       parameters:
       - description: Tenant UUID

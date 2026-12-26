@@ -494,7 +494,7 @@ const docTemplatepartner = `{
                 ]
             },
             "post": {
-                "description": "The signing secret is in this answer only. url and events are required; enabled defaults to true. The URL must be public https, at most 500 characters.\nEvents: trade.created, commission.settled, withdrawal.confirmed, member.linked, statement.processed.\nEach delivery carries X-Zentrix-Timestamp, X-Zentrix-Event-Id and X-Zentrix-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + \".\" + body)).",
+                "description": "The signing secret is in this answer only. url and events are required; enabled defaults to true. The URL must be public https, at most 500 characters.\nEvents: trade.created, commission.settled, withdrawal.confirmed, member.linked.\nEach delivery carries X-Zentrix-Timestamp, X-Zentrix-Event-Id and X-Zentrix-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + \".\" + body)).",
                 "consumes": [
                     "application/json"
                 ],

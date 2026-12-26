@@ -177,7 +177,7 @@ func (h *Handler) validate(c echo.Context, b webhookBody) (func(*repository.Endp
 // CreateWebhook godoc
 // @Summary Create a webhook (SUPER_ADMIN)
 // @Description The signing secret is in this answer only. url and events are required; enabled defaults to true. The URL must be public https, at most 500 characters.
-// @Description Events: trade.created, commission.settled, withdrawal.confirmed, member.linked, statement.processed.
+// @Description Events: trade.created, commission.settled, withdrawal.confirmed, member.linked.
 // @Description Each delivery carries X-Zentrix-Timestamp, X-Zentrix-Event-Id and X-Zentrix-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body)).
 // @Tags Webhooks
 // @Accept json

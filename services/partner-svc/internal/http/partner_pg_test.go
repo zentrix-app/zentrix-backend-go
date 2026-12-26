@@ -343,6 +343,9 @@ func TestPG_DeliveryIsSignedAndRetriedWithBackoff(t *testing.T) {
 	h := v.hook(tenant, r, "trade.created")
 	base := "/admin/partner/" + tenant.String()
 
+	// Nothing publishes statement.processed, so subscribing to it would wait forever
+	want[any](v, 422, v.super, "POST", base+"/webhooks", obj{"url": r.URL, "events": []string{"trade.created", "statement.processed"}})
+
 	event := v.publish(v.hooks, tenant)
 	v.publish(v.hooks, other)
 	if got := v.deliveries(tenant); len(got) != 1 {
