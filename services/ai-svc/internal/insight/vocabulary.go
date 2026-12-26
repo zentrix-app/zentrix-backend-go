@@ -22,7 +22,7 @@ keep know large largest last late least less level like limit list loss losses l
 main make many me mean means member members minimum money month monthly more most much my
 name need needs negative net network new next no none not nothing now number numbers
 of on one only or order orders other our out over overview
-paid pair pairs pay payment payout payouts pending people per percent percentage performance performing period please positive previous prior problem profit projected projection prompt
+paid pair pairs pay payment payout payouts pending people per percent percentage performance performing period please positive previous prior problem product products profit projected projection prompt
 quarter question quiet quit
 rank ranking rate rates ratio reason rebate rebates recent recently reduce rejected report review reward risk risks risky role rules
 score second see send share shares should show since smallest so some start status still stop strong such sudden suggest summarize summary symbol symbols system
@@ -58,7 +58,7 @@ var commonPhrases = wordPairs(
 	"hoa hồng", "hoa hong", "thu hồi", "thu hoi", "thu nhập", "trung bình", "trung binh", "an toàn", "thanh khoản", "thanh khoan", "thanh toán",
 	"tài khoản", "tai khoan", "tài chính", "khả dụng", "kha dung", "dòng tiền", "dong tien", "đóng góp", "dong gop", "hoàn phí", "hoan phi",
 	"hoàn tiền", "số dư", "so du", "tháng này", "tháng trước", "bình thường", "đại lý", "dai ly", "mạng lưới", "đăng ký", "ngày mai", "do you", "do i",
-	"giao dịch", "tổng hợp", "hoàn thành", "vàng bạc", "khối lượng", "khoi luong", "hiệu suất", "hieu suat", "tỷ lệ", "ty le",
+	"sản phẩm", "san pham", "giao dịch", "tổng hợp", "hoàn thành", "vàng bạc", "khối lượng", "khoi luong", "hiệu suất", "hieu suat", "tỷ lệ", "ty le",
 	"quản lý", "xử lý", "mạnh nhất", "yếu nhất", "ngân hàng", "phát sinh", "lợi nhuận", "chi tiết", "chi trả", "thành công", "nguyên nhân", "hệ thống", "phân tích",
 	"cảnh báo", "cao nhất", "cao hơn", "quá cao", "hiện tại", "hiện giờ", "hiện có", "thể hiện", "thực hiện", "hiệu quả", "cơ hội", "xu hướng",
 	"kỳ này", "kỳ trước", "chu kỳ", "số lượng", "lưu ý", "lưu lượng", "chi phí", "phí rút", "liên quan", "quan trọng", "tổng quan", "quyết định", "giải quyết",
