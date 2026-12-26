@@ -175,7 +175,19 @@ func paged[T any](c echo.Context, list []T, total int64, page int, f repository.
 	return response.SuccessPagination(c, http.StatusOK, "ok", response.NewPagination(page, f.Limit, total), list)
 }
 
-// ListTenants handles GET /api/v1/admin/tenants?days=30
+// ListTenants godoc
+// @Summary List tenants
+// @Description Tenants in the caller's scope with member counts, feed health and withdrawal counts. The window sums cover the last N days, set by the days parameter.
+// @Tags Tenants & Members
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param days query int false "Days in the window; clamped to the range" default(30) minimum(1) maximum(400)
+// @Success 200 {object} response.ResponseModel{data=[]repository.Tenant}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/tenants [get]
 func (h *Handler) ListTenants(c echo.Context) error {
 	days, err := intParam(c, "days", defaultWindowDays, 1, maxWindowDays)
 	if err != nil {
@@ -192,7 +204,20 @@ func (h *Handler) ListTenants(c echo.Context) error {
 	return response.Success(c, http.StatusOK, "ok", list)
 }
 
-// GetTenant handles GET /api/v1/admin/tenants/:id?days=30
+// GetTenant godoc
+// @Summary Get a tenant
+// @Description Same fields as the tenant list. The window sums cover the last N days, set by the days parameter.
+// @Tags Tenants & Members
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Tenant UUID" Format(uuid)
+// @Param days query int false "Days in the window; clamped to the range" default(30) minimum(1) maximum(400)
+// @Success 200 {object} response.ResponseModel{data=repository.Tenant}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Failure 404 {object} response.ResponseModel "Tenant not found"
+// @Router /admin/tenants/{id} [get]
 func (h *Handler) GetTenant(c echo.Context) error {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -212,7 +237,23 @@ func (h *Handler) GetTenant(c echo.Context) error {
 	return response.Success(c, http.StatusOK, "ok", t)
 }
 
-// ListMembers handles GET /api/v1/admin/members
+// ListMembers godoc
+// @Summary List members
+// @Description Members with their MT accounts, earnings and wallet. frozen_reason and status_reason are null for a TENANT account.
+// @Tags Tenants & Members
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param role query string false "Role, any case" Enums(F0, F1, F2)
+// @Param status query string false "Status, any case" Enums(ACTIVE, SUSPENDED, DISABLED)
+// @Param search query string false "Part of the name, email, referral code or account number"
+// @Param page query int false "Page" default(1) minimum(1)
+// @Param page_size query int false "Rows per page; clamped to the range" default(50) minimum(1) maximum(500)
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Member}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/members [get]
 func (h *Handler) ListMembers(c echo.Context) error {
 	f, page, err := h.filter(c)
 	if err != nil {
@@ -227,7 +268,21 @@ func (h *Handler) ListMembers(c echo.Context) error {
 	return paged(c, list, total, page, f, err, h)
 }
 
-// ListUnownedAccounts handles GET /api/v1/admin/trading-accounts/unowned
+// ListUnownedAccounts godoc
+// @Summary List unowned trading accounts
+// @Description MT accounts the broker reported that no member has linked yet, newest first.
+// @Tags Tenants & Members
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param search query string false "Part of the account number or the broker's client id"
+// @Param page query int false "Page" default(1) minimum(1)
+// @Param page_size query int false "Rows per page; clamped to the range" default(50) minimum(1) maximum(500)
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.UnownedAccount}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/trading-accounts/unowned [get]
 func (h *Handler) ListUnownedAccounts(c echo.Context) error {
 	f, page, err := h.filter(c)
 	if err != nil {
@@ -237,7 +292,26 @@ func (h *Handler) ListUnownedAccounts(c echo.Context) error {
 	return paged(c, list, total, page, f, err, h)
 }
 
-// ListTrades handles GET /api/v1/admin/trades
+// ListTrades godoc
+// @Summary List trades and clawbacks
+// @Description Newest close first. rebate_usd of a clawback is negative.
+// @Tags Operations
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param type query string false "Type, any case" Enums(TRADE, CLAWBACK)
+// @Param status query string false "Status, any case" Enums(PENDING, PROCESSED, FAILED)
+// @Param symbol query string false "Exact symbol, any case"
+// @Param from query string false "Close time from, RFC 3339 or YYYY-MM-DD (midnight in Vietnam)"
+// @Param to query string false "Close time before, same formats"
+// @Param search query string false "Part of the ticket, account number, email or name"
+// @Param page query int false "Page" default(1) minimum(1)
+// @Param page_size query int false "Rows per page; clamped to the range" default(50) minimum(1) maximum(500)
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Trade}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/trades [get]
 func (h *Handler) ListTrades(c echo.Context) error {
 	f, page, err := h.filter(c)
 	if err != nil {
@@ -247,7 +321,24 @@ func (h *Handler) ListTrades(c echo.Context) error {
 	return paged(c, list, total, page, f, err, h)
 }
 
-// ListWithdrawals handles GET /api/v1/admin/withdrawals
+// ListWithdrawals godoc
+// @Summary List withdrawals
+// @Description Newest first, with the member and the on-chain payout; payout is null until there is one. reviewed_by and approved_by are null for a TENANT account.
+// @Tags Operations
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param status query string false "Status, any case" Enums(PENDING_APPROVAL, PENDING, BROADCAST, CONFIRMED, FAILED, NEEDS_REVIEW)
+// @Param from query string false "Requested from, RFC 3339 or YYYY-MM-DD (midnight in Vietnam)"
+// @Param to query string false "Requested before, same formats"
+// @Param search query string false "Part of the name, email, wallet address, tx hash or withdrawal id"
+// @Param page query int false "Page" default(1) minimum(1)
+// @Param page_size query int false "Rows per page; clamped to the range" default(50) minimum(1) maximum(500)
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Withdrawal}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/withdrawals [get]
 func (h *Handler) ListWithdrawals(c echo.Context) error {
 	f, page, err := h.filter(c)
 	if err != nil {
@@ -262,7 +353,18 @@ func (h *Handler) ListWithdrawals(c echo.Context) error {
 	return paged(c, list, total, page, f, err, h)
 }
 
-// WithdrawalSummary handles GET /api/v1/admin/withdrawals/summary
+// WithdrawalSummary godoc
+// @Summary Withdrawal count and amount per status
+// @Description Covers all time; only tenant_id narrows it.
+// @Tags Operations
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel{data=[]repository.WithdrawalStatusCount}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/withdrawals/summary [get]
 func (h *Handler) WithdrawalSummary(c echo.Context) error {
 	f, _, err := h.filter(c)
 	if err != nil {
@@ -275,7 +377,23 @@ func (h *Handler) WithdrawalSummary(c echo.Context) error {
 	return response.Success(c, http.StatusOK, "ok", nonNil(list))
 }
 
-// ListStatements handles GET /api/v1/admin/statements
+// ListStatements godoc
+// @Summary List daily broker statements
+// @Tags Operations
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param status query string false "Status, any case" Enums(PROCESSED, PARTIAL, FAILED)
+// @Param from query string false "Statement date from, RFC 3339 or YYYY-MM-DD"
+// @Param to query string false "Statement date before, same formats"
+// @Param latest query bool false "Keep only the newest receipt per tenant and day" default(false)
+// @Param page query int false "Page" default(1) minimum(1)
+// @Param page_size query int false "Rows per page; clamped to the range" default(50) minimum(1) maximum(500)
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Statement}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/statements [get]
 func (h *Handler) ListStatements(c echo.Context) error {
 	f, page, err := h.filter(c)
 	if err != nil {
@@ -285,7 +403,20 @@ func (h *Handler) ListStatements(c echo.Context) error {
 	return paged(c, list, total, page, f, err, h)
 }
 
-// Analytics handles GET /api/v1/admin/analytics?from&to: grouped facts, last 366 days by default.
+// Analytics godoc
+// @Summary Analytics facts
+// @Description Grouped facts that the client filters and sums, last 366 days by default. The range may span at most 400 days.
+// @Tags Operations
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param from query string false "Start, RFC 3339 or YYYY-MM-DD (midnight in Vietnam); default 366 days before to"
+// @Param to query string false "End (exclusive), same formats; default now"
+// @Success 200 {object} response.ResponseModel{data=repository.AnalyticsFacts}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter or range"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/analytics [get]
 func (h *Handler) Analytics(c echo.Context) error {
 	f, _, err := h.filter(c)
 	if err != nil {
@@ -302,7 +433,20 @@ func (h *Handler) Analytics(c echo.Context) error {
 	return response.Success(c, http.StatusOK, "ok", a)
 }
 
-// ListAgents handles GET /api/v1/admin/agents?from&to&tenant_id
+// ListAgents godoc
+// @Summary Rank F1 agents by commission
+// @Description Compares with the previous period of the same length. The range may span at most 400 days.
+// @Tags Tenants & Members
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param from query string false "Start, RFC 3339 or YYYY-MM-DD (midnight in Vietnam); default 30 days before to"
+// @Param to query string false "End (exclusive), same formats; default now"
+// @Success 200 {object} response.ResponseModel{data=[]repository.Agent}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter or range"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/agents [get]
 func (h *Handler) ListAgents(c echo.Context) error {
 	f, _, err := h.filter(c)
 	if err != nil {
@@ -319,7 +463,18 @@ func (h *Handler) ListAgents(c echo.Context) error {
 	return response.Success(c, http.StatusOK, "ok", nonNil(list))
 }
 
-// Activity handles GET /api/v1/admin/activity?minutes=30
+// Activity godoc
+// @Summary Trades received per minute
+// @Tags Operations
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param minutes query int false "Minutes to look back; clamped to the range" default(30) minimum(1) maximum(240)
+// @Success 200 {object} response.ResponseModel{data=repository.Activity}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/activity [get]
 func (h *Handler) Activity(c echo.Context) error {
 	minutes, err := intParam(c, "minutes", defaultActivity, 1, maxActivity)
 	if err != nil {

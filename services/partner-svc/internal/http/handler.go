@@ -35,7 +35,7 @@ const (
 var (
 	scopes = []string{ScopeTrades, ScopeMembers, ScopeCommissions, ScopeWithdrawals}
 	events = []string{string(contracts.PartnerTradeCreated), string(contracts.PartnerCommissionSettled), string(contracts.PartnerWithdrawalConfirmed),
-		string(contracts.PartnerMemberLinked), string(contracts.PartnerStatementProcessed)}
+		string(contracts.PartnerMemberLinked)}
 )
 
 // Handler serves both audiences; the routes decide which middleware guards a method.

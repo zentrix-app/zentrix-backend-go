@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1025" height="764" viewBox="0 0 1025 764" role="img">
+<title>Luồng gói dịch vụ và hóa đơn</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="1024" height="763" rx="8"/>
+<text class="t" x="24" y="32">Luồng gói dịch vụ và hóa đơn</text>
+<rect class="frame" x="12" y="594" width="1001" height="118" rx="6"/>
+<path class="life" d="M90 88V730"/><rect class="head" x="24" y="56" width="132" height="32" rx="6"/><text class="a" x="90" y="77">SUPER_ADMIN</text>
+<path class="life" d="M368 88V730"/><rect class="head" x="313" y="56" width="110" height="32" rx="6"/><text class="a" x="368" y="77">admin-svc</text>
+<path class="life" d="M661 88V730"/><rect class="head" x="590" y="56" width="141" height="32" rx="6"/><text class="a" x="661" y="77">notification-svc</text>
+<path class="life" d="M946 88V730"/><rect class="head" x="891" y="56" width="110" height="32" rx="6"/><text class="a" x="946" y="77">Sàn</text>
+<text class="m" x="229" y="122">POST /admin/plans</text><path class="call" marker-end="url(#call)" d="M90 130H366"/>
+<text class="m" x="229" y="162">PUT /admin/subscriptions/{tenantId}</text><path class="call" marker-end="url(#call)" d="M90 170H366"/>
+<text class="m" x="229" y="202">200 TRIALING, ACTIVE hoặc PAST_DUE</text><path class="reply" marker-end="url(#reply)" d="M368 210H92"/>
+<text class="m" x="229" y="242">POST /admin/invoices/generate</text><path class="call" marker-end="url(#call)" d="M90 250H366"/>
+<text class="m" x="229" y="282">200 created: các hóa đơn DRAFT</text><path class="reply" marker-end="url(#reply)" d="M368 290H92"/>
+<text class="m" x="229" y="322">POST /admin/invoices/{id}/send</text><path class="call" marker-end="url(#call)" d="M90 330H366"/>
+<text class="m" x="229" y="362">200 SENT, hạn trả sau 14 ngày</text><path class="reply" marker-end="url(#reply)" d="M368 370H92"/>
+<text class="m" x="514" y="402">wallet-svc phát outbox: INVOICE_ISSUED</text><path class="event" marker-end="url(#event)" d="M368 410H659"/>
+<text class="m" x="803" y="442">Email hóa đơn tới billing_email (nếu có)</text><path class="event" marker-end="url(#event)" d="M661 450H944"/>
+<rect class="note" x="384" y="472" width="258" height="26" rx="4"/><text class="m" x="512" y="489">SENT quá hạn trả hiện là OVERDUE</text>
+<text class="m" x="229" y="524">POST /admin/invoices/{id}/payments</text><path class="call" marker-end="url(#call)" d="M90 532H366"/>
+<text class="m" x="229" y="564">201, thu đủ thì thành PAID</text><path class="reply" marker-end="url(#reply)" d="M368 572H92"/>
+<text class="g" x="24" y="612">Hủy khi chưa có khoản thu nào</text>
+<text class="m" x="229" y="642">POST /admin/invoices/{id}/void</text><path class="call" marker-end="url(#call)" d="M90 650H366"/>
+<text class="m" x="229" y="682">200 VOID, tạo lại được cho tháng đó</text><path class="reply" marker-end="url(#reply)" d="M368 690H92"/>
+<path class="call" d="M24 744h28"/><text x="58" y="748">gọi trực tiếp</text>
+<path class="event" d="M157 744h28"/><text x="191" y="748">bất đồng bộ</text>
+<path class="reply" d="M289 744h28"/><text x="323" y="748">trả lời</text>
+</svg>

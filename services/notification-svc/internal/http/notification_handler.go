@@ -37,7 +37,7 @@ func NewNotificationHandler(svc service.NotificationService, provider string, lo
 
 // HealthCheck handles GET /health
 // @Summary Notification Service Health
-// @Description Health check and service readiness probe for the notification service
+// @Description Health check and service readiness probe for the notification service. Served at /health, without the /api/v1 prefix.
 // @Tags System
 // @Produce json
 // @Success 200 {object} response.ResponseModel{data=entity.NotificationHealthResponse} "notification service is healthy"
@@ -53,16 +53,16 @@ func (h *NotificationHandler) HealthCheck(c echo.Context) error {
 
 // TestSendRequest defines the payload for testing notification dispatch.
 type TestSendRequest struct {
-	Channel   string         `json:"channel,omitempty" example:"EMAIL" enums:"EMAIL,TELEGRAM"`
+	Channel   string         `json:"channel,omitempty" example:"EMAIL" enums:"EMAIL,TELEGRAM,DISCORD,WEBHOOK,ADMIN_ALERT"`
 	Recipient string         `json:"recipient,omitempty" example:"trader@example.com"`
 	Subject   string         `json:"subject,omitempty" example:"Test Notification"`
-	Template  string         `json:"template,omitempty" example:"WALLET_OTP" enums:"WALLET_OTP,PAYOUT_RECEIPT,ADMIN_ALERT"`
+	Template  string         `json:"template,omitempty" example:"WALLET_OTP" enums:"LOGIN_CODE,WALLET_OTP,PAYOUT_RECEIPT,MEMBER_NOTICE,INVOICE_ISSUED,ADMIN_ALERT"`
 	Data      map[string]any `json:"data,omitempty"`
 }
 
 // SendTestNotification handles POST /api/v1/notifications/test-send
-// @Summary Send Test Notification
-// @Description Dispatch a test notification via Email (SMTP or Mock) or Telegram (Bot API or Mock).
+// @Summary Send Test Notification (SUPER_ADMIN)
+// @Description Dispatch a test notification via Email (SMTP or Mock), Telegram (Bot API or Mock) or the admin alert webhook. The channel defaults to EMAIL, which needs a recipient.
 // @Tags Notifications
 // @Accept json
 // @Produce json
@@ -71,7 +71,7 @@ type TestSendRequest struct {
 // @Success 200 {object} response.ResponseModel{data=entity.TestSendResponse} "test notification sent successfully"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "Admin token required"
-// @Failure 403 {object} response.ResponseModel "Forbidden - admin access required"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
 // @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /notifications/test-send [post]
 func (h *NotificationHandler) SendTestNotification(c echo.Context) error {
@@ -178,7 +178,7 @@ func (h *NotificationHandler) SendTestNotification(c echo.Context) error {
 
 // PreviewRequest defines the payload for template rendering preview.
 type PreviewRequest struct {
-	Template string         `json:"template" example:"WALLET_OTP" enums:"WALLET_OTP,PAYOUT_RECEIPT,ADMIN_ALERT"`
+	Template string         `json:"template" example:"WALLET_OTP" enums:"LOGIN_CODE,WALLET_OTP,PAYOUT_RECEIPT,MEMBER_NOTICE,INVOICE_ISSUED,ADMIN_ALERT"`
 	Data     map[string]any `json:"data,omitempty"`
 }
 
@@ -240,6 +240,19 @@ func (h *NotificationHandler) PreviewTemplate(c echo.Context) error {
 }
 
 // ListNotifications handles GET /api/v1/notifications; only admins may pick the inbox via query params.
+// @Summary List Notifications
+// @Description The 20 newest notifications. Members always get their own inbox; admins must name the member with tenantId and tenantUserId.
+// @Tags Notifications
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId query string false "Tenant ID, required for admins and ignored for members"
+// @Param tenantUserId query string false "Member ID, required for admins and ignored for members"
+// @Success 200 {object} response.ResponseModel{data=[]entity.UserNotification} "notifications retrieved"
+// @Failure 400 {object} response.ResponseModel "Admin caller without valid tenantId and tenantUserId"
+// @Failure 401 {object} response.ResponseModel "Authentication required"
+// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope, or account suspended"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /notifications [get]
 func (h *NotificationHandler) ListNotifications(c echo.Context) error {
 	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
 	var tenantID, tenantUserID uuid.UUID
@@ -269,6 +282,18 @@ func (h *NotificationHandler) ListNotifications(c echo.Context) error {
 }
 
 // MarkAsRead handles PATCH /api/v1/notifications/:id/read
+// @Summary Mark One Notification As Read
+// @Description Members only. An id that is not in the caller's inbox changes nothing and also returns 200.
+// @Tags Notifications
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Notification ID"
+// @Success 200 {object} response.ResponseModel{data=object{id=string,status=string}} "notification marked as read"
+// @Failure 400 {object} response.ResponseModel "Invalid notification id"
+// @Failure 401 {object} response.ResponseModel "Member token required"
+// @Failure 403 {object} response.ResponseModel "Members only, or account suspended"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /notifications/{id}/read [patch]
 func (h *NotificationHandler) MarkAsRead(c echo.Context) error {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -289,6 +314,15 @@ func (h *NotificationHandler) MarkAsRead(c echo.Context) error {
 }
 
 // MarkAllAsRead handles POST /api/v1/notifications/read-all
+// @Summary Mark All My Notifications As Read
+// @Tags Notifications
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.ResponseModel{data=object{status=string}} "all notifications marked as read"
+// @Failure 401 {object} response.ResponseModel "Member token required"
+// @Failure 403 {object} response.ResponseModel "Members only, or account suspended"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /notifications/read-all [post]
 func (h *NotificationHandler) MarkAllAsRead(c echo.Context) error {
 	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
 	tenantID, tenantUserID, ok := callerInbox(caller)
@@ -315,7 +349,8 @@ type UpdatePreferencesRequest struct {
 // @Security BearerAuth
 // @Success 200 {object} response.ResponseModel{data=entity.NotificationPreferences} "notification preferences"
 // @Failure 401 {object} response.ResponseModel "Member token required"
-// @Failure 403 {object} response.ResponseModel "Members only"
+// @Failure 403 {object} response.ResponseModel "Members only, or account suspended"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /notifications/preferences [get]
 func (h *NotificationHandler) GetPreferences(c echo.Context) error {
 	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)
@@ -341,7 +376,8 @@ func (h *NotificationHandler) GetPreferences(c echo.Context) error {
 // @Success 200 {object} response.ResponseModel{data=entity.NotificationPreferences} "notification preferences saved"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "Member token required"
-// @Failure 403 {object} response.ResponseModel "Members only"
+// @Failure 403 {object} response.ResponseModel "Members only, or account suspended"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /notifications/preferences [put]
 func (h *NotificationHandler) UpdatePreferences(c echo.Context) error {
 	caller, _ := c.Get(middleware.LocalsCaller).(*security.CallerClaims)

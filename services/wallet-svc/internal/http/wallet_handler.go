@@ -35,14 +35,16 @@ func NewWalletHandler(
 
 // GetBalance godoc
 // @Summary Get User Wallet Balances
-// @Description Retrieves Available, Pending, and Withdrawn balances.
+// @Description Retrieves Available, Pending, Held (commission waiting for the broker's payment) and Withdrawn balances. frozen_reason is returned to admins only.
 // @Tags Wallet
 // @Produce json
 // @Security BearerAuth
 // @Param tenantId path string true "Tenant UUID"
 // @Param tenantUserId path string true "Tenant User UUID"
-// @Success 200 {object} response.ResponseModel "Wallet balance retrieved"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 200 {object} response.ResponseModel{data=entity.WalletAccount} "Wallet balance retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "Another member's account, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
 // @Router /balances/{tenantId}/{tenantUserId} [get]
 func (h *WalletHandler) GetBalance(ctx echo.Context) error {
 	tID, err := uuid.Parse(ctx.Param("tenantId"))
@@ -67,19 +69,20 @@ func (h *WalletHandler) GetBalance(ctx echo.Context) error {
 }
 
 // RegisterPayoutWallet godoc
-// @Summary Register EVM Payout Wallet (BEP-20)
-// @Description Registers a new EVM wallet address and sends 15-minute OTP.
+// @Summary Register EVM Payout Wallet (BEP-20) (member only)
+// @Description Registers a new EVM wallet address and sends 15-minute OTP. Registering the same address again sends a new code. otp_code is returned only when APP_ENV is local or development.
 // @Tags Wallet
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.RegisterPayoutWalletRequest true "Payout Wallet Payload"
-// @Success 201 {object} response.ResponseModel "Wallet registered, OTP sent"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 201 {object} response.ResponseModel{data=object{wallet=entity.UserWallet,otp_code=string}} "Wallet registered, OTP sent"
+// @Failure 400 {object} response.ResponseModel "Bad request, invalid address, or the email is not verified"
 // @Failure 403 {object} response.ResponseModel "Not the member"
-// @Failure 422 {object} response.ResponseModel "The address is on a sanctions list"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Failure 422 {object} response.ResponseModel "address_sanctioned: the address is on a sanctions list"
 // @Failure 429 {object} response.ResponseModel "A code was just sent, or the 24-hour limit is reached"
-// @Failure 503 {object} response.ResponseModel "The sanctions list cannot be read right now"
+// @Failure 503 {object} response.ResponseModel "address_screen_unavailable: the sanctions list cannot be read right now"
 // @Router /payout-wallets [post]
 func (h *WalletHandler) RegisterPayoutWallet(ctx echo.Context) error {
 	var body dto.RegisterPayoutWalletRequest
@@ -115,16 +118,17 @@ func (h *WalletHandler) RegisterPayoutWallet(ctx echo.Context) error {
 }
 
 // VerifyPayoutWalletOtp godoc
-// @Summary Verify Payout Wallet OTP
-// @Description Activates a registered payout wallet after OTP verification.
+// @Summary Verify Payout Wallet OTP (member only)
+// @Description Activates a registered payout wallet after OTP verification and makes it the default. usable_at is when withdrawals to an address added after the first one open. A code is void after 5 wrong tries.
 // @Tags Wallet
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.VerifyPayoutWalletOtpRequest true "OTP Verification Payload"
-// @Success 200 {object} response.ResponseModel "Wallet verified and activated"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 200 {object} response.ResponseModel{data=entity.UserWallet} "Wallet verified and activated"
+// @Failure 400 {object} response.ResponseModel "Bad request, wrong or expired code, or not the member's wallet"
 // @Failure 403 {object} response.ResponseModel "Not the member"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
 // @Failure 429 {object} response.ResponseModel "Too many wrong codes in 24 hours"
 // @Router /payout-wallets/verify-otp [post]
 func (h *WalletHandler) VerifyPayoutWalletOtp(ctx echo.Context) error {
@@ -158,15 +162,17 @@ func (h *WalletHandler) VerifyPayoutWalletOtp(ctx echo.Context) error {
 }
 
 // RemovePayoutWallet godoc
-// @Summary Remove a Payout Wallet
+// @Summary Remove a Payout Wallet (member only)
 // @Description Disables the caller's own address and any auto-withdraw that pays to it; the newest other verified address becomes the default.
 // @Tags Wallet
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Payout Wallet UUID"
-// @Success 200 {object} response.ResponseModel "Payout wallet removed"
-// @Failure 404 {object} response.ResponseModel "Not one of the caller's wallets"
-// @Failure 409 {object} response.ResponseModel "A withdrawal to it is still running"
+// @Success 200 {object} response.ResponseModel{data=entity.UserWallet} "Payout wallet removed"
+// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 403 {object} response.ResponseModel "Not a member"
+// @Failure 404 {object} response.ResponseModel "wallet_not_found: not one of the caller's wallets"
+// @Failure 409 {object} response.ResponseModel "wallet_in_use: a withdrawal to it is still running"
 // @Router /payout-wallets/{id} [delete]
 func (h *WalletHandler) RemovePayoutWallet(ctx echo.Context) error {
 	id, err := uuid.Parse(ctx.Param("id"))
@@ -186,13 +192,16 @@ func (h *WalletHandler) RemovePayoutWallet(ctx echo.Context) error {
 
 // ListPayoutWallets godoc
 // @Summary List User Payout Wallets
+// @Description Every address in any status, newest first.
 // @Tags Wallet
 // @Produce json
 // @Security BearerAuth
 // @Param tenantId path string true "Tenant UUID"
 // @Param tenantUserId path string true "Tenant User UUID"
-// @Success 200 {object} response.ResponseModel "Payout wallets retrieved"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 200 {object} response.ResponseModel{data=[]entity.UserWallet} "Payout wallets retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "Another member's account, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
 // @Router /payout-wallets/{tenantId}/{tenantUserId} [get]
 func (h *WalletHandler) ListPayoutWallets(ctx echo.Context) error {
 	tID, err := uuid.Parse(ctx.Param("tenantId"))

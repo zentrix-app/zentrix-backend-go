@@ -351,6 +351,34 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
                 </div>
                 <span class="badge">Open Swagger UI &rarr;</span>
             </a>
+            <a class="card" href="/swagger/admin/index.html">
+                <div>
+                    <h2>Admin Service API</h2>
+                    <p>Tenants, Operations, Reconciliation, Billing and Feature Flags for the admin console.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+            <a class="card" href="/swagger/partner/index.html">
+                <div>
+                    <h2>Partner Service API</h2>
+                    <p>Read-only API for brokers, API Keys, Signed Webhooks and Delivery Retries.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+            <a class="card" href="/swagger/compliance/index.html">
+                <div>
+                    <h2>Compliance Service API</h2>
+                    <p>KYC Submission and Review, Support Tickets.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+            <a class="card" href="/swagger/ai/index.html">
+                <div>
+                    <h2>AI Service API</h2>
+                    <p>Cashflow Briefing and Chat.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
         </div>
     </div>
 </body>

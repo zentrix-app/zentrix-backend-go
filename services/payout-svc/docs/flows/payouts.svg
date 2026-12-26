@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1001" height="760" viewBox="0 0 1001 760" role="img">
+<title>Luồng chi trả on-chain</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="1000" height="759" rx="8"/>
+<text class="t" x="24" y="32">Luồng chi trả on-chain</text>
+<rect class="frame" x="12" y="394" width="977" height="314" rx="6"/>
+<path class="life" d="M79 88V726"/><rect class="head" x="24" y="56" width="110" height="32" rx="6"/><text class="a" x="79" y="77">wallet-svc</text>
+<path class="life" d="M399 88V726"/><rect class="head" x="344" y="56" width="110" height="32" rx="6"/><text class="a" x="399" y="77">payout-svc</text>
+<path class="life" d="M735 88V726"/><rect class="head" x="658" y="56" width="153" height="32" rx="6"/><text class="a" x="735" y="77">BNB Smart Chain</text>
+<path class="life" d="M906 88V726"/><rect class="head" x="835" y="56" width="141" height="32" rx="6"/><text class="a" x="906" y="77">notification-svc</text>
+<text class="m" x="239" y="122">outbox: withdrawals-requested</text><path class="event" marker-end="url(#event)" d="M79 130H397"/>
+<path class="call" marker-end="url(#call)" d="M399 156h26v18h-24"/><text x="435" y="169">Đối chiếu lệnh PENDING, kiểm tra hạn mức</text>
+<rect class="note" x="341" y="192" width="319" height="26" rx="4"/><text class="m" x="500" y="209">Hết hạn mức ngày, vault thiếu tiền: QUEUED</text>
+<path class="call" marker-end="url(#call)" d="M399 238h26v18h-24"/><text x="435" y="251">Ký giao dịch, lưu tx_hash (SIGNING)</text>
+<text class="m" x="567" y="284">Gửi giao dịch đã ký</text><path class="call" marker-end="url(#call)" d="M399 292H733"/>
+<text class="m" x="239" y="324">withdrawals-status-updated: BROADCAST</text><path class="event" marker-end="url(#event)" d="M399 332H81"/>
+<text class="m" x="567" y="364">Đọc receipt mỗi 3 giây, chờ đủ 15 block</text><path class="call" marker-end="url(#call)" d="M399 372H733"/>
+<text class="g" x="24" y="412">Thành công, đủ 15 block</text>
+<text class="m" x="239" y="442">withdrawals-status-updated: CONFIRMED</text><path class="event" marker-end="url(#event)" d="M399 450H81"/>
+<text class="m" x="652" y="482">notification-events: PAYOUT_RECEIPT</text><path class="event" marker-end="url(#event)" d="M399 490H904"/>
+<path class="frame" d="M12 512H989"/><text class="g" x="24" y="530">Revert hoặc quá hạn, vault chưa trả</text>
+<text class="m" x="239" y="560">withdrawals-status-updated: FAILED</text><path class="event" marker-end="url(#event)" d="M399 568H81"/>
+<path class="frame" d="M12 590H989"/><text class="g" x="24" y="608">Quá 120 phút chưa rõ kết quả</text>
+<text class="m" x="239" y="638">withdrawals-status-updated: NEEDS_REVIEW</text><path class="event" marker-end="url(#event)" d="M399 646H81"/>
+<text class="m" x="652" y="678">notification-events: ADMIN_ALERT</text><path class="event" marker-end="url(#event)" d="M399 686H904"/>
+<path class="call" d="M24 740h28"/><text x="58" y="744">gọi trực tiếp</text>
+<path class="event" d="M157 740h28"/><text x="191" y="744">bất đồng bộ</text>
+</svg>

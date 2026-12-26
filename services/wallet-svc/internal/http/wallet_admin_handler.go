@@ -25,9 +25,11 @@ import (
 // @Param tenantId path string true "Tenant UUID"
 // @Param tenantUserId path string true "Tenant User UUID"
 // @Param request body dto.AdminReasonRequest true "Reason"
-// @Success 200 {object} response.ResponseModel "Wallet frozen"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
-// @Failure 409 {object} response.ResponseModel "Already frozen"
+// @Success 200 {object} response.ResponseModel{data=entity.WalletAccount} "Wallet frozen"
+// @Failure 400 {object} response.ResponseModel "Bad request or invalid_reason"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Failure 409 {object} response.ResponseModel "wallet_already_frozen"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /accounts/{tenantId}/{tenantUserId}/freeze [post]
 func (h *WalletHandler) FreezeWallet(ctx echo.Context) error {
@@ -43,9 +45,11 @@ func (h *WalletHandler) FreezeWallet(ctx echo.Context) error {
 // @Param tenantId path string true "Tenant UUID"
 // @Param tenantUserId path string true "Tenant User UUID"
 // @Param request body dto.AdminReasonRequest true "Reason"
-// @Success 200 {object} response.ResponseModel "Wallet unfrozen"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
-// @Failure 409 {object} response.ResponseModel "Not frozen"
+// @Success 200 {object} response.ResponseModel{data=entity.WalletAccount} "Wallet unfrozen"
+// @Failure 400 {object} response.ResponseModel "Bad request or invalid_reason"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Failure 409 {object} response.ResponseModel "wallet_not_frozen"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /accounts/{tenantId}/{tenantUserId}/unfreeze [post]
 func (h *WalletHandler) UnfreezeWallet(ctx echo.Context) error {
@@ -73,7 +77,7 @@ func (h *WalletHandler) setFrozen(
 }
 
 // AdjustWallet godoc
-// @Summary Adjust Available Balance (Super Admin)
+// @Summary Adjust Available Balance (SUPER_ADMIN)
 // @Description Signed correction, once per idempotency_key; a negative amount cannot make Available negative.
 // @Tags Wallet Admin
 // @Accept json
@@ -82,11 +86,13 @@ func (h *WalletHandler) setFrozen(
 // @Param tenantId path string true "Tenant UUID"
 // @Param tenantUserId path string true "Tenant User UUID"
 // @Param request body dto.AdjustWalletRequest true "Adjustment"
-// @Success 200 {object} response.ResponseModel "Wallet adjusted"
+// @Success 200 {object} response.ResponseModel{data=object{adjustment=entity.WalletAdjustment,wallet=entity.WalletAccount}} "Wallet adjusted"
+// @Failure 400 {object} response.ResponseModel "Bad request, invalid_reason, invalid_adjustment or invalid_idempotency_key"
 // @Failure 403 {object} response.ResponseModel "Super admin access required"
-// @Failure 409 {object} response.ResponseModel "Idempotency key used by another adjustment"
-// @Failure 422 {object} response.ResponseModel "Available would become negative"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Failure 409 {object} response.ResponseModel "idempotency_key_conflict: key used by another adjustment"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
+// @Failure 422 {object} response.ResponseModel "balance_below_zero: available would become negative"
 // @Router /accounts/{tenantId}/{tenantUserId}/adjust [post]
 func (h *WalletHandler) AdjustWallet(ctx echo.Context) error {
 	tID, tuID, adminID, handled, err := adminWalletTarget(ctx)
@@ -125,8 +131,12 @@ func (h *WalletHandler) AdjustWallet(ctx echo.Context) error {
 // @Param tenantUserId path string true "Tenant User UUID"
 // @Param page query int false "Page number (1-indexed, default 1)"
 // @Param page_size query int false "Items per page (default 20, max 100)"
-// @Success 200 {object} response.ResponsePaginationModel "Ledger retrieved"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
+// @Param limit query int false "Pagination limit (legacy, default 20, max 100)"
+// @Param offset query int false "Pagination offset (legacy, default 0)"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]entity.LedgerEntry} "Ledger retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
 // @Router /accounts/{tenantId}/{tenantUserId}/ledger [get]
 func (h *WalletHandler) ListLedger(ctx echo.Context) error {
 	tID, tuID, _, handled, err := adminWalletTarget(ctx)
@@ -151,6 +161,8 @@ func (h *WalletHandler) ListLedger(ctx echo.Context) error {
 // @Security BearerAuth
 // @Param page query int false "Page number (1-indexed, default 1)"
 // @Param page_size query int false "Items per page (default 20, max 100)"
+// @Param limit query int false "Pagination limit (legacy, default 20, max 100)"
+// @Param offset query int false "Pagination offset (legacy, default 0)"
 // @Success 200 {object} response.ResponsePaginationModel{data=[]dto.MemberLedgerRow} "Ledger retrieved"
 // @Failure 403 {object} response.ResponseModel "Not a member"
 // @Router /ledger [get]

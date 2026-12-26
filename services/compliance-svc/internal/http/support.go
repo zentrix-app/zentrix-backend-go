@@ -28,7 +28,19 @@ func adminActor(c echo.Context) repository.Actor {
 	return repository.Actor{Admin: a.AdminID, Tenants: a.TenantFilter()}
 }
 
-// MyTickets handles GET /api/v1/support/tickets
+// MyTickets godoc
+// @Summary List my support tickets
+// @Description Last updated first, without messages.
+// @Tags Support
+// @Produce json
+// @Security BearerAuth
+// @Param page query int false "Page (default 1)"
+// @Param page_size query int false "Page size (default 50, max 200)"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Ticket}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Router /support/tickets [get]
 func (h *Handler) MyTickets(c echo.Context) error {
 	page, size, err := api.Paging(c)
 	if err != nil {
@@ -38,14 +50,30 @@ func (h *Handler) MyTickets(c echo.Context) error {
 	return paged(h, c, page, size, list, total, err)
 }
 
-// CreateTicket handles POST /api/v1/support/tickets
+type createTicketBody struct {
+	Category  string `json:"category"`
+	Subject   string `json:"subject"`
+	Body      string `json:"body"`
+	Reference string `json:"reference"`
+}
+
+// CreateTicket godoc
+// @Summary Open a support ticket
+// @Description category is WITHDRAWAL, COMMISSION, ACCOUNT or OTHER; subject has 1 to 150 characters, body 1 to 4000, the optional reference at most 120. A member may have at most 5 OPEN tickets.
+// @Tags Support
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body createTicketBody true "Ticket"
+// @Success 201 {object} response.ResponseModel{data=repository.Ticket}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 409 {object} response.ResponseModel "too_many_open_tickets"
+// @Failure 422 {object} response.ResponseModel "Invalid field, the code names it"
+// @Router /support/tickets [post]
 func (h *Handler) CreateTicket(c echo.Context) error {
-	var b struct {
-		Category  string `json:"category"`
-		Subject   string `json:"subject"`
-		Body      string `json:"body"`
-		Reference string `json:"reference"`
-	}
+	var b createTicketBody
 	if err := api.Decode(c, &b, maxBodyBytes); err != nil {
 		return h.fail(c, err)
 	}
@@ -77,14 +105,16 @@ func (h *Handler) get(c echo.Context, a repository.Actor) error {
 	return h.respond(c, http.StatusOK, t, err)
 }
 
+type messageBody struct {
+	Body string `json:"body"`
+}
+
 func (h *Handler) add(c echo.Context, a repository.Actor) error {
 	id, err := api.PathID(c, "id")
 	if err != nil {
 		return h.fail(c, err)
 	}
-	var b struct {
-		Body string `json:"body"`
-	}
+	var b messageBody
 	if err := api.Decode(c, &b, maxBodyBytes); err != nil {
 		return h.fail(c, err)
 	}
@@ -105,16 +135,71 @@ func (h *Handler) close(c echo.Context, a repository.Actor) error {
 	return h.respond(c, http.StatusOK, t, err)
 }
 
-// MyTicket handles GET /api/v1/support/tickets/:id
+// MyTicket godoc
+// @Summary Get my support ticket
+// @Description Includes the messages, oldest first. Admin messages are signed Zentrix, never with the admin's name.
+// @Tags Support
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Ticket UUID"
+// @Success 200 {object} response.ResponseModel{data=repository.Ticket}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Router /support/tickets/{id} [get]
 func (h *Handler) MyTicket(c echo.Context) error { return h.get(c, memberActor(c)) }
 
-// AddMessage handles POST /api/v1/support/tickets/:id/messages; it reopens an answered ticket.
+// AddMessage godoc
+// @Summary Add a message to my support ticket
+// @Description It reopens an ANSWERED ticket. body has 1 to 4000 characters.
+// @Tags Support
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Ticket UUID"
+// @Param request body messageBody true "Message"
+// @Success 201 {object} response.ResponseModel{data=repository.Ticket}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Failure 409 {object} response.ResponseModel "ticket_closed"
+// @Failure 422 {object} response.ResponseModel "invalid_body"
+// @Router /support/tickets/{id}/messages [post]
 func (h *Handler) AddMessage(c echo.Context) error { return h.add(c, memberActor(c)) }
 
-// CloseTicket handles POST /api/v1/support/tickets/:id/close
+// CloseTicket godoc
+// @Summary Close my support ticket
+// @Description A closed ticket cannot be reopened.
+// @Tags Support
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Ticket UUID"
+// @Success 200 {object} response.ResponseModel{data=repository.Ticket}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Failure 409 {object} response.ResponseModel "ticket_closed"
+// @Router /support/tickets/{id}/close [post]
 func (h *Handler) CloseTicket(c echo.Context) error { return h.close(c, memberActor(c)) }
 
-// ListTickets handles GET /api/v1/admin/support/tickets?status&tenant_id
+// ListTickets godoc
+// @Summary List support tickets
+// @Description OPEN tickets first, the longest wait on top, then the last updated others. Only the admin's tenants; without messages.
+// @Tags Support
+// @Produce json
+// @Security BearerAuth
+// @Param status query string false "Status" Enums(OPEN, ANSWERED, CLOSED)
+// @Param tenant_id query string false "Only this tenant UUID"
+// @Param page query int false "Page (default 1)"
+// @Param page_size query int false "Page size (default 50, max 200)"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Ticket}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Router /admin/support/tickets [get]
 func (h *Handler) ListTickets(c echo.Context) error {
 	f, page, err := adminFilter(c, repository.TicketOpen, repository.TicketAnswered, repository.TicketClosed)
 	if err != nil {
@@ -124,11 +209,52 @@ func (h *Handler) ListTickets(c echo.Context) error {
 	return paged(h, c, page, f.Limit, list, total, err)
 }
 
-// GetTicket handles GET /api/v1/admin/support/tickets/:id
+// GetTicket godoc
+// @Summary Get a support ticket
+// @Description Includes the messages, oldest first. A ticket outside the admin's tenants is a 404.
+// @Tags Support
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Ticket UUID"
+// @Success 200 {object} response.ResponseModel{data=repository.Ticket}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Router /admin/support/tickets/{id} [get]
 func (h *Handler) GetTicket(c echo.Context) error { return h.get(c, adminActor(c)) }
 
-// Reply handles POST /api/v1/admin/support/tickets/:id/messages
+// Reply godoc
+// @Summary Reply to a support ticket
+// @Description The ticket becomes ANSWERED and the member is notified. body has 1 to 4000 characters.
+// @Tags Support
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Ticket UUID"
+// @Param request body messageBody true "Message"
+// @Success 201 {object} response.ResponseModel{data=repository.Ticket}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Failure 409 {object} response.ResponseModel "ticket_closed"
+// @Failure 422 {object} response.ResponseModel "invalid_body"
+// @Router /admin/support/tickets/{id}/messages [post]
 func (h *Handler) Reply(c echo.Context) error { return h.add(c, adminActor(c)) }
 
-// AdminCloseTicket handles POST /api/v1/admin/support/tickets/:id/close
+// AdminCloseTicket godoc
+// @Summary Close a support ticket
+// @Description A closed ticket cannot be reopened. The member is not notified.
+// @Tags Support
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Ticket UUID"
+// @Success 200 {object} response.ResponseModel{data=repository.Ticket}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Failure 409 {object} response.ResponseModel "ticket_closed"
+// @Router /admin/support/tickets/{id}/close [post]
 func (h *Handler) AdminCloseTicket(c echo.Context) error { return h.close(c, adminActor(c)) }

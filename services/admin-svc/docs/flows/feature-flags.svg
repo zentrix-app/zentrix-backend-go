@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1241" height="722" viewBox="0 0 1241 722" role="img">
+<title>Luồng cờ tính năng</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="1240" height="721" rx="8"/>
+<text class="t" x="24" y="32">Luồng cờ tính năng</text>
+<rect class="frame" x="12" y="514" width="1217" height="156" rx="6"/>
+<path class="life" d="M90 88V688"/><rect class="head" x="24" y="56" width="132" height="32" rx="6"/><text class="a" x="90" y="77">SUPER_ADMIN</text>
+<path class="life" d="M345 88V688"/><rect class="head" x="290" y="56" width="110" height="32" rx="6"/><text class="a" x="345" y="77">admin-svc</text>
+<path class="life" d="M621 88V688"/><rect class="head" x="564" y="56" width="114" height="32" rx="6"/><text class="a" x="621" y="77">PostgreSQL</text>
+<path class="life" d="M826 88V688"/><rect class="head" x="771" y="56" width="110" height="32" rx="6"/><text class="a" x="826" y="77">wallet-svc</text>
+<path class="life" d="M1162 88V688"/><rect class="head" x="1107" y="56" width="110" height="32" rx="6"/><text class="a" x="1162" y="77">Member</text>
+<text class="m" x="217" y="122">PATCH /admin/feature-flags/{key}</text><path class="call" marker-end="url(#call)" d="M90 130H343"/>
+<text class="m" x="483" y="162">Ghi enabled toàn cục và nhật ký FLAG</text><path class="call" marker-end="url(#call)" d="M345 170H619"/>
+<text class="m" x="217" y="202">200 cờ sau khi đổi</text><path class="reply" marker-end="url(#reply)" d="M345 210H92"/>
+<text class="m" x="217" y="242">PUT …/{key}/overrides/{tenantId}</text><path class="call" marker-end="url(#call)" d="M90 250H343"/>
+<text class="m" x="483" y="282">Ghi override của sàn và nhật ký FLAG</text><path class="call" marker-end="url(#call)" d="M345 290H619"/>
+<text class="m" x="217" y="322">200 cờ kèm overrides</text><path class="reply" marker-end="url(#reply)" d="M345 330H92"/>
+<rect class="note" x="528" y="352" width="186" height="26" rx="4"/><text class="m" x="620" y="369">Ví dụ với cờ withdrawals</text>
+<text class="m" x="994" y="404">POST /wallet/withdrawals/request</text><path class="call" marker-end="url(#call)" d="M1162 412H828"/>
+<text class="m" x="723" y="444">Đọc cờ và override của sàn</text><path class="call" marker-end="url(#call)" d="M826 452H623"/>
+<path class="call" marker-end="url(#call)" d="M826 478h26v18h-24"/><text x="862" y="491">Bật = enabled VÀ override (thiếu thì TRUE)</text>
+<text class="g" x="24" y="532">Cờ tắt</text>
+<text class="m" x="994" y="562">422 withdrawals_disabled</text><path class="reply" marker-end="url(#reply)" d="M826 570H1160"/>
+<path class="frame" d="M12 592H1229"/><text class="g" x="24" y="610">Cờ bật</text>
+<path class="call" marker-end="url(#call)" d="M826 634h26v18h-24"/><text x="862" y="647">Kiểm tra tiếp rồi tạo lệnh rút</text>
+<path class="call" d="M24 702h28"/><text x="58" y="706">gọi trực tiếp</text>
+<path class="reply" d="M157 702h28"/><text x="191" y="706">trả lời</text>
+</svg>

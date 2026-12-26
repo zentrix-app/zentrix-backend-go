@@ -284,7 +284,7 @@ make test-e2e-full         # E2E full flow test
 make lint                  # Chạy go vet cho toàn bộ workspace
 make hawk                  # Phân tích tĩnh Gohawk (goroutine leaks, resource leaks, lockorder)
 make lint-all              # Chạy cả make lint và make hawk
-make swagger               # Cập nhật tài liệu Swagger cho cả 4 services
+make swagger               # Cập nhật tài liệu Swagger cho cả 8 services
 ```
 
 ##### 💡 Gohawk Cheatsheet cho Developer
