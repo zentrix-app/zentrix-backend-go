@@ -9,6 +9,10 @@ route:
   receiver: "telegram-ops"
   routes:
     - matchers:
+        - alertname="Watchdog"
+      receiver: "deadman"
+      repeat_interval: 5m
+    - matchers:
         - env="staging"
       receiver: "telegram-staging"
       repeat_interval: 12h
@@ -34,6 +38,10 @@ inhibit_rules:
     equal: ["alertname", "job", "service"]
 
 receivers:
+  # Without ALERT_DEADMAN_URL the webhook line is removed and the heartbeat goes nowhere.
+  - name: "deadman"
+    webhook_configs: [{ url: "__ALERT_DEADMAN_URL__", send_resolved: false }]
+
   - name: "telegram-ops"
     telegram_configs:
       - bot_token: "__TELEGRAM_BOT_TOKEN__"

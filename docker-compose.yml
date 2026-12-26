@@ -257,6 +257,7 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ADMIN_CHAT_ID: ${TELEGRAM_ADMIN_CHAT_ID:-}
       TELEGRAM_THREAD_ID: ${TELEGRAM_THREAD_ID:-}
+      ALERT_DEADMAN_URL: ${ALERT_DEADMAN_URL:-}
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
@@ -277,6 +278,13 @@ services:
             sed -i -e "/__TELEGRAM_THREAD_ID_LINE__/d" /tmp/alertmanager.yml
           fi
           CONFIG=/tmp/alertmanager.yml
+        fi
+        if [ "$$CONFIG" = /tmp/alertmanager.yml ]; then
+          if [ -n "$$ALERT_DEADMAN_URL" ]; then
+            sed -i -e "s|__ALERT_DEADMAN_URL__|$$ALERT_DEADMAN_URL|g" /tmp/alertmanager.yml
+          else
+            sed -i -e "/__ALERT_DEADMAN_URL__/d" /tmp/alertmanager.yml
+          fi
         fi
         /bin/amtool check-config "$$CONFIG"
         exec /bin/alertmanager --config.file="$$CONFIG" --storage.path=/alertmanager
