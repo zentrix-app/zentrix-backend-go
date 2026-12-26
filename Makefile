@@ -8,6 +8,9 @@
 # Config & Variables
 # ------------------------------------------------------------------------------
 RACE_FLAG       ?= -race
+# The race detector makes each bcrypt hash about 10 times slower. blowfish is its inner
+# loop: pure computation with no goroutines, so only that package goes unchecked.
+TEST_GCFLAGS    := -gcflags=golang.org/x/crypto/blowfish=-race=false
 CGO_ENABLED     ?= 0
 GO_BUILD_FLAGS  ?= -trimpath -ldflags="-s -w -buildid="
 GOHAWK          ?= $(shell which gohawk 2>/dev/null || echo $(shell go env GOPATH)/bin/gohawk)
@@ -88,7 +91,7 @@ compose-ps:             ; @docker compose ps
 test:
 	@for mod in $(TEST_MODULES); do \
 		echo "==> Testing $$mod..."; \
-		(cd $$mod && go test $(RACE_FLAG) ./...) || exit 1; \
+		(cd $$mod && go test $(RACE_FLAG) $(TEST_GCFLAGS) ./...) || exit 1; \
 	done
 
 test-server:
@@ -112,7 +115,7 @@ test-pg:
 		export $$var="$(PG_TEST_DSN)"; \
 	done; \
 	for pkg in $(PG_TEST_PKGS); do \
-		go test -tags pgintegration $(RACE_FLAG) -count=1 ./$$pkg || exit 1; \
+		go test -tags pgintegration $(RACE_FLAG) $(TEST_GCFLAGS) -count=1 ./$$pkg || exit 1; \
 	done
 
 lint:

@@ -52,6 +52,10 @@ type pgEnv struct {
 	screen service.AddressScreenFunc
 }
 
+// pgKeys is shared because generating an RSA key for every test is slow under -race.
+// Tests in this package do not run in parallel.
+var pgKeys *jwttest.Pair
+
 func newPgEnv(t *testing.T) *pgEnv {
 	t.Helper()
 	dsn := os.Getenv("WALLET_PG_TEST_DSN")
@@ -64,7 +68,10 @@ func newPgEnv(t *testing.T) *pgEnv {
 	}
 	t.Cleanup(db.Close)
 
-	p := &pgEnv{t: t, db: db, keys: jwttest.NewPair(t), e: echo.New()}
+	if pgKeys == nil {
+		pgKeys = jwttest.NewPair(t)
+	}
+	p := &pgEnv{t: t, db: db, keys: pgKeys, e: echo.New()}
 	p.vaultMax.Store(200)
 	p.super = p.admin(adminaccess.RoleSuperAdmin)
 	p.flag(featureflag.Withdrawals, true)
