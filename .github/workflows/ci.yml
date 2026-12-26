@@ -109,7 +109,8 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: ${{ runner.os }}-go-unit-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          # Makefile holds the compiler flags; changing them makes the old build cache useless
+          key: ${{ runner.os }}-go-unit-${{ hashFiles('**/go.sum', 'go.work.sum', 'Makefile') }}
           restore-keys: |
             ${{ runner.os }}-go-unit-
 
@@ -137,18 +138,18 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
       redis:
         image: redis:7-alpine
         ports:
           - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
     steps:
       # Filtering inside this job instead of a separate one saves a billed
       # minute per run. Pushes always run the full suite.
@@ -189,9 +190,14 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: ${{ runner.os }}-go-postgres-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          key: ${{ runner.os }}-go-postgres-${{ hashFiles('**/go.sum', 'go.work.sum', 'Makefile') }}
           restore-keys: |
             ${{ runner.os }}-go-postgres-
+
+      - name: Turn off fsync (the database is thrown away)
+        if: github.event_name == 'push' || steps.filter.outputs.money == 'true'
+        run: |
+          psql "$PG_TEST_DSN" -c "ALTER SYSTEM SET fsync = off" -c "SELECT pg_reload_conf()"
 
       - name: Run Database Migrations
         if: github.event_name == 'push' || steps.filter.outputs.money == 'true'
