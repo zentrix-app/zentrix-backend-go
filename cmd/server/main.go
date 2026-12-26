@@ -142,6 +142,7 @@ func main() {
 	notifMod, err := notifModule.New(
 		notifModule.WithSubscriber(sharedBus),
 		notifModule.WithDatabase(sharedPool),
+		notifModule.WithMetrics(sharedMetrics),
 		notifModule.WithLogger(appLogger),
 	)
 	if err != nil {
@@ -157,7 +158,7 @@ func main() {
 		log.Fatalf("failed to initialize admin module: %v", err)
 	}
 
-	aiMod, err := aiModule.New(aiModule.WithDatabase(sharedPool), aiModule.WithLogger(appLogger))
+	aiMod, err := aiModule.New(aiModule.WithDatabase(sharedPool), aiModule.WithMetrics(sharedMetrics), aiModule.WithLogger(appLogger))
 	if err != nil {
 		log.Fatalf("failed to initialize ai module: %v", err)
 	}
@@ -165,6 +166,7 @@ func main() {
 	partnerMod, err := partnerModule.New(
 		partnerModule.WithDatabase(sharedPool),
 		partnerModule.WithSubscriber(sharedBus),
+		partnerModule.WithMetrics(sharedMetrics),
 		partnerModule.WithLogger(appLogger),
 	)
 	if err != nil {

@@ -72,3 +72,47 @@ tests:
       - expr: count(ALERTS{alertname="Watchdog",alertstate="firing"})
         eval_time: 1m
         exp_samples: [{ value: 1 }]
+
+  - name: outside services failing most of the time
+    interval: 1m
+    input_series:
+      - series: 'zentrix_notification_emails_total{template="WALLET_OTP",status="failed",env="production"}'
+        values: "0+1x60"
+      - series: 'zentrix_notification_emails_total{template="WALLET_OTP",status="sent",env="production"}'
+        values: "0x60"
+      - series: 'zentrix_partner_webhook_attempts_total{result="given_up",env="production"}'
+        values: "0x20 1x40"
+      - series: 'zentrix_ai_model_calls_total{task="chat",result="error",env="production"}'
+        values: "0+1x60"
+      - series: 'zentrix_ai_model_calls_total{task="chat",result="ok",env="production"}'
+        values: "0x60"
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertname=~"EmailDeliveryFailing|PartnerWebhookGivenUp|AIModelFailing",alertstate="firing"})
+        eval_time: 40m
+        exp_samples:
+          - labels: '{alertname="AIModelFailing"}'
+            value: 1
+          - labels: '{alertname="EmailDeliveryFailing"}'
+            value: 1
+          - labels: '{alertname="PartnerWebhookGivenUp"}'
+            value: 1
+
+  - name: a few failures among many successes stay quiet
+    interval: 1m
+    input_series:
+      - series: 'zentrix_notification_emails_total{template="WALLET_OTP",status="failed",env="production"}'
+        values: "0+1x60"
+      - series: 'zentrix_notification_emails_total{template="WALLET_OTP",status="sent",env="production"}'
+        values: "0+5x60"
+      - series: 'zentrix_partner_webhook_attempts_total{result="retry",env="production"}'
+        values: "0+1x60"
+      - series: 'zentrix_partner_webhook_attempts_total{result="given_up",env="production"}'
+        values: "0x60"
+      - series: 'zentrix_ai_model_calls_total{task="chat",result="unusable",env="production"}'
+        values: "0+1x60"
+      - series: 'zentrix_ai_model_calls_total{task="chat",result="ok",env="production"}'
+        values: "0+5x60"
+    promql_expr_test:
+      - expr: count(ALERTS{alertname=~"EmailDeliveryFailing|PartnerWebhookGivenUp|AIModelFailing"})
+        eval_time: 40m
+        exp_samples: []

@@ -11,6 +11,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 )
 
 const (
@@ -49,17 +50,22 @@ func GetRequestID(c echo.Context) string {
 	return ""
 }
 
+// Logger logs every request; a probe only when it fails.
 func Logger(log logger.Logger) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			start := time.Now()
 			err := next(c)
 			duration := time.Since(start)
+			status := response.StatusFor(c, err)
+			if status < http.StatusBadRequest && telemetry.IsProbe(c) {
+				return err
+			}
 
 			log.Info("HTTP Request",
 				logger.Method(c.Request().Method),
 				logger.Path(requestPath(c)),
-				logger.StatusCode(response.StatusFor(c, err)),
+				logger.StatusCode(status),
 				logger.Duration(duration),
 				logger.String("ip", c.RealIP()),
 				logger.String("user_agent", c.Request().UserAgent()),
@@ -70,6 +76,7 @@ func Logger(log logger.Logger) echo.MiddlewareFunc {
 	}
 }
 
+// ErrorLogger logs the cause of a failed request: ours (5xx) as an error, the client's (4xx) as information.
 func ErrorLogger(log logger.Logger) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
@@ -81,7 +88,11 @@ func ErrorLogger(log logger.Logger) echo.MiddlewareFunc {
 				logged, _ = c.Get(response.ErrorLocalsKey).(error)
 			}
 			if logged != nil {
-				log.Error("HTTP Error",
+				write := log.Info
+				if status >= http.StatusInternalServerError {
+					write = log.Error
+				}
+				write("HTTP Error",
 					logger.Method(c.Request().Method),
 					logger.Path(requestPath(c)),
 					logger.StatusCode(status),
