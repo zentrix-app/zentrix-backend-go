@@ -52,7 +52,7 @@ Deploy production copy config của Grafana, Loki, Alloy và blackbox từ repo,
 
 ## Tra log theo request
 
-Mỗi response có header `X-Request-ID`. ID này đi theo log HTTP, service, SQL chậm hoặc lỗi, outbox và payout, kể cả khi poller xác nhận giao dịch sau đó. Lệnh rút tự động có ID dạng `auto-<uuid>`. Lệnh rút cần duyệt mang ID của request duyệt. Trong Grafana, mở **Explore → Loki**:
+Mỗi response có header `X-Request-ID`. ID này đi theo log HTTP, service, SQL chậm hoặc lỗi, outbox, webhook đối tác và payout, kể cả khi gửi lại webhook hoặc poller xác nhận giao dịch sau đó. Lệnh rút tự động có ID dạng `auto-<uuid>`. Lệnh rút cần duyệt mang ID của request duyệt. Trong Grafana, mở **Explore → Loki**:
 
 ```logql
 {env="production"} | request_id="<id>"   # log của server
@@ -60,6 +60,10 @@ Mỗi response có header `X-Request-ID`. ID này đi theo log HTTP, service, SQ
 ```
 
 Tìm ID từ một lệnh rút: `SELECT request_id FROM payout_transactions WHERE withdrawal_id = '<id>'`.
+
+## Lỗi do Nginx tự trả
+
+`zentrix_ingress_responses_total{status, answered_by, env}` đếm từ access log. `answered_by="nginx"` là request không có phản hồi từ app: 429 (bị giới hạn tốc độ), 502 và 504 (không gọi được app). Các request này không có trong metric của app. Alert: `IngressCannotReachApp`, `IngressRateLimitHigh`.
 
 ## Backup Alert & Metrics
 

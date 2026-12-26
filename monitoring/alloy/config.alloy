@@ -66,7 +66,7 @@ discovery.relabel "containers" {
 loki.source.docker "containers" {
   host          = "unix:///var/run/docker.sock"
   targets       = discovery.relabel.containers.output
-  forward_to    = [loki.process.docker_logs.receiver]
+  forward_to    = [loki.process.docker_logs.receiver, loki.process.ingress_metrics.receiver]
   relabel_rules = discovery.relabel.containers.rules
 }
 
@@ -99,6 +99,55 @@ loki.process "docker_logs" {
   }
 
   forward_to = [loki.write.local.receiver]
+}
+
+// Counts Nginx responses from its access log: the app never sees a request that Nginx refused (429) or could not
+// deliver (502, 504), and stub_status has no status codes. Nothing is forwarded; the lines reach Loki above.
+loki.process "ingress_metrics" {
+  forward_to = []
+
+  stage.match {
+    selector = "{service!~\"ingress(-staging)?\"}"
+    action   = "drop"
+  }
+
+  stage.regex {
+    expression = "\" (?P<status>[0-9]{3}) [0-9]+ \".* uht=\"(?P<upstream_header_time>[^\"]*)\""
+  }
+
+  // Error log lines have no status
+  stage.match {
+    selector = "{service=~\".+\"} !~ \" uht=\\\"\""
+    action   = "drop"
+  }
+
+  // Nginx got no answer from the app when no upstream header time is a number
+  stage.template {
+    source   = "answered_by"
+    template = "{{ if regexMatch \"[0-9]\" .upstream_header_time }}app{{ else }}nginx{{ end }}"
+  }
+
+  stage.labels {
+    values = {
+      status      = "",
+      answered_by = "",
+    }
+  }
+
+  stage.label_drop {
+    values = ["container", "compose_project", "source"]
+  }
+
+  stage.metrics {
+    metric.counter {
+      name              = "responses_total"
+      description       = "Nginx responses by status and by who answered."
+      prefix            = "zentrix_ingress_"
+      match_all         = true
+      action            = "inc"
+      max_idle_duration = "24h"
+    }
+  }
 }
 
 // Collect system & user journald logs (cloudflared.service runs as user unit)

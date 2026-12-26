@@ -13,13 +13,40 @@ groups:
 
       # Without its exporter a metric disappears, and alerts such as PostgresDown stay silent.
       - alert: MonitoringTargetDown
-        expr: max by (job) (up{job=~"prometheus|postgres-exporter|redis-exporter|node-exporter|cadvisor|nginx-exporter|blackbox-http"}) == 0
+        expr: max by (job) (up{job=~"prometheus|postgres-exporter|redis-exporter|node-exporter|cadvisor|nginx-exporter|blackbox-http|alloy"}) == 0
         for: 5m
         labels:
           severity: critical
         annotations:
           summary: "Monitoring blind spot: {{ $labels.job }} is down"
           description: "Prometheus has not been able to scrape {{ $labels.job }} for 5 minutes, so alerts that use its metrics cannot fire."
+
+  - name: zentrix-ingress
+    interval: 30s
+    rules:
+      - alert: IngressCannotReachApp
+        expr: sum by (env) (increase(zentrix_ingress_responses_total{status=~"5..",answered_by="nginx",env="production"}[5m])) > 5
+        for: 1m
+        labels:
+          severity: critical
+          service: zentrix-ingress
+        annotations:
+          summary: "Nginx answers 5xx because the app does not"
+          description: "{{ $value | printf \"%.0f\" }} requests in 5 minutes got a 502 or 504 from Nginx itself. The app's own error rate does not include them."
+
+      - alert: IngressRateLimitHigh
+        expr: |
+          sum by (env) (increase(zentrix_ingress_responses_total{status="429",answered_by="nginx",env="production"}[15m])) > 100
+          and
+          sum by (env) (increase(zentrix_ingress_responses_total{status="429",answered_by="nginx",env="production"}[15m]))
+            > 0.2 * sum by (env) (increase(zentrix_ingress_responses_total{env="production"}[15m]))
+        for: 5m
+        labels:
+          severity: warning
+          service: zentrix-ingress
+        annotations:
+          summary: "Nginx refuses more than 20% of the requests (429)"
+          description: "{{ $value | printf \"%.0f\" }} requests were rate limited in 15 minutes: an attack, or a limit that is too low for real users."
 
   - name: zentrix-infra-availability
     interval: 30s
