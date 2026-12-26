@@ -29,8 +29,10 @@ jobs:
   build-and-push:
     name: Build & Push Production Image
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Up to 20 minutes waiting for CI, then the build
+    timeout-minutes: 40
     permissions:
+      actions: read
       contents: read
       packages: write
     outputs:
@@ -41,6 +43,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      - name: Require green CI for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/scripts/require_green_ci.sh "$GITHUB_SHA"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
