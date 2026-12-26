@@ -4560,6 +4560,22 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "dto.NetworkReportDTO": {
+            "type": "object",
+            "properties": {
+                "activeTraders": {
+                    "type": "integer"
+                },
+                "clawbackAmount": {
+                    "description": "ClawbackAmount is the gross rebate the broker recalled in the period, whenever the trade closed; never negative.",
+                    "type": "string"
+                },
+                "traders": {
+                    "description": "Traders counts active F2s, linked or not; ActiveTraders are those with a trade closed in the period.",
+                    "type": "integer"
+                }
+            }
+        },
         "dto.OverviewAnalyticsResponse": {
             "type": "object",
             "properties": {
@@ -4574,6 +4590,9 @@ const docTemplatewallet = `{
                 },
                 "metrics": {
                     "$ref": "#/definitions/dto.OverviewMetricsDTO"
+                },
+                "network": {
+                    "$ref": "#/definitions/dto.NetworkReportDTO"
                 },
                 "profitByExchange": {
                     "type": "array",
