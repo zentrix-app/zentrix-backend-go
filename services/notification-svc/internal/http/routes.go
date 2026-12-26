@@ -1,15 +1,13 @@
 package http
 
 import (
-	"net/http"
-
 	"github.com/labstack/echo/v4"
-	echoSwagger "github.com/swaggo/echo-swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
-	_ "github.com/zentrix-app/zentrix-backend-go/services/notification-svc/docs"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/swaggerdocs"
+	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/docs"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/service"
 )
 
@@ -21,10 +19,7 @@ type Handlers struct {
 // test-send dispatches emails/alerts to arbitrary addresses/chats (anti-spam protection),
 // and preview allows administrative inspection of rendered templates. access is useraccess.Callers.
 func SetupRoutes(e *echo.Echo, notifSvc service.NotificationService, emailProvider string, log logger.Logger, jwtManager *security.JWTManager, access echo.MiddlewareFunc) {
-	e.GET("/swagger/notification", func(c echo.Context) error {
-		return c.Redirect(http.StatusMovedPermanently, "/swagger/notification/index.html")
-	})
-	e.GET("/swagger/notification/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("notification")))
+	swaggerdocs.Mount(e, "notification", docs.Flows)
 
 	handler := NewNotificationHandler(notifSvc, emailProvider, log)
 

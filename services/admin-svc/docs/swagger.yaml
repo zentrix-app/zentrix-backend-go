@@ -1,0 +1,3244 @@
+basePath: /api/v1
+definitions:
+  http.enabledBody:
+    properties:
+      enabled:
+        type: boolean
+    type: object
+  http.generateInvoicesBody:
+    properties:
+      month:
+        type: string
+    type: object
+  http.invoicePaymentBody:
+    properties:
+      amount_usd:
+        type: string
+      method:
+        type: string
+      note:
+        type: string
+      paid_at:
+        type: string
+      reference:
+        type: string
+    type: object
+  http.planBody:
+    properties:
+      description:
+        type: string
+      features:
+        items:
+          type: string
+        type: array
+      is_public:
+        type: boolean
+      limits:
+        $ref: '#/definitions/repository.Limits'
+      monthly_price_usd:
+        type: string
+      name:
+        type: string
+      revenue_share_pct:
+        type: string
+      tier:
+        type: string
+    type: object
+  http.subscriptionBody:
+    properties:
+      custom_price_usd:
+        type: string
+      cycle:
+        type: string
+      plan_id:
+        type: string
+      trial_ends_at:
+        type: string
+    type: object
+  repository.Activity:
+    properties:
+      active_accounts:
+        type: integer
+      buckets:
+        items:
+          $ref: '#/definitions/repository.ActivityBucket'
+        type: array
+      trades:
+        type: integer
+      window_minutes:
+        type: integer
+    type: object
+  repository.ActivityBucket:
+    properties:
+      at:
+        type: string
+      trades:
+        type: integer
+    type: object
+  repository.Agent:
+    properties:
+      active_traders:
+        type: integer
+      clawback_usd:
+        type: string
+      commission_usd:
+        type: string
+      email:
+        type: string
+      joined_at:
+        type: string
+      lots:
+        type: string
+      name:
+        type: string
+      prev_commission_usd:
+        type: string
+      r1:
+        description: R1 is the F0-to-F1 rate in force now; R2 the F1's default rate
+          for its F2. Nil when unset.
+        type: string
+      r2:
+        type: string
+      rebate_usd:
+        type: string
+      referral_code:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      tenant_user_id:
+        type: string
+      top_traders:
+        items:
+          $ref: '#/definitions/repository.AgentTrader'
+        type: array
+      traders:
+        type: integer
+      trades:
+        type: integer
+      trend:
+        description: Trend is the F1's own commission per day over the window, oldest
+          first.
+        items:
+          type: string
+        type: array
+    type: object
+  repository.AgentTrader:
+    properties:
+      commission_usd:
+        type: string
+      name:
+        type: string
+      tenant_user_id:
+        type: string
+    type: object
+  repository.AnalyticsFacts:
+    properties:
+      agents:
+        items:
+          $ref: '#/definitions/repository.FactAgent'
+        type: array
+      commission:
+        items:
+          $ref: '#/definitions/repository.CommissionFact'
+        type: array
+      from:
+        type: string
+      large_withdrawal_usdt:
+        type: integer
+      member_totals:
+        items:
+          $ref: '#/definitions/repository.MemberTotal'
+        type: array
+      new_members:
+        items:
+          $ref: '#/definitions/repository.MemberFact'
+        type: array
+      statements:
+        items:
+          $ref: '#/definitions/repository.StatementDay'
+        type: array
+      tenants:
+        items:
+          $ref: '#/definitions/repository.FactTenant'
+        type: array
+      time_zone:
+        type: string
+      to:
+        type: string
+      trades:
+        items:
+          $ref: '#/definitions/repository.TradeFact'
+        type: array
+      withdrawals:
+        items:
+          $ref: '#/definitions/repository.WithdrawalFact'
+        type: array
+    type: object
+  repository.AuditLog:
+    properties:
+      action:
+        type: string
+      admin_email:
+        type: string
+      admin_id:
+        type: string
+      admin_name:
+        type: string
+      category:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      ip_address:
+        type: string
+      new_value:
+        type: object
+      old_value:
+        type: object
+      target_id:
+        type: string
+      target_type:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      user_agent:
+        type: string
+    type: object
+  repository.BillingOverview:
+    properties:
+      as_of:
+        type: string
+      months:
+        items:
+          type: string
+        type: array
+      mrr:
+        items:
+          $ref: '#/definitions/repository.MRRPoint'
+        type: array
+      revenue_share:
+        items:
+          $ref: '#/definitions/repository.RevenueShare'
+        type: array
+      segments:
+        items:
+          $ref: '#/definitions/repository.MRRSegment'
+        type: array
+    type: object
+  repository.CommissionFact:
+    properties:
+      a:
+        type: string
+      clawback:
+        type: string
+      commission:
+        type: string
+      d:
+        type: string
+      k:
+        type: string
+      r:
+        type: string
+      s:
+        type: string
+      t:
+        type: string
+    type: object
+  repository.FactAgent:
+    properties:
+      id:
+        type: string
+      joined_at:
+        type: string
+      name:
+        type: string
+      tenant:
+        type: string
+    type: object
+  repository.FactTenant:
+    properties:
+      code:
+        type: string
+      name:
+        type: string
+    type: object
+  repository.FeatureFlag:
+    properties:
+      description:
+        type: string
+      enabled:
+        type: boolean
+      key:
+        type: string
+      name:
+        type: string
+      overrides:
+        items:
+          $ref: '#/definitions/repository.FlagOverride'
+        type: array
+      updated_at:
+        type: string
+      updated_by:
+        type: string
+      updated_by_email:
+        type: string
+    type: object
+  repository.FlagOverride:
+    properties:
+      enabled:
+        type: boolean
+      tenant_id:
+        type: string
+    type: object
+  repository.GenerateResult:
+    properties:
+      created:
+        items:
+          $ref: '#/definitions/repository.Invoice'
+        type: array
+      existing:
+        type: integer
+      month:
+        type: string
+      skipped:
+        items:
+          $ref: '#/definitions/repository.SkippedTenant'
+        type: array
+    type: object
+  repository.IngestFailure:
+    properties:
+      attempts:
+        type: integer
+      created_at:
+        type: string
+      id:
+        type: string
+      kind:
+        type: string
+      reason:
+        type: string
+      ref:
+        type: string
+      resolved_note:
+        type: string
+      source:
+        type: string
+      statement_date:
+        type: string
+      status:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  repository.Invoice:
+    properties:
+      created_at:
+        type: string
+      due_at:
+        type: string
+      id:
+        type: string
+      issued_at:
+        type: string
+      lines:
+        items:
+          $ref: '#/definitions/repository.InvoiceLine'
+        type: array
+      note:
+        type: string
+      number:
+        type: string
+      outstanding_usd:
+        type: string
+      paid_usd:
+        type: string
+      payments:
+        items:
+          $ref: '#/definitions/repository.InvoicePayment'
+        type: array
+      period_end:
+        type: string
+      period_start:
+        type: string
+      revenue_share_check:
+        allOf:
+        - $ref: '#/definitions/repository.RevenueShareCheck'
+        description: RevenueShareCheck is filled only on the single-invoice read.
+      status:
+        type: string
+      subscription_id:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      total_usd:
+        type: string
+    type: object
+  repository.InvoiceLine:
+    properties:
+      amount_usd:
+        type: string
+      base_usd:
+        type: string
+      description:
+        type: string
+      kind:
+        type: string
+      period_end:
+        type: string
+      period_start:
+        type: string
+      quantity:
+        type: integer
+      rate_pct:
+        type: string
+      unit_amount_usd:
+        type: string
+    type: object
+  repository.InvoicePayment:
+    properties:
+      amount_usd:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      method:
+        type: string
+      note:
+        type: string
+      paid_at:
+        type: string
+      recorded_by:
+        type: string
+      reference:
+        type: string
+    type: object
+  repository.Limits:
+    additionalProperties:
+      format: int64
+      type: integer
+    type: object
+  repository.MRRPoint:
+    properties:
+      month:
+        type: string
+      revenue_share_usd:
+        type: string
+      subscription_usd:
+        type: string
+      total_usd:
+        type: string
+    type: object
+  repository.MRRSegment:
+    properties:
+      from:
+        type: string
+      monthly_usd:
+        type: string
+      plan_id:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      to:
+        type: string
+    type: object
+  repository.Member:
+    properties:
+      accounts:
+        items:
+          type: string
+        type: array
+      available_balance:
+        type: string
+      commission_usd:
+        type: string
+      created_at:
+        type: string
+      email:
+        type: string
+      frozen_reason:
+        type: string
+      held_balance:
+        description: HeldBalance is commission waiting for the broker's payment.
+        type: string
+      last_trade_at:
+        type: string
+      linked_at:
+        type: string
+      lots:
+        type: string
+      month_lots:
+        type: string
+      name:
+        type: string
+      parent_name:
+        type: string
+      parent_tenant_user_id:
+        type: string
+      pending_balance:
+        type: string
+      rebate_usd:
+        type: string
+      referral_code:
+        type: string
+      role:
+        type: string
+      status:
+        type: string
+      status_reason:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      tenant_user_id:
+        type: string
+      total_withdrawn:
+        type: string
+      trades:
+        type: integer
+      user_id:
+        type: integer
+      wallet_status:
+        description: WalletStatus is ACTIVE or FROZEN, nil while the member has no
+          wallet yet.
+        type: string
+    type: object
+  repository.MemberCounts:
+    properties:
+      f0:
+        type: integer
+      f1:
+        type: integer
+      f2:
+        type: integer
+      total:
+        type: integer
+      unlinked:
+        description: Unlinked counts F2 rows with no parent yet (first SSO login,
+          no referral code).
+        type: integer
+    type: object
+  repository.MemberFact:
+    properties:
+      a:
+        type: string
+      d:
+        type: string
+      "n":
+        type: integer
+      r:
+        type: string
+      t:
+        type: string
+    type: object
+  repository.MemberTotal:
+    properties:
+      a:
+        type: string
+      linked:
+        type: integer
+      "n":
+        type: integer
+      r:
+        type: string
+      t:
+        type: string
+    type: object
+  repository.Notice:
+    properties:
+      detail:
+        type: string
+      href:
+        type: string
+      key:
+        type: string
+      level:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      title:
+        type: string
+    type: object
+  repository.PayoutState:
+    properties:
+      broadcast_at:
+        type: string
+      confirmed_block:
+        type: integer
+      failure_reason:
+        type: string
+      next_attempt_at:
+        type: string
+      queue_reason:
+        description: QueueReason and NextAttemptAt are set only while Status is QUEUED.
+        type: string
+      status:
+        type: string
+      tx_hash:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  repository.Plan:
+    properties:
+      description:
+        type: string
+      features:
+        items:
+          type: string
+        type: array
+      id:
+        type: string
+      is_public:
+        type: boolean
+      limits:
+        $ref: '#/definitions/repository.Limits'
+      monthly_price_usd:
+        type: string
+      name:
+        type: string
+      revenue_share_pct:
+        type: string
+      tenant_count:
+        description: TenantCount counts live subscriptions among the tenants the caller
+          may see.
+        type: integer
+      tier:
+        type: string
+    type: object
+  repository.Receivable:
+    properties:
+      credit_usd:
+        description: CreditUSD is what the broker overpaid on released settlements
+          and no later settlement has used.
+        type: string
+      held_usd:
+        type: string
+      oldest_unsettled_close_time:
+        type: string
+      open_expected_usd:
+        type: string
+      open_paid_usd:
+        type: string
+      outstanding_usd:
+        description: OutstandingUSD never nets an overpaid settlement against another
+          one.
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      unsettled_usd:
+        type: string
+    type: object
+  repository.ReconCounts:
+    properties:
+      mismatched:
+        type: integer
+      missing:
+        type: integer
+      not_in_statement:
+        type: integer
+    type: object
+  repository.ReconLine:
+    properties:
+      amount_usd:
+        type: string
+      kind:
+        type: string
+      ref:
+        type: string
+    type: object
+  repository.ReconMismatch:
+    properties:
+      kind:
+        type: string
+      recorded_usd:
+        type: string
+      ref:
+        type: string
+      statement_usd:
+        type: string
+    type: object
+  repository.ReconSums:
+    properties:
+      clawback_usd:
+        type: string
+      clawbacks:
+        type: integer
+      rebate_usd:
+        type: string
+      trades:
+        type: integer
+    type: object
+  repository.Reconciliation:
+    properties:
+      counts:
+        $ref: '#/definitions/repository.ReconCounts'
+      date:
+        type: string
+      mismatched:
+        items:
+          $ref: '#/definitions/repository.ReconMismatch'
+        type: array
+      missing:
+        items:
+          $ref: '#/definitions/repository.ReconLine'
+        type: array
+      not_in_statement:
+        items:
+          $ref: '#/definitions/repository.ReconLine'
+        type: array
+      ok:
+        type: boolean
+      recorded:
+        allOf:
+        - $ref: '#/definitions/repository.ReconSums'
+        description: Recorded covers the statement's lines wherever they closed, plus
+          what NotInStatement counts.
+      statement:
+        $ref: '#/definitions/repository.ReconSums'
+      statement_status:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+    type: object
+  repository.RevenueShare:
+    properties:
+      amount_usd:
+        type: string
+      base_usd:
+        type: string
+      month:
+        type: string
+      rate_pct:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+    type: object
+  repository.RevenueShareCheck:
+    properties:
+      billed_amount_usd:
+        type: string
+      billed_base_usd:
+        type: string
+      current_amount_usd:
+        type: string
+      current_base_usd:
+        type: string
+      mismatch:
+        type: boolean
+    type: object
+  repository.SentInvoice:
+    properties:
+      created_at:
+        type: string
+      due_at:
+        type: string
+      emailed:
+        type: boolean
+      id:
+        type: string
+      issued_at:
+        type: string
+      lines:
+        items:
+          $ref: '#/definitions/repository.InvoiceLine'
+        type: array
+      note:
+        type: string
+      number:
+        type: string
+      outstanding_usd:
+        type: string
+      paid_usd:
+        type: string
+      payments:
+        items:
+          $ref: '#/definitions/repository.InvoicePayment'
+        type: array
+      period_end:
+        type: string
+      period_start:
+        type: string
+      revenue_share_check:
+        allOf:
+        - $ref: '#/definitions/repository.RevenueShareCheck'
+        description: RevenueShareCheck is filled only on the single-invoice read.
+      status:
+        type: string
+      subscription_id:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      total_usd:
+        type: string
+    type: object
+  repository.Settlement:
+    properties:
+      carried_usd:
+        description: CarriedUSD is credit from earlier overpaid settlements that pays
+          part of this one.
+        type: string
+      clawback_count:
+        type: integer
+      created_at:
+        type: string
+      cutoff:
+        type: string
+      expected_usd:
+        description: ExpectedUSD is the live sum of the settlement's transactions,
+          so a clawback before payment lowers it.
+        type: string
+      id:
+        type: string
+      note:
+        type: string
+      outstanding_usd:
+        type: string
+      paid_usd:
+        type: string
+      payments:
+        items:
+          $ref: '#/definitions/repository.SettlementPayment'
+        type: array
+      released_at:
+        type: string
+      status:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      trade_count:
+        type: integer
+    type: object
+  repository.SettlementPayment:
+    properties:
+      amount_usd:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      note:
+        type: string
+      paid_at:
+        type: string
+      reference:
+        type: string
+    type: object
+  repository.SkippedTenant:
+    properties:
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+    type: object
+  repository.Solvency:
+    properties:
+      available_usd:
+        description: 'AvailableUSD counts positive balances only: a member in debt
+          does not lower what the others are owed.'
+        type: string
+      covered:
+        description: Covered is false when the vault is short and when it could not
+          be read.
+        type: boolean
+      held_usd:
+        type: string
+      outstanding_from_brokers_usd:
+        type: string
+      payable_usd:
+        type: string
+      pending_usd:
+        type: string
+      vault_usdt:
+        description: VaultUSDT is nil when the chain could not be read.
+        type: string
+    type: object
+  repository.Statement:
+    properties:
+      date:
+        type: string
+      error:
+        type: string
+      id:
+        type: string
+      lines_accepted:
+        type: integer
+      lines_rejected:
+        type: integer
+      lines_total:
+        type: integer
+      received_at:
+        type: string
+      source:
+        type: string
+      status:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      tenant_name:
+        type: string
+    type: object
+  repository.StatementBrief:
+    properties:
+      date:
+        type: string
+      received_at:
+        type: string
+      source:
+        type: string
+      status:
+        type: string
+    type: object
+  repository.StatementDay:
+    properties:
+      date:
+        type: string
+      status:
+        type: string
+      t:
+        type: string
+    type: object
+  repository.Subscription:
+    properties:
+      current_period_end:
+        type: string
+      current_period_start:
+        type: string
+      custom_price_usd:
+        type: string
+      cycle:
+        type: string
+      ended_at:
+        type: string
+      id:
+        type: string
+      monthly_price_usd:
+        type: string
+      plan_id:
+        type: string
+      plan_name:
+        type: string
+      plan_tier:
+        type: string
+      revenue_share_pct:
+        type: string
+      started_at:
+        type: string
+      status:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      trial_ends_at:
+        type: string
+    type: object
+  repository.Tenant:
+    properties:
+      billing_email:
+        type: string
+      code:
+        type: string
+      created_at:
+        type: string
+      f0:
+        $ref: '#/definitions/repository.TenantF0'
+      id:
+        type: string
+      last_statement:
+        $ref: '#/definitions/repository.StatementBrief'
+      last_trade_received_at:
+        type: string
+      members:
+        $ref: '#/definitions/repository.MemberCounts'
+      name:
+        type: string
+      partner_clients:
+        type: integer
+      sso_configured:
+        type: boolean
+      status:
+        type: string
+      trading_accounts:
+        type: integer
+      unowned_accounts:
+        type: integer
+      window:
+        $ref: '#/definitions/repository.TenantWindow'
+      withdrawals_in_progress:
+        type: integer
+      withdrawals_in_progress_amount:
+        description: WithdrawalsInProgressAmount sums PENDING and BROADCAST withdrawals.
+        type: string
+      withdrawals_in_review:
+        type: integer
+      withdrawals_pending_approval:
+        description: WithdrawalsPendingApproval counts held withdrawals an admin must
+          approve or reject.
+        type: integer
+    type: object
+  repository.TenantF0:
+    properties:
+      client_id:
+        type: string
+      email:
+        type: string
+      name:
+        type: string
+      referral_code:
+        type: string
+      since:
+        type: string
+      tenant_user_id:
+        type: string
+    type: object
+  repository.TenantWindow:
+    properties:
+      clawback_usd:
+        type: string
+      commission_usd:
+        type: string
+      days:
+        type: integer
+      lots:
+        type: string
+      month_commission_usd:
+        description: MonthCommissionUSD is net commission since the 1st of this month
+          in ReportTimeZone.
+        type: string
+      rebate_usd:
+        type: string
+      trades:
+        type: integer
+    type: object
+  repository.Trade:
+    properties:
+      account_number:
+        type: string
+      close_time:
+        type: string
+      commission_usd:
+        type: string
+      id:
+        type: string
+      lots:
+        type: string
+      open_time:
+        type: string
+      rebate_amount:
+        type: string
+      rebate_currency:
+        type: string
+      rebate_usd:
+        type: string
+      received_at:
+        type: string
+      role:
+        type: string
+      status:
+        type: string
+      symbol:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      tenant_user_id:
+        type: string
+      ticket:
+        type: string
+      type:
+        type: string
+      user_email:
+        type: string
+      user_name:
+        type: string
+    type: object
+  repository.TradeFact:
+    properties:
+      a:
+        type: string
+      d:
+        type: string
+      k:
+        type: string
+      lots:
+        type: string
+      r:
+        type: string
+      s:
+        type: string
+      t:
+        type: string
+      trades:
+        type: integer
+    type: object
+  repository.UnownedAccount:
+    properties:
+      account_number:
+        type: string
+      account_type:
+        type: string
+      created_at:
+        type: string
+      currency:
+        type: string
+      external_client_id:
+        type: string
+      id:
+        type: string
+      last_trade_at:
+        type: string
+      month_lots:
+        type: string
+      platform:
+        type: string
+      rebate_usd:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      trades:
+        type: integer
+    type: object
+  repository.Usage:
+    properties:
+      limits:
+        allOf:
+        - $ref: '#/definitions/repository.Limits'
+        description: Limits is nil when no plan covers the month's end.
+      members:
+        type: integer
+      month:
+        type: string
+      operators:
+        type: integer
+      payouts:
+        type: integer
+      period_end:
+        type: string
+      period_start:
+        type: string
+      plan_id:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      trades:
+        type: integer
+    type: object
+  repository.Withdrawal:
+    properties:
+      amount:
+        type: string
+      approved_at:
+        type: string
+      approved_by:
+        type: string
+      broadcast_at:
+        type: string
+      completed_at:
+        type: string
+      confirmed_block:
+        type: integer
+      failure_reason:
+        type: string
+      fee:
+        type: string
+      id:
+        type: string
+      network:
+        type: string
+      payout:
+        $ref: '#/definitions/repository.PayoutState'
+      receive_amount:
+        type: string
+      requested_at:
+        type: string
+      reviewed_by:
+        type: string
+      role:
+        type: string
+      source:
+        type: string
+      status:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      tenant_user_id:
+        type: string
+      tx_hash:
+        type: string
+      user_email:
+        type: string
+      user_name:
+        type: string
+      wallet_address:
+        type: string
+    type: object
+  repository.WithdrawalFact:
+    properties:
+      a:
+        type: string
+      amount:
+        type: string
+      confirmed:
+        type: integer
+      d:
+        type: string
+      fast:
+        type: integer
+      large:
+        type: boolean
+      "n":
+        type: integer
+      r:
+        type: string
+      t:
+        type: string
+    type: object
+  repository.WithdrawalStatusCount:
+    properties:
+      amount:
+        type: string
+      count:
+        type: integer
+      status:
+        type: string
+    type: object
+  response.FieldError:
+    properties:
+      field:
+        type: string
+      message:
+        type: string
+    type: object
+  response.Pagination:
+    properties:
+      limit:
+        type: integer
+      offset:
+        type: integer
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+      total_items:
+        type: integer
+      total_pages:
+        type: integer
+    type: object
+  response.ResponseModel:
+    properties:
+      code:
+        description: Code is a stable, machine-readable reason; only some refusals
+          have one.
+        type: string
+      data: {}
+      error:
+        type: string
+      errors:
+        items:
+          $ref: '#/definitions/response.FieldError'
+        type: array
+      message:
+        type: string
+      status_code:
+        type: integer
+      success:
+        type: boolean
+    type: object
+  response.ResponsePaginationModel:
+    properties:
+      data: {}
+      error:
+        type: string
+      message:
+        type: string
+      pagination:
+        $ref: '#/definitions/response.Pagination'
+      status_code:
+        type: integer
+      success:
+        type: boolean
+    type: object
+info:
+  contact: {}
+  description: Service Quản trị (xem dữ liệu sàn, tài chính, gói dịch vụ, hóa đơn,
+    nhật ký và cờ tính năng) cho hệ thống Zentrix Affiliate.
+  title: Zentrix Admin Service API
+  version: "1.0"
+paths:
+  /admin/activity:
+    get:
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - default: 30
+        description: Minutes to look back; clamped to the range
+        in: query
+        maximum: 240
+        minimum: 1
+        name: minutes
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Activity'
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Trades received per minute
+      tags:
+      - Operations
+  /admin/agents:
+    get:
+      description: Compares with the previous period of the same length. The range
+        may span at most 400 days.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Start, RFC 3339 or YYYY-MM-DD (midnight in Vietnam); default
+          30 days before to
+        in: query
+        name: from
+        type: string
+      - description: End (exclusive), same formats; default now
+        in: query
+        name: to
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Agent'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter or range
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Rank F1 agents by commission
+      tags:
+      - Tenants & Members
+  /admin/analytics:
+    get:
+      description: Grouped facts that the client filters and sums, last 366 days by
+        default. The range may span at most 400 days.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Start, RFC 3339 or YYYY-MM-DD (midnight in Vietnam); default
+          366 days before to
+        in: query
+        name: from
+        type: string
+      - description: End (exclusive), same formats; default now
+        in: query
+        name: to
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.AnalyticsFacts'
+              type: object
+        "400":
+          description: Invalid parameter or range
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Analytics facts
+      tags:
+      - Operations
+  /admin/audit-logs:
+    get:
+      description: Newest first. Only SUPER_ADMIN sees entries tied to no tenant.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Category, any case
+        enum:
+        - WITHDRAWAL
+        - WALLET
+        - STATEMENT
+        - TENANT
+        - CONNECTION
+        - TEAM
+        - BILLING
+        - FLAG
+        - EMAIL
+        - SETTLEMENT
+        - MEMBER
+        - PARTNER
+        - KYC
+        - SUPPORT
+        in: query
+        name: category
+        type: string
+      - description: Admin UUID
+        format: uuid
+        in: query
+        name: admin_id
+        type: string
+      - description: Start, RFC 3339 or YYYY-MM-DD (midnight in Vietnam)
+        in: query
+        name: from
+        type: string
+      - description: End (exclusive), same formats
+        in: query
+        name: to
+        type: string
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range
+        in: query
+        maximum: 500
+        minimum: 1
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.AuditLog'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, a TENANT account, or the tenant is outside your
+            scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List admin actions
+      tags:
+      - Operations
+  /admin/billing/overview:
+    get:
+      description: Oldest month first; the last one is the running month.
+      parameters:
+      - default: 12
+        description: Number of months; clamped to the range
+        in: query
+        maximum: 36
+        minimum: 1
+        name: months
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.BillingOverview'
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Monthly recurring revenue and revenue share (SUPER_ADMIN)
+      tags:
+      - Billing
+  /admin/feature-flags:
+    get:
+      description: overrides holds only the tenants in the caller's scope.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.FeatureFlag'
+                  type: array
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or a TENANT account
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List feature flags
+      tags:
+      - Feature Flags
+  /admin/feature-flags/{key}:
+    patch:
+      consumes:
+      - application/json
+      description: A flag that is off here is off for every tenant, whatever its override
+        says.
+      parameters:
+      - description: Flag key
+        in: path
+        name: key
+        required: true
+        type: string
+      - description: New value
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.enabledBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.FeatureFlag'
+              type: object
+        "400":
+          description: Bad request body, or enabled is missing
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Flag not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Switch a feature flag for everyone (SUPER_ADMIN)
+      tags:
+      - Feature Flags
+  /admin/feature-flags/{key}/overrides/{tenantId}:
+    delete:
+      description: The tenant then follows the global value. Also succeeds when there
+        is no override.
+      parameters:
+      - description: Flag key
+        in: path
+        name: key
+        required: true
+        type: string
+      - description: Tenant UUID
+        format: uuid
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Invalid tenant id
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Flag or tenant not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Remove a tenant's feature flag override (SUPER_ADMIN)
+      tags:
+      - Feature Flags
+    put:
+      consumes:
+      - application/json
+      description: The override counts only while the flag is on for everyone.
+      parameters:
+      - description: Flag key
+        in: path
+        name: key
+        required: true
+        type: string
+      - description: Tenant UUID
+        format: uuid
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Value for this tenant
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.enabledBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.FeatureFlag'
+              type: object
+        "400":
+          description: Invalid tenant id or request body, or enabled is missing
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Flag or tenant not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Set a tenant's feature flag override (SUPER_ADMIN)
+      tags:
+      - Feature Flags
+  /admin/ingest-failures:
+    get:
+      description: Newest first. The refused payload is not returned.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Status, any case
+        enum:
+        - OPEN
+        - RESOLVED
+        - IGNORED
+        in: query
+        name: status
+        type: string
+      - description: Source, any case
+        enum:
+        - STATEMENT
+        - WEBHOOK
+        - WALLET
+        in: query
+        name: source
+        type: string
+      - description: Statement date, YYYY-MM-DD
+        format: date
+        in: query
+        name: date
+        type: string
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range
+        in: query
+        maximum: 500
+        minimum: 1
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.IngestFailure'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List refused broker data
+      tags:
+      - Operations
+  /admin/invoices:
+    get:
+      description: Newest month first. OVERDUE is a SENT invoice past due_at. A TENANT
+        account sees only invoices that were sent, with recorded_by null.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Status, any case
+        enum:
+        - DRAFT
+        - SENT
+        - OVERDUE
+        - PAID
+        - VOID
+        in: query
+        name: status
+        type: string
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range
+        in: query
+        maximum: 500
+        minimum: 1
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Invoice'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List invoices
+      tags:
+      - Billing
+  /admin/invoices/{id}:
+    get:
+      description: revenue_share_check compares the billed revenue share with today's
+        transactions; a TENANT account does not get it.
+      parameters:
+      - description: Invoice UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Invoice'
+              type: object
+        "400":
+          description: Invalid id
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Invoice not found, or not sent yet for a TENANT account
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get an invoice
+      tags:
+      - Billing
+  /admin/invoices/{id}/payments:
+    post:
+      consumes:
+      - application/json
+      description: method is CARD or BANK_TRANSFER; paid_at is RFC 3339 or YYYY-MM-DD.
+        The invoice becomes PAID once nothing is outstanding.
+      parameters:
+      - description: Invoice UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Payment
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.invoicePaymentBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Invoice'
+              type: object
+        "400":
+          description: Invalid id, request body or paid_at
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Invoice not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: The invoice is not SENT or OVERDUE, or the reference is already
+            recorded on it
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: A field breaks a rule, or the amount exceeds what is outstanding
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Record an invoice payment (SUPER_ADMIN)
+      tags:
+      - Billing
+  /admin/invoices/{id}/send:
+    post:
+      description: The invoice becomes SENT and is due in 14 days. It is emailed to
+        the tenant's billing_email; emailed is false when there is none.
+      parameters:
+      - description: Invoice UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.SentInvoice'
+              type: object
+        "400":
+          description: Invalid id
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Invoice not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: The invoice is not a DRAFT
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Send a draft invoice (SUPER_ADMIN)
+      tags:
+      - Billing
+  /admin/invoices/{id}/void:
+    post:
+      description: Frees the month, so it can be generated again.
+      parameters:
+      - description: Invoice UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Invoice'
+              type: object
+        "400":
+          description: Invalid id
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Invoice not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: The invoice is PAID or VOID, or has a payment
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Void an invoice (SUPER_ADMIN)
+      tags:
+      - Billing
+  /admin/invoices/generate:
+    post:
+      consumes:
+      - application/json
+      description: 'One DRAFT per tenant that had a paid subscription in the month
+        (YYYY-MM, Vietnam time). Running it again adds nothing: existing counts tenants
+        already billed, skipped lists tenants with nothing to charge.'
+      parameters:
+      - description: Billing month
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.generateInvoicesBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.GenerateResult'
+              type: object
+        "400":
+          description: Bad request body or month
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: The month has not ended
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Draft a month's invoices (SUPER_ADMIN)
+      tags:
+      - Billing
+  /admin/members:
+    get:
+      description: Members with their MT accounts, earnings and wallet. frozen_reason
+        and status_reason are null for a TENANT account.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Role, any case
+        enum:
+        - F0
+        - F1
+        - F2
+        in: query
+        name: role
+        type: string
+      - description: Status, any case
+        enum:
+        - ACTIVE
+        - SUSPENDED
+        - DISABLED
+        in: query
+        name: status
+        type: string
+      - description: Part of the name, email, referral code or account number
+        in: query
+        name: search
+        type: string
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range
+        in: query
+        maximum: 500
+        minimum: 1
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Member'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List members
+      tags:
+      - Tenants & Members
+  /admin/notices:
+    get:
+      description: Critical ones first; a warning never blocks anything. Vault and
+        statement submission warnings are only for SUPER_ADMIN. Quota and reconciliation
+        warnings may be up to 10 minutes old.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Notice'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List live warnings
+      tags:
+      - Operations
+  /admin/plans:
+    get:
+      description: Cheapest first, without archived plans. A TENANT account sees public
+        plans and the ones it subscribes to.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Plan'
+                  type: array
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List plans
+      tags:
+      - Billing
+    post:
+      consumes:
+      - application/json
+      description: tier (STARTER, GROWTH or ENTERPRISE), name and monthly_price_usd
+        are required. limits accepts members, trades, payouts and operators; null
+        means unlimited.
+      parameters:
+      - description: Plan
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.planBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Plan'
+              type: object
+        "400":
+          description: Bad request body
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: A field breaks a rule
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Create a plan (SUPER_ADMIN)
+      tags:
+      - Billing
+  /admin/plans/{id}:
+    delete:
+      parameters:
+      - description: Plan UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Invalid id
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Plan not found or archived
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: A tenant still uses the plan
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Archive a plan (SUPER_ADMIN)
+      tags:
+      - Billing
+    patch:
+      consumes:
+      - application/json
+      description: An absent field keeps its value; limits is replaced as a whole.
+        A new price applies to subscribers from their next period, a new revenue share
+        to trades closed from now on.
+      parameters:
+      - description: Plan UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Fields to change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.planBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Plan'
+              type: object
+        "400":
+          description: Invalid id or request body
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Plan not found or archived
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: A field breaks a rule
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Update a plan (SUPER_ADMIN)
+      tags:
+      - Billing
+  /admin/receivables:
+    get:
+      description: Covers trades in no settlement yet and open settlements, one row
+        per tenant.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Receivable'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: What each broker still has to pay
+      tags:
+      - Finance
+  /admin/reconciliation:
+    get:
+      description: One row per tenant. Each difference list holds at most 100 lines,
+        biggest first; counts are complete.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: UTC day, YYYY-MM-DD; default yesterday
+        format: date
+        in: query
+        name: date
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Reconciliation'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Compare a day's broker statement with recorded transactions
+      tags:
+      - Finance
+  /admin/settlements:
+    get:
+      description: Newest first, with their payments. expected_usd is the live sum
+        of the settlement's transactions.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Status, any case
+        enum:
+        - OPEN
+        - RELEASED
+        in: query
+        name: status
+        type: string
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range
+        in: query
+        maximum: 500
+        minimum: 1
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Settlement'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List broker settlements
+      tags:
+      - Finance
+  /admin/solvency:
+    get:
+      description: payable_usd is the positive available balances plus the pending
+        ones. When the vault cannot be read, vault_usdt is null and covered is false.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Solvency'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Compare the vault with what members may withdraw (SUPER_ADMIN)
+      tags:
+      - Finance
+  /admin/statements:
+    get:
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Status, any case
+        enum:
+        - PROCESSED
+        - PARTIAL
+        - FAILED
+        in: query
+        name: status
+        type: string
+      - description: Statement date from, RFC 3339 or YYYY-MM-DD
+        in: query
+        name: from
+        type: string
+      - description: Statement date before, same formats
+        in: query
+        name: to
+        type: string
+      - default: false
+        description: Keep only the newest receipt per tenant and day
+        in: query
+        name: latest
+        type: boolean
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range
+        in: query
+        maximum: 500
+        minimum: 1
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Statement'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List daily broker statements
+      tags:
+      - Operations
+  /admin/subscriptions:
+    get:
+      description: 'One row per tenant: the live subscription, or the last one when
+        canceled. status is TRIALING, ACTIVE, PAST_DUE (an invoice is overdue) or
+        CANCELED.'
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Subscription'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List subscriptions
+      tags:
+      - Billing
+  /admin/subscriptions/{tenantId}:
+    delete:
+      description: Ends it now; the running period is not refunded.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Invalid tenant id
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: The tenant has no live subscription
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Cancel a tenant's subscription (SUPER_ADMIN)
+      tags:
+      - Billing
+    put:
+      consumes:
+      - application/json
+      description: Replaces all terms. cycle is MONTHLY or YEARLY. Without custom_price_usd
+        the plan's price applies; without trial_ends_at (RFC 3339 or YYYY-MM-DD) there
+        is no trial. A period already charged is kept and the new price starts with
+        the next one.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Subscription terms
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.subscriptionBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Subscription'
+              type: object
+        "400":
+          description: Invalid tenant id, request body or trial_ends_at
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Tenant not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Unknown or archived plan, bad cycle or price, or a trial that
+            is not allowed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Set a tenant's subscription (SUPER_ADMIN)
+      tags:
+      - Billing
+  /admin/tenants:
+    get:
+      description: Tenants in the caller's scope with member counts, feed health and
+        withdrawal counts. The window sums cover the last N days, set by the days
+        parameter.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - default: 30
+        description: Days in the window; clamped to the range
+        in: query
+        maximum: 400
+        minimum: 1
+        name: days
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Tenant'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List tenants
+      tags:
+      - Tenants & Members
+  /admin/tenants/{id}:
+    get:
+      description: Same fields as the tenant list. The window sums cover the last
+        N days, set by the days parameter.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - default: 30
+        description: Days in the window; clamped to the range
+        in: query
+        maximum: 400
+        minimum: 1
+        name: days
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Tenant'
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Tenant not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get a tenant
+      tags:
+      - Tenants & Members
+  /admin/trades:
+    get:
+      description: Newest close first. rebate_usd of a clawback is negative.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Type, any case
+        enum:
+        - TRADE
+        - CLAWBACK
+        in: query
+        name: type
+        type: string
+      - description: Status, any case
+        enum:
+        - PENDING
+        - PROCESSED
+        - FAILED
+        in: query
+        name: status
+        type: string
+      - description: Exact symbol, any case
+        in: query
+        name: symbol
+        type: string
+      - description: Close time from, RFC 3339 or YYYY-MM-DD (midnight in Vietnam)
+        in: query
+        name: from
+        type: string
+      - description: Close time before, same formats
+        in: query
+        name: to
+        type: string
+      - description: Part of the ticket, account number, email or name
+        in: query
+        name: search
+        type: string
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range
+        in: query
+        maximum: 500
+        minimum: 1
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Trade'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List trades and clawbacks
+      tags:
+      - Operations
+  /admin/trading-accounts/unowned:
+    get:
+      description: MT accounts the broker reported that no member has linked yet,
+        newest first.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Part of the account number or the broker's client id
+        in: query
+        name: search
+        type: string
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range
+        in: query
+        maximum: 500
+        minimum: 1
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.UnownedAccount'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List unowned trading accounts
+      tags:
+      - Tenants & Members
+  /admin/usage:
+    get:
+      description: One row per tenant. operators is today's count, whatever the month.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: YYYY-MM in Vietnam time, not in the future; default this month
+        in: query
+        name: month
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Usage'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Monthly usage against plan limits
+      tags:
+      - Billing
+  /admin/withdrawals:
+    get:
+      description: Newest first, with the member and the on-chain payout; payout is
+        null until there is one. reviewed_by and approved_by are null for a TENANT
+        account.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Status, any case
+        enum:
+        - PENDING_APPROVAL
+        - PENDING
+        - BROADCAST
+        - CONFIRMED
+        - FAILED
+        - NEEDS_REVIEW
+        in: query
+        name: status
+        type: string
+      - description: Requested from, RFC 3339 or YYYY-MM-DD (midnight in Vietnam)
+        in: query
+        name: from
+        type: string
+      - description: Requested before, same formats
+        in: query
+        name: to
+        type: string
+      - description: Part of the name, email, wallet address, tx hash or withdrawal
+          id
+        in: query
+        name: search
+        type: string
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range
+        in: query
+        maximum: 500
+        minimum: 1
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Withdrawal'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List withdrawals
+      tags:
+      - Operations
+  /admin/withdrawals/summary:
+    get:
+      description: Covers all time; only tenant_id narrows it.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.WithdrawalStatusCount'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Withdrawal count and amount per status
+      tags:
+      - Operations
+securityDefinitions:
+  BearerAuth:
+    description: Type "Bearer" followed by a space and JWT token.
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"
+tags:
+- description: Xem các sàn, thành viên, tài khoản MT chưa có chủ và xếp hạng đại lý
+    F1 trong phạm vi của admin.
+  name: Tenants & Members
+- description: Theo dõi lệnh giao dịch, lệnh rút, sao kê, số liệu phân tích, cảnh
+    báo, nhật ký và dữ liệu sàn bị từ chối.
+  name: Operations
+- description: Theo dõi công nợ của sàn, đối soát sao kê với lệnh đã ghi và khả năng
+    chi trả của vault.<br>![Luồng đối soát và kiểm tra khả năng chi trả](flows/finance.svg)
+  name: Finance
+- description: Quản lý gói dịch vụ, thuê bao, mức dùng, hóa đơn và thanh toán của
+    sàn.<br>![Luồng gói dịch vụ và hóa đơn](flows/billing.svg)
+  name: Billing
+- description: Bật tắt tính năng cho toàn hệ thống hoặc riêng từng sàn.<br>![Luồng
+    cờ tính năng](flows/feature-flags.svg)
+  name: Feature Flags

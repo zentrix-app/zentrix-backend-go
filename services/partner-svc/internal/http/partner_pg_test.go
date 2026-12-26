@@ -27,6 +27,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/partner-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/partner-svc/internal/webhook"
 )
@@ -343,6 +344,9 @@ func TestPG_DeliveryIsSignedAndRetriedWithBackoff(t *testing.T) {
 	h := v.hook(tenant, r, "trade.created")
 	base := "/admin/partner/" + tenant.String()
 
+	// Nothing publishes statement.processed, so subscribing to it would wait forever
+	want[any](v, 422, v.super, "POST", base+"/webhooks", obj{"url": r.URL, "events": []string{"trade.created", "statement.processed"}})
+
 	event := v.publish(v.hooks, tenant)
 	v.publish(v.hooks, other)
 	if got := v.deliveries(tenant); len(got) != 1 {
@@ -482,4 +486,52 @@ func TestPG_ExpiredClaimCannotOverwriteTheNewOne(t *testing.T) {
 	if d := v.deliveries(tenant)[0]; d.Status != "DELIVERED" || d.Attempts != 2 {
 		t.Errorf("delivery = %+v", d)
 	}
+}
+
+func TestPG_WebhookAttemptsAreCounted(t *testing.T) {
+	v := newEnv(t)
+	tenant := v.tenant("count")
+	r := newReceiver(t)
+	r.set(500)
+	h := v.hook(tenant, r, "trade.created")
+	v.exec(`UPDATE partner_webhook_deliveries SET status = 'FAILED' WHERE status = 'PENDING'`)
+	metrics := telemetry.NewMetrics("webhook_test")
+	hooks := webhook.NewDispatcher(v.repo, true, logger.NewNopLogger()).WithMetrics(metrics)
+	v.start(hooks)
+	counts := func() string {
+		families, err := metrics.Registry().Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, timed := map[string]float64{}, uint64(0)
+		for _, f := range families {
+			for _, s := range f.GetMetric() {
+				switch f.GetName() {
+				case "zentrix_partner_webhook_attempts_total":
+					got[s.GetLabel()[0].GetValue()] = s.GetCounter().GetValue()
+				case "zentrix_partner_webhook_duration_seconds":
+					timed += s.GetHistogram().GetSampleCount()
+				}
+			}
+		}
+		return fmt.Sprintf("delivered=%v retry=%v given_up=%v timed=%d", got["delivered"], got["retry"], got["given_up"], timed)
+	}
+	wait := func(want string) {
+		t.Helper()
+		v.eventually(want, func() bool { return counts() == want })
+	}
+	wait("delivered=0 retry=0 given_up=0 timed=0")
+	v.publish(hooks, tenant)
+	wait("delivered=0 retry=1 given_up=0 timed=1")
+	// All five retries are used up, so the next attempt is the last.
+	v.exec(`UPDATE partner_webhook_deliveries SET attempts = 5, next_attempt_at = NOW() WHERE endpoint_id = $1 AND status = 'PENDING'`, h.Endpoint.ID)
+	wait("delivered=0 retry=1 given_up=1 timed=2")
+	var admin uuid.UUID
+	v.scan(&admin, `SELECT id FROM admins ORDER BY created_at DESC LIMIT 1`)
+	if _, err := hooks.SendTest(context.Background(), admin, tenant, h.Endpoint.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.set(204)
+	v.publish(hooks, tenant)
+	wait("delivered=1 retry=1 given_up=1 timed=3")
 }

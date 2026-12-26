@@ -144,7 +144,7 @@ func (m *MockChainClient) Broadcast(ctx context.Context, tx *SignedTx) error {
 		m.txBlocks[tx.Hash] = m.currentHeight
 	}
 	if m.logger != nil {
-		m.logger.Info("MockChainClient: broadcast payout transaction", logger.String("tx_hash", tx.Hash))
+		m.logger.WithContext(ctx).Info("MockChainClient: broadcast payout transaction", logger.String("tx_hash", tx.Hash))
 	}
 	return nil
 }

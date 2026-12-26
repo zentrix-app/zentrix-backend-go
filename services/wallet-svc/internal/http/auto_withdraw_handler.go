@@ -30,10 +30,23 @@ type updateAutoWithdrawRequest struct {
 	TenantID     string          `json:"tenant_id"`
 	TenantUserID string          `json:"tenant_user_id"`
 	Enabled      bool            `json:"enabled"`
-	Threshold    json.RawMessage `json:"threshold"`
+	Threshold    json.RawMessage `json:"threshold" swaggertype:"string" example:"100.000000"`
 	UserWalletID *string         `json:"user_wallet_id"`
 }
 
+// GetConfig godoc
+// @Summary Get Auto-Withdraw Setting
+// @Description A member who never saved one gets the default: off, threshold 100 USDT. available is false while the platform has the feature switched off; last_attempt_at and last_error describe the worker's latest attempt.
+// @Tags Auto Withdraw
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param tenantUserId path string true "Tenant User UUID"
+// @Success 200 {object} response.ResponseModel{data=entity.AutoWithdrawConfig} "Auto-withdraw config retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "Another member's account, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Router /auto-withdraw/{tenantId}/{tenantUserId} [get]
 func (h *AutoWithdrawHandler) GetConfig(ctx echo.Context) error {
 	tID, err := uuid.Parse(ctx.Param("tenantId"))
 	if err != nil {
@@ -51,6 +64,19 @@ func (h *AutoWithdrawHandler) GetConfig(ctx echo.Context) error {
 	return response.Success(ctx, http.StatusOK, "auto-withdraw config retrieved", cfg)
 }
 
+// UpdateConfig godoc
+// @Summary Save Auto-Withdraw Setting (member or SUPER_ADMIN)
+// @Description Replaces the whole setting. threshold is at least 10 USDT and, when enabled, at most the current max_amount. Without user_wallet_id, enabling uses the default payout wallet. Saving also lets a failed attempt run again the same day.
+// @Tags Auto Withdraw
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body updateAutoWithdrawRequest true "Auto-withdraw setting"
+// @Success 200 {object} response.ResponseModel{data=entity.AutoWithdrawConfig} "Auto-withdraw config updated"
+// @Failure 400 {object} response.ResponseModel "Invalid field or threshold, or the payout wallet is not verified"
+// @Failure 403 {object} response.ResponseModel "Another member's account, or an operator"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Router /auto-withdraw [put]
 func (h *AutoWithdrawHandler) UpdateConfig(ctx echo.Context) error {
 	var body updateAutoWithdrawRequest
 	if err := ctx.Bind(&body); err != nil {

@@ -38,7 +38,7 @@ func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenReq
 	store := s.getTokenStore()
 	ended, err := store.IsRevoked(ctx, refreshFamilyPrefix+claims.SessionID)
 	if err != nil {
-		s.logger.Error("check session revocation failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("check session revocation failed", logger.Error(err))
 		return nil, ErrInternal
 	}
 	if ended {
@@ -46,7 +46,7 @@ func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenReq
 	}
 	isRevoked, err := store.IsRevoked(ctx, claims.ID)
 	if err != nil {
-		s.logger.Error("check token revocation failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("check token revocation failed", logger.Error(err))
 		return nil, ErrInternal
 	}
 	if isRevoked {
@@ -69,17 +69,17 @@ func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenReq
 
 	// Written before the claim, so a parallel refresh that sees the claim also sees the grace period.
 	if err := store.Revoke(ctx, refreshGracePrefix+claims.ID, refreshReuseGrace); err != nil {
-		s.logger.Error("start refresh grace period failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("start refresh grace period failed", logger.Error(err))
 		return nil, ErrInternal
 	}
 	// Only the caller that wins the claim on the jti may hand out the new pair.
 	claimed, err := store.Claim(ctx, claims.ID, revocationTTL(claims.ExpiresAt))
 	if err != nil {
-		s.logger.Error("revoke old refresh token during rotation failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("revoke old refresh token during rotation failed", logger.Error(err))
 		return nil, ErrInternal
 	}
 	if !claimed {
-		s.logger.Warn("concurrent reuse of a refresh token rejected")
+		s.logger.WithContext(ctx).Warn("concurrent reuse of a refresh token rejected")
 		return nil, ErrUnauthorized
 	}
 	return resp, nil
@@ -89,12 +89,12 @@ func (s *authService) RefreshToken(ctx context.Context, req *dto.RefreshTokenReq
 func (s *authService) endReusedSession(ctx context.Context, claims *security.RefreshClaims) {
 	inGrace, err := s.getTokenStore().IsRevoked(ctx, refreshGracePrefix+claims.ID)
 	if err != nil || inGrace {
-		s.logger.Warn("refresh attempted with a rotated token", logger.Bool("in_grace", inGrace))
+		s.logger.WithContext(ctx).Warn("refresh attempted with a rotated token", logger.Bool("in_grace", inGrace))
 		return
 	}
-	s.logger.Warn("refresh token reuse: session revoked", logger.String("session_id", claims.SessionID), logger.String("admin_id", claims.AdminID))
+	s.logger.WithContext(ctx).Warn("refresh token reuse: session revoked", logger.String("session_id", claims.SessionID), logger.String("admin_id", claims.AdminID))
 	if err := s.revokeSession(ctx, claims); err != nil {
-		s.logger.Error("revoke reused session failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("revoke reused session failed", logger.Error(err))
 	}
 }
 
@@ -126,7 +126,7 @@ func (s *authService) refreshUser(ctx context.Context, refresh *security.Refresh
 		return nil, ErrUnauthorized
 	}
 	if err != nil {
-		s.logger.Error("refresh: find user failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("refresh: find user failed", logger.Error(err))
 		return nil, ErrDBError
 	}
 
@@ -135,7 +135,7 @@ func (s *authService) refreshUser(ctx context.Context, refresh *security.Refresh
 		return nil, ErrUnauthorized
 	}
 	if err != nil {
-		s.logger.Error("refresh: find membership failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("refresh: find membership failed", logger.Error(err))
 		return nil, ErrDBError
 	}
 	if membership.UserID != user.ID || membership.TenantID != claims.TenantID {
@@ -147,7 +147,7 @@ func (s *authService) refreshUser(ctx context.Context, refresh *security.Refresh
 		return nil, ErrUnauthorized
 	}
 	if err != nil {
-		s.logger.Error("refresh: find tenant failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("refresh: find tenant failed", logger.Error(err))
 		return nil, ErrDBError
 	}
 
@@ -166,7 +166,7 @@ func (s *authService) refreshUser(ctx context.Context, refresh *security.Refresh
 		Role:         membership.Role,
 		SessionID:    refresh.SessionID,
 	}
-	pair, err := s.issueUserPair(fresh)
+	pair, err := s.issueUserPair(ctx, fresh)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func (s *authService) refreshUser(ctx context.Context, refresh *security.Refresh
 		if errors.Is(err, repository.ErrTenantChanged) {
 			return nil, ErrUnauthorized
 		}
-		s.logger.Error("refresh: confirm tenant failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("refresh: confirm tenant failed", logger.Error(err))
 		return nil, ErrDBError
 	}
 	return pair, nil
@@ -192,11 +192,11 @@ func (s *authService) refreshAdmin(ctx context.Context, claims *security.Refresh
 		return nil, ErrUnauthorized
 	}
 	if err != nil {
-		s.logger.Error("refresh: find admin failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("refresh: find admin failed", logger.Error(err))
 		return nil, ErrDBError
 	}
 	if adminaccess.TokenRevoked(claims.IssuedAt, admin.SessionsRevokedAt) {
-		s.logger.Warn("refresh attempted with a revoked admin session", logger.String("admin_id", claims.AdminID))
+		s.logger.WithContext(ctx).Warn("refresh attempted with a revoked admin session", logger.String("admin_id", claims.AdminID))
 		return nil, ErrUnauthorized
 	}
 
@@ -213,21 +213,21 @@ func (s *authService) refreshAdmin(ctx context.Context, claims *security.Refresh
 		if errors.Is(err, repository.ErrAdminNotFound) {
 			return nil, ErrUnauthorized
 		}
-		s.logger.Error("refresh: confirm admin failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("refresh: confirm admin failed", logger.Error(err))
 		return nil, ErrDBError
 	}
 	return &dto.RefreshTokenResponse{Status: true, AccessToken: access, RefreshToken: refresh}, nil
 }
 
-func (s *authService) issueUserPair(claims security.UserTokenClaims) (*dto.RefreshTokenResponse, error) {
+func (s *authService) issueUserPair(ctx context.Context, claims security.UserTokenClaims) (*dto.RefreshTokenResponse, error) {
 	access, err := s.jwtManager.GenerateAccessToken(claims)
 	if err != nil {
-		s.logger.Error("generate user access token failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("generate user access token failed", logger.Error(err))
 		return nil, ErrInternal
 	}
 	refresh, err := s.jwtManager.GenerateRefreshToken(claims)
 	if err != nil {
-		s.logger.Error("generate user refresh token failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("generate user refresh token failed", logger.Error(err))
 		return nil, ErrInternal
 	}
 	return &dto.RefreshTokenResponse{Status: true, AccessToken: access, RefreshToken: refresh}, nil

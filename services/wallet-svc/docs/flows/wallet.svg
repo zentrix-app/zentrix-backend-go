@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="722" viewBox="0 0 900 722" role="img">
+<title>Luồng đăng ký ví nhận tiền</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="899" height="721" rx="8"/>
+<text class="t" x="24" y="32">Luồng đăng ký ví nhận tiền</text>
+<rect class="frame" x="12" y="392" width="876" height="236" rx="6"/>
+<path class="life" d="M79 88V688"/><rect class="head" x="24" y="56" width="110" height="32" rx="6"/><text class="a" x="79" y="77">Member</text>
+<path class="life" d="M356 88V688"/><rect class="head" x="301" y="56" width="110" height="32" rx="6"/><text class="a" x="356" y="77">wallet-svc</text>
+<path class="life" d="M656 88V688"/><rect class="head" x="601" y="56" width="110" height="32" rx="6"/><text class="a" x="656" y="77">payout-svc</text>
+<path class="life" d="M805 88V688"/><rect class="head" x="734" y="56" width="141" height="32" rx="6"/><text class="a" x="805" y="77">notification-svc</text>
+<text class="m" x="217" y="122">POST /wallet/payout-wallets</text><path class="call" marker-end="url(#call)" d="M79 130H354"/>
+<text class="m" x="506" y="162">Kiểm tra địa chỉ bị trừng phạt</text><path class="call" marker-end="url(#call)" d="M356 170H654"/>
+<path class="call" marker-end="url(#call)" d="M356 196h26v18h-24"/><text x="392" y="209">Lưu ví PENDING_OTP, tạo mã 15 phút</text>
+<text class="m" x="580" y="242">notification-events: WALLET_OTP</text><path class="event" marker-end="url(#event)" d="M356 250H803"/>
+<text class="m" x="217" y="282">201 PENDING_OTP</text><path class="reply" marker-end="url(#reply)" d="M356 290H81"/>
+<text class="m" x="442" y="322">Gửi mã OTP qua email</text><path class="event" marker-end="url(#event)" d="M805 330H81"/>
+<text class="m" x="217" y="362">POST /wallet/payout-wallets/verify-otp</text><path class="call" marker-end="url(#call)" d="M79 370H354"/>
+<text class="g" x="24" y="410">Mã đúng</text>
+<path class="call" marker-end="url(#call)" d="M356 434h26v18h-24"/><text x="392" y="447">Ví ACTIVE, đặt làm mặc định</text>
+<text class="m" x="580" y="480">Thông báo PAYOUT_WALLET_CHANGED</text><path class="event" marker-end="url(#event)" d="M356 488H803"/>
+<text class="m" x="217" y="520">200 ACTIVE, usable_at</text><path class="reply" marker-end="url(#reply)" d="M356 528H81"/>
+<path class="frame" d="M12 550H888"/><text class="g" x="24" y="568">Mã sai</text>
+<text class="m" x="217" y="598">400, sai 5 lần thì mã bị hủy</text><path class="reply" marker-end="url(#reply)" d="M356 606H81"/>
+<rect class="note" x="316" y="642" width="269" height="26" rx="4"/><text class="m" x="450" y="659">Ví thêm sau ví đầu: chờ tới usable_at</text>
+<path class="call" d="M24 702h28"/><text x="58" y="706">gọi trực tiếp</text>
+<path class="event" d="M157 702h28"/><text x="191" y="706">bất đồng bộ</text>
+<path class="reply" d="M289 702h28"/><text x="323" y="706">trả lời</text>
+</svg>

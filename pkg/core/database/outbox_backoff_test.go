@@ -3,10 +3,12 @@ package database
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 )
 
 func TestPublishInOrder_DeferredSentinelBlocksKeyWithoutAttempt(t *testing.T) {
@@ -202,5 +204,62 @@ func TestOutboxWorker_KeepsTheDelayTheHandlerAskedFor(t *testing.T) {
 		if next := w.retryAt[msg.ID]; !next.Equal(clock.Add(tc.want)) {
 			t.Errorf("%s: next try at %s", name, next)
 		}
+	}
+}
+
+// stuckOutboxRepo never finishes a batch while its backlog keeps ageing.
+type stuckOutboxRepo struct {
+	OutboxRepository
+	release chan struct{}
+	age     atomic.Int64
+	fail    atomic.Bool
+}
+
+func (r *stuckOutboxRepo) PublishPending(context.Context, string, int, PublishFunc) (BatchResult, error) {
+	<-r.release
+	return BatchResult{}, nil
+}
+
+func (r *stuckOutboxRepo) GetOutboxStats(context.Context, string) (int64, int64, error) {
+	if r.fail.Load() {
+		return 0, 0, errors.New("db down")
+	}
+	return 1, r.age.Add(400), nil
+}
+
+func TestOutboxWorker_BacklogIsMeasuredWhilePublishingIsStuck(t *testing.T) {
+	metrics := telemetry.NewMetrics("outbox_test")
+	gauge := func(name string) float64 {
+		families, err := metrics.Registry().Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range families {
+			if f.GetName() == name {
+				return f.GetMetric()[0].GetGauge().GetValue()
+			}
+		}
+		return 0
+	}
+	repo := &stuckOutboxRepo{release: make(chan struct{})}
+	w := NewOutboxWorker("svc", repo, &flakyPublisher{}, metrics, nil, time.Millisecond)
+	w.statsInterval = time.Millisecond
+	w.Start(context.Background())
+	deadline := time.Now().Add(5 * time.Second)
+	for gauge("outbox_oldest_pending_age_seconds") < 2000 {
+		if time.Now().After(deadline) {
+			t.Fatal("the backlog age stopped growing while a publish was stuck")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(repo.release)
+	w.Stop()
+
+	const lastSuccess = "outbox_stats_last_success_timestamp_seconds"
+	metrics.SetRawGauge(lastSuccess+`{service="svc"}`, "", 1)
+	repo.fail.Store(true)
+	w.updateStats(context.Background())
+	if got := gauge(lastSuccess); got != 1 {
+		t.Fatalf("last success = %v after a failed read, want it unchanged", got)
 	}
 }

@@ -732,6 +732,14 @@ type MockTransactionRepository struct {
 	UpdateStatusFn              func(ctx context.Context, id uuid.UUID, status string) error
 	GetPeriodVolumeSumFn        func(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 	GetPeriodVolumeSumByUsersFn func(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error)
+	GetNetworkReportFn          func(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error)
+}
+
+func (m *MockTransactionRepository) GetNetworkReport(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error) {
+	if m.GetNetworkReportFn != nil {
+		return m.GetNetworkReportFn(ctx, tenantID, from, to)
+	}
+	return &dto.NetworkReportDTO{}, nil
 }
 
 func (m *MockTransactionRepository) GetPeriodVolumeSumByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error) {

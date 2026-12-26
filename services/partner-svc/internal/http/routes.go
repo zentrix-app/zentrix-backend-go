@@ -7,10 +7,14 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/swaggerdocs"
+	"github.com/zentrix-app/zentrix-backend-go/services/partner-svc/docs"
 )
 
 // SetupRoutes mounts the super admin routes and the API-key routes; the latter take the tenant only from the key.
 func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager, db database.DBTX) {
+	swaggerdocs.Mount(e, "partner", docs.Flows)
+
 	a := e.Group("/api/v1/admin/partner/:tenantId", middleware.RequireAdminToken(jwtManager), adminaccess.Middleware(db), adminaccess.RequireSuperAdmin())
 	a.GET("/keys", h.ListKeys)
 	a.POST("/keys", h.CreateKey)

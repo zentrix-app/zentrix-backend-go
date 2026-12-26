@@ -91,7 +91,7 @@ func (h *EmailHandler) failSend(c echo.Context, err error) error {
 	if h.known(err) {
 		return h.fail(c, err)
 	}
-	h.log.Warn("email sent by an admin failed", logger.Error(err))
+	h.log.WithContext(c.Request().Context()).Warn("email sent by an admin failed", logger.Error(err))
 	return response.UnprocessableEntity(c, "máy chủ email từ chối, xem lý do trong lịch sử gửi")
 }
 
@@ -122,11 +122,38 @@ func bind(c echo.Context, dst any) error {
 
 func admin(c echo.Context) uuid.UUID { return adminaccess.From(c).AdminID }
 
+// templates godoc
+// @Summary List email templates (SUPER_ADMIN)
+// @Description Every email with its current and default text, its variables and whether it can be switched off (required is false).
+// @Tags Email Admin
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.ResponseModel{data=[]entity.EmailTemplateView}
+// @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /admin/emails/templates [get]
 func (h *EmailHandler) templates(c echo.Context) error {
 	list, err := h.center.Templates(c.Request().Context())
 	return h.done(c, list, err)
 }
 
+// saveContent godoc
+// @Summary Replace the text of an email (SUPER_ADMIN)
+// @Description All four fields are saved together. Placeholders are variable names in double curly braces and must be variables of this template.
+// @Tags Email Admin
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param key path string true "Template key" example(PAYOUT_RECEIPT)
+// @Param request body template.Content true "New text"
+// @Success 200 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel "Empty or too long field, or unknown variable"
+// @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Unknown template key"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /admin/emails/templates/{key}/content [put]
 func (h *EmailHandler) saveContent(c echo.Context) error {
 	var body template.Content
 	if err := bind(c, &body); err != nil {
@@ -135,20 +162,66 @@ func (h *EmailHandler) saveContent(c echo.Context) error {
 	return h.done(c, nil, h.center.SaveContent(c.Request().Context(), admin(c), c.Param("key"), &body))
 }
 
+// resetContent godoc
+// @Summary Restore the default text of an email (SUPER_ADMIN)
+// @Tags Email Admin
+// @Produce json
+// @Security BearerAuth
+// @Param key path string true "Template key" example(PAYOUT_RECEIPT)
+// @Success 200 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Unknown template key"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /admin/emails/templates/{key}/content [delete]
 func (h *EmailHandler) resetContent(c echo.Context) error {
 	return h.done(c, nil, h.center.SaveContent(c.Request().Context(), admin(c), c.Param("key"), nil))
 }
 
+type setEnabledRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
+// setEnabled godoc
+// @Summary Switch an email on or off (SUPER_ADMIN)
+// @Description Required emails cannot be switched off. With MEMBER_NOTICE off, security notices are still emailed.
+// @Tags Email Admin
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param key path string true "Template key" example(PAYOUT_RECEIPT)
+// @Param request body setEnabledRequest true "Switch"
+// @Success 200 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel "enabled is missing"
+// @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Unknown template key"
+// @Failure 409 {object} response.ResponseModel "Required email"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /admin/emails/templates/{key}/enabled [put]
 func (h *EmailHandler) setEnabled(c echo.Context) error {
-	var body struct {
-		Enabled *bool `json:"enabled"`
-	}
+	var body setEnabledRequest
 	if err := bind(c, &body); err != nil || body.Enabled == nil {
 		return h.fail(c, service.ErrEmailInvalid)
 	}
 	return h.done(c, nil, h.center.SetEnabled(c.Request().Context(), admin(c), c.Param("key"), *body.Enabled))
 }
 
+// preview godoc
+// @Summary Preview unsaved email text (SUPER_ADMIN)
+// @Description Renders the text with sample data. Nothing is saved or sent.
+// @Tags Email Admin
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param key path string true "Template key" example(PAYOUT_RECEIPT)
+// @Param request body template.Content true "Text to preview"
+// @Success 200 {object} response.ResponseModel{data=object{subject=string,html=string,text=string}}
+// @Failure 400 {object} response.ResponseModel "Empty or too long field, or unknown variable"
+// @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Unknown template key"
+// @Router /admin/emails/templates/{key}/preview [post]
 func (h *EmailHandler) preview(c echo.Context) error {
 	var body template.Content
 	if err := bind(c, &body); err != nil {
@@ -161,11 +234,30 @@ func (h *EmailHandler) preview(c echo.Context) error {
 	return h.done(c, map[string]string{"subject": r.Subject, "html": r.HTMLBody, "text": r.TextBody}, nil)
 }
 
+type testEmailRequest struct {
+	Recipient string           `json:"recipient"`
+	Content   template.Content `json:"content"`
+}
+
+// test godoc
+// @Summary Send a test email with unsaved text (SUPER_ADMIN)
+// @Description Uses sample data and adds "[Thử]" to the subject. At most 20 test and resent emails per hour, counted for all admins together.
+// @Tags Email Admin
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param key path string true "Template key" example(PAYOUT_RECEIPT)
+// @Param request body testEmailRequest true "Recipient and text"
+// @Success 200 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel "Invalid recipient or text"
+// @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Unknown template key"
+// @Failure 422 {object} response.ResponseModel "Not sent, usually refused by the mail server; see the email history"
+// @Failure 429 {object} response.ResponseModel "Hourly limit reached"
+// @Router /admin/emails/templates/{key}/test [post]
 func (h *EmailHandler) test(c echo.Context) error {
-	var body struct {
-		Recipient string           `json:"recipient"`
-		Content   template.Content `json:"content"`
-	}
+	var body testEmailRequest
 	if err := bind(c, &body); err != nil {
 		return h.fail(c, err)
 	}
@@ -175,6 +267,22 @@ func (h *EmailHandler) test(c echo.Context) error {
 	return h.done(c, nil, nil)
 }
 
+// logs godoc
+// @Summary List the email history (SUPER_ADMIN)
+// @Description Newest first, kept for 90 days. One-time codes are masked in the subject.
+// @Tags Email Admin
+// @Produce json
+// @Security BearerAuth
+// @Param template query string false "Template key"
+// @Param status query string false "Result" Enums(SENT, FAILED, SKIPPED)
+// @Param q query string false "Part of the recipient address"
+// @Param page query int false "Page, from 1" default(1)
+// @Param page_size query int false "Items per page" default(50) maximum(100)
+// @Success 200 {object} response.ResponsePaginationModel{data=[]entity.EmailLog}
+// @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /admin/emails/logs [get]
 func (h *EmailHandler) logs(c echo.Context) error {
 	page, _ := strconv.Atoi(c.QueryParam("page"))
 	size, _ := strconv.Atoi(c.QueryParam("page_size"))
@@ -193,6 +301,22 @@ func (h *EmailHandler) logs(c echo.Context) error {
 	return response.SuccessPagination(c, http.StatusOK, "ok", response.NewPagination(page, size, total), list)
 }
 
+// resend godoc
+// @Summary Send a recorded email again (SUPER_ADMIN)
+// @Description Uses the recorded data with today's text and sender. Only entries with resendable true. Shares the limit of 20 per hour with test emails.
+// @Tags Email Admin
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Email log ID"
+// @Success 200 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "No such entry"
+// @Failure 409 {object} response.ResponseModel "Test email, email with a one-time code, or email sent by the broker"
+// @Failure 422 {object} response.ResponseModel "Not sent, usually refused by the mail server; see the email history"
+// @Failure 429 {object} response.ResponseModel "Hourly limit reached"
+// @Router /admin/emails/logs/{id}/resend [post]
 func (h *EmailHandler) resend(c echo.Context) error {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -204,28 +328,81 @@ func (h *EmailHandler) resend(c echo.Context) error {
 	return h.done(c, nil, nil)
 }
 
+// settings godoc
+// @Summary Get the email sender (SUPER_ADMIN)
+// @Description Empty from_name or from_email means the server default is used. broker_linked is false until EMAIL_SERVICE_TOKEN is set.
+// @Tags Email Admin
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.ResponseModel{data=entity.EmailSettingsView}
+// @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /admin/emails/settings [get]
 func (h *EmailHandler) settings(c echo.Context) error {
 	s, err := h.center.Settings(c.Request().Context())
 	s.Provider, s.BrokerLinked = h.provider, h.serviceToken != ""
 	return h.done(c, s, err)
 }
 
+type saveSettingsRequest struct {
+	FromName  string `json:"from_name"`
+	FromEmail string `json:"from_email"`
+}
+
+// saveSettings godoc
+// @Summary Change the email sender (SUPER_ADMIN)
+// @Description Replaces both fields; an empty value goes back to the server default.
+// @Tags Email Admin
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body saveSettingsRequest true "Sender"
+// @Success 200 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel "Invalid name or address"
+// @Failure 401 {object} response.ResponseModel "Admin token required"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /admin/emails/settings [put]
 func (h *EmailHandler) saveSettings(c echo.Context) error {
-	var body struct {
-		FromName  string `json:"from_name"`
-		FromEmail string `json:"from_email"`
-	}
+	var body saveSettingsRequest
 	if err := bind(c, &body); err != nil {
 		return h.fail(c, err)
 	}
 	return h.done(c, nil, h.center.SaveSettings(c.Request().Context(), admin(c), body.FromName, body.FromEmail))
 }
 
+// brokerTemplate godoc
+// @Summary Text and sender of an email the broker sends itself
+// @Description Needs Bearer EMAIL_SERVICE_TOKEN, not a user or admin token. A null content means the broker uses its own default.
+// @Tags Service
+// @Produce json
+// @Security BearerAuth
+// @Param key path string true "Template key; only emails sent by the broker" Enums(LOGIN_CODE)
+// @Success 200 {object} response.ResponseModel{data=entity.ServiceTemplate}
+// @Failure 401 {object} response.ResponseModel "Invalid service token"
+// @Failure 404 {object} response.ResponseModel "Not a broker template, or EMAIL_SERVICE_TOKEN is not set"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /notifications/service/templates/{key} [get]
 func (h *EmailHandler) brokerTemplate(c echo.Context) error {
 	t, err := h.center.ForBroker(c.Request().Context(), c.Param("key"))
 	return h.done(c, t, err)
 }
 
+// brokerLog godoc
+// @Summary Report an email the broker sent
+// @Description Needs Bearer EMAIL_SERVICE_TOKEN, not a user or admin token. Only template, recipient, from_email, subject, status (SENT or FAILED) and error are read. Digit runs of 4 or more in the subject are masked.
+// @Tags Service
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body entity.EmailLog true "Attempt"
+// @Success 200 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel "Invalid address or status"
+// @Failure 401 {object} response.ResponseModel "Invalid service token"
+// @Failure 404 {object} response.ResponseModel "Not a broker template, or EMAIL_SERVICE_TOKEN is not set"
+// @Failure 500 {object} response.ResponseModel "Internal server error"
+// @Router /notifications/service/logs [post]
 func (h *EmailHandler) brokerLog(c echo.Context) error {
 	var body entity.EmailLog
 	if err := bind(c, &body); err != nil {

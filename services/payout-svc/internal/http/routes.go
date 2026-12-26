@@ -1,14 +1,12 @@
 package http
 
 import (
-	"net/http"
-
 	"github.com/labstack/echo/v4"
-	echoSwagger "github.com/swaggo/echo-swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
-	_ "github.com/zentrix-app/zentrix-backend-go/services/payout-svc/docs"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/swaggerdocs"
+	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/docs"
 	"github.com/zentrix-app/zentrix-backend-go/services/payout-svc/internal/service"
 )
 
@@ -22,10 +20,7 @@ type Handlers struct {
 // - vault-watchdog: GET /api/v1/payouts/service/ledger (Bearer ledgerToken, 404 while it is empty)
 // - Admins who see every tenant: GET /api/v1/payouts/hot-wallet/balance (NEEDS_REVIEW is settled in wallet-svc)
 func SetupRoutes(e *echo.Echo, payoutSvc service.PayoutService, chainMode, ledgerToken string, appLogger logger.Logger, jwtManager *security.JWTManager, access echo.MiddlewareFunc) {
-	e.GET("/swagger/payout", func(c echo.Context) error {
-		return c.Redirect(http.StatusMovedPermanently, "/swagger/payout/index.html")
-	})
-	e.GET("/swagger/payout/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("payout")))
+	swaggerdocs.Mount(e, "payout", docs.Flows)
 
 	handler := NewPayoutHandler(payoutSvc, chainMode, ledgerToken, appLogger)
 

@@ -29,8 +29,8 @@ type AuditLog struct {
 	TenantCode *string         `json:"tenant_code"`
 	TargetType string          `json:"target_type"`
 	TargetID   string          `json:"target_id"`
-	OldValue   json.RawMessage `json:"old_value"`
-	NewValue   json.RawMessage `json:"new_value"`
+	OldValue   json.RawMessage `json:"old_value" swaggertype:"object"`
+	NewValue   json.RawMessage `json:"new_value" swaggertype:"object"`
 	IPAddress  *string         `json:"ip_address"`
 	UserAgent  *string         `json:"user_agent"`
 	CreatedAt  time.Time       `json:"created_at"`

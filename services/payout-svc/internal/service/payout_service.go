@@ -202,6 +202,7 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 			Fee:            req.Fee,
 			ReceiveAmount:  req.ReceiveAmount,
 			UpdatedAt:      now,
+			RequestID:      logger.RequestIDFromContext(ctx),
 		}
 		recorded, err := s.repo.FindWithdrawal(ctx, req.WithdrawalID)
 		if err != nil && !errors.Is(err, repository.ErrWithdrawalNotFound) {
@@ -225,7 +226,7 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 		case recorded == nil || recorded.Status != contracts.WithdrawalStatusPending:
 			return errNotPayable
 		case !recorded.Matches(req):
-			s.logger.Error("payout request differs from the recorded withdrawal", logger.String("withdrawal_id", req.WithdrawalID.String()))
+			s.logger.WithContext(ctx).Error("payout request differs from the recorded withdrawal", logger.String("withdrawal_id", req.WithdrawalID.String()))
 			return s.needsReview(ctx, p, reasonMismatch, now)
 		}
 
@@ -233,7 +234,7 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 		return err
 	})
 	if errors.Is(err, errNotPayable) {
-		s.logger.Error("payout request dropped", logger.String("withdrawal_id", req.WithdrawalID.String()), logger.Error(err))
+		s.logger.WithContext(ctx).Error("payout request dropped", logger.String("withdrawal_id", req.WithdrawalID.String()), logger.Error(err))
 		return s.repo.WithinTransaction(ctx, func(ctx context.Context) error {
 			return s.alertAdmins(ctx, &entity.TrackedPayout{WithdrawalID: req.WithdrawalID, TenantID: req.TenantID, TenantUserID: req.TenantUserID}, err.Error())
 		})
@@ -262,7 +263,7 @@ func (s *payoutService) sign(ctx context.Context, p *entity.TrackedPayout, w *en
 		return nil, err // nonce or gas price unavailable: nothing was signed, so a later try is safe
 	}
 	if err != nil {
-		s.logger.Error("sign payout failed", logger.String("withdrawal_id", p.WithdrawalID.String()), logger.Error(err))
+		s.logger.WithContext(ctx).Error("sign payout failed", logger.String("withdrawal_id", p.WithdrawalID.String()), logger.Error(err))
 		return nil, s.fail(ctx, p, nil, reasonSignFailed, now)
 	}
 	if err := s.repo.SetSigned(ctx, p.WithdrawalID, entity.SignedTransfer{
@@ -293,7 +294,7 @@ func (s *payoutService) broadcast(ctx context.Context, withdrawalID uuid.UUID, s
 		}
 		if berr != nil {
 			// Even a "rejected" transaction may be relayed by another node: track the hash until it is mined or expired.
-			s.logger.Warn("broadcast outcome unknown, tracking tx hash",
+			s.logger.WithContext(ctx).Warn("broadcast outcome unknown, tracking tx hash",
 				logger.String("withdrawal_id", p.WithdrawalID.String()), logger.String("tx_hash", p.TxHash), logger.Error(berr))
 		}
 		return s.markBroadcast(ctx, p, s.now())
@@ -360,7 +361,7 @@ func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
 	for ctx.Err() == nil {
 		more, err := s.checkNext(ctx, cycleStart)
 		if err != nil {
-			s.logger.Error("check pending payout failed", logger.Error(err))
+			s.logger.WithContext(ctx).Error("check pending payout failed", logger.Error(err))
 			return
 		}
 		if !more {
@@ -377,6 +378,7 @@ func (s *payoutService) checkNext(ctx context.Context, cycleStart time.Time) (bo
 			return err
 		}
 		found = true
+		ctx = logger.ContextWithRequestID(ctx, p.RequestID)
 		// Never write updated_at <= cycleStart, or a wall-clock step back would re-pick the row forever.
 		now := s.now()
 		if !now.After(cycleStart) {
@@ -402,7 +404,7 @@ func (s *payoutService) checkNext(ctx context.Context, cycleStart time.Time) (bo
 			}
 		}
 		if rerr != nil {
-			s.logger.Warn("get payout receipt failed", logger.String("tx_hash", p.TxHash), logger.Error(rerr))
+			s.logger.WithContext(ctx).Warn("get payout receipt failed", logger.String("tx_hash", p.TxHash), logger.Error(rerr))
 		}
 		reverted := rerr == nil && r.Found
 		timedOut := now.Sub(p.BroadcastAt) > s.timeout
@@ -415,7 +417,7 @@ func (s *payoutService) checkNext(ctx context.Context, cycleStart time.Time) (bo
 			paid, asOf, err := s.vaultPaid(ctx, vault, p.WithdrawalID)
 			switch {
 			case err != nil:
-				s.logger.Warn("read vault payment state failed", logger.String("withdrawal_id", p.WithdrawalID.String()), logger.Error(err))
+				s.logger.WithContext(ctx).Warn("read vault payment state failed", logger.String("withdrawal_id", p.WithdrawalID.String()), logger.Error(err))
 			case paid && timedOut:
 				return s.needsReview(ctx, p, reasonPaidElsewhere, now)
 			case paid:
@@ -445,7 +447,7 @@ func (s *payoutService) confirm(ctx context.Context, p *entity.TrackedPayout, bl
 		return err
 	}
 	if p.RecipientEmail == "" {
-		s.logger.Warn("payout confirmed without recipient email, receipt not sent", logger.String("withdrawal_id", p.WithdrawalID.String()))
+		s.logger.WithContext(ctx).Warn("payout confirmed without recipient email, receipt not sent", logger.String("withdrawal_id", p.WithdrawalID.String()))
 		return nil
 	}
 	return s.emitNotification(ctx, p.WithdrawalID, contracts.NotificationEvent{

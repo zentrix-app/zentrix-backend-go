@@ -1,3 +1,4 @@
+# Start it with `scripts/deploy.sh observability`: ${...} below comes from --env-file, not from the env_file of a service.
 name: zentrix-observability
 
 x-logging: &default-logging
@@ -148,7 +149,7 @@ services:
         required: false
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-changeme}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set it in monitoring/.env.observability}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"

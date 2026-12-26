@@ -183,7 +183,7 @@ jobs:
           port: ${{ secrets.PROD_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
           username: ${{ secrets.PROD_VPS_SSH_USER || secrets.VPS_SSH_USER || 'dev' }}
           key: ${{ secrets.PROD_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
-          source: "docker-compose.yml,scripts/deploy.sh,scripts/postgres/init-databases.sh,infra/nginx/nginx.conf,monitoring/prometheus/prometheus.yml,monitoring/prometheus/production-alerts.yml,monitoring/prometheus/host-alerts.yml,monitoring/prometheus/infra-alerts.yml,monitoring/prometheus/alertmanager.yml,monitoring/prometheus/alertmanager.telegram.yml"
+          source: "docker-compose.yml,scripts/deploy.sh,scripts/postgres/init-databases.sh,infra/nginx/nginx.conf,monitoring/prometheus/prometheus.yml,monitoring/prometheus/production-alerts.yml,monitoring/prometheus/host-alerts.yml,monitoring/prometheus/infra-alerts.yml,monitoring/prometheus/alertmanager.yml,monitoring/prometheus/alertmanager.telegram.yml,monitoring/prometheus/alertmanager.discord.yml,monitoring/scripts/daily-ops-summary.py,monitoring/scripts/daily-telegram-summary.py,monitoring/docker-compose.observability.yml,monitoring/alloy,monitoring/blackbox,monitoring/loki,monitoring/grafana"
           target: ${{ env.DEPLOY_PATH }}
 
       - name: Prepare Production .env Payload

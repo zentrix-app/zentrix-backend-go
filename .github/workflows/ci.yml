@@ -83,6 +83,9 @@ jobs:
       - name: Run Gohawk Static Analysis (Concurrency & Resources)
         run: make hawk
 
+      - name: Check Prometheus & Alertmanager Config
+        run: make monitoring-check
+
   unit-tests:
     name: Unit & Contract Tests
     if: github.head_ref != 'dev'

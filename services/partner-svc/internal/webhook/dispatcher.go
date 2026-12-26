@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/partner-svc/internal/repository"
 )
 
@@ -35,6 +37,9 @@ type Dispatcher struct {
 	log    logger.Logger
 	client *http.Client
 
+	attempts *prometheus.CounterVec
+	duration *prometheus.HistogramVec
+
 	mu   sync.Mutex
 	busy map[uuid.UUID]int
 	jobs int
@@ -51,13 +56,49 @@ func NewDispatcher(repo *repository.Repository, allowPrivate bool, log logger.Lo
 		wake: make(chan struct{}, 1), stop: make(chan struct{})}
 }
 
+// WithMetrics counts the attempts and times the receivers; without it nothing is measured.
+func (d *Dispatcher) WithMetrics(m *telemetry.Metrics) *Dispatcher {
+	if m == nil {
+		return d
+	}
+	d.attempts = m.GetOrCreateCounterVec(prometheus.CounterOpts{
+		Name: "zentrix_partner_webhook_attempts_total",
+		Help: "Webhook attempts by result (delivered, retry, given_up), without test events.",
+	}, []string{"result"})
+	d.duration = m.GetOrCreateHistogramVec(prometheus.HistogramOpts{
+		Name:    "zentrix_partner_webhook_duration_seconds",
+		Help:    "How long webhook receivers take to answer, without test events.",
+		Buckets: telemetry.DurationBuckets,
+	}, []string{"result"})
+	for _, result := range attemptResults {
+		d.attempts.WithLabelValues(result)
+	}
+	return d
+}
+
+// attemptResults names the status an attempt leaves its delivery in.
+var attemptResults = map[string]string{
+	repository.DeliveryDelivered: "delivered", repository.DeliveryPending: "retry", repository.DeliveryFailed: "given_up",
+}
+
+func (d *Dispatcher) observe(res repository.Result) {
+	if d.attempts == nil {
+		return
+	}
+	result := attemptResults[res.Status]
+	d.attempts.WithLabelValues(result).Inc()
+	if res.LatencyMS != nil {
+		d.duration.WithLabelValues(result).Observe(float64(*res.LatencyMS) / 1000)
+	}
+}
+
 // HandleEvent is the bus handler: an error makes the outbox publish the event again, which is safe because
 // deliveries are unique per endpoint and event id.
 func (d *Dispatcher) HandleEvent(ctx context.Context, _ string, payload []byte) error {
 	var ev contracts.PartnerEvent
 	if err := json.Unmarshal(payload, &ev); err != nil || ev.ID == uuid.Nil || ev.TenantID == uuid.Nil || ev.Type == "" {
 		// Publishing it again cannot fix it.
-		d.log.Error("partner event dropped: malformed payload", logger.Int("bytes", len(payload)))
+		d.log.WithContext(ctx).Error("partner event dropped: malformed payload", logger.Int("bytes", len(payload)))
 		return nil
 	}
 	if err := d.repo.Enqueue(ctx, ev, payload); err != nil {
@@ -127,7 +168,7 @@ func (d *Dispatcher) dispatchNext(ctx context.Context) bool {
 	}
 	j, err := d.repo.Claim(ctx, claimLease, full)
 	if err != nil {
-		d.log.Error("claim webhook delivery failed", logger.Error(err))
+		d.log.WithContext(ctx).Error("claim webhook delivery failed", logger.Error(err))
 		return false
 	}
 	if j == nil {
@@ -172,7 +213,7 @@ func (d *Dispatcher) track(endpoint uuid.UUID, delta int) {
 func (d *Dispatcher) attempt(ctx context.Context, j *repository.Job, final bool) {
 	var res repository.Result
 	if secret, err := d.repo.Secret(j); err != nil {
-		d.log.Error("webhook signing secret cannot be read", logger.String("endpoint_id", j.EndpointID.String()), logger.Error(err))
+		d.log.WithContext(ctx).Error("webhook signing secret cannot be read", logger.String("endpoint_id", j.EndpointID.String()), logger.Error(err))
 		res = failed("Không đọc được khóa ký của webhook")
 	} else {
 		res = send(ctx, d.client, j, secret)
@@ -180,11 +221,14 @@ func (d *Dispatcher) attempt(ctx context.Context, j *repository.Job, final bool)
 	if res.Status == repository.DeliveryFailed && !final && j.Attempt <= len(retryDelays) {
 		res.Status, res.RetryIn = repository.DeliveryPending, retryDelays[j.Attempt-1]
 	}
+	if !final { // only test events are final from the start
+		d.observe(res)
+	}
 	// The result must be stored even when shutdown began during the call.
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
 	if err := d.repo.Finish(rctx, j, res); err != nil {
-		d.log.Error("webhook result not recorded, it will be sent again", logger.String("delivery_id", j.ID.String()), logger.Error(err))
+		d.log.WithContext(ctx).Error("webhook result not recorded, it will be sent again", logger.String("delivery_id", j.ID.String()), logger.Error(err))
 	}
 }
 

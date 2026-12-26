@@ -212,6 +212,8 @@ Hạ tầng tích hợp sẵn bộ quy tắc cảnh báo tại `monitoring/prome
 - **Tỷ lệ lỗi 5xx (`ServiceHighErrorRate`)**: Cảnh báo khi tỷ lệ lỗi HTTP 5xx vượt 5% trong 10 phút.
 - **Độ trễ phản hồi P99 (`ServiceHighLatencyP99`)**: Cảnh báo khi 99% request có độ trễ vượt ngưỡng 1.0 giây.
 - **Tắc nghẽn Outbox (`OutboxBacklogHigh` & `OutboxOldestMessageStale`)**: Cảnh báo khi còn trên 1,000 bản ghi pending hoặc bản ghi cũ nhất chưa dispatch quá 5 phút.
+- **Payout kẹt (`PayoutStuckPendingHigh`)**: Cảnh báo khi có payout chưa hoàn tất sau hơn 10 phút kể từ lúc phát sóng.
+- **Giám sát bị mù (`InvariantChecksStale`, `OutboxStatsStale`, `MonitoringTargetDown`)**: Cảnh báo khi phép đối soát, số liệu outbox hoặc exporter ngừng cập nhật.
 - **Rò rỉ tài nguyên (`GoroutineLeakSuspected` & `ServiceMemoryHigh`)**: Cảnh báo khi goroutines > 5,000 hoặc RSS memory > 1 GiB.
 - **Bảo toàn dữ liệu (`NegativeWalletBalanceDetected`)**: Cảnh báo critical ngay lập tức nếu phát hiện tài khoản có số dư âm trái quy tắc.
 
@@ -282,7 +284,7 @@ make test-e2e-full         # E2E full flow test
 make lint                  # Chạy go vet cho toàn bộ workspace
 make hawk                  # Phân tích tĩnh Gohawk (goroutine leaks, resource leaks, lockorder)
 make lint-all              # Chạy cả make lint và make hawk
-make swagger               # Cập nhật tài liệu Swagger cho cả 4 services
+make swagger               # Cập nhật tài liệu Swagger cho cả 8 services
 ```
 
 ##### 💡 Gohawk Cheatsheet cho Developer

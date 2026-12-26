@@ -14,6 +14,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 )
 
@@ -164,5 +165,39 @@ func TestGenerateRequestID_ProducesValidUUIDv7(t *testing.T) {
 	}
 	if parsed.Version() != 7 {
 		t.Fatalf("GenerateRequestID() version = %d, want 7", parsed.Version())
+	}
+}
+
+func TestLogger_ProbesAreLoggedOnlyWhenTheyFail(t *testing.T) {
+	e, logs := newObservedApp()
+	status := http.StatusOK
+	e.GET("/health", func(c echo.Context) error { return c.NoContent(status) })
+	e.GET("/health/:id", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+	get := func(path string) {
+		e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	}
+
+	get("/health")
+	if logs.Len() != 0 {
+		t.Fatalf("a passing probe was logged: %v", logs.All())
+	}
+	get("/health/1")
+	status = http.StatusServiceUnavailable
+	get("/health")
+	if got := statusLogged(logs, "HTTP Request"); len(got) != 2 || got[0] != 200 || got[1] != 503 {
+		t.Fatalf("logged statuses = %v, want the similar route and the failing probe", got)
+	}
+}
+
+func TestErrorLogger_OnlyServerErrorsAreErrors(t *testing.T) {
+	e, logs := newObservedApp()
+	e.GET("/bad", func(c echo.Context) error { return echo.NewHTTPError(http.StatusBadRequest, "bad cursor") })
+	e.GET("/boom", func(c echo.Context) error { return errors.New("db exploded") })
+	for path, want := range map[string]zapcore.Level{"/bad": zap.InfoLevel, "/unknown": zap.InfoLevel, "/boom": zap.ErrorLevel} {
+		logs.TakeAll()
+		e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+		if got := logs.FilterMessage("HTTP Error").All(); len(got) != 1 || got[0].Level != want {
+			t.Errorf("%s: %v, want one line at %s", path, got, want)
+		}
 	}
 }

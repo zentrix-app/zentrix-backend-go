@@ -12,6 +12,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/ai-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/ai-svc/internal/narrator"
 )
@@ -27,8 +28,9 @@ var _ app.Module = (*Module)(nil)
 type Option func(*options)
 
 type options struct {
-	db     database.DBTX
-	logger logger.Logger
+	db      database.DBTX
+	logger  logger.Logger
+	metrics *telemetry.Metrics
 }
 
 // WithDatabase injects the shared pool; the module only runs SELECTs on it.
@@ -38,6 +40,11 @@ func WithDatabase(db database.DBTX) Option {
 
 func WithLogger(log logger.Logger) Option {
 	return func(o *options) { o.logger = log }
+}
+
+// WithMetrics shares the metrics registry of the server; without it nothing is counted.
+func WithMetrics(m *telemetry.Metrics) Option {
+	return func(o *options) { o.metrics = m }
 }
 
 func New(opts ...Option) (*Module, error) {
@@ -58,7 +65,7 @@ func New(opts ...Option) (*Module, error) {
 	var n http.Narrator
 	if key := config.Get("ANTHROPIC_API_KEY", ""); key != "" {
 		model := config.Get("AI_CASHFLOW_MODEL", narrator.DefaultModel)
-		n = narrator.New(key, model, "", config.GetDuration("AI_CASHFLOW_TIMEOUT", narrator.DefaultTimeout))
+		n = narrator.New(key, model, "", config.GetDuration("AI_CASHFLOW_TIMEOUT", narrator.DefaultTimeout)).WithMetrics(o.metrics)
 		o.logger.Info("ai: answers are phrased by Claude", logger.String("model", model))
 	} else {
 		o.logger.Info("ai: ANTHROPIC_API_KEY is empty, answers are rule-based")

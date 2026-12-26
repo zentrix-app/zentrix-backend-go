@@ -44,7 +44,7 @@ func (w *Poller) Start(ctx context.Context) {
 		ctx = running
 	}
 	w.wg.Add(1)
-	w.logger.Info(w.name+" started", logger.Duration(w.interval))
+	w.logger.WithContext(ctx).Info(w.name+" started", logger.Duration(w.interval))
 	go func() {
 		defer w.wg.Done()
 		ticker := time.NewTicker(w.interval)
@@ -52,7 +52,7 @@ func (w *Poller) Start(ctx context.Context) {
 		for {
 			select {
 			case <-running.Done():
-				w.logger.Info(w.name + " stopped")
+				w.logger.WithContext(ctx).Info(w.name + " stopped")
 				return
 			case <-ticker.C:
 				w.poll(ctx)

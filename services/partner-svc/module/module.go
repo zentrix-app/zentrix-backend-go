@@ -15,6 +15,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/partner-svc/internal/http"
 	"github.com/zentrix-app/zentrix-backend-go/services/partner-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/partner-svc/internal/webhook"
@@ -36,9 +37,10 @@ var _ app.Module = (*Module)(nil)
 type Option func(*options)
 
 type options struct {
-	db     *pgxpool.Pool
-	sub    messaging.Subscriber
-	logger logger.Logger
+	db      *pgxpool.Pool
+	sub     messaging.Subscriber
+	logger  logger.Logger
+	metrics *telemetry.Metrics
 }
 
 func WithDatabase(db *pgxpool.Pool) Option { return func(o *options) { o.db = db } }
@@ -47,6 +49,9 @@ func WithDatabase(db *pgxpool.Pool) Option { return func(o *options) { o.db = db
 func WithSubscriber(sub messaging.Subscriber) Option { return func(o *options) { o.sub = sub } }
 
 func WithLogger(log logger.Logger) Option { return func(o *options) { o.logger = log } }
+
+// WithMetrics shares the metrics registry of the server; without it nothing is counted.
+func WithMetrics(m *telemetry.Metrics) Option { return func(o *options) { o.metrics = m } }
 
 func New(opts ...Option) (*Module, error) {
 	var o options
@@ -71,7 +76,7 @@ func New(opts ...Option) (*Module, error) {
 	env := config.Get("APP_ENV", "production")
 	allowPrivate := strings.EqualFold(env, "local") || strings.EqualFold(env, "development")
 	repo := repository.New(o.db, cipher)
-	hooks := webhook.NewDispatcher(repo, allowPrivate, o.logger)
+	hooks := webhook.NewDispatcher(repo, allowPrivate, o.logger).WithMetrics(o.metrics)
 	return &Module{db: o.db, handler: http.NewHandler(repo, hooks, allowPrivate, o.logger), hooks: hooks, sub: o.sub, jwtManager: jwtManager}, nil
 }
 

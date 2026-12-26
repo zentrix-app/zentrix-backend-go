@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="919" height="722" viewBox="0 0 919 722" role="img">
+<title>Luồng yêu cầu hỗ trợ</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="918" height="721" rx="8"/>
+<text class="t" x="24" y="32">Luồng yêu cầu hỗ trợ</text>
+<rect class="frame" x="12" y="434" width="895" height="236" rx="6"/>
+<path class="life" d="M79 88V688"/><rect class="head" x="24" y="56" width="110" height="32" rx="6"/><text class="a" x="79" y="77">Member</text>
+<path class="life" d="M349 88V688"/><rect class="head" x="279" y="56" width="140" height="32" rx="6"/><text class="a" x="349" y="77">compliance-svc</text>
+<path class="life" d="M675 88V688"/><rect class="head" x="620" y="56" width="110" height="32" rx="6"/><text class="a" x="675" y="77">Admin</text>
+<path class="life" d="M824 88V688"/><rect class="head" x="753" y="56" width="141" height="32" rx="6"/><text class="a" x="824" y="77">notification-svc</text>
+<text class="m" x="214" y="122">POST /support/tickets</text><path class="call" marker-end="url(#call)" d="M79 130H347"/>
+<rect class="note" x="356" y="152" width="207" height="26" rx="4"/><text class="m" x="459" y="169">Đã có 5 yêu cầu OPEN: 409</text>
+<text class="m" x="214" y="204">201 OPEN</text><path class="reply" marker-end="url(#reply)" d="M349 212H81"/>
+<text class="m" x="512" y="244">GET /admin/support/tickets</text><path class="call" marker-end="url(#call)" d="M675 252H351"/>
+<text class="m" x="512" y="284">POST /admin/support/tickets/{id}/messages</text><path class="call" marker-end="url(#call)" d="M675 292H351"/>
+<path class="call" marker-end="url(#call)" d="M349 318h26v18h-24"/><text x="385" y="331">Lưu câu trả lời, chuyển sang ANSWERED</text>
+<text class="m" x="586" y="364">outbox: SUPPORT_REPLY</text><path class="event" marker-end="url(#event)" d="M349 372H822"/>
+<text class="m" x="451" y="404">Thông báo trong hộp thư và email</text><path class="event" marker-end="url(#event)" d="M824 412H81"/>
+<text class="g" x="24" y="452">Member hỏi thêm</text>
+<text class="m" x="214" y="482">POST /support/tickets/{id}/messages</text><path class="call" marker-end="url(#call)" d="M79 490H347"/>
+<path class="call" marker-end="url(#call)" d="M349 516h26v18h-24"/><text x="385" y="529">ANSWERED → OPEN</text>
+<path class="frame" d="M12 552H907"/><text class="g" x="24" y="570">Member hoặc Admin đóng yêu cầu</text>
+<text class="m" x="214" y="600">POST /support/tickets/{id}/close</text><path class="call" marker-end="url(#call)" d="M79 608H347"/>
+<path class="call" marker-end="url(#call)" d="M349 634h26v18h-24"/><text x="385" y="647">Chuyển sang CLOSED, không mở lại được</text>
+<path class="call" d="M24 702h28"/><text x="58" y="706">gọi trực tiếp</text>
+<path class="event" d="M157 702h28"/><text x="191" y="706">bất đồng bộ</text>
+<path class="reply" d="M289 702h28"/><text x="323" y="706">trả lời</text>
+</svg>

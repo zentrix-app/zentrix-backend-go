@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,11 +41,18 @@ func TestPG_ListTradesFilters(t *testing.T) {
 	newTenant := func() uuid.UUID {
 		return insert(`INSERT INTO tenants (code, name) VALUES ($1, 'pg')`, uuid.NewString())
 	}
+	// Letters only: a digit in an email could match a searched account number.
+	noDigits := func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r - '0' + 'g'
+		}
+		return r
+	}
 	linked := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
 	member := func(tenant uuid.UUID, name, email, role string, parent *uuid.UUID) uuid.UUID {
 		t.Helper()
 		var user int64
-		if err := tx.QueryRow(ctx, `INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id`, name, email+uuid.NewString()+"@pg.test").Scan(&user); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id`, name, email+strings.Map(noDigits, uuid.NewString())+"@pg.test").Scan(&user); err != nil {
 			t.Fatal(err)
 		}
 		return insert(`INSERT INTO tenant_users (tenant_id, user_id, external_user_uuid, role, parent_tenant_user_id, linked_at)

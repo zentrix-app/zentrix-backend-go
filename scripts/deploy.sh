@@ -93,7 +93,8 @@ validate_prod_env() {
             errors+=("EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER is required in production")
         fi
         local has_webhook=false
-        if [[ -n "${ALERT_DISCORD_WEBHOOK_URL:-}" || -n "${ALERT_WEBHOOK_URL:-}" ]]; then
+        # ALERT_WEBHOOK_URL does not count: Alertmanager has no receiver for it and would drop every alert.
+        if [[ -n "${ALERT_DISCORD_WEBHOOK_URL:-}" ]]; then
             has_webhook=true
         fi
         local has_telegram=false
@@ -105,8 +106,11 @@ validate_prod_env() {
             fi
         fi
         if [[ "${has_webhook}" == "false" && "${has_telegram}" == "false" ]]; then
-            errors+=("At least one alert channel is required in production (ALERT_DISCORD_WEBHOOK_URL, ALERT_WEBHOOK_URL, or TELEGRAM_BOT_TOKEN + TELEGRAM_ADMIN_CHAT_ID)")
+            errors+=("Alertmanager needs an alert channel in production (ALERT_DISCORD_WEBHOOK_URL, or TELEGRAM_BOT_TOKEN + TELEGRAM_ADMIN_CHAT_ID)")
         fi
+    fi
+    if [[ -z "${ALERT_DEADMAN_URL:-}" ]]; then
+        log_warn "ALERT_DEADMAN_URL is not set: nobody is told when this host or Alertmanager itself goes down."
     fi
     if [[ -z "${TENANT_ID:-}" || -z "${BROKER_CODE:-}" ]]; then
         errors+=("TENANT_ID and BROKER_CODE must be set for production tenant bootstrap")
@@ -403,6 +407,65 @@ has_stale_mounts() {
     return 1
 }
 
+OBSERVABILITY_ENV="monitoring/.env.observability"
+
+# -p: the COMPOSE_PROJECT_NAME exported above would override the name in the file and start over with empty volumes.
+observability_compose() {
+    docker compose -p zentrix-observability --env-file "${OBSERVABILITY_ENV}" -f monitoring/docker-compose.observability.yml "$@"
+}
+
+container_network() {
+    docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$1" 2>/dev/null | head -n1
+}
+
+# Starts or updates Grafana, Loki, Alloy and the host exporters. Returns 1 when something needs attention.
+deploy_observability() {
+    if [[ ! -f "${OBSERVABILITY_ENV}" ]]; then
+        log_warn "${OBSERVABILITY_ENV} not found: observability stack skipped, see monitoring/README.md."
+        return 1
+    fi
+    # The stack must join the networks its targets really use, whatever their compose project is called.
+    local prod_net staging_net
+    prod_net="$(container_network zentrix-prometheus)"
+    staging_net="$(container_network zentrix-server-staging)"
+    [[ -z "${prod_net}" ]] || export PROD_DOCKER_NETWORK="${prod_net}"
+    [[ -z "${staging_net}" ]] || export STAGING_DOCKER_NETWORK="${staging_net}"
+
+    log_info "Updating the observability stack..."
+    observability_compose up -d --remove-orphans || return 1
+    local service
+    for service in blackbox-exporter loki alloy; do
+        if has_stale_mounts "zentrix-${service}"; then
+            log_info "Configuration of ${service} changed; restarting it..."
+            observability_compose restart "${service}" || return 1
+        fi
+    done
+    # Its directories are always current, but data sources are only read at startup.
+    observability_compose restart grafana || return 1
+
+    # Only restarts during this pause count: a container may have restarted once long ago.
+    local failed=0 id name state restarts
+    local -A restarts_before=()
+    for id in $(observability_compose ps -aq); do
+        restarts_before["${id}"]="$(docker inspect --format '{{.RestartCount}}' "${id}")"
+    done
+    sleep "${OBSERVABILITY_SETTLE_SECONDS:-10}"
+    for id in "${!restarts_before[@]}"; do
+        read -r name state restarts < <(docker inspect --format '{{.Name}} {{.State.Status}} {{.RestartCount}}' "${id}")
+        if [[ "${state}" != "running" || "${restarts}" != "${restarts_before[${id}]}" ]]; then
+            log_warn "${name#/} is not stable (${state}); check: docker logs ${name#/}"
+            failed=1
+        fi
+    done
+    # GRAFANA_ADMIN_PASSWORD only applies to a new volume, so an old one may still have the former default.
+    if docker exec zentrix-grafana curl -sf -m 5 -u admin:changeme http://127.0.0.1:3000/api/org >/dev/null 2>&1; then
+        log_warn "Grafana still accepts the default password 'changeme'. Reset it now, see monitoring/README.md."
+        failed=1
+    fi
+    [[ "${failed}" -eq 0 ]] || return 1
+    log_succ "Observability stack is up to date."
+}
+
 cmd_deploy() {
     local tag="${1:-}"
     if [[ -z "${tag}" ]]; then
@@ -552,6 +615,7 @@ cmd_deploy() {
         log_info "Alertmanager configuration changed; restarting Alertmanager..."
         docker compose restart alertmanager || log_warn "Alertmanager restart failed."
     fi
+    deploy_observability || log_warn "Observability stack needs attention; the deployment itself goes on."
 
     # 8. Persist deploy state
     PREVIOUS_SLOT="${old_slot}"
@@ -596,12 +660,15 @@ case "${1:-}" in
     status)
         cmd_status
         ;;
+    observability)
+        deploy_observability
+        ;;
     backup)
         load_env_file
         backup_database "scheduled"
         ;;
     *)
-        echo "Usage: $0 {deploy <TAG> | rollback | status | backup}"
+        echo "Usage: $0 {deploy <TAG> | rollback | status | observability | backup}"
         exit 1
         ;;
 esac

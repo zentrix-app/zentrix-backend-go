@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1065" height="734" viewBox="0 0 1065 734" role="img">
+<title>Luồng đối soát và kiểm tra khả năng chi trả</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="1064" height="733" rx="8"/>
+<text class="t" x="24" y="32">Luồng đối soát và kiểm tra khả năng chi trả</text>
+<rect class="frame" x="12" y="112" width="1041" height="238" rx="6"/>
+<rect class="frame" x="12" y="364" width="1041" height="318" rx="6"/>
+<path class="life" d="M79 88V700"/><rect class="head" x="24" y="56" width="110" height="32" rx="6"/><text class="a" x="79" y="77">Admin</text>
+<path class="life" d="M367 88V700"/><rect class="head" x="312" y="56" width="110" height="32" rx="6"/><text class="a" x="367" y="77">admin-svc</text>
+<path class="life" d="M687 88V700"/><rect class="head" x="630" y="56" width="114" height="32" rx="6"/><text class="a" x="687" y="77">PostgreSQL</text>
+<path class="life" d="M823 88V700"/><rect class="head" x="768" y="56" width="110" height="32" rx="6"/><text class="a" x="823" y="77">payout-svc</text>
+<path class="life" d="M985 88V700"/><rect class="head" x="929" y="56" width="111" height="32" rx="6"/><text class="a" x="985" y="77">Vault (BSC)</text>
+<text class="g" x="24" y="130">Đối soát sao kê một ngày UTC</text>
+<text class="m" x="223" y="160">GET /admin/reconciliation</text><path class="call" marker-end="url(#call)" d="M79 168H365"/>
+<text class="m" x="527" y="200">Đọc các dòng sao kê sàn gửi</text><path class="call" marker-end="url(#call)" d="M367 208H685"/>
+<text class="m" x="527" y="240">Đọc transactions PROCESSED cùng mã, loại</text><path class="call" marker-end="url(#call)" d="M367 248H685"/>
+<path class="call" marker-end="url(#call)" d="M367 274h26v18h-24"/><text x="403" y="287">So rebate_usd đã ghi với số trong sao kê</text>
+<text class="m" x="223" y="320">missing, mismatched, not_in_statement</text><path class="reply" marker-end="url(#reply)" d="M367 328H81"/>
+<text class="g" x="24" y="382">Khả năng chi trả (SUPER_ADMIN)</text>
+<text class="m" x="223" y="412">GET /admin/solvency</text><path class="call" marker-end="url(#call)" d="M79 420H365"/>
+<text class="m" x="595" y="452">Hỏi số USDT chi được, chờ tối đa 5 giây</text><path class="call" marker-end="url(#call)" d="M367 460H821"/>
+<text class="m" x="904" y="492">availableToAllocate()</text><path class="call" marker-end="url(#call)" d="M823 500H983"/>
+<text class="m" x="595" y="532">vault_usdt, lỗi thì để null</text><path class="reply" marker-end="url(#reply)" d="M823 540H369"/>
+<text class="m" x="527" y="572">Cộng số dư ví và tiền sàn còn nợ</text><path class="call" marker-end="url(#call)" d="M367 580H685"/>
+<path class="call" marker-end="url(#call)" d="M367 606h26v18h-24"/><text x="403" y="619">payable = khả dụng dương + đang xử lý</text>
+<text class="m" x="223" y="652">covered = vault_usdt ≥ payable_usd</text><path class="reply" marker-end="url(#reply)" d="M367 660H81"/>
+<path class="call" d="M24 714h28"/><text x="58" y="718">gọi trực tiếp</text>
+<path class="reply" d="M157 714h28"/><text x="191" y="718">trả lời</text>
+</svg>

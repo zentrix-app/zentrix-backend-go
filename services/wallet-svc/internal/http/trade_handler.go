@@ -36,16 +36,16 @@ func NewTradeHandler(log logger.Logger, affiliateSvc service.AffiliateService) *
 }
 
 // IngestTrade godoc
-// @Summary Ingest Trade Settlement (Admin / Broker)
-// @Description Ingests a closed trade to calculate and distribute multi-tier affiliate rebates.
+// @Summary Ingest Trade Settlement (SUPER_ADMIN)
+// @Description Ingests a closed trade to calculate and distribute multi-tier affiliate rebates. The commission stays in the held balance until the broker pays the settlement. Leave tenant_user_id empty for an account without a member: the F0 then keeps 100%. Sending the same trade again returns it without paying twice.
 // @Tags Trades
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.IngestTradeRequest true "Trade Ingestion Payload"
-// @Success 200 {object} response.ResponseModel "Trade processed"
-// @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 403 {object} response.ResponseModel "Super admin only"
+// @Success 200 {object} response.ResponseModel{data=object{transaction=entity.Transaction,commissions=[]entity.CommissionTransaction}} "Trade processed"
+// @Failure 400 {object} response.ResponseModel "Invalid field or currency, an account of another tenant or member, or the tenant has no F0"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
 // @Failure 409 {object} response.ResponseModel "The id already belongs to a different transaction"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /trades/ingest [post]
@@ -118,16 +118,16 @@ func (h *TradeHandler) IngestTrade(ctx echo.Context) error {
 }
 
 // IngestClawback godoc
-// @Summary Clawback Trade Commission (Admin / Broker)
-// @Description Recalls commission previously distributed for an aborted/cancelled trade.
+// @Summary Clawback Trade Commission (SUPER_ADMIN)
+// @Description Recalls commission previously distributed for an aborted/cancelled trade, at the rates of that trade. It is taken from the held balance, or from the available balance (which may go negative) once the commission was released. close_time is optional and not stored. Sending the same recall again returns it without deducting twice.
 // @Tags Trades
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.ClawbackTradeRequest true "Clawback Payload"
-// @Success 200 {object} response.ResponseModel "Clawback processed"
-// @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 403 {object} response.ResponseModel "Super admin only"
+// @Success 200 {object} response.ResponseModel{data=object{transaction=entity.Transaction,commissions=[]entity.CommissionTransaction}} "Clawback processed"
+// @Failure 400 {object} response.ResponseModel "Invalid field, original trade not received, another currency, or more than is left on the trade"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
 // @Failure 409 {object} response.ResponseModel "The id already belongs to a different transaction"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /trades/clawback [post]
@@ -185,7 +185,7 @@ func (h *TradeHandler) IngestClawback(ctx echo.Context) error {
 // applyRecalls runs after the trade committed: on an error the recalls stay OPEN for an admin, and the trade stands.
 func applyRecalls(ctx echo.Context, log logger.Logger, failures *service.IngestFailureService, tenantID uuid.UUID, ticket string) {
 	if err := failures.ApplyRecalls(ctx.Request().Context(), tenantID, ticket); err != nil && log != nil {
-		log.Error("recorded recalls not applied", logger.Error(err), logger.String("ticket", ticket))
+		log.WithContext(ctx.Request().Context()).Error("recorded recalls not applied", logger.Error(err), logger.String("ticket", ticket))
 	}
 }
 

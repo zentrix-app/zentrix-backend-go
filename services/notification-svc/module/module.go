@@ -18,6 +18,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/useraccess"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/config"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/http"
@@ -51,9 +52,10 @@ var _ app.Module = (*Module)(nil)
 type Option func(*options)
 
 type options struct {
-	sub    messaging.Subscriber
-	db     database.DBTX
-	logger logger.Logger
+	sub     messaging.Subscriber
+	db      database.DBTX
+	logger  logger.Logger
+	metrics *telemetry.Metrics
 }
 
 // WithSubscriber allows injecting a shared subscriber.
@@ -68,6 +70,11 @@ func WithDatabase(db database.DBTX) Option {
 	return func(o *options) {
 		o.db = db
 	}
+}
+
+// WithMetrics shares the metrics registry of the server; without it nothing is counted.
+func WithMetrics(m *telemetry.Metrics) Option {
+	return func(o *options) { o.metrics = m }
 }
 
 // WithLogger allows sharing an existing logger (e.g. in monoservice mode).
@@ -225,7 +232,7 @@ func New(opts ...Option) (*Module, error) {
 		notifSvc.SetRepository(repo)
 		if db, ok := opt.db.(repository.EmailDB); ok {
 			from := sender.Address{Name: cfg.Email.From.Name, Email: cfg.Email.From.Email}
-			emails = service.NewEmailCenter(repository.NewEmailRepository(db), emailSender, from, appLogger)
+			emails = service.NewEmailCenter(repository.NewEmailRepository(db), emailSender, from, appLogger).WithMetrics(opt.metrics)
 			notifSvc.SetEmailCenter(emails)
 		}
 		appLogger.Info("wired notification repository with database")

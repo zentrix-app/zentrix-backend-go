@@ -22,7 +22,7 @@ func NewSettlementHandler(svc *service.SettlementService) *SettlementHandler {
 }
 
 // CreateSettlement godoc
-// @Summary Create Broker Settlement (Super Admin)
+// @Summary Create Broker Settlement (SUPER_ADMIN)
 // @Description Takes every unsettled transaction of the tenant closed up to the end of cutoff_date (UTC).
 // @Tags Settlements
 // @Accept json
@@ -32,6 +32,7 @@ func NewSettlementHandler(svc *service.SettlementService) *SettlementHandler {
 // @Success 201 {object} response.ResponseModel{data=entity.Settlement} "Settlement created"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Failure 422 {object} response.ResponseModel "cutoff_not_past or nothing_to_settle"
 // @Router /settlements [post]
 func (h *SettlementHandler) CreateSettlement(ctx echo.Context) error {
@@ -59,7 +60,7 @@ func (h *SettlementHandler) CreateSettlement(ctx echo.Context) error {
 }
 
 // AddPayment godoc
-// @Summary Record Broker Payment (Super Admin)
+// @Summary Record Broker Payment (SUPER_ADMIN)
 // @Description The payment that completes the expected amount releases the held commission in the same transaction.
 // @Tags Settlements
 // @Accept json
@@ -68,9 +69,11 @@ func (h *SettlementHandler) CreateSettlement(ctx echo.Context) error {
 // @Param id path string true "Settlement UUID"
 // @Param request body dto.SettlementPaymentRequest true "Payment"
 // @Success 200 {object} response.ResponseModel{data=entity.Settlement} "Payment recorded"
-// @Failure 400 {object} response.ResponseModel "invalid_payment"
+// @Failure 400 {object} response.ResponseModel "Bad request, invalid_payment or invalid_note"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
 // @Failure 404 {object} response.ResponseModel "settlement_not_found"
 // @Failure 409 {object} response.ResponseModel "duplicate_reference or settlement_not_open"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Failure 422 {object} response.ResponseModel "payment_above_outstanding"
 // @Router /settlements/{id}/payments [post]
 func (h *SettlementHandler) AddPayment(ctx echo.Context) error {
@@ -100,16 +103,19 @@ func (h *SettlementHandler) AddPayment(ctx echo.Context) error {
 }
 
 // ReleaseSettlement godoc
-// @Summary Release Settlement (Super Admin)
-// @Description For a settlement whose expected amount fell to what was already paid because of clawbacks.
+// @Summary Release Settlement (SUPER_ADMIN)
+// @Description For a settlement covered without a further payment: clawbacks lowered the expected amount to what was already paid, or credit from earlier settlements covers it. No body, but Content-Type must be application/json.
 // @Tags Settlements
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Settlement UUID"
 // @Success 200 {object} response.ResponseModel{data=entity.Settlement} "Settlement released"
+// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
 // @Failure 404 {object} response.ResponseModel "settlement_not_found"
 // @Failure 409 {object} response.ResponseModel "settlement_underpaid or settlement_not_open"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /settlements/{id}/release [post]
 func (h *SettlementHandler) ReleaseSettlement(ctx echo.Context) error {
 	id, adminID, handled, err := adminTarget(ctx)
@@ -124,13 +130,15 @@ func (h *SettlementHandler) ReleaseSettlement(ctx echo.Context) error {
 }
 
 // DeleteSettlement godoc
-// @Summary Delete Settlement (Super Admin)
+// @Summary Delete Settlement (SUPER_ADMIN)
 // @Description Only an open settlement without payments; its transactions fall into the next one.
 // @Tags Settlements
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Settlement UUID"
 // @Success 200 {object} response.ResponseModel "Settlement deleted"
+// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
 // @Failure 404 {object} response.ResponseModel "settlement_not_found"
 // @Failure 409 {object} response.ResponseModel "settlement_has_payments or settlement_not_open"
 // @Router /settlements/{id} [delete]
