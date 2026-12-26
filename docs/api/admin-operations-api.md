@@ -60,10 +60,10 @@
 | HTTP | `code` |
 | :--- | :--- |
 | `400` | `invalid_reason`, `invalid_adjustment`, `invalid_idempotency_key` |
-| `403` | `own_withdrawal` (admin này đã tạo lệnh, hoặc đặt rút tự động sinh ra lệnh), `override_needs_super_admin` |
+| `403` | `own_withdrawal` (admin này đã tạo lệnh, hoặc đặt rút tự động sinh ra lệnh), `above_operator_limit` (xem mục 11), `override_needs_super_admin` |
 | `404` | `withdrawal_not_found` |
 | `409` | `withdrawal_state_changed`, `wallet_already_frozen`, `wallet_not_frozen`, `idempotency_key_conflict` |
-| `422` | `above_max_amount`, `withdrawals_disabled`, `member_suspended`, `wallet_frozen`, `negative_balance`, `balance_below_zero` |
+| `422` | `above_max_amount`, `withdrawals_disabled`, `member_suspended`, `wallet_frozen`, `negative_balance`, `balance_below_zero`, `kyc_required`, `payout_wallet_cooling_down` (hai mã sau: xem mục 11) |
 
 - **(mới)** Thành viên, user hoặc sàn không `ACTIVE`: không tạo được lệnh rút (kể cả tự động, kể cả admin tạo thay) và **không duyệt được** lệnh đang chờ (`422`). Vẫn từ chối được để hoàn tiền; mở khóa lại thì duyệt được.
 - Lệnh rút trả thêm `source` (`MANUAL`/`AUTO`), `approved_by`, `approved_at`. `approved_by`, `reviewed_by` và **(mới)** `requested_by_admin` (admin làm thay thành viên) chỉ trả cho admin.
@@ -97,7 +97,7 @@
 - Người dùng gọi `tree/...` không thấy `tree_path`, và không thấy ID tuyến trên của chính mình (`tree/me`, `tree/link`, node `viewer`). `parent_tenant_user_id` chỉ có ở node tuyến dưới. Admin vẫn thấy đủ.
 - **(mới)** Chi tiết lệnh: mọi số tiền là USD và `currency` luôn là `USD`, kể cả tài khoản cent.
 - **(mới)** Chi tiết lệnh và phân tích lấy tên sàn (`broker`) từ sàn của chính lệnh hoặc thành viên đó. Không còn trường `brokerUrl` vì hệ thống chưa lưu địa chỉ web của sàn.
-- Chi tiết lệnh: `clawback.amount` là **tổng** mọi lần thu hồi, `reference` và `at` theo lần gần nhất. **(mới)** Không có `reason`: lý do sàn gửi chưa được lưu, nên không hiển thị lý do nào.
+- Chi tiết lệnh: `clawback.amount` là **tổng** mọi lần thu hồi, `reference`, `reason` và `at` theo lần gần nhất. `reason` là mã lý do sàn gửi, rỗng với thu hồi có từ trước khi hệ thống lưu lý do.
 - **(mới)** `GET /wallet/analytics/overview`: số liệu là số thật, không tính được thì **bỏ trường**, không điền số mặc định. Trường có thể vắng: `metrics.totalVolumeChangePercent`, `metrics.actualProfitChangePercent`, `commission.changePct` (kỳ trước không dương), `topAgents[].r1Rate`, `split.r2Rate` (chưa có deal; `0` là deal 0% thật), `split.sampleTicket` (chưa có lệnh), `actions[].keepPct` (chỉ có ở `unlinked`), `actions[].linkedThisMonth` (chỉ có ở `invite`, có cả khi bằng `0`). `metrics.totalVolume` là khối lượng **30 ngày gần nhất**, cùng kỳ với phần trăm thay đổi. **(24/12)** `metrics.actualProfit` là hoa hồng trừ thu hồi trong **30 ngày gần nhất**, gồm cả phần Chờ đối soát, không còn là số dư khả dụng. `linkedThisMonth` đếm theo tháng giờ Việt Nam. Lỗi đọc dữ liệu trả `500`, không trả số `0`.
 - **(26/12)** `GET /wallet/analytics/overview`: khi người xem là F0, có thêm `network` tính trong **30 ngày gần nhất** của cả sàn. `traders` là số F2 đang hoạt động (gồm người chưa liên kết), `activeTraders` là số người trong đó có lệnh đóng trong kỳ, `clawbackAmount` là tổng rebate sàn thu hồi (USD, số dương, tính theo lúc nhận thu hồi). F1 và F2 không nhận trường này.
 - **(mới)** `GET /wallet/tree/:tenantId/:tenantUserId` khi người xem là F0 (hoặc admin được xem sàn, mở theo F0): mỗi F1 trong `downlines` có `branch_rebate` (rebate gộp của nhánh, gồm lệnh của chính F1, từ lúc gắn, đã trừ clawback) và `viewer_commission` (phần F0 đã nhận từ các lệnh đó); mỗi người trong `unlinked` có `viewer_commission`. F1 và F2 không bao giờ nhận hai trường này, kể cả dạng `null`. `splitRates`, `traderRate` bị bỏ trống khi lệnh không chia theo giao kèo.
@@ -151,21 +151,22 @@
 | Endpoint | Quyền | Ghi chú |
 | :--- | :--- | :--- |
 | `GET /admin/audit-logs` | T | Lọc `category`, `admin_id`, `tenant_id`, `from`, `to`; kèm `admin_email`, `admin_name`, `tenant_code`. Dòng không gắn sàn chỉ S thấy |
-| `GET /admin/plans` | admin | `{id, tier, name, description, monthly_price_usd, revenue_share_pct, limits, features, is_public, tenant_count}` |
+| `GET /admin/plans` | V | `{id, tier, name, description, monthly_price_usd, revenue_share_pct, limits, features, is_public, tenant_count}` |
 | `POST /admin/plans`, `PATCH /admin/plans/:id`, `DELETE /admin/plans/:id` | S | Xóa = lưu trữ; `409` khi còn sàn đang dùng |
-| `GET /admin/subscriptions` | T | `{tenant_id, tenant_code, plan_id, status, cycle, custom_price_usd, started_at, current_period_start, current_period_end, trial_ends_at}` |
+| `GET /admin/subscriptions` | V | `{tenant_id, tenant_code, plan_id, status, cycle, custom_price_usd, started_at, current_period_start, current_period_end, trial_ends_at}` |
 | `PUT /admin/subscriptions/:tenantId` | S | `{plan_id, cycle, custom_price_usd?, trial_ends_at?}`; đổi gói = đóng dòng cũ, mở dòng mới |
 | `DELETE /admin/subscriptions/:tenantId` | S | Hủy gói |
-| `GET /admin/usage?month=YYYY-MM` | T | Theo sàn: `members`, `trades`, `payouts`, `operators` đếm từ dữ liệu thật, kèm hạn mức của gói |
+| `GET /admin/usage?month=YYYY-MM` | V | Theo sàn: `members`, `trades`, `payouts`, `operators` đếm từ dữ liệu thật, kèm hạn mức của gói |
 | `GET /admin/billing/overview?months=12` | S | MRR theo tháng và chia sẻ doanh thu tính từ dữ liệu thật |
-| `GET /admin/invoices`, `GET /admin/invoices/:id` | T | Lọc `status`, `tenant_id`; `OVERDUE` suy ra từ `SENT` quá `due_at` |
-| `POST /admin/invoices/generate` | S | `{month}`; tạo hóa đơn `DRAFT` cho mọi gói `ACTIVE`/`PAST_DUE`, chạy lại không tạo trùng |
+| `GET /admin/invoices`, `GET /admin/invoices/:id` | V | Lọc `status`, `tenant_id`; `OVERDUE` suy ra từ `SENT` quá `due_at` |
+| `POST /admin/invoices/generate` | S | `{month}`; tạo hóa đơn `DRAFT` cho mọi sàn có thời gian trả phí trong tháng, gồm cả sàn đã hủy gói sau đó (xem 7.3); chạy lại không tạo trùng |
 | `POST /admin/invoices/:id/send`, `/void`, `/payments` | S | `send` đánh dấu đã phát hành và gửi email khi sàn có `billing_email`. `payments`: `{amount_usd, method, reference, note?, paid_at}`; đủ tiền → `PAID` |
 | `GET /admin/feature-flags` | T | `{key, name, description, enabled, overrides: [{tenant_id, enabled}], updated_by, updated_at}` |
 | `PATCH /admin/feature-flags/:key` | S | `{enabled}` |
 | `PUT` / `DELETE /admin/feature-flags/:key/overrides/:tenantId` | S | `{enabled}` |
 
-- Cờ tắt toàn cục thắng mọi ghi đè. Chỉ có cờ mà code thật sự kiểm tra: `withdrawals`, `auto_withdraw`, `statement_auto_pull`, `ai_cashflow`.
+- Cờ tắt toàn cục thắng mọi ghi đè. Chỉ có cờ mà code thật sự kiểm tra: `withdrawals`, `auto_withdraw`, `ai_cashflow`, `kyc_required` (mặc định tắt) và `statement_auto_pull` (do `zentrix-broker` đọc).
+- `TENANT` chỉ thấy gói công khai và gói sàn mình đang dùng. Với hóa đơn: chỉ thấy hóa đơn đã phát hành (chưa phát hành thì `404`), `recorded_by` là `null` và không có `revenue_share_check`.
 - Thu tiền chỉ ghi nhận thủ công; chưa nối cổng thanh toán.
 
 ### 7.1. Hình dạng dữ liệu
@@ -207,7 +208,7 @@ Mỗi sàn tối đa một hóa đơn (khác `VOID`) cho mỗi tháng. Chỉ t�
 - Mỗi dòng làm tròn tới cent (0,5 làm tròn ra xa 0). Tổng bằng 0 thì không tạo hóa đơn (`skipped`).
 - Dữ liệu về **sau** khi đã tạo hóa đơn (clawback hoặc sao kê trễ) không tự sửa hóa đơn. Muốn tính lại: `void` rồi `generate` (không được nếu đã thu tiền).
 - `GET /admin/invoices/:id` trả thêm `revenue_share_check`: `{billed_base_usd, current_base_usd, billed_amount_usd, current_amount_usd, mismatch}`. `billed_*` là tổng các dòng `REVENUE_SHARE` trên hóa đơn, `current_*` tính lại từ `transactions` hiện tại theo cùng công thức. `mismatch = true` nghĩa là có dữ liệu về sau khi tạo hóa đơn; hệ thống chỉ báo, không tự điều chỉnh.
-- `send`: chỉ từ `DRAFT`; `due_at` = lúc phát hành + 14 ngày. `void`: từ `DRAFT` hoặc `SENT` chưa thu đồng nào. Sai trạng thái: `409`.
+- `send`: chỉ từ `DRAFT`; `due_at` = lúc phát hành + 14 ngày. `void`: từ `DRAFT`, `SENT` hoặc `OVERDUE` chưa thu đồng nào. Sai trạng thái: `409`.
 - `payments`: chỉ cho hóa đơn `SENT`/`OVERDUE` (`409`), không vượt số còn thiếu (`422`), `reference` trùng trong cùng hóa đơn `409`, `paid_at` không ở tương lai. Tiền tối đa 2 số lẻ.
 
 ### 7.4. Mức dùng
@@ -220,13 +221,13 @@ Chỉ `SUPER_ADMIN`. Mọi thay đổi, gửi thử và gửi lại đều ghi n
 
 | Method | Path | Ghi chú |
 | --- | --- | --- |
-| GET | `/templates` | `LOGIN_CODE`, `WALLET_OTP`, `PAYOUT_RECEIPT`, `ADMIN_ALERT` |
+| GET | `/templates` | `LOGIN_CODE`, `WALLET_OTP`, `PAYOUT_RECEIPT`, `MEMBER_NOTICE`, `INVOICE_ISSUED`, `ADMIN_ALERT` |
 | PUT, DELETE | `/templates/:key/content` | `{subject, title, body, note}`; DELETE khôi phục mặc định |
-| PUT | `/templates/:key/enabled` | `{enabled}`; `409` với loại bắt buộc (chỉ tắt được `PAYOUT_RECEIPT`) |
+| PUT | `/templates/:key/enabled` | `{enabled}`; `409` với loại bắt buộc (chỉ tắt được `PAYOUT_RECEIPT` và `MEMBER_NOTICE`; thông báo bảo mật vẫn được gửi khi tắt `MEMBER_NOTICE`) |
 | POST | `/templates/:key/preview` | Trả `{subject, html, text}` với dữ liệu mẫu |
 | POST | `/templates/:key/test` | `{recipient, content}`; tối đa 20 lần gửi thử và gửi lại mỗi giờ (`429`) |
 | GET | `/logs` | Lọc `template`, `status`, `q`; giữ 90 ngày; mã luôn bị che |
-| POST | `/logs/:id/resend` | `409` với email có mã, email gửi thử |
+| POST | `/logs/:id/resend` | `409` với email có mã, email gửi thử, email do sàn gửi |
 | GET, PUT | `/settings` | `{from_name, from_email}`; để trống thì dùng mặc định của máy chủ |
 
 Broker gọi `GET /notifications/service/templates/LOGIN_CODE` và `POST /notifications/service/logs` bằng Bearer `EMAIL_SERVICE_TOKEN`; chưa đặt biến này thì cả hai trả `404`.
@@ -295,7 +296,7 @@ Nghiệp vụ: mục 4.6 của [`user-spec.md`](../business/user-spec.md).
 - Quản lý (S), prefix `/admin/partner/:tenantId`: `/keys`, `/webhooks`, `/deliveries`. Khóa API và khóa ký chỉ trả **một lần**.
 - Đối tác gọi `GET /partner/trades`, `/members`, `/commissions`, `/withdrawals` bằng `Authorization: Bearer zx_live_...`. Chỉ đọc, sàn lấy từ khóa, 120 request mỗi phút.
 - Webhook ký như webhook sàn gửi vào: `X-Zentrix-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body))`. Gửi lại sau 1 phút, 5 phút, 30 phút, 2 giờ, 12 giờ. `X-Zentrix-Event-Id` không đổi giữa các lần gửi, dùng để bỏ trùng.
-- Sự kiện: `trade.created`, `commission.settled`, `withdrawal.confirmed`, `member.linked`, `statement.processed`.
+- Sự kiện: `trade.created`, `commission.settled`, `withdrawal.confirmed`, `member.linked`. Đăng ký được cả `statement.processed` nhưng hiện chưa có code nào phát sự kiện này.
 
 ## 14. KYC, hỗ trợ và cảnh báo (24/12)
 
