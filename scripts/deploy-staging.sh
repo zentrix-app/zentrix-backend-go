@@ -41,6 +41,32 @@ cleanup_staging_images() {
         done
 }
 
+# The deploy job replaces nginx.staging.conf, and a single-file bind mount keeps the file it was started
+# with, so only a restart picks up the new one. It is tested in a separate container first.
+refresh_ingress() {
+    docker compose -f "${COMPOSE_FILE}" up -d --no-deps ingress-staging || return 1
+    if docker compose -f "${COMPOSE_FILE}" exec -T ingress-staging cat /etc/nginx/nginx.conf 2>/dev/null \
+        | cmp -s - infra/nginx/nginx.staging.conf; then
+        docker compose -f "${COMPOSE_FILE}" exec -T ingress-staging nginx -s reload
+        return
+    fi
+    log_info "nginx.staging.conf changed; testing it before restarting the ingress..."
+    if ! docker compose -f "${COMPOSE_FILE}" run --rm --no-deps -T ingress-staging nginx -t; then
+        log_error "The new nginx.staging.conf is invalid; the ingress keeps its current one."
+        return 1
+    fi
+    docker compose -f "${COMPOSE_FILE}" restart ingress-staging
+}
+
+wait_for_http() {
+    local url="$1"
+    for _ in {1..20}; do
+        curl -sf -m 3 "${url}" >/dev/null 2>&1 && return 0
+        sleep 0.5
+    done
+    return 1
+}
+
 cmd_status() {
     echo "=========================================================="
     echo " Zentrix Staging Deployment Status"
@@ -97,12 +123,11 @@ cmd_deploy() {
         exit 1
     fi
 
-    # 6. Ensure Staging Ingress is up and reloaded
+    # 6. Ensure Staging Ingress is up with the current configuration
     log_info "Ensuring Staging Nginx ingress is running..."
-    docker compose -f "${COMPOSE_FILE}" up -d --no-deps ingress-staging
-    docker compose -f "${COMPOSE_FILE}" exec -T ingress-staging nginx -s reload
+    refresh_ingress || exit 1
 
-    if ! curl -sf -m 3 "http://127.0.0.1:8001/health" >/dev/null 2>&1; then
+    if ! wait_for_http "http://127.0.0.1:8001/health"; then
         log_error "Staging ingress healthcheck failed on http://127.0.0.1:8001/health!"
         exit 1
     fi

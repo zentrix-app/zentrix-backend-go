@@ -202,6 +202,52 @@ ensure_prometheus_target() {
     fi
 }
 
+# The deploy job replaces config files instead of rewriting them. A single-file bind mount keeps the
+# file it was started with, so a reload reads the old content; only a restart picks up the new one.
+container_has_file() {
+    local service="$1" host_file="$2" container_file="$3"
+    docker compose exec -T "${service}" cat "${container_file}" 2>/dev/null | cmp -s - "${host_file}"
+}
+
+wait_for_http() {
+    local url="$1"
+    for _ in {1..20}; do
+        curl -sf -m 3 "${url}" >/dev/null 2>&1 && return 0
+        sleep 0.5
+    done
+    return 1
+}
+
+# A new nginx.conf is tested in a separate container first, so a broken file never stops the running one.
+refresh_ingress() {
+    docker compose up -d --no-deps ingress || return 1
+    if container_has_file ingress infra/nginx/nginx.conf /etc/nginx/nginx.conf; then
+        docker compose exec -T ingress nginx -s reload
+        return
+    fi
+    log_info "nginx.conf changed; testing it before restarting the ingress..."
+    if ! docker compose run --rm --no-deps -T ingress nginx -t; then
+        log_error "The new nginx.conf is invalid; the ingress keeps its current one."
+        return 1
+    fi
+    docker compose restart ingress
+}
+
+refresh_prometheus() {
+    local file
+    for file in prometheus.yml production-alerts.yml host-alerts.yml infra-alerts.yml; do
+        container_has_file prometheus "monitoring/prometheus/${file}" "/etc/prometheus/${file}" && continue
+        log_info "Prometheus ${file} changed; testing the configuration before restarting..."
+        if docker compose run --rm --no-deps -T --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml; then
+            docker compose restart prometheus || log_warn "Prometheus did not restart."
+        else
+            log_warn "The new Prometheus configuration is invalid; Prometheus keeps its current one."
+        fi
+        return
+    done
+    docker compose kill -s SIGHUP prometheus 2>/dev/null || true
+}
+
 TEXTFILE_DIR="monitoring/textfile_collector"
 
 send_ops_alert() {
@@ -476,10 +522,6 @@ cmd_deploy() {
     log_info "Switching Nginx Upstream to 'server-${target_slot}:8080'..."
     update_nginx_upstream "${target_slot}"
 
-    log_info "Ensuring Nginx ingress is running and reloading configuration..."
-    docker compose up -d --no-deps ingress
-    docker compose exec -T ingress nginx -s reload
-
     revert_upstream() {
         log_warn "Reverting Nginx upstream back to '${old_slot}'..."
         update_nginx_upstream "${old_slot}"
@@ -487,8 +529,15 @@ cmd_deploy() {
         docker compose stop "server-${target_slot}" || true
     }
 
-    if ! curl -sf -m 3 "http://127.0.0.1:${PORT_INGRESS}/health" >/dev/null 2>&1; then
-        log_error "Ingress healthcheck failed on http://127.0.0.1:${PORT_INGRESS}/health after reload!"
+    log_info "Ensuring Nginx ingress is running with the current configuration..."
+    if ! refresh_ingress; then
+        log_error "Could not apply the ingress configuration!"
+        revert_upstream
+        exit 1
+    fi
+
+    if ! wait_for_http "http://127.0.0.1:${PORT_INGRESS}/health"; then
+        log_error "Ingress healthcheck failed on http://127.0.0.1:${PORT_INGRESS}/health!"
         revert_upstream
         exit 1
     fi
@@ -516,7 +565,7 @@ cmd_deploy() {
     # 8. Update Prometheus active target & ensure monitoring stack is up/reloaded
     update_prometheus_target "${target_slot}"
     docker compose up -d --no-deps postgres-exporter redis-exporter prometheus alertmanager
-    docker compose kill -s SIGHUP prometheus 2>/dev/null || true
+    refresh_prometheus
 
     # 8. Persist deploy state
     PREVIOUS_SLOT="${old_slot}"
