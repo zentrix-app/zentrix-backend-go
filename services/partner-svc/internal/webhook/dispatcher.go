@@ -211,6 +211,7 @@ func (d *Dispatcher) track(endpoint uuid.UUID, delta int) {
 
 // attempt sends a claimed delivery once and records the result; final means no retry whatever happens.
 func (d *Dispatcher) attempt(ctx context.Context, j *repository.Job, final bool) {
+	ctx = logger.ContextWithRequestID(ctx, j.RequestID)
 	var res repository.Result
 	if secret, err := d.repo.Secret(j); err != nil {
 		d.log.WithContext(ctx).Error("webhook signing secret cannot be read", logger.String("endpoint_id", j.EndpointID.String()), logger.Error(err))
@@ -223,6 +224,11 @@ func (d *Dispatcher) attempt(ctx context.Context, j *repository.Job, final bool)
 	}
 	if !final { // only test events are final from the start
 		d.observe(res)
+	}
+	if res.Status != repository.DeliveryDelivered {
+		d.log.WithContext(ctx).Warn("webhook attempt failed", logger.String("delivery_id", j.ID.String()), logger.String("endpoint_id", j.EndpointID.String()),
+			logger.String("event_id", j.EventID.String()), logger.Int("attempt", j.Attempt), logger.Bool("will_retry", res.Status == repository.DeliveryPending),
+			logger.String("reason", res.Error))
 	}
 	// The result must be stored even when shutdown began during the call.
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
