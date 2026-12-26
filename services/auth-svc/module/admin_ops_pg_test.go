@@ -357,7 +357,8 @@ func TestPG_AdminCredentialsLifecycle(t *testing.T) {
 	}
 
 	p.want(401, login(pass, ""))
-	s1 := p.want(200, login(pass, totpNow(t, uri, 0)))
+	used := totpNow(t, uri, 0)
+	s1 := p.want(200, login(pass, used))
 	list := p.want(200, p.call("GET", "/admin/admins", super, nil))
 	if !strings.Contains(list.raw, email) || strings.Contains(list.raw, "hash") || strings.Contains(list.raw, "v1:") {
 		t.Fatal("admin list is wrong")
@@ -368,7 +369,7 @@ func TestPG_AdminCredentialsLifecycle(t *testing.T) {
 		return p.call("POST", "/admin/me/password", str(s1.data, "access_token"), map[string]string{"current_password": cur, "new_password": "brand-new-password", "totp_code": code})
 	}
 	p.want(401, change("wrong", totpNow(t, uri, 1)))
-	p.want(401, change(pass, totpNow(t, uri, 0))) // replayed code
+	p.want(401, change(pass, used)) // replayed code
 	p.want(200, change(pass, totpNow(t, uri, 1)))
 	dead := func(s reply) {
 		t.Helper()
