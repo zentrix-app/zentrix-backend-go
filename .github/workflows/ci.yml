@@ -153,11 +153,8 @@ jobs:
               - 'go.work.sum'
               - 'Makefile'
               - '.github/workflows/ci.yml'
-              - 'services/auth-svc/**'
-              - 'services/wallet-svc/**'
-              - 'services/payout-svc/**'
-              - 'services/admin-svc/**'
-              - 'services/ai-svc/**'
+              - 'cmd/**'
+              - 'services/**'
               - 'migrations/**'
 
       - name: Checkout repository
