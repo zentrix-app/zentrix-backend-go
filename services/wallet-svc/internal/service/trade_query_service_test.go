@@ -429,6 +429,11 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 		"F1 split": {"F1", func(r repos) {
 			r.comm.GetCommissionSplitF1Fn = func(context.Context, uuid.UUID, uuid.UUID) (*dto.CommissionSplitDTO, error) { return nil, down }
 		}},
+		"network report": {"F0", func(r repos) {
+			r.tx.GetNetworkReportFn = func(context.Context, uuid.UUID, time.Time, time.Time) (*dto.NetworkReportDTO, error) {
+				return nil, down
+			}
+		}},
 		"unlinked count": {"F0", func(r repos) {
 			r.comm.GetUnlinkedCountFn = func(context.Context, uuid.UUID) (int, error) { return 0, down }
 		}},
@@ -445,6 +450,27 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 				t.Fatalf("err = %v", err)
 			}
 		})
+	}
+}
+
+func TestGetOverviewAnalytics_NetworkReportIsForF0Only(t *testing.T) {
+	report := &dto.NetworkReportDTO{Traders: 9, ActiveTraders: 4, ClawbackAmount: decimal.NewFromInt(12)}
+	for role, want := range map[string]*dto.NetworkReportDTO{entity.RoleF0: report, entity.RoleF1: nil, entity.RoleF2: nil} {
+		viewer := &entity.TenantUser{ID: uuid.New(), TenantID: uuid.New(), Role: role}
+		tx := &testutil.MockTransactionRepository{GetNetworkReportFn: func(_ context.Context, tenantID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error) {
+			if tenantID != viewer.TenantID || !from.Equal(to.AddDate(0, 0, -30)) {
+				t.Errorf("tenant %s from %s to %s", tenantID, from, to)
+			}
+			return report, nil
+		}}
+		svc := NewTradeQueryService(tx, &testutil.MockCommissionRepository{}, testutil.NewMockTenantUserRepository(viewer), testutil.NewMockWalletRepository())
+		out, err := svc.GetOverviewAnalytics(context.Background(), viewer.TenantID, viewer.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Network != want {
+			t.Errorf("%s got %+v", role, out.Network)
+		}
 	}
 }
 
