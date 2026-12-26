@@ -300,7 +300,7 @@ make hawk HAWK_FLAGS="-enable-groups=concurrency"
 
 - **CI Pipeline (`.github/workflows/ci.yml`)**: Tự động chạy khi push/PR vào `master` và `dev` (`lint`, `hawk`, `unit-tests`, `postgres-integration-tests`, `build-binaries`, `compile-check`).
 - **Auto-Deploy Staging (`.github/workflows/deploy-staging.yml`)**: Tự động build image `zentrix-server` & `zentrix-migrate` lên GHCR và triển khai lên Staging VPS (`scripts/deploy-staging.sh`) khi CI trên nhánh `dev` pass.
-- **Auto-Deploy Production Blue/Green (`.github/workflows/deploy-production.yml`)**: Tự động build image & triển khai zero-downtime Blue/Green lên Production VPS (`scripts/deploy.sh`) khi CI trên nhánh `master` pass hoặc khi push tag `v*`.
+- **Auto-Deploy Production Blue/Green (`.github/workflows/deploy-production.yml`)**: Tự động build image & triển khai zero-downtime Blue/Green lên Production VPS (`scripts/deploy.sh`) khi push tag `v*` hoặc chạy thủ công. Chỉ deploy khi CI của đúng commit đó đã pass; nếu CI đang chạy thì chờ tối đa 20 phút.
 - **Security Hygiene (`.github/workflows/security-hygiene.yml`)**: Kiểm tra bảo mật & hygiene tự động cho repository.
 - **Tech Radar (`.github/workflows/tech-radar.yml`)**: Thu thập context & phân tích kỹ thuật định kỳ qua `scripts/tech-radar/`.
 - **Tài liệu chi tiết**:
