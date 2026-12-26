@@ -181,8 +181,18 @@ type ActionItemDTO struct {
 	LinkedThisMonth       *int             `json:"linkedThisMonth,omitempty"`
 }
 
+// NetworkReportDTO covers the last 30 days of the whole tenant. Only an F0 viewer gets it.
+type NetworkReportDTO struct {
+	// Traders counts active F2s, linked or not; ActiveTraders are those with a trade closed in the period.
+	Traders       int `json:"traders"`
+	ActiveTraders int `json:"activeTraders"`
+	// ClawbackAmount is the gross rebate the broker recalled in the period, whenever the trade closed; never negative.
+	ClawbackAmount decimal.Decimal `json:"clawbackAmount"`
+}
+
 type OverviewAnalyticsResponse struct {
 	Metrics          OverviewMetricsDTO    `json:"metrics"`
+	Network          *NetworkReportDTO     `json:"network,omitempty"`
 	ProfitByExchange []ExchangeMetricItem  `json:"profitByExchange"`
 	VolumeByExchange []ExchangeMetricItem  `json:"volumeByExchange"`
 	Commission       *CommissionSummaryDTO `json:"commission,omitempty"`

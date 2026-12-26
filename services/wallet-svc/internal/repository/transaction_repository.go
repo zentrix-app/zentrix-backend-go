@@ -12,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
@@ -110,6 +111,19 @@ const (
 	// tradeOwner is the member a trade belongs to, for a query that does not join trading_accounts.
 	tradeOwner = `COALESCE(t.tenant_user_id, (SELECT tenant_user_id FROM trading_accounts WHERE id = t.trading_account_id))`
 
+	// A recall keeps the close time of its trade, so only received_at tells when it happened.
+	queryTransactionNetworkReport = `
+		SELECT COUNT(*),
+			COUNT(*) FILTER (WHERE tu.id IN (
+				SELECT ` + tradeOwner + ` FROM transactions t
+				WHERE t.tenant_id = $1 AND t.type = 'TRADE' AND t.close_time >= $2 AND t.close_time < $3
+			)),
+			(SELECT COALESCE(SUM(-rebate_usd), 0) FROM transactions
+			 WHERE tenant_id = $1 AND type = 'CLAWBACK' AND received_at >= $2 AND received_at < $3)
+		FROM tenant_users tu
+		WHERE tu.tenant_id = $1 AND tu.role = 'F2' AND tu.status = 'ACTIVE'
+	`
+
 	queryGetTradingAccountNumber = `
 		SELECT COALESCE((SELECT account_number FROM trading_accounts WHERE id = $1 LIMIT 1), '')
 	`
@@ -170,6 +184,7 @@ type TransactionRepository interface {
 	GetPeriodVolumeSum(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 	// GetPeriodVolumeSumByUsers sums the lots a viewer may count: their own, and a downline's since it linked.
 	GetPeriodVolumeSumByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error)
+	GetNetworkReport(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error)
 }
 
 type transactionRepository struct {
@@ -367,6 +382,16 @@ func (r *transactionRepository) GetPeriodVolumeSumByUsers(ctx context.Context, t
 	var sum decimal.Decimal
 	err := executor.QueryRow(ctx, queryTransactionPeriodVolumeSumByUsers, tenantID, viewerID, tenantUserIDs, from, to).Scan(&sum)
 	return sum, err
+}
+
+func (r *transactionRepository) GetNetworkReport(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	var out dto.NetworkReportDTO
+	err := executor.QueryRow(ctx, queryTransactionNetworkReport, tenantID, from, to).Scan(&out.Traders, &out.ActiveTraders, &out.ClawbackAmount)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func (r *transactionRepository) ListTradesFiltered(

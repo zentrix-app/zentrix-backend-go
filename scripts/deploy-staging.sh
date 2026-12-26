@@ -53,6 +53,16 @@ cmd_status() {
     echo "=========================================================="
 }
 
+# A deploy replaces config files, but a container keeps the file it mounted at start: a reload reads the old content again.
+has_stale_mounts() {
+    local container="$1" src dst
+    while IFS='|' read -r src dst; do
+        [[ -f "${src}" ]] || continue
+        docker exec "${container}" cat "${dst}" 2>/dev/null | cmp -s - "${src}" || return 0
+    done < <(docker inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}|{{.Destination}}{{println}}{{end}}{{end}}' "${container}")
+    return 1
+}
+
 cmd_deploy() {
     local tag="${1:-stag-latest}"
     local target_image="${IMAGE_BASE}:${tag}"
@@ -100,9 +110,19 @@ cmd_deploy() {
     # 6. Ensure Staging Ingress is up and reloaded
     log_info "Ensuring Staging Nginx ingress is running..."
     docker compose -f "${COMPOSE_FILE}" up -d --no-deps ingress-staging
-    docker compose -f "${COMPOSE_FILE}" exec -T ingress-staging nginx -s reload
+    if has_stale_mounts zentrix-staging-ingress; then
+        log_info "nginx.staging.conf changed; validating it, then restarting the ingress..."
+        if ! docker compose -f "${COMPOSE_FILE}" run --rm --no-deps -T ingress-staging nginx -t </dev/null; then
+            log_error "New nginx.staging.conf is invalid; the ingress keeps running the previous one."
+            exit 1
+        fi
+        docker compose -f "${COMPOSE_FILE}" restart ingress-staging
+    else
+        docker compose -f "${COMPOSE_FILE}" exec -T ingress-staging nginx -s reload
+    fi
 
-    if ! curl -sf -m 3 "http://127.0.0.1:8001/health" >/dev/null 2>&1; then
+    # Retries cover the moment a restarted ingress is not listening yet
+    if ! curl -sf -m 3 --retry 5 --retry-delay 1 --retry-all-errors "http://127.0.0.1:8001/health" >/dev/null 2>&1; then
         log_error "Staging ingress healthcheck failed on http://127.0.0.1:8001/health!"
         exit 1
     fi

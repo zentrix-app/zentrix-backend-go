@@ -28,6 +28,8 @@ jobs:
   # One job on purpose: GitHub bills each job rounded up to a full minute.
   scans:
     name: Secret, SAST & workflow scans
+    # The push to dev already scanned the commits of a pull request from dev
+    if: github.head_ref != 'dev'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
