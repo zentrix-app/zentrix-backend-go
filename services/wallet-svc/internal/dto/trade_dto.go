@@ -23,4 +23,5 @@ type ClawbackTradeRequest struct {
 	CloseTime                     string `json:"close_time" example:"2026-10-24T16:00:00Z"`
 	RecallAmount                  string `json:"recall_amount" example:"15.000000"`
 	Currency                      string `json:"currency" example:"USD"`
+	Reason                        string `json:"reason" example:"SCALPING"`
 }

@@ -40,8 +40,17 @@ func auditAdmin(a *dto.AdminAccount) adminAudit {
 }
 
 func validRole(role string) error {
-	if role != entity.AdminRoleSuperAdmin && role != entity.AdminRoleOperator {
-		return adminErr(KindInvalid, "role must be SUPER_ADMIN or OPERATOR")
+	switch role {
+	case entity.AdminRoleSuperAdmin, entity.AdminRoleOperator, entity.AdminRoleTenant:
+		return nil
+	}
+	return adminErr(KindInvalid, "role must be SUPER_ADMIN, OPERATOR or TENANT")
+}
+
+// validScope keeps a broker's own account on named tenants.
+func validScope(a *dto.AdminAccount) error {
+	if a.Role == entity.AdminRoleTenant && (a.AllTenants || len(a.TenantIDs) == 0) {
+		return adminErr(KindRule, "a TENANT account needs all_tenants false and at least one tenant in tenant_ids")
 	}
 	return nil
 }
@@ -62,6 +71,12 @@ func (s *AdminOps) ListAdmins(ctx context.Context) ([]dto.AdminAccount, error) {
 		return nil, s.fail("list admins", err)
 	}
 	return list, nil
+}
+
+// validEmail accepts a bare address without a display name.
+func validEmail(v string) bool {
+	addr, err := mail.ParseAddress(v)
+	return err == nil && addr.Address == v && len(v) <= maxAdminEmail && !hasControl(v)
 }
 
 type adminCredentials struct {
@@ -111,7 +126,7 @@ func (s *AdminOps) CreateAdmin(ctx context.Context, actor uuid.UUID, req *dto.Cr
 	a := &dto.AdminAccount{ID: uuid.New(), Role: req.Role, Status: entity.AdminStatusActive, AllTenants: req.AllTenants,
 		TenantIDs: normalizeIDs(req.TenantIDs), TwoFactorEnabled: true}
 	a.Email = strings.ToLower(strings.TrimSpace(req.Email))
-	if addr, err := mail.ParseAddress(a.Email); err != nil || addr.Address != a.Email || len(a.Email) > maxAdminEmail || hasControl(a.Email) {
+	if !validEmail(a.Email) {
 		return nil, adminErr(KindInvalid, "email is not valid")
 	}
 	var err error
@@ -119,6 +134,9 @@ func (s *AdminOps) CreateAdmin(ctx context.Context, actor uuid.UUID, req *dto.Cr
 		return nil, err
 	}
 	if err := validRole(a.Role); err != nil {
+		return nil, err
+	}
+	if err := validScope(a); err != nil {
 		return nil, err
 	}
 	if a.AllTenants {
@@ -201,6 +219,9 @@ func (s *AdminOps) UpdateAdmin(ctx context.Context, actor, id uuid.UUID, req *dt
 				return adminErr(KindRule, "set all_tenants to false to limit this admin to tenant_ids")
 			}
 			a.TenantIDs = []uuid.UUID{}
+		}
+		if err := validScope(a); err != nil {
+			return err
 		}
 
 		// The actor is a locked, active SUPER_ADMIN, so refusing self-demotion always leaves at least one.

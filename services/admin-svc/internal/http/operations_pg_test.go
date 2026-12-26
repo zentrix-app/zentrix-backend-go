@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"net/url"
@@ -36,6 +37,16 @@ type env struct {
 	mu    sync.Mutex
 	now   time.Time
 	super string
+	h     *Handler
+	// vaultUSDT is nil while the chain is unreadable.
+	vaultUSDT *decimal.Decimal
+}
+
+func (v *env) vault(context.Context) (decimal.Decimal, error) {
+	if v.vaultUSDT == nil {
+		return decimal.Zero, errors.New("node down")
+	}
+	return *v.vaultUSDT, nil
 }
 
 func newEnv(t *testing.T) *env {
@@ -49,13 +60,14 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(pool.Close)
 	v := &env{t: t, pool: pool, e: echo.New(), keys: jwttest.NewPair(t), now: time.Now()}
-	h := NewHandler(repository.New(pool), logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "error", Stdout: true, Format: "console"})))
+	h := NewHandler(repository.New(pool), logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "error", Stdout: true, Format: "console"})), v.vault)
 	h.now = func() time.Time {
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		return v.now
 	}
 	v.e.Use(middleware.Context())
+	v.h = h
 	SetupRoutes(v.e, h, v.keys.Verifier, pool)
 	v.super = v.admin("SUPER_ADMIN", false)
 	return v
@@ -204,6 +216,42 @@ func (v *env) generate(month string, n tenant) obj {
 	return find(v.want(200, v.super, "POST", "/invoices/generate", obj{"month": month}).obj()["created"], "tenant_id", n.id.String())
 }
 
+func (v *env) someAdmin() (id uuid.UUID) {
+	v.t.Helper()
+	if err := v.pool.QueryRow(context.Background(), `SELECT id FROM admins LIMIT 1`).Scan(&id); err != nil {
+		v.t.Fatal(err)
+	}
+	return id
+}
+
+// fill gives n at least one row in everything the admin API lists.
+func (v *env) fill(n tenant, plan string, now time.Time) {
+	v.t.Helper()
+	v.exec(`UPDATE tenant_users SET created_at = $2 WHERE tenant_id = $1`, n.id, now.Add(-time.Hour))
+	v.exec(`INSERT INTO trading_accounts (tenant_id, account_number) VALUES ($1, $2)`, n.id, "FREE"+n.code)
+	v.exec(`INSERT INTO broker_statements (tenant_id, statement_date, source, status) VALUES ($1, $2::date, 'PULL', 'PROCESSED')`, n.id, now.AddDate(0, 0, -2).Format(time.DateOnly))
+	wallet, uw := uuid.New(), uuid.New()
+	v.exec(`INSERT INTO wallet_accounts (id, tenant_id, tenant_user_id, status, frozen_reason) VALUES ($1, $2, $3, 'FROZEN', 'kyc')`, wallet, n.id, n.member)
+	v.exec(`INSERT INTO user_wallets (id, tenant_id, tenant_user_id, wallet_address) VALUES ($1, $2, $3, '0x3996d1e25b279a7e48e2fa831813a61866c66eb7')`, uw, n.id, n.member)
+	v.exec(`INSERT INTO withdrawals (tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, receive_amount, wallet_address, status, idempotency_key, requested_at, source)
+		VALUES ($1, $2, $3, $4, 150, 149.8, '0x3996d1e25b279a7e48e2fa831813a61866c66eb7', 'PENDING_APPROVAL', $5, $6, 'AUTO')`, n.id, n.member, wallet, uw, n.code, now.Add(-time.Hour))
+	tx := uuid.New()
+	v.exec(`INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, symbol, lots, close_time, rebate_amount, rebate_usd, status, received_at)
+		VALUES ($1, $2, $3, $4, 'T', 'EURUSD', 1, $5, 7, 7, 'PROCESSED', $5)`, tx, n.id, n.member, n.account, now.Add(-2*time.Minute))
+	v.exec(`INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, base_amount, commission_amount) VALUES ($1, $2, $3, 'F1', 7, 7)`, n.id, tx, n.member)
+	v.subscribe(n, obj{"plan_id": plan, "cycle": "MONTHLY"})
+	v.exec(`INSERT INTO invoices (number, tenant_id, period_start, period_end, total_usd) VALUES ($1, $2, '2020-01-01', '2020-02-01', 5)`, "X-"+n.code, n.id)
+	v.want(200, v.super, "PUT", "/feature-flags/ai_cashflow/overrides/"+n.id.String(), obj{"enabled": false})
+	v.exec(`INSERT INTO payout_transactions (withdrawal_id, tenant_id, tenant_user_id, to_address, amount, fee, receive_amount, tx_hash, status, broadcast_at, updated_at, queued_since, next_attempt_at, queue_reason)
+		SELECT id, tenant_id, tenant_user_id, wallet_address, amount, fee, receive_amount, '', 'QUEUED', $2, $2, $2, $2, 'VAULT_FUNDS' FROM withdrawals WHERE tenant_id = $1`, n.id, now)
+	sent, settlement, by := uuid.New(), uuid.New(), v.someAdmin()
+	v.exec(`INSERT INTO invoices (id, number, tenant_id, period_start, period_end, total_usd, status, issued_at, due_at) VALUES ($1, $2, $3, '2020-02-01', '2020-03-01', 5, 'SENT', $4, $4::timestamptz + INTERVAL '1 day')`, sent, "S-"+n.code, n.id, now)
+	v.exec(`INSERT INTO invoice_payments (invoice_id, amount_usd, method, reference, paid_at, recorded_by) VALUES ($1, 1, 'CARD', 'p', $2, $3)`, sent, now, by)
+	v.exec(`INSERT INTO broker_settlements (id, tenant_id, cutoff, created_by) VALUES ($1, $2, $3, $4)`, settlement, n.id, now, by)
+	v.exec(`INSERT INTO broker_settlement_payments (settlement_id, tenant_id, amount_usd, reference, paid_at, recorded_by) VALUES ($1, $2, 1, $3, $4, $5)`, settlement, n.id, "REF-"+n.code, now, by)
+	v.exec(`INSERT INTO ingest_failures (tenant_id, source, kind, ref, payload, reason) VALUES ($1, 'WALLET', 'TRADE', $2, '{"secret":"payload"}', 'no F0')`, n.id, "IF-"+n.code)
+}
+
 func lineOf(inv obj, kind string) obj { return find(inv["lines"], "kind", kind) }
 
 func TestPG_ScopeOnEveryEndpoint(t *testing.T) {
@@ -212,26 +260,12 @@ func TestPG_ScopeOnEveryEndpoint(t *testing.T) {
 	now := time.Now()
 	plan := v.plan("10", "5")
 	for _, n := range []tenant{mine, other} {
-		v.exec(`UPDATE tenant_users SET created_at = $2 WHERE tenant_id = $1`, n.id, now.Add(-time.Hour))
-		v.exec(`INSERT INTO trading_accounts (tenant_id, account_number) VALUES ($1, $2)`, n.id, "FREE"+n.code)
-		v.exec(`INSERT INTO broker_statements (tenant_id, statement_date, source, status) VALUES ($1, $2::date, 'PULL', 'PROCESSED')`, n.id, now.AddDate(0, 0, -2).Format(time.DateOnly))
-		wallet, uw := uuid.New(), uuid.New()
-		v.exec(`INSERT INTO wallet_accounts (id, tenant_id, tenant_user_id, status, frozen_reason) VALUES ($1, $2, $3, 'FROZEN', 'kyc')`, wallet, n.id, n.member)
-		v.exec(`INSERT INTO user_wallets (id, tenant_id, tenant_user_id, wallet_address) VALUES ($1, $2, $3, '0x3996d1e25b279a7e48e2fa831813a61866c66eb7')`, uw, n.id, n.member)
-		v.exec(`INSERT INTO withdrawals (tenant_id, tenant_user_id, wallet_account_id, user_wallet_id, amount, receive_amount, wallet_address, status, idempotency_key, requested_at, source)
-			VALUES ($1, $2, $3, $4, 150, 149.8, '0x3996d1e25b279a7e48e2fa831813a61866c66eb7', 'PENDING_APPROVAL', $5, $6, 'AUTO')`, n.id, n.member, wallet, uw, n.code, now.Add(-time.Hour))
-		tx := uuid.New()
-		v.exec(`INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, symbol, lots, close_time, rebate_amount, rebate_usd, status, received_at)
-			VALUES ($1, $2, $3, $4, 'T', 'EURUSD', 1, $5, 7, 7, 'PROCESSED', $5)`, tx, n.id, n.member, n.account, now.Add(-2*time.Minute))
-		v.exec(`INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, base_amount, commission_amount) VALUES ($1, $2, $3, 'F1', 7, 7)`, n.id, tx, n.member)
-		v.subscribe(n, obj{"plan_id": plan, "cycle": "MONTHLY"})
-		v.exec(`INSERT INTO invoices (number, tenant_id, period_start, period_end, total_usd) VALUES ($1, $2, '2020-01-01', '2020-02-01', 5)`, "X-"+n.code, n.id)
-		v.want(200, v.super, "PUT", "/feature-flags/ai_cashflow/overrides/"+n.id.String(), obj{"enabled": false})
+		v.fill(n, plan, now)
 	}
 	op, all, none := v.admin("OPERATOR", false, mine.id), v.admin("OPERATOR", true), v.admin("OPERATOR", false)
 	lists := []string{"/tenants", "/members?page_size=500", "/trading-accounts/unowned?page_size=500", "/trades?page_size=500", "/withdrawals?page_size=500",
 		"/statements?page_size=500", "/statements?latest=true&page_size=500", "/analytics", "/agents", "/audit-logs?page_size=500", "/subscriptions", "/usage",
-		"/invoices?page_size=500", "/feature-flags"}
+		"/invoices?page_size=500", "/feature-flags", "/settlements?page_size=500", "/receivables", "/reconciliation", "/ingest-failures?page_size=500", "/notices"}
 	for _, path := range lists {
 		r := v.want(200, op, "GET", path, nil)
 		if !strings.Contains(r.raw, mine.code) && !strings.Contains(r.raw, mine.id.String()) {

@@ -541,15 +541,18 @@ func TestMockWalletRepository(t *testing.T) {
 		t.Fatalf("expected ErrBalanceInvariant, got %v", err)
 	}
 
-	// ApplyAvailableDelta credits an existing wallet and creates a missing one
-	credited, err := repo.ApplyAvailableDelta(ctx, tenantID, tuID, "USD", decimal.NewFromInt(25))
-	if err != nil || credited.ID != w1.ID || !credited.AvailableBalance.Equal(decimal.NewFromInt(15)) {
-		t.Fatalf("ApplyAvailableDelta on existing wallet failed: %+v, %v", credited, err)
+	// ApplyDeltas credits an existing wallet, creates a missing one and keeps held from going negative
+	credited, err := repo.ApplyDeltas(ctx, tenantID, tuID, "USD", decimal.NewFromInt(25), decimal.NewFromInt(3))
+	if err != nil || credited.ID != w1.ID || !credited.AvailableBalance.Equal(decimal.NewFromInt(15)) || !credited.HeldBalance.Equal(decimal.NewFromInt(3)) {
+		t.Fatalf("ApplyDeltas on existing wallet failed: %+v, %v", credited, err)
+	}
+	if _, err := repo.ApplyDeltas(ctx, tenantID, tuID, "USD", decimal.Zero, decimal.NewFromInt(-4)); !errors.Is(err, repository.ErrBalanceInvariant) {
+		t.Fatalf("expected ErrBalanceInvariant, got %v", err)
 	}
 	otherUser := uuid.New()
-	created, err := repo.ApplyAvailableDelta(ctx, tenantID, otherUser, "USD", decimal.NewFromInt(-5))
+	created, err := repo.ApplyDeltas(ctx, tenantID, otherUser, "USD", decimal.NewFromInt(-5), decimal.Zero)
 	if err != nil || !created.AvailableBalance.Equal(decimal.NewFromInt(-5)) || repo.ByTenantUser(otherUser) == nil {
-		t.Fatalf("ApplyAvailableDelta should create the wallet: %+v, %v", created, err)
+		t.Fatalf("ApplyDeltas should create the wallet: %+v, %v", created, err)
 	}
 
 	// CreateLedger stores; ListLedgers filters by wallet

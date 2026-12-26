@@ -17,6 +17,8 @@ const (
 const (
 	AdminRoleSuperAdmin = "SUPER_ADMIN"
 	AdminRoleOperator   = "OPERATOR"
+	// AdminRoleTenant is a broker's own read-only account, always limited to named tenants.
+	AdminRoleTenant = "TENANT"
 
 	AdminStatusActive   = "ACTIVE"
 	AdminStatusDisabled = "DISABLED"

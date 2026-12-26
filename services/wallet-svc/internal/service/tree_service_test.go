@@ -202,7 +202,7 @@ func TestGetDownlineEnrichesRebateRates(t *testing.T) {
 		},
 	}
 
-	svc := NewTreeService(&testutil.MockTransactionManager{}, repo, agRepo)
+	svc := NewTreeService(&testutil.MockTransactionManager{}, repo, agRepo, nil)
 	_, downlines, err := svc.GetDownline(context.Background(), exnessID, f0.ID)
 	if err != nil {
 		t.Fatalf("GetDownline failed: %v", err)
@@ -237,12 +237,12 @@ func TestGetDownline_UnreadableRateIsNoMissingDeal(t *testing.T) {
 		"R2 for the F0": {f0, &testutil.MockAgreementRepository{FindCurrentR2Fn: r2}, down},
 		"R2 for the F1": {f1, &testutil.MockAgreementRepository{FindCurrentR2Fn: r2}, down},
 	} {
-		svc := NewTreeService(nil, testutil.NewMockTenantUserRepository(f0, f1, f2), tc.deals)
+		svc := NewTreeService(nil, testutil.NewMockTenantUserRepository(f0, f1, f2), tc.deals, nil)
 		if _, _, err := svc.GetDownline(context.Background(), tenant, tc.viewer.ID); !errors.Is(err, tc.want) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
-	svc := NewTreeService(nil, testutil.NewMockTenantUserRepository(f0, f1, f2), nil)
+	svc := NewTreeService(nil, testutil.NewMockTenantUserRepository(f0, f1, f2), nil, nil)
 	if _, err := svc.GetUnlinked(context.Background(), f1); err == nil {
 		t.Error("the unlinked list is for an F0 only")
 	}

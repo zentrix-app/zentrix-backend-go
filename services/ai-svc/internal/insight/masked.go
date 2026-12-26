@@ -218,6 +218,9 @@ type Facts struct {
 	Clawbacks      []SymbolFact    `json:"clawback_by_symbol,omitempty"`
 	Symbols        []SymbolFact    `json:"top_symbols,omitempty"`
 	Signals        []SignalFact    `json:"churn_signals,omitempty"`
+	MinTrades      int             `json:"min_trades_per_product,omitempty"`
+	Products       []ProductFact   `json:"products,omitempty"`
+	Insights       []InsightFact   `json:"product_insights,omitempty"`
 	Actions        []ActionFacts   `json:"actions,omitempty"`
 }
 
@@ -243,6 +246,33 @@ type SignalFact struct {
 	Type   string           `json:"type"`
 	Drop   *decimal.Decimal `json:"drop_percent,omitempty"`
 	AtRisk decimal.Decimal  `json:"viewer_commission_at_risk_usd"`
+}
+
+type ProductFact struct {
+	Symbol         string           `json:"symbol"`
+	Trades         int              `json:"trades"`
+	PreviousTrades int              `json:"previous_trades"`
+	Lots           decimal.Decimal  `json:"lots"`
+	PreviousLots   decimal.Decimal  `json:"previous_lots"`
+	Net            decimal.Decimal  `json:"net_usd"`
+	PreviousNet    *decimal.Decimal `json:"previous_net_usd,omitempty"`
+	Change         *decimal.Decimal `json:"change_percent,omitempty"`
+	GrossPerLot    *decimal.Decimal `json:"gross_per_lot_usd,omitempty"`
+	NetPerLot      *decimal.Decimal `json:"net_per_lot_usd,omitempty"`
+	PreviousPerLot *decimal.Decimal `json:"previous_net_per_lot_usd,omitempty"`
+	EnoughData     bool             `json:"enough_data"`
+}
+
+type InsightFact struct {
+	Kind           string           `json:"kind"`
+	Direction      string           `json:"direction,omitempty"`
+	Cause          string           `json:"main_cause,omitempty"`
+	Symbol         string           `json:"symbol"`
+	Impact         decimal.Decimal  `json:"impact_usd"`
+	Percent        *decimal.Decimal `json:"percent,omitempty"`
+	Label          string           `json:"label,omitempty"`
+	BranchUSD      *decimal.Decimal `json:"viewer_commission_from_label_usd,omitempty"`
+	Recommendation string           `json:"recommendation"`
 }
 
 type ActionFacts struct {
@@ -281,6 +311,16 @@ func (r *Report) Facts(focus *BranchNode) Facts {
 	}
 	for _, p := range b.Playbook {
 		f.Actions = append(f.Actions, ActionFacts{p.Severity, p.Title})
+	}
+	if a := b.Products; a != nil {
+		f.MinTrades = a.MinTrades
+		for _, m := range a.Products {
+			f.Products = append(f.Products, ProductFact{m.Symbol, m.Trades, m.PreviousTrades, m.Lots, m.PreviousLots, m.NetUSD, m.PreviousNetUSD,
+				m.ChangePercent, m.GrossPerLotUSD, m.NetPerLotUSD, m.PreviousNetPerLotUSD, m.EnoughData})
+		}
+		for _, i := range a.Insights {
+			f.Insights = append(f.Insights, InsightFact{i.Kind, i.Direction, i.Cause, i.Symbol, i.ImpactUSD, i.Percent, i.BranchName, i.BranchUSD, i.Recommendation})
+		}
 	}
 	return f
 }

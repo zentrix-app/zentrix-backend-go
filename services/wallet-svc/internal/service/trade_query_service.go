@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -77,232 +77,210 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 	if err != nil {
 		return nil, fmt.Errorf("find commissions: %w", err)
 	}
+	if !s.mayOpenTrade(ctx, viewer, trade, commissions) {
+		return nil, ErrTradeAccessDenied
+	}
 
 	clawbacks, err := s.txRepo.ListClawbacks(ctx, tenantID, trade.ID)
 	if err != nil {
 		return nil, fmt.Errorf("find clawbacks: %w", err)
 	}
-	recalled := decimal.Zero
-	var clawbackComms []*entity.CommissionTransaction
+	recalledFrom := make(map[uuid.UUID]decimal.Decimal, len(commissions))
 	for _, cb := range clawbacks {
-		recalled = recalled.Add(cb.RebateUsd.Abs())
 		comms, err := s.commRepo.FindByTransactionID(ctx, cb.ID)
 		if err != nil {
 			return nil, fmt.Errorf("find clawback commissions: %w", err)
 		}
-		clawbackComms = append(clawbackComms, comms...)
+		for _, c := range comms {
+			recalledFrom[c.BeneficiaryTenantUserID] = recalledFrom[c.BeneficiaryTenantUserID].Add(c.CommissionAmount.Abs())
+		}
 	}
 
 	mt5Account, _ := s.txRepo.GetTradingAccountNumber(ctx, trade.TradingAccountID)
-	if mt5Account == "" && viewer.AccountNumber != "" {
+	if mt5Account == "" {
 		mt5Account = viewer.AccountNumber
 	}
-
-	// Permission & Scoping
-	scope := "exchange"
-	switch viewer.Role {
-	case entity.RoleF0:
-		scope = "exchange"
-	case entity.RoleF1:
-		scope = "branch"
-		// Verify downline or commission recipient
-		hasAccess := false
-		for _, c := range commissions {
-			if c.BeneficiaryTenantUserID == viewer.ID {
-				hasAccess = true
-				break
-			}
-		}
-		if !hasAccess && trade.TenantUserID != nil {
-			trader, err := s.tenantUserRepo.FindByID(ctx, *trade.TenantUserID)
-			if err == nil && strings.Contains(trader.TreePath, viewer.ID.String()) {
-				hasAccess = trader.ID == viewer.ID || isAdminViewer(ctx) || closedSinceLink(trade, trader)
-			}
-		}
-		if !hasAccess {
-			return nil, ErrTradeAccessDenied
-		}
-	case entity.RoleF2:
-		scope = "own"
-		if trade.TenantUserID == nil || *trade.TenantUserID != viewer.ID {
-			return nil, ErrTradeAccessDenied
-		}
-	default:
-		return nil, ErrTradeAccessDenied
-	}
-
-	// Status calculation
-	tradeStatus := "settled"
-	var clawbackDTO *dto.TradeClawbackDTO
-	if len(clawbacks) > 0 {
-		if recalled.GreaterThanOrEqual(trade.RebateUsd) {
-			tradeStatus = "fullClawback"
-		} else {
-			tradeStatus = "partialClawback"
-		}
-
-		ratePct := decimal.Zero
-		if !trade.RebateUsd.IsZero() {
-			ratePct = recalled.Div(trade.RebateUsd).Mul(decimal.NewFromInt(100)).Round(2)
-		}
-
-		latest := clawbacks[len(clawbacks)-1]
-		clawbackDTO = &dto.TradeClawbackDTO{
-			RatePercent: ratePct,
-			Amount:      recalled,
-			Reference:   latest.ExternalTransactionID,
-			At:          latest.CloseTime,
-		}
-	}
-
-	// Rates stay nil when the trade was not split.
-	var r1Rate, r2Rate *decimal.Decimal
-	for _, c := range commissions {
-		if c.R1Used != nil {
-			r1Rate = c.R1Used
-		}
-		if c.R2Used != nil {
-			r2Rate = c.R2Used
-		}
-	}
-
-	// Build recipients list
-	recipientsMap := make(map[uuid.UUID]*dto.TradeRecipientDTO)
-	for _, c := range commissions {
-		u, err := s.tenantUserRepo.FindByID(ctx, c.BeneficiaryTenantUserID)
-		userName := "Member"
-		if err == nil && u.UserName != "" {
-			userName = u.UserName
-		}
-
-		shortName, initials := formatNameHelper(userName)
-		avatarTone := 1
-		roleStr := "agent"
-		if c.BeneficiaryTenantUserID == viewer.ID {
-			roleStr = "self"
-		} else if c.Role == entity.RoleF2 {
-			roleStr = "trader"
-		}
-
-		if c.Role == entity.RoleF1 {
-			avatarTone = 2
-		} else if c.Role == entity.RoleF2 {
-			avatarTone = 3
-		}
-
-		sharePct := decimal.Zero
-		if !trade.RebateUsd.IsZero() {
-			sharePct = c.CommissionAmount.Div(trade.RebateUsd).Mul(decimal.NewFromInt(100)).Round(2)
-		}
-
-		recipientsMap[c.BeneficiaryTenantUserID] = &dto.TradeRecipientDTO{
-			ID:           c.BeneficiaryTenantUserID.String(),
-			Name:         userName,
-			ShortName:    shortName,
-			Initials:     initials,
-			AvatarTone:   avatarTone,
-			Level:        c.Role,
-			Role:         roleStr,
-			SharePercent: sharePct,
-			Original:     c.CommissionAmount,
-			Clawback:     decimal.Zero,
-		}
-	}
-
-	// Add clawback breakdown to recipients
-	for _, cc := range clawbackComms {
-		if r, ok := recipientsMap[cc.BeneficiaryTenantUserID]; ok {
-			r.Clawback = r.Clawback.Add(cc.CommissionAmount.Abs())
-		}
-	}
-
-	// Order recipients F0 -> F1 -> F2
-	var orderedRecipients []dto.TradeRecipientDTO
-	for _, roleTag := range []string{entity.RoleF0, entity.RoleF1, entity.RoleF2} {
-		for _, r := range recipientsMap {
-			if r.Level == roleTag {
-				orderedRecipients = append(orderedRecipients, *r)
-			}
-		}
-	}
-
 	_, brokerName, err := s.txRepo.GetBroker(ctx, trade.TenantID)
 	if err != nil {
 		return nil, fmt.Errorf("find broker: %w", err)
 	}
 
 	resp := &dto.TradeDetailResponse{
-		Scope:       scope,
 		Ticket:      trade.ExternalTransactionID,
 		Symbol:      trade.Symbol,
 		Volume:      trade.Lots,
 		MT5Account:  mt5Account,
 		Broker:      brokerName,
 		Currency:    contracts.CurrencyUSD, // every amount here is already converted
-		Status:      tradeStatus,
 		ClosedAt:    trade.CloseTime,
 		StatementAt: trade.CloseTime,
-		Clawback:    clawbackDTO,
 	}
+	resp.Status, resp.Clawback = clawbackSummary(trade, clawbacks)
+	recipients := s.tradeRecipients(ctx, viewer.ID, trade, commissions, recalledFrom)
 
-	switch scope {
-	case "exchange":
-		resp.Commission = &trade.RebateUsd
-		if r1Rate != nil {
-			resp.SplitRates = &dto.SplitRatesDTO{R1: r1Rate, R2: r2Rate}
-		}
-		resp.Recipients = orderedRecipients
-	case "branch":
-		// Only F1 and F2
-		var branchRecipients []dto.TradeRecipientDTO
-		branchTotal := decimal.Zero
-		branchClawback := decimal.Zero
-		for _, r := range orderedRecipients {
-			if r.Level != entity.RoleF0 {
-				branchTotal = branchTotal.Add(r.Original)
-				branchClawback = branchClawback.Add(r.Clawback)
-				branchRecipients = append(branchRecipients, r)
-			}
-		}
-		// A share of the gross rebate would give away the F0's cut.
-		for i := range branchRecipients {
-			r := &branchRecipients[i]
-			r.SharePercent = decimal.Zero
-			if !branchTotal.IsZero() {
-				r.SharePercent = r.Original.Div(branchTotal).Mul(decimal.NewFromInt(100)).Round(2)
-			}
-		}
-		resp.BranchAmount = &branchTotal
-		resp.TraderRate = r2Rate
-		resp.Recipients = branchRecipients
-		if clawbackDTO != nil {
-			clawbackDTO.Amount = branchClawback
-		}
-	case "own":
-		rebate := decimal.Zero
-		rebateClawback := decimal.Zero
-		for _, r := range orderedRecipients {
-			if r.ID == viewer.ID.String() {
-				rebate = r.Original
-				rebateClawback = r.Clawback
-				break
-			}
-		}
-		resp.Rebate = &rebate
-		resp.RebateClawback = &rebateClawback
-
-		availableBal, err := s.availableBalance(ctx, tenantID, viewer.ID)
+	switch viewer.Role {
+	case entity.RoleF0:
+		showExchange(resp, trade, commissions, recipients)
+	case entity.RoleF1:
+		showBranch(resp, commissions, recipients)
+	case entity.RoleF2:
+		balance, err := s.availableBalance(ctx, tenantID, viewer.ID)
 		if err != nil {
 			return nil, err
 		}
-		resp.BalanceAfterClawback = &availableBal
-		if clawbackDTO != nil {
-			clawbackDTO.Amount = rebateClawback
-		}
-		resp.Recipients = nil
+		showOwn(resp, viewer.ID, recipients, balance)
 	}
-
 	return resp, nil
+}
+
+// mayOpenTrade applies user-spec §1: F0 any trade, F1 one that paid him or that his branch closed since linking, F2 his own.
+func (s *tradeQueryService) mayOpenTrade(ctx context.Context, viewer *entity.TenantUser, trade *entity.Transaction, commissions []*entity.CommissionTransaction) bool {
+	switch viewer.Role {
+	case entity.RoleF0:
+		return true
+	case entity.RoleF1:
+		if slices.ContainsFunc(commissions, func(c *entity.CommissionTransaction) bool { return c.BeneficiaryTenantUserID == viewer.ID }) {
+			return true
+		}
+		if trade.TenantUserID == nil {
+			return false
+		}
+		trader, err := s.tenantUserRepo.FindByID(ctx, *trade.TenantUserID)
+		return err == nil && strings.Contains(trader.TreePath, viewer.ID.String()) &&
+			(trader.ID == viewer.ID || isAdminViewer(ctx) || closedSinceLink(trade, trader))
+	case entity.RoleF2:
+		return trade.TenantUserID != nil && *trade.TenantUserID == viewer.ID
+	}
+	return false
+}
+
+// clawbackSummary sums up every recall of a trade; clawbacks come oldest first.
+func clawbackSummary(trade *entity.Transaction, clawbacks []*entity.Transaction) (status string, summary *dto.TradeClawbackDTO) {
+	if len(clawbacks) == 0 {
+		return "settled", nil
+	}
+	recalled := decimal.Zero
+	for _, cb := range clawbacks {
+		recalled = recalled.Add(cb.RebateUsd.Abs())
+	}
+	latest := clawbacks[len(clawbacks)-1]
+	summary = &dto.TradeClawbackDTO{
+		RatePercent: percentOf(recalled, trade.RebateUsd),
+		Amount:      recalled,
+		Reference:   latest.ExternalTransactionID,
+		At:          latest.CloseTime,
+	}
+	if latest.ClawbackReason != nil {
+		summary.Reason = *latest.ClawbackReason
+	}
+	if recalled.GreaterThanOrEqual(trade.RebateUsd) {
+		return "fullClawback", summary
+	}
+	return "partialClawback", summary
+}
+
+// tradeRecipients lists who the trade paid, F0 first.
+func (s *tradeQueryService) tradeRecipients(
+	ctx context.Context,
+	viewerID uuid.UUID,
+	trade *entity.Transaction,
+	commissions []*entity.CommissionTransaction,
+	recalledFrom map[uuid.UUID]decimal.Decimal,
+) []dto.TradeRecipientDTO {
+	recipients := make([]dto.TradeRecipientDTO, 0, len(commissions))
+	for i, level := range []string{entity.RoleF0, entity.RoleF1, entity.RoleF2} {
+		for _, c := range commissions {
+			if c.Role != level {
+				continue
+			}
+			name := "Member"
+			if u, err := s.tenantUserRepo.FindByID(ctx, c.BeneficiaryTenantUserID); err == nil && u.UserName != "" {
+				name = u.UserName
+			}
+			role := "agent"
+			if c.BeneficiaryTenantUserID == viewerID {
+				role = "self"
+			} else if level == entity.RoleF2 {
+				role = "trader"
+			}
+			recipients = append(recipients, dto.TradeRecipientDTO{
+				ID:           c.BeneficiaryTenantUserID.String(),
+				Name:         name,
+				ShortName:    shortName(name),
+				Initials:     dto.Initials(name),
+				AvatarTone:   i + 1,
+				Level:        level,
+				Role:         role,
+				SharePercent: percentOf(c.CommissionAmount, trade.RebateUsd),
+				Original:     c.CommissionAmount,
+				Clawback:     recalledFrom[c.BeneficiaryTenantUserID],
+			})
+		}
+	}
+	return recipients
+}
+
+// usedRates are the rates of a trade; they stay nil when it was not split.
+func usedRates(commissions []*entity.CommissionTransaction) (r1, r2 *decimal.Decimal) {
+	for _, c := range commissions {
+		if c.R1Used != nil {
+			r1 = c.R1Used
+		}
+		if c.R2Used != nil {
+			r2 = c.R2Used
+		}
+	}
+	return r1, r2
+}
+
+func showExchange(resp *dto.TradeDetailResponse, trade *entity.Transaction, commissions []*entity.CommissionTransaction, recipients []dto.TradeRecipientDTO) {
+	resp.Scope = "exchange"
+	resp.Commission = &trade.RebateUsd
+	resp.Recipients = recipients
+	if r1, r2 := usedRates(commissions); r1 != nil {
+		resp.SplitRates = &dto.SplitRatesDTO{R1: r1, R2: r2}
+	}
+}
+
+// showBranch leaves out the F0, unless the viewer was the F0 himself then. Percentages are of the branch amount: a share of
+// the gross rebate would give away the F0's cut.
+func showBranch(resp *dto.TradeDetailResponse, commissions []*entity.CommissionTransaction, recipients []dto.TradeRecipientDTO) {
+	branch := slices.DeleteFunc(recipients, func(r dto.TradeRecipientDTO) bool { return r.Level == entity.RoleF0 && r.Role != "self" })
+	total, recalled := decimal.Zero, decimal.Zero
+	for _, r := range branch {
+		total, recalled = total.Add(r.Original), recalled.Add(r.Clawback)
+	}
+	for i := range branch {
+		branch[i].SharePercent = percentOf(branch[i].Original, total)
+	}
+	resp.Scope = "branch"
+	resp.BranchAmount = &total
+	_, resp.TraderRate = usedRates(commissions)
+	resp.Recipients = branch
+	if resp.Clawback != nil {
+		resp.Clawback.Amount = recalled
+	}
+}
+
+func showOwn(resp *dto.TradeDetailResponse, viewerID uuid.UUID, recipients []dto.TradeRecipientDTO, balance decimal.Decimal) {
+	var own dto.TradeRecipientDTO
+	if i := slices.IndexFunc(recipients, func(r dto.TradeRecipientDTO) bool { return r.ID == viewerID.String() }); i >= 0 {
+		own = recipients[i]
+	}
+	resp.Scope = "own"
+	resp.Rebate, resp.RebateClawback = &own.Original, &own.Clawback
+	resp.BalanceAfterClawback = &balance
+	if resp.Clawback != nil {
+		resp.Clawback.Amount = own.Clawback
+	}
+}
+
+// percentOf is zero when there is no whole.
+func percentOf(part, whole decimal.Decimal) decimal.Decimal {
+	if whole.IsZero() {
+		return decimal.Zero
+	}
+	return part.Div(whole).Mul(entity.Hundred).Round(2)
 }
 
 func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTenantUserID uuid.UUID, query dto.TradeListQuery) ([]dto.TradeListItem, response.Pagination, error) {
@@ -319,12 +297,15 @@ func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTena
 	}
 
 	filter := repository.TransactionListFilter{
-		Type:   query.Type,
-		Status: query.Status,
-		Symbol: query.Symbol,
-		Search: query.Search,
-		From:   query.From,
-		To:     query.To,
+		Type:     query.Type,
+		Status:   query.Status,
+		Symbol:   query.Symbol,
+		Search:   query.Search,
+		TraderID: query.TraderID,
+		AgentID:  query.AgentID,
+		Account:  query.Account,
+		From:     query.From,
+		To:       query.To,
 	}
 	if viewer.Role == entity.RoleF1 && !isAdminViewer(ctx) {
 		filter.BranchViewer = &viewer.ID
@@ -337,13 +318,13 @@ func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTena
 
 	// Below F0 a viewer gets their branch's slices, and 0 while a trade has none; never the gross rebate.
 	showGross := scope.tenantWide || isAdminViewer(ctx)
-	var slices map[uuid.UUID]decimal.Decimal
+	var shares map[uuid.UUID]decimal.Decimal
 	if !showGross {
 		ids := make([]uuid.UUID, len(rows))
 		for i, row := range rows {
 			ids[i] = row.Transaction.ID
 		}
-		if slices, err = s.commRepo.SumSlices(ctx, ids, scope.userIDs); err != nil {
+		if shares, err = s.commRepo.SumSlices(ctx, viewer.ID, ids, scope.userIDs); err != nil {
 			return nil, response.Pagination{}, fmt.Errorf("sum commission slices: %w", err)
 		}
 	}
@@ -351,7 +332,7 @@ func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTena
 	items := make([]dto.TradeListItem, 0, len(rows))
 	for _, row := range rows {
 		tx := row.Transaction
-		rebate := slices[tx.ID]
+		rebate := shares[tx.ID]
 		if showGross {
 			rebate = tx.RebateUsd
 		}
@@ -408,30 +389,11 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 		return nil, fmt.Errorf("list recent trades: %w", err)
 	}
 
-	f1Count := 0
-	f2Count := 0
-	if viewer.Role == entity.RoleF0 {
-		f1Children, err := s.tenantUserRepo.FindChildren(ctx, viewer.ID)
-		if err != nil {
-			return nil, fmt.Errorf("find F1s: %w", err)
-		}
-		f1Count = len(f1Children)
-		if f1Count > 0 {
-			f1IDs := make([]uuid.UUID, f1Count)
-			for i, f1 := range f1Children {
-				f1IDs[i] = f1.ID
-			}
-			f2Children, err := s.tenantUserRepo.FindChildrenByParentIDs(ctx, f1IDs)
-			if err != nil {
-				return nil, fmt.Errorf("find F2s: %w", err)
-			}
-			f2Count = len(f2Children)
-		}
-	} else if viewer.Role == entity.RoleF1 {
-		f2Count = len(scope.children)
+	f1Count, f2Count, err := s.countDownline(ctx, viewer, scope)
+	if err != nil {
+		return nil, err
 	}
 
-	actualProfit := availableBal
 	accumulatedCommission, err := s.commRepo.GetAccumulatedCommission(ctx, tenantID, viewer.ID)
 	if err != nil {
 		return nil, fmt.Errorf("sum commission: %w", err)
@@ -459,171 +421,162 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 		return nil, fmt.Errorf("sum previous commission: %w", err)
 	}
 
-	metrics := dto.OverviewMetricsDTO{
-		TotalVolume:           totalVol,
-		TotalVolumeChangePct:  changePercent(totalVol, prevVol),
-		ActualProfit:          actualProfit,
-		ActualProfitChangePct: changePercent(curProfit, prevProfit),
-		AccumulatedCommission: accumulatedCommission,
-		F1MembersCount:        f1Count,
-		F2MembersCount:        f2Count,
-		AvailableBalance:      availableBal,
-	}
-
 	brokerCode, brokerName, err := s.txRepo.GetBroker(ctx, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("find broker: %w", err)
 	}
 	fillColor := fmt.Sprintf("var(--color-%s, var(--color-primary, #00FF7F))", strings.ToLower(brokerCode))
 
-	profitByExchange := []dto.ExchangeMetricItem{
-		{Name: brokerName, Value: decimal.NewFromInt(100), Fill: fillColor},
+	out := &dto.OverviewAnalyticsResponse{
+		Metrics: dto.OverviewMetricsDTO{
+			TotalVolume:           totalVol,
+			TotalVolumeChangePct:  changePercent(totalVol, prevVol),
+			ActualProfit:          curProfit,
+			ActualProfitChangePct: changePercent(curProfit, prevProfit),
+			AccumulatedCommission: accumulatedCommission,
+			F1MembersCount:        f1Count,
+			F2MembersCount:        f2Count,
+			AvailableBalance:      availableBal,
+		},
+		ProfitByExchange: []dto.ExchangeMetricItem{{Name: brokerName, Value: decimal.NewFromInt(100), Fill: fillColor}},
+		VolumeByExchange: []dto.ExchangeMetricItem{{Exchange: brokerName, Volume: totalVol, Fill: fillColor}},
 	}
-
-	volumeByExchange := []dto.ExchangeMetricItem{
-		{Exchange: brokerName, Volume: totalVol, Fill: fillColor},
+	if out.Commission, err = s.commissionSummary(ctx, tenantID, viewer.ID, now); err != nil {
+		return nil, err
 	}
+	switch viewer.Role {
+	case entity.RoleF0:
+		err = s.addF0Reports(ctx, viewer, out)
+	case entity.RoleF1:
+		err = s.addF1Reports(ctx, viewer, scope.children, now, out)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.addClawbackAction(ctx, viewer.ID, scope, recentTrades, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
-	// 8-day time-series for chart
-	since := now.AddDate(0, 0, -7).Truncate(24 * time.Hour)
-	dailySums, err := s.commRepo.GetDailyCommissionSums(ctx, tenantID, viewer.ID, since)
+func (s *tradeQueryService) countDownline(ctx context.Context, viewer *entity.TenantUser, scope tradeScope) (f1s, f2s int, err error) {
+	if viewer.Role != entity.RoleF0 {
+		return 0, len(scope.children), nil
+	}
+	f1Children, err := s.tenantUserRepo.FindChildren(ctx, viewer.ID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("find F1s: %w", err)
+	}
+	if len(f1Children) == 0 {
+		return 0, 0, nil
+	}
+	f1IDs := make([]uuid.UUID, len(f1Children))
+	for i, f1 := range f1Children {
+		f1IDs[i] = f1.ID
+	}
+	f2Children, err := s.tenantUserRepo.FindChildrenByParentIDs(ctx, f1IDs)
+	if err != nil {
+		return 0, 0, fmt.Errorf("find F2s: %w", err)
+	}
+	return len(f1Children), len(f2Children), nil
+}
+
+// commissionSummary compares each of the last 8 days with the same date one month before.
+func (s *tradeQueryService) commissionSummary(ctx context.Context, tenantID, viewerID uuid.UUID, now time.Time) (*dto.CommissionSummaryDTO, error) {
+	const days = 8
+	since := now.AddDate(0, 0, 1-days).Truncate(24 * time.Hour)
+	// One month before a date is never more than 31 days back.
+	sums, err := s.commRepo.GetDailyCommissionSums(ctx, tenantID, viewerID, since.AddDate(0, 0, -31))
 	if err != nil {
 		return nil, fmt.Errorf("sum daily commission: %w", err)
 	}
 
-	sincePrev := since.AddDate(0, -1, 0)
-	prevDailySums, err := s.commRepo.GetDailyCommissionSums(ctx, tenantID, viewer.ID, sincePrev)
-	if err != nil {
-		return nil, fmt.Errorf("sum previous daily commission: %w", err)
-	}
-
-	points := make([]dto.CommissionPointDTO, 8)
-	commTotal := decimal.Zero
-	prevPointsTotal := decimal.Zero
-	todayTotal := decimal.Zero
-	for i := 0; i < 8; i++ {
-		d := since.AddDate(0, 0, i)
-		dayKey := d.Format("2006-01-02")
-		val := dailySums[dayKey]
-		commTotal = commTotal.Add(val)
-		if i == 7 {
-			todayTotal = val
-		}
-		weekday := strings.ToLower(d.Format("Mon"))
-		dateFmt := d.Format("02/01")
-		prevD := d.AddDate(0, -1, 0)
-		prevDateFmt := prevD.Format("02/01")
-		prevDayKey := prevD.Format("2006-01-02")
-		prevVal := prevDailySums[prevDayKey]
-		prevPointsTotal = prevPointsTotal.Add(prevVal)
-
+	points := make([]dto.CommissionPointDTO, days)
+	total, previousTotal := decimal.Zero, decimal.Zero
+	for i := range points {
+		day := since.AddDate(0, 0, i)
+		previousDay := day.AddDate(0, -1, 0)
 		points[i] = dto.CommissionPointDTO{
-			Date:          dateFmt,
-			Weekday:       weekday,
-			Value:         val,
-			PreviousDate:  prevDateFmt,
-			PreviousValue: prevVal,
-			IsToday:       i == 7,
+			Date:          day.Format("02/01"),
+			Weekday:       strings.ToLower(day.Format("Mon")),
+			Value:         sums[day.Format(time.DateOnly)],
+			PreviousDate:  previousDay.Format("02/01"),
+			PreviousValue: sums[previousDay.Format(time.DateOnly)],
+			IsToday:       i == days-1,
 		}
+		total, previousTotal = total.Add(points[i].Value), previousTotal.Add(points[i].PreviousValue)
 	}
 
-	avgPerDay := commTotal.Div(decimal.NewFromInt(8)).Round(2)
 	chartMax := decimal.NewFromInt(800)
-	if commTotal.GreaterThan(decimal.NewFromInt(2000)) {
+	if total.GreaterThan(decimal.NewFromInt(2000)) {
 		chartMax = decimal.NewFromInt(1000)
 	}
-
-	commSummary := &dto.CommissionSummaryDTO{
-		Total:     commTotal,
-		Currency:  "USD",
-		ChangePct: changePercent(commTotal, prevPointsTotal),
-		Today:     todayTotal,
-		AvgPerDay: avgPerDay,
+	return &dto.CommissionSummaryDTO{
+		Total:     total,
+		Currency:  contracts.CurrencyUSD,
+		ChangePct: changePercent(total, previousTotal),
+		Today:     points[days-1].Value,
+		AvgPerDay: total.Div(decimal.NewFromInt(days)).Round(2),
 		Points:    points,
 		ChartMax:  &chartMax,
-	}
-
-	var topAgents []dto.TopAgentDTO
-	var topTraders []dto.TopTraderDTO
-	var split *dto.CommissionSplitDTO
-	var actions []dto.ActionItemDTO
-
-	if viewer.Role == entity.RoleF0 {
-		topAgents, err = s.commRepo.GetTopAgents(ctx, tenantID, viewer.ID)
-		if err != nil {
-			return nil, fmt.Errorf("top agents: %w", err)
-		}
-		split, err = s.commRepo.GetCommissionSplitF0(ctx, tenantID)
-		if err != nil {
-			return nil, fmt.Errorf("commission split: %w", err)
-		}
-
-		unlinkedCount, err := s.commRepo.GetUnlinkedCount(ctx, tenantID)
-		if err != nil {
-			return nil, fmt.Errorf("count unlinked: %w", err)
-		}
-		keepAll := entity.Hundred
-		actions = append(actions, dto.ActionItemDTO{
-			ID:      "unlinked",
-			Kind:    "unlinked",
-			Count:   unlinkedCount,
-			KeepPct: &keepAll,
-		})
-	} else if viewer.Role == entity.RoleF1 {
-		topTraders, err = s.commRepo.GetTopTraders(ctx, tenantID, viewer.ID)
-		if err != nil {
-			return nil, fmt.Errorf("top traders: %w", err)
-		}
-		split, err = s.commRepo.GetCommissionSplitF1(ctx, tenantID, viewer.ID)
-		if err != nil {
-			return nil, fmt.Errorf("commission split: %w", err)
-		}
-
-		linkedNow := linkedInMonth(scope.children, now)
-		refCode := ""
-		if viewer.ReferralCode != nil {
-			refCode = *viewer.ReferralCode
-		}
-		actions = append(actions, dto.ActionItemDTO{
-			ID:              "invite",
-			Kind:            "invite",
-			Code:            refCode,
-			LinkedThisMonth: &linkedNow,
-		})
-	}
-
-	// Clawbacks alert in action items
-	for _, t := range recentTrades {
-		if t.Type == entity.TransactionTypeClawback {
-			amt := t.RebateUsd
-			if !scope.tenantWide {
-				shares, err := s.commRepo.SumSlices(ctx, []uuid.UUID{t.ID}, scope.userIDs)
-				if err != nil {
-					return nil, fmt.Errorf("sum clawback shares: %w", err)
-				}
-				amt = shares[t.ID]
-			}
-			actions = append(actions, dto.ActionItemDTO{
-				ID:       "clawback-" + t.ExternalTransactionID,
-				Kind:     "clawback",
-				Amount:   &amt,
-				Currency: "USD",
-				Ticket:   t.ExternalTransactionID,
-			})
-			break
-		}
-	}
-
-	return &dto.OverviewAnalyticsResponse{
-		Metrics:          metrics,
-		ProfitByExchange: profitByExchange,
-		VolumeByExchange: volumeByExchange,
-		Commission:       commSummary,
-		TopAgents:        topAgents,
-		TopTraders:       topTraders,
-		Split:            split,
-		Actions:          actions,
 	}, nil
+}
+
+func (s *tradeQueryService) addF0Reports(ctx context.Context, f0 *entity.TenantUser, out *dto.OverviewAnalyticsResponse) (err error) {
+	if out.TopAgents, err = s.commRepo.GetTopAgents(ctx, f0.TenantID, f0.ID); err != nil {
+		return fmt.Errorf("top agents: %w", err)
+	}
+	if out.Split, err = s.commRepo.GetCommissionSplitF0(ctx, f0.TenantID, f0.ID); err != nil {
+		return fmt.Errorf("commission split: %w", err)
+	}
+	unlinked, err := s.commRepo.GetUnlinkedCount(ctx, f0.TenantID)
+	if err != nil {
+		return fmt.Errorf("count unlinked: %w", err)
+	}
+	keepAll := entity.Hundred
+	out.Actions = append(out.Actions, dto.ActionItemDTO{ID: "unlinked", Kind: "unlinked", Count: unlinked, KeepPct: &keepAll})
+	return nil
+}
+
+func (s *tradeQueryService) addF1Reports(ctx context.Context, f1 *entity.TenantUser, f2s []*entity.TenantUser, now time.Time, out *dto.OverviewAnalyticsResponse) (err error) {
+	if out.TopTraders, err = s.commRepo.GetTopTraders(ctx, f1.TenantID, f1.ID); err != nil {
+		return fmt.Errorf("top traders: %w", err)
+	}
+	if out.Split, err = s.commRepo.GetCommissionSplitF1(ctx, f1.TenantID, f1.ID); err != nil {
+		return fmt.Errorf("commission split: %w", err)
+	}
+	linkedNow := linkedInMonth(f2s, now)
+	invite := dto.ActionItemDTO{ID: "invite", Kind: "invite", LinkedThisMonth: &linkedNow}
+	if f1.ReferralCode != nil {
+		invite.Code = *f1.ReferralCode
+	}
+	out.Actions = append(out.Actions, invite)
+	return nil
+}
+
+// addClawbackAction points at the latest recall with what the viewer's scope lost.
+func (s *tradeQueryService) addClawbackAction(ctx context.Context, viewerID uuid.UUID, scope tradeScope, recent []*entity.Transaction, out *dto.OverviewAnalyticsResponse) error {
+	i := slices.IndexFunc(recent, func(t *entity.Transaction) bool { return t.Type == entity.TransactionTypeClawback })
+	if i < 0 {
+		return nil
+	}
+	clawback := recent[i]
+	amount := clawback.RebateUsd
+	if !scope.tenantWide {
+		shares, err := s.commRepo.SumSlices(ctx, viewerID, []uuid.UUID{clawback.ID}, scope.userIDs)
+		if err != nil {
+			return fmt.Errorf("sum clawback shares: %w", err)
+		}
+		amount = shares[clawback.ID]
+	}
+	out.Actions = append(out.Actions, dto.ActionItemDTO{
+		ID:       "clawback-" + clawback.ExternalTransactionID,
+		Kind:     "clawback",
+		Amount:   &amount,
+		Currency: contracts.CurrencyUSD,
+		Ticket:   clawback.ExternalTransactionID,
+	})
+	return nil
 }
 
 // availableBalance is zero for a member who has no wallet account yet.
@@ -736,21 +689,10 @@ func closedSinceLink(trade *entity.Transaction, trader *entity.TenantUser) bool 
 	return trader.LinkedAt != nil && !trade.CloseTime.Before(trader.LinkedAt.Truncate(time.Second))
 }
 
-func formatNameHelper(fullName string) (shortName string, initials string) {
+func shortName(fullName string) string {
 	parts := strings.Fields(fullName)
 	if len(parts) == 0 {
-		return "Member", "MB"
+		return "Member"
 	}
-	shortName = parts[len(parts)-1]
-	if len(parts) == 1 {
-		return shortName, strings.ToUpper(firstRune(parts[0]))
-	}
-	initials = strings.ToUpper(firstRune(parts[0]) + firstRune(parts[len(parts)-1]))
-	return shortName, initials
-}
-
-// firstRune keeps letters such as "Đ" whole.
-func firstRune(s string) string {
-	r, _ := utf8.DecodeRuneInString(s)
-	return string(r)
+	return parts[len(parts)-1]
 }

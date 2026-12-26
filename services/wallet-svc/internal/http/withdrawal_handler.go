@@ -25,9 +25,10 @@ var txHashRegex = regexp.MustCompile(`^0x[0-9a-fA-F]{64}$`)
 
 var errOverrideDenied = errors.New("only a super admin can override the chain check")
 
-// withdrawalRuleErrors refuse a well-formed withdrawal because of a business rule (422).
+// withdrawalRuleErrors refuse a well-formed withdrawal because of a business rule; adminRefusals has their codes.
 var withdrawalRuleErrors = []error{
 	service.ErrWithdrawalAboveMax, service.ErrWithdrawalsDisabled, service.ErrMemberSuspended,
+	service.ErrKYCRequired, service.ErrPayoutWalletCoolingDown,
 	repository.ErrWalletFrozen, repository.ErrNegativeBalanceBlock,
 }
 
@@ -35,6 +36,12 @@ var withdrawalRuleErrors = []error{
 type userWithdrawalLimits struct {
 	service.WithdrawalLimits
 	AutoApproveRemaining *decimal.Decimal `json:"auto_approve_remaining"`
+}
+
+// adminWithdrawalLimits adds what an operator may approve.
+type adminWithdrawalLimits struct {
+	service.WithdrawalLimits
+	OperatorApprovalMax decimal.Decimal `json:"operator_approval_max"`
 }
 
 type WithdrawalHandler struct {
@@ -60,7 +67,7 @@ func NewWithdrawalHandler(log logger.Logger, walletSvc service.WalletService) *W
 // @Success 201 {object} response.ResponseModel "Withdrawal requested"
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 403 {object} response.ResponseModel "Another member, or an operator"
-// @Failure 422 {object} response.ResponseModel "Above the maximum, wallet frozen, member suspended, negative balance or withdrawals disabled"
+// @Failure 422 {object} response.ResponseModel "Above the maximum, wallet frozen, member suspended, negative balance, withdrawals disabled, kyc_required or payout_wallet_cooling_down"
 // @Router /withdrawals/request [post]
 func (h *WithdrawalHandler) RequestWithdrawal(ctx echo.Context) error {
 	var body dto.RequestWithdrawalRequest
@@ -115,7 +122,7 @@ func (h *WithdrawalHandler) RequestWithdrawal(ctx echo.Context) error {
 	if err != nil {
 		for _, rule := range withdrawalRuleErrors {
 			if errors.Is(err, rule) {
-				return response.UnprocessableEntity(ctx, err.Error())
+				return adminActionError(ctx, err, "failed to request withdrawal")
 			}
 		}
 		return requestError(ctx, http.StatusBadRequest, err)
@@ -228,7 +235,7 @@ func (h *WithdrawalHandler) FailWithdrawal(ctx echo.Context) error {
 
 // GetLimits godoc
 // @Summary Get Withdrawal Limits
-// @Description max_amount is the lower of the wallet setting and what the payout vault accepts right now; approval_threshold 0 means no manual approval. Users also get auto_approve_remaining, what they can still withdraw before the total of the last 24 hours needs an admin (null when approval is off).
+// @Description max_amount is the lower of the wallet setting and what the payout vault accepts right now; approval_threshold 0 means no manual approval. Admins also get operator_approval_max. Users also get auto_approve_remaining, what they can still withdraw before the total of the last 24 hours needs an admin (null when approval is off).
 // @Tags Withdrawals
 // @Produce json
 // @Security BearerAuth
@@ -241,7 +248,7 @@ func (h *WithdrawalHandler) GetLimits(ctx echo.Context) error {
 	}
 	limits := h.walletSvc.WithdrawalLimits()
 	if caller.IsAdmin {
-		return response.Success(ctx, http.StatusOK, "withdrawal limits retrieved", limits)
+		return response.Success(ctx, http.StatusOK, "withdrawal limits retrieved", adminWithdrawalLimits{limits, limits.OperatorApprovalMax})
 	}
 	if caller.TenantID == uuid.Nil || caller.TenantUserID == uuid.Nil {
 		return response.Forbidden(ctx, "access denied: token has no tenant membership")
@@ -261,10 +268,10 @@ func (h *WithdrawalHandler) GetLimits(ctx echo.Context) error {
 // @Security BearerAuth
 // @Param id path string true "Withdrawal UUID"
 // @Success 200 {object} response.ResponseModel "Withdrawal approved"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope, or this admin created the withdrawal or its auto-withdraw setting"
+// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope, this admin created the withdrawal or its auto-withdraw setting, or above_operator_limit"
 // @Failure 404 {object} response.ResponseModel "Withdrawal not found"
 // @Failure 409 {object} response.ResponseModel "Not waiting for approval"
-// @Failure 422 {object} response.ResponseModel "Above the maximum, wallet frozen, negative balance or withdrawals disabled"
+// @Failure 422 {object} response.ResponseModel "Above the maximum, wallet frozen, negative balance, withdrawals disabled, kyc_required or payout_wallet_cooling_down"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /withdrawals/{id}/approve [post]
 func (h *WithdrawalHandler) ApproveWithdrawal(ctx echo.Context) error {
@@ -279,11 +286,39 @@ func (h *WithdrawalHandler) ApproveWithdrawal(ctx echo.Context) error {
 	if handled, err := h.denyWithdrawalOutOfScope(ctx, wID); handled {
 		return err
 	}
-	w, err := h.walletSvc.ApproveWithdrawal(ctx.Request().Context(), wID, adminID)
+	w, err := h.walletSvc.ApproveWithdrawal(ctx.Request().Context(), wID, adminID, adminaccess.From(ctx).IsSuperAdmin())
 	if err != nil {
 		return settlementError(ctx, err)
 	}
 	return response.Success(ctx, http.StatusOK, "withdrawal approved", w)
+}
+
+// CancelWithdrawal godoc
+// @Summary Cancel My Withdrawal
+// @Description The member takes back a withdrawal still in PENDING_APPROVAL; it becomes FAILED with failure_reason canceled_by_member and a full refund.
+// @Tags Withdrawals
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Withdrawal UUID"
+// @Success 200 {object} response.ResponseModel "Withdrawal canceled and refunded"
+// @Failure 403 {object} response.ResponseModel "Not a member"
+// @Failure 404 {object} response.ResponseModel "Not the member's withdrawal"
+// @Failure 409 {object} response.ResponseModel "No longer waiting for approval"
+// @Router /withdrawals/{id}/cancel [post]
+func (h *WithdrawalHandler) CancelWithdrawal(ctx echo.Context) error {
+	wID, err := uuid.Parse(ctx.Param("id"))
+	if err != nil {
+		return response.BadRequest(ctx, "invalid withdrawal id")
+	}
+	tenantID, tenantUserID, ok := memberIDs(ctx)
+	if !ok {
+		return response.Forbidden(ctx, "access denied: token has no tenant membership")
+	}
+	w, err := h.walletSvc.CancelWithdrawal(ctx.Request().Context(), wID, tenantID, tenantUserID)
+	if err != nil {
+		return settlementError(ctx, err)
+	}
+	return response.Success(ctx, http.StatusOK, "withdrawal canceled and refunded", withoutAdminIDs(ctx, *w))
 }
 
 // RejectWithdrawal godoc

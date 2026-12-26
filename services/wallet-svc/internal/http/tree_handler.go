@@ -74,7 +74,7 @@ func (h *TreeHandler) CreateF0(ctx echo.Context) error {
 		return response.NotFound(ctx, err.Error())
 	}
 	if err != nil {
-		return requestError(ctx, http.StatusBadRequest, err)
+		return memberActionError(ctx, http.StatusBadRequest, err)
 	}
 
 	return response.Success(ctx, http.StatusCreated, "F0 master IB created", f0)

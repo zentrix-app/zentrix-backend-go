@@ -138,7 +138,7 @@ func (m *invariantMetricsModule) collectOnce(parentCtx context.Context) {
 		)
 	}
 
-	// Ledger vs account balance drift + failed withdrawals with unrefunded hold.
+	// Ledger vs account balance drift + held balance vs held commission + failed withdrawals with unrefunded hold.
 	var mismatchCount int64
 	if err := m.pool.QueryRow(ctx, `
 		WITH latest_ledger AS (
@@ -154,6 +154,19 @@ func (m *invariantMetricsModule) collectOnce(parentCtx context.Context) {
 			WHERE wa.available_balance <> ll.available_after
 			   OR wa.pending_balance <> ll.pending_after
 		),
+		held_commission AS (
+			SELECT tenant_id, beneficiary_tenant_user_id, SUM(commission_amount) AS amount
+			FROM commission_transactions
+			WHERE held
+			GROUP BY tenant_id, beneficiary_tenant_user_id
+		),
+		-- Not from held_after: the previous server version leaves it at 0 while both run during a deploy.
+		held_drift AS (
+			SELECT COUNT(*) AS cnt
+			FROM (SELECT * FROM wallet_accounts WHERE held_balance <> 0) wa
+			FULL JOIN held_commission h ON h.tenant_id = wa.tenant_id AND h.beneficiary_tenant_user_id = wa.tenant_user_id
+			WHERE COALESCE(wa.held_balance, 0) <> COALESCE(h.amount, 0)
+		),
 		unrefunded_failed AS (
 			SELECT COUNT(*) AS cnt
 			FROM withdrawals w
@@ -167,13 +180,13 @@ func (m *invariantMetricsModule) collectOnce(parentCtx context.Context) {
 				  WHERE wl.reference_type = 'WITHDRAWAL' AND wl.reference_id = w.id AND wl.type = 'WITHDRAW_REFUND'
 			  )
 		)
-		SELECT (SELECT cnt FROM account_drift) + (SELECT cnt FROM unrefunded_failed)
+		SELECT (SELECT cnt FROM account_drift) + (SELECT cnt FROM held_drift) + (SELECT cnt FROM unrefunded_failed)
 	`).Scan(&mismatchCount); err != nil {
 		m.logWarn("collect reconciliation_mismatch_count failed", err)
 	} else {
 		m.metrics.SetRawGauge(
 			`reconciliation_mismatch_count{service="wallet"}`,
-			"Count of ledger/account balance drifts or unrefunded failed withdrawals",
+			"Count of ledger/account balance drifts, held balances that differ from held commission, or unrefunded failed withdrawals",
 			mismatchCount,
 		)
 	}

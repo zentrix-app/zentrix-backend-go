@@ -73,8 +73,10 @@ Dự án được cấu trúc theo mô hình **Go Workspaces (`go.work`)** gồm
 - `services/payout-svc`: Module xử lý rút tiền on-chain USDT BEP-20 và background worker giám sát 15 block confirmation.
 - `services/notification-svc`: Module gửi thông báo email / OTP và in-app notification inbox qua in-process event.
 - `services/admin-svc`: Module chỉ đọc cho trang quản trị (`/api/v1/admin/*`, chỉ admin): sàn, thành viên, lệnh, rút tiền, sao kê, analytics, F1 và hoạt động gần nhất. Xem [`docs/api/admin-read-api.md`](docs/api/admin-read-api.md).
+- `services/partner-svc`: API chỉ đọc bằng khóa và webhook gửi ra cho hệ thống của sàn đối tác.
+- `services/compliance-svc`: Hồ sơ KYC và yêu cầu hỗ trợ của thành viên.
 - `cmd/migrate`: Công cụ CLI thực thi database migration độc lập (`bin/migrate`).
-- `migrations`: Bộ mã nguồn SQL migration có checksum (`000001_init.up.sql` với 17 bảng baseline, `000002_user_notifications.up.sql` thêm `user_notifications` — tổng cộng 18 bảng, `000003_outbox_lease.up.sql` bổ sung cột `locked_until` + index lease cho `outbox_messages`, `000004_auto_withdraw_configs.up.sql` thêm bảng cấu hình tự rút, `000005_admin_read_indexes.up.sql` thêm index cho API đọc của admin, và `000006` đến `000026` thêm phần vận hành admin, xem [mục 14c của `schema.md`](docs/database/schema.md)).
+- `migrations`: Bộ mã nguồn SQL migration có checksum (`000001_init.up.sql` với 17 bảng baseline, `000002_user_notifications.up.sql` thêm `user_notifications` — tổng cộng 18 bảng, `000003_outbox_lease.up.sql` bổ sung cột `locked_until` + index lease cho `outbox_messages`, `000004_auto_withdraw_configs.up.sql` thêm bảng cấu hình tự rút, `000005_admin_read_indexes.up.sql` thêm index cho API đọc của admin, `000006` đến `000027` thêm phần vận hành admin, và `000028` đến `000046` thêm đối soát, KYC và API đối tác, xem [mục 14c của `schema.md`](docs/database/schema.md)).
 
 *(Ghi chú: Tầng tích hợp sàn giao dịch và giả lập trước đây — `broker-svc` và `broker-sim` — đã được tách sang repository `zentrix-broker` độc lập. Mỗi service trong `services/` vẫn giữ entrypoint `cmd/main.go` độc lập phục vụ nhu cầu debug hoặc cô lập lỗi module trong môi trường dev).*
 
@@ -298,7 +300,7 @@ make hawk HAWK_FLAGS="-enable-groups=concurrency"
 
 - **CI Pipeline (`.github/workflows/ci.yml`)**: Tự động chạy khi push/PR vào `master` và `dev` (`lint`, `hawk`, `unit-tests`, `postgres-integration-tests`, `build-binaries`, `compile-check`).
 - **Auto-Deploy Staging (`.github/workflows/deploy-staging.yml`)**: Tự động build image `zentrix-server` & `zentrix-migrate` lên GHCR và triển khai lên Staging VPS (`scripts/deploy-staging.sh`) khi CI trên nhánh `dev` pass.
-- **Auto-Deploy Production Blue/Green (`.github/workflows/deploy-production.yml`)**: Tự động build image & triển khai zero-downtime Blue/Green lên Production VPS (`scripts/deploy.sh`) khi CI trên nhánh `master` pass hoặc khi push tag `v*`.
+- **Auto-Deploy Production Blue/Green (`.github/workflows/deploy-production.yml`)**: Tự động build image & triển khai zero-downtime Blue/Green lên Production VPS (`scripts/deploy.sh`) khi push tag `v*` hoặc chạy thủ công. Chỉ deploy khi CI của đúng commit đó đã pass; nếu CI đang chạy thì chờ tối đa 20 phút.
 - **Security Hygiene (`.github/workflows/security-hygiene.yml`)**: Kiểm tra bảo mật & hygiene tự động cho repository.
 - **Tech Radar (`.github/workflows/tech-radar.yml`)**: Thu thập context & phân tích kỹ thuật định kỳ qua `scripts/tech-radar/`.
 - **Tài liệu chi tiết**:

@@ -69,7 +69,8 @@ func TestPG_OperatorCannotInventTrades(t *testing.T) {
 	equal(t, http.StatusOK, code, body)
 	code, body = p.call(p.super, http.MethodPost, "/trades/ingest", ingestBody(m.tenant, "", unowned, "real-unowned"))
 	equal(t, http.StatusOK, code, body)
-	m.requireBalances("2150", "0")
+	m.requireBalances("150", "0")
+	equal(t, "2000", m.held())
 }
 
 func TestPG_BrokerEventsKeepWorkingAndMismatchesAreDropped(t *testing.T) {
@@ -102,7 +103,10 @@ func TestPG_BrokerEventsKeepWorkingAndMismatchesAreDropped(t *testing.T) {
 	deliver("after-claim", &f1.id, unowned)
 	equal(t, "after-claim,claimed-later,owned,unowned", p.text(
 		`SELECT string_agg(external_transaction_id, ',' ORDER BY external_transaction_id) FROM transactions WHERE tenant_id = $1`, f0.tenant))
-	f0.requireBalances("401", "0")
+	f0.requireBalances("1", "0")
+	equal(t, "400", f0.held())
+	equal(t, "wrong-member,wrong-tenant", p.text(
+		`SELECT string_agg(ref, ',' ORDER BY ref) FROM ingest_failures WHERE tenant_id = $1 AND source = 'WALLET' AND status = 'OPEN'`, f0.tenant))
 }
 
 func TestPG_OperatorCannotPlantMembers(t *testing.T) {
@@ -607,13 +611,9 @@ func TestPG_ClawbackReasonIsNeverInvented(t *testing.T) {
 	for _, viewer := range []*pgMember{f0, f1, f2} {
 		_, detail := p.do(viewer.token(), http.MethodGet, "/trades/"+viewer.path()+"/recalled", "")
 		contains(t, detail, `"reference":"cb"`)
+		contains(t, detail, `"reason":""`)
 		_, overview := p.do(viewer.token(), http.MethodGet, "/analytics/overview/"+viewer.path(), "")
 		contains(t, overview, `"clawback-cb"`)
-		for _, body := range []string{detail, overview} {
-			if strings.Contains(body, `"reason"`) {
-				t.Fatal("no reason is stored, so none may be shown", body)
-			}
-		}
 	}
 }
 

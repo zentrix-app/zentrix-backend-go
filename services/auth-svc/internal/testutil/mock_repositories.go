@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 )
@@ -510,6 +511,15 @@ func (m *MockTenantUserRepository) SetDisplayName(_ context.Context, id uuid.UUI
 	for _, r := range m.Rows {
 		if r.ID == id {
 			r.DisplayName = name
+		}
+	}
+	return nil
+}
+
+func (m *MockTenantUserRepository) SetContactEmail(_ context.Context, _ *entity.Tenant, id uuid.UUID, email string, _ func(string) contracts.MemberNotice) error {
+	for _, r := range m.Rows {
+		if r.ID == id {
+			r.ContactEmail = email
 		}
 	}
 	return nil

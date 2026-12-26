@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
-	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/netguard"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/netguard"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/repository"
 )
 

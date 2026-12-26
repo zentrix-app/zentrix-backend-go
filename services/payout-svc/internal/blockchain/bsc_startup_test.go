@@ -156,3 +156,57 @@ func TestMethodIDs_MatchKnownSelectors(t *testing.T) {
 		t.Fatal("methodID helper disagrees with the allocateAndClaim selector")
 	}
 }
+
+func TestSanctionsOracle(t *testing.T) {
+	privHex, _ := testKeyAndAddress(t)
+	oracle := common.HexToAddress("0x40C57923924B5c5c5455c48D93317139ADDaC8fb")
+	listed := common.HexToAddress("0x098B716B8Aaf21512996dC57EB0615e2383E2f96")
+	// df592f7d is isSanctioned(address) in the bytecode of the deployed oracle.
+	listedCall := append(common.FromHex("0xdf592f7d"), common.LeftPadBytes(listed.Bytes(), 32)...)
+	base := &mockEVMClient{}
+	asked, deployed := 0, true
+	evm := &mockEVMClient{}
+	evm.callContractFn = func(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+		if *msg.To != oracle {
+			return base.CallContract(ctx, msg, block)
+		}
+		asked++
+		if !deployed {
+			return nil, nil // an account without code answers with nothing
+		}
+		if bytes.Equal(msg.Data, listedCall) {
+			return common.LeftPadBytes([]byte{1}, 32), nil
+		}
+		return make([]byte, 32), nil
+	}
+	start := func(address string) (*BscChainClient, error) {
+		return NewBscChainClientWithEVM(evm, BscConfig{HotWalletPrivateKey: privHex, USDTContractAddress: startupUSDT,
+			VaultContractAddress: startupVault, SanctionsOracleAddress: address}, nil)
+	}
+
+	off, err := start("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit, err := off.IsSanctioned(context.Background(), listed); hit || err != nil || asked != 0 {
+		t.Fatalf("screening is off: hit=%v err=%v asked=%d", hit, err, asked)
+	}
+	on, err := start(oracle.Hex())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for address, want := range map[common.Address]bool{listed: true, common.HexToAddress(startupUSDT): false} {
+		if hit, err := on.IsSanctioned(context.Background(), address); hit != want || err != nil {
+			t.Fatalf("%s: hit=%v err=%v", address, hit, err)
+		}
+	}
+	deployed = false
+	if hit, err := on.IsSanctioned(context.Background(), listed); err == nil {
+		t.Fatalf("no answer must not mean clean: hit=%v", hit)
+	}
+	for _, address := range []string{"nope", oracle.Hex()} {
+		if _, err := start(address); err == nil {
+			t.Fatalf("started with an unusable oracle %q", address)
+		}
+	}
+}

@@ -28,6 +28,8 @@ type Filter struct {
 	Search  string
 	// Latest keeps only the newest statement receipt per tenant and day
 	Latest bool
+	// Issued keeps only invoices that were sent; a broker must not see a draft, not even one voided later
+	Issued bool
 	Limit  int
 	Offset int
 }
@@ -48,6 +50,11 @@ func inScope(col string, n int) string {
 // memberName is the name this tenant's own identity provider gave the tenant_users row; users.name may come from another tenant.
 func memberName(alias string) string {
 	return fmt.Sprintf("COALESCE(NULLIF(%[1]s.display_name, ''), %[1]s.external_user_uuid)", alias)
+}
+
+// memberEmail is the address this tenant's provider reported last, else the one the person signed up with.
+func memberEmail(member, user string) string {
+	return fmt.Sprintf("COALESCE(NULLIF(%s.contact_email, ''), %s.email)", member, user)
 }
 
 // where collects SQL conditions and their positional args.

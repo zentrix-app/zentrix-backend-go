@@ -84,10 +84,13 @@ type Input struct {
 	Flows    []repository.SymbolFlow
 	Volumes  []repository.SymbolVolume
 	Branches []repository.Branch
-	Unlinked int
-	Period   string
-	English  bool
-	Now      time.Time
+	Products []repository.ProductFlow
+	// FirstCommission is the viewer's oldest posting, or nil.
+	FirstCommission *time.Time
+	Unlinked        int
+	Period          string
+	English         bool
+	Now             time.Time
 }
 
 // Report keeps all branches; the wire briefing carries only the top ones.
@@ -113,9 +116,13 @@ func Build(in Input) *Report {
 	for _, v := range in.Volumes {
 		r.symbols = append(r.symbols, v.Symbol)
 	}
+	for _, p := range in.Products {
+		r.symbols = append(r.symbols, p.Symbol)
+	}
 	r.AllBranches = branchNodes(in)
 	b.Clawback = clawback(in)
 	b.SymbolMix = symbolMix(in)
+	b.Products = r.products(in)
 	b.Summary = r.summary(in)
 	b.ChurnSignals = churnSignals(in)
 	b.Branches = head(r.AllBranches, maxBranches)
@@ -154,6 +161,7 @@ func (r *Report) summary(in Input) Summary {
 		AvailableBalance:    in.Balance.Available,
 		PendingPayout:       in.Balance.Pending,
 		WithdrawnTotal:      in.Balance.Withdrawn,
+		HeldBalance:         in.Balance.Held,
 		NetCashflow:         in.Balance.Available.Add(in.Balance.Pending),
 		DailyRunRateUSD:     total.Div(days).Round(2),
 		Projected30dUSD:     total.Mul(month).Div(days).Round(2),

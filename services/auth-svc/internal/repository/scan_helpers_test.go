@@ -169,9 +169,10 @@ func TestScanTenant_Success(t *testing.T) {
 
 	scanner := &mockRowScanner{
 		scanFn: func(dest ...any) error {
-			if len(dest) != 10 {
-				t.Fatalf("expected 10 scan destinations, got %d", len(dest))
+			if len(dest) != 11 {
+				t.Fatalf("expected 11 scan destinations, got %d", len(dest))
 			}
+			*(dest[10].(*string)) = "billing@exness.com"
 			*(dest[0].(*uuid.UUID)) = tenantID
 			*(dest[1].(*string)) = "exness"
 			*(dest[2].(*string)) = "Exness Global"
@@ -202,6 +203,9 @@ func TestScanTenant_Success(t *testing.T) {
 	if tenant.SessionsRevokedAt == nil || !tenant.SessionsRevokedAt.Equal(now) {
 		t.Errorf("tenant session cut-off mismatch: %+v", tenant)
 	}
+	if tenant.BillingEmail != "billing@exness.com" {
+		t.Errorf("tenant billing email mismatch: %+v", tenant)
+	}
 	if tenant.SsoClientID != "client-id-123" || tenant.SsoClientSecretEnc != "enc-client-secret" {
 		t.Errorf("tenant sso credentials mismatch: %+v", tenant)
 	}
@@ -231,9 +235,10 @@ func TestScanTenantUser_Success(t *testing.T) {
 
 	scanner := &mockRowScanner{
 		scanFn: func(dest ...any) error {
-			if len(dest) != 9 {
-				t.Fatalf("expected 9 scan destinations, got %d", len(dest))
+			if len(dest) != 10 {
+				t.Fatalf("expected 10 scan destinations, got %d", len(dest))
 			}
+			*(dest[9].(*string)) = "an@exness.com"
 			*(dest[0].(*uuid.UUID)) = tuID
 			*(dest[1].(*uuid.UUID)) = tenantID
 			*(dest[2].(*uint64)) = 205
@@ -253,6 +258,9 @@ func TestScanTenantUser_Success(t *testing.T) {
 	}
 	if tu == nil {
 		t.Fatal("expected non-nil tenant user")
+	}
+	if tu.ContactEmail != "an@exness.com" {
+		t.Errorf("tenant user contact email mismatch: %+v", tu)
 	}
 	if tu.ID != tuID || tu.TenantID != tenantID || tu.UserID != 205 {
 		t.Errorf("tenant user IDs mismatch: %+v", tu)

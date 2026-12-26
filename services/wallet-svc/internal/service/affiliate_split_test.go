@@ -30,7 +30,7 @@ func (f *affiliateFixture) comms() *memComms { return f.svc.commRepo.(*memComms)
 
 func (f *affiliateFixture) amount(tu *entity.TenantUser) decimal.Decimal {
 	if w := f.wallets.ByTenantUser(tu.ID); w != nil {
-		return w.AvailableBalance
+		return w.HeldBalance
 	}
 	return decimal.Zero
 }
@@ -45,7 +45,7 @@ func (f *affiliateFixture) tradeAmount(trader *entity.TenantUser, ticket string,
 	return err
 }
 
-// assertBalances checks F0 / F1 / F2 available balances.
+// assertBalances checks F0 / F1 / F2 held balances: nothing is paid out before the broker pays.
 func (f *affiliateFixture) assertBalances(t *testing.T, stage string, f0, f1, f2 string) {
 	t.Helper()
 	got := []decimal.Decimal{f.amount(f.minh), f.amount(f.lan), f.amount(f.hung)}
@@ -158,6 +158,22 @@ func TestTinyPartialClawbackSkipsZeroSlices(t *testing.T) {
 	}
 	f.assertBalances(t, "after clawback", "299.999999", "469", "231")
 	f.assertNoZeroSlices(t)
+}
+
+// Splitting each recall on its own would take 0.00001 from the F0, who only got 0.000003.
+func TestManySmallRecallsNeverTakeMoreThanASlice(t *testing.T) {
+	f := newAffiliateFixture()
+	f.setRates("70", "33")
+	if err := f.tradeAmount(f.hung, "T-1", oct10, "0.00001", "USD"); err != nil {
+		t.Fatal(err)
+	}
+	f.assertBalances(t, "split", "0.000003", "0.000005", "0.000002")
+	for i := range 10 {
+		if err := f.clawback("CB-"+string(rune('a'+i)), "T-1", "0.000001"); err != nil {
+			t.Fatalf("recall %d: %v", i, err)
+		}
+	}
+	f.assertBalances(t, "fully recalled", "0", "0", "0")
 }
 
 func TestCentAccountIsConvertedBeforeSplit(t *testing.T) {

@@ -101,14 +101,16 @@ jobs:
       - name: Run advisory golangci-lint across workspace modules
         run: |
           echo "## GolangCI-Lint Advisory Report" >> "$GITHUB_STEP_SUMMARY"
-          for mod in pkg/core cmd/server cmd/migrate services/auth-svc services/wallet-svc services/payout-svc services/notification-svc services/admin-svc services/ai-svc; do
+          for mod in pkg/core cmd/server cmd/migrate services/auth-svc services/wallet-svc services/payout-svc services/notification-svc services/admin-svc services/ai-svc services/partner-svc services/compliance-svc; do
             echo "### \`$mod\`" >> "$GITHUB_STEP_SUMMARY"
             if (cd "$mod" && golangci-lint run ./...) > /tmp/lint.out 2>&1; then
               echo "No issues found." >> "$GITHUB_STEP_SUMMARY"
             else
-              echo '```text' >> "$GITHUB_STEP_SUMMARY"
-              head -n 60 /tmp/lint.out >> "$GITHUB_STEP_SUMMARY"
-              echo '```' >> "$GITHUB_STEP_SUMMARY"
+              {
+                echo '```text'
+                head -n 60 /tmp/lint.out
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
             fi
           done
 

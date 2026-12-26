@@ -32,8 +32,10 @@ type UserWallet struct {
 	Status        string     `json:"status"`
 	VerifiedAt    *time.Time `json:"verified_at,omitempty"`
 	IsDefault     bool       `json:"is_default"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	// UsableAt is when withdrawals to a newly added address open; nil means as soon as it is ACTIVE.
+	UsableAt  *time.Time `json:"usable_at"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 // WalletOtp represents a hashed OTP for validating wallet registration via email.

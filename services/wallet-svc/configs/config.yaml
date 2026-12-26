@@ -29,3 +29,5 @@ withdrawal:
   max_amount: "1000"
   # Above this total per user in 24h a withdrawal waits for an admin, "0" disables this (env WITHDRAWAL_APPROVAL_THRESHOLD).
   approval_threshold: "100"
+  # Only a super admin approves a larger withdrawal (env OPERATOR_APPROVAL_MAX).
+  operator_approval_max: "500"

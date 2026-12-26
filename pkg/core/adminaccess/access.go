@@ -19,8 +19,11 @@ import (
 
 const (
 	RoleSuperAdmin = "SUPER_ADMIN"
-	statusActive   = "ACTIVE"
-	localsAccess   = "admin_access"
+	RoleOperator   = "OPERATOR"
+	// RoleTenant is a broker's own account: read-only, limited to its tenants, refused on every route not in tenantRoutes.
+	RoleTenant   = "TENANT"
+	statusActive = "ACTIVE"
+	localsAccess = "admin_access"
 )
 
 // ErrInactive means the admin no longer exists or was disabled after the token was issued.
@@ -38,8 +41,12 @@ type Access struct {
 
 func (a *Access) IsSuperAdmin() bool { return a != nil && a.Role == RoleSuperAdmin }
 
+func (a *Access) IsTenant() bool { return a != nil && a.Role == RoleTenant }
+
 // SeesAllTenants is true for super admins and operators granted every tenant.
-func (a *Access) SeesAllTenants() bool { return a != nil && (a.IsSuperAdmin() || a.AllTenants) }
+func (a *Access) SeesAllTenants() bool {
+	return a != nil && !a.IsTenant() && (a.IsSuperAdmin() || a.AllTenants)
+}
 
 func (a *Access) CanAccessTenant(id uuid.UUID) bool {
 	return a != nil && (a.SeesAllTenants() || slices.Contains(a.TenantIDs, id))
@@ -111,6 +118,9 @@ func Middleware(db database.DBTX) echo.MiddlewareFunc {
 			}
 			if access.TokenRevoked(caller.IssuedAt) {
 				return response.Unauthorized(c, "session was revoked, log in again")
+			}
+			if !access.MayCall(c.Request().Method, c.Path()) {
+				return response.Forbidden(c, "this account may not use this feature")
 			}
 			Set(c, access)
 			return next(c)

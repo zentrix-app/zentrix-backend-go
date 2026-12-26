@@ -4,12 +4,14 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 )
 
@@ -67,6 +69,18 @@ func TestPG_AccessPolicy(t *testing.T) {
 		return token
 	}
 	operator, super := newAdmin("OPERATOR"), newAdmin("SUPER_ADMIN")
+	brokerAccount, brokerAccess := newAdmin(adminaccess.RoleTenant), &adminaccess.Access{Role: adminaccess.RoleTenant}
+	newKey := func(scopes ...string) string {
+		t.Helper()
+		key := "zx_live_" + strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", "")
+		hash := sha256.Sum256([]byte(key))
+		if _, err := pool.Exec(ctx, `INSERT INTO partner_api_keys (tenant_id, name, prefix, key_hash, scopes, created_by)
+			SELECT $1, 'Access test', 'zx_live_', $2, $3, id FROM admins LIMIT 1`, me.tenant, hash[:], scopes); err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	partner, noScope := newKey("trades:read", "members:read", "commissions:read", "withdrawals:read"), newKey("none")
 
 	fill := strings.NewReplacer(
 		":tenantId", stranger.tenant.String(), ":tenantUserId", stranger.id.String(), ":parentTenantUserId", stranger.id.String(),
@@ -88,6 +102,10 @@ func TestPG_AccessPolicy(t *testing.T) {
 
 	for _, key := range routeKeys(e) {
 		level := policy[key]
+		// A broker's own account reaches its short list of routes and nothing else, whatever the route's level.
+		if method, path, _ := strings.Cut(key, " "); level != accessPublic && level != accessInternal && !brokerAccess.MayCall(method, path) {
+			expect(key, "broker account", brokerAccount, func(got int) bool { return got == 401 || got == 403 }, "a refusal")
+		}
 		namesStranger := strings.Contains(key, ":tenantId/") || level == accessMemberSuper
 		switch level {
 		case accessPublic, accessInternal:
@@ -96,6 +114,12 @@ func TestPG_AccessPolicy(t *testing.T) {
 				expect(key, who, token, is(401), "401")
 			}
 			expect(key, "broker", testServiceToken, allowed, "to pass")
+		case accessPartnerKey:
+			for who, token := range map[string]string{"member": memberToken, "operator": operator, "super admin": super} {
+				expect(key, who, token, is(401), "401")
+			}
+			expect(key, "key without the scope", noScope, is(403), "403")
+			expect(key, "key with the scope", partner, allowed, "to pass")
 		case accessSuper:
 			expect(key, "member", memberToken, is(403), "403")
 			expect(key, "operator", operator, is(403), "403")
@@ -108,6 +132,7 @@ func TestPG_AccessPolicy(t *testing.T) {
 			expect(key, "super admin", super, allowed, "to pass")
 		case accessMember:
 			refused := func(got int) bool { return got == 401 || got == 403 }
+			expect(key, "API key", partner, refused, "a refusal")
 			expect(key, "operator", operator, refused, "a refusal")
 			expect(key, "super admin", super, refused, "a refusal")
 		case accessMemberSuper, accessSignedIn:

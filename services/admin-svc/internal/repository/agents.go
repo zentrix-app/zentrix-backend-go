@@ -10,7 +10,7 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// Agent is an F1 ranked by what its downline traded in a window.
+// Agent is an F1 ranked by the trades split through them in a window; Traders is their downline now.
 type Agent struct {
 	TenantUserID      uuid.UUID       `json:"tenant_user_id"`
 	TenantID          uuid.UUID       `json:"tenant_id"`
@@ -52,16 +52,20 @@ const tradeSums = `COUNT(*) FILTER (WHERE x.type = 'TRADE'),
        COALESCE(SUM(-x.rebate_usd) FILTER (WHERE x.type = 'CLAWBACK'), 0)`
 
 var queryAgents = `
-SELECT f1.id, f1.tenant_id, t.code, ` + memberName("f1") + `, u.email, f1.referral_code, f1.created_at,
+WITH branch_trades AS MATERIALIZED (
+  SELECT ` + branchF1 + ` AS f1_id, x.type, x.tenant_user_id, x.lots, x.rebate_usd
+  FROM transactions x` + tradeBranch + `
+  WHERE x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("x.tenant_id", 4) + `)
+SELECT f1.id, f1.tenant_id, t.code, ` + memberName("f1") + `, ` + memberEmail("f1", "u") + `, f1.referral_code, f1.created_at,
        (SELECT COUNT(*) FROM tenant_users c WHERE c.parent_tenant_user_id = f1.id),
        COUNT(DISTINCT x.tenant_user_id) FILTER (WHERE x.type = 'TRADE' AND x.tenant_user_id <> f1.id),
        ` + tradeSums + `,
        (SELECT COALESCE(SUM(ct.commission_amount), 0) FROM commission_transactions ct
          JOIN transactions cx ON cx.id = ct.transaction_id
-         WHERE ct.beneficiary_tenant_user_id = f1.id AND cx.close_time >= $1 AND cx.close_time < $2),
+         WHERE ct.beneficiary_tenant_user_id = f1.id AND ct.role = 'F1' AND cx.close_time >= $1 AND cx.close_time < $2),
        (SELECT COALESCE(SUM(ct.commission_amount), 0) FROM commission_transactions ct
          JOIN transactions cx ON cx.id = ct.transaction_id
-         WHERE ct.beneficiary_tenant_user_id = f1.id AND cx.close_time >= $3 AND cx.close_time < $1),
+         WHERE ct.beneficiary_tenant_user_id = f1.id AND ct.role = 'F1' AND cx.close_time >= $3 AND cx.close_time < $1),
        (SELECT ca.rate FROM commission_agreements ca
          WHERE ca.child_tenant_user_id = f1.id AND ca.parent_tenant_user_id = f1.parent_tenant_user_id
            AND ca.effective_from <= now() AND (ca.effective_to IS NULL OR ca.effective_to > now())
@@ -73,8 +77,7 @@ SELECT f1.id, f1.tenant_id, t.code, ` + memberName("f1") + `, u.email, f1.referr
 FROM tenant_users f1
 JOIN tenants t ON t.id = f1.tenant_id
 JOIN users u ON u.id = f1.user_id
-LEFT JOIN tenant_users d ON d.tenant_id = f1.tenant_id AND (d.id = f1.id OR d.parent_tenant_user_id = f1.id)
-LEFT JOIN transactions x ON x.tenant_user_id = d.id AND x.close_time >= $1 AND x.close_time < $2
+LEFT JOIN branch_trades x ON x.f1_id = f1.id
 WHERE f1.role = 'F1' AND ` + inScope("f1.tenant_id", 4) + `
 GROUP BY f1.id, t.code, u.email
 ORDER BY 14 DESC, 11 DESC, 4`
@@ -85,7 +88,7 @@ SELECT ct.beneficiary_tenant_user_id, ((x.close_time AT TIME ZONE '` + ReportTim
 FROM commission_transactions ct
 JOIN tenant_users f1 ON f1.id = ct.beneficiary_tenant_user_id AND f1.role = 'F1'
 JOIN transactions x ON x.id = ct.transaction_id
-WHERE x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("ct.tenant_id", 3) + `
+WHERE ct.role = 'F1' AND x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("ct.tenant_id", 3) + `
 GROUP BY 1, 2`
 
 // Top traders per F1 by the commission the F1 earned from them in [from, to).
@@ -97,7 +100,7 @@ SELECT f1_id, trader_id, name, commission FROM (
   JOIN tenant_users f1 ON f1.id = ct.beneficiary_tenant_user_id AND f1.role = 'F1'
   JOIN transactions x ON x.id = ct.transaction_id
   JOIN tenant_users tr ON tr.id = x.tenant_user_id
-  WHERE x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("ct.tenant_id", 4) + `
+  WHERE ct.role = 'F1' AND x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("ct.tenant_id", 4) + `
   GROUP BY 1, 2, 3) ranked
 WHERE rank <= $3
 ORDER BY f1_id, rank`

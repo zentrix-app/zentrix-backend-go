@@ -50,6 +50,8 @@ type Module struct {
 	admin              http.AdminGuard
 	outboxWorker       *database.OutboxWorker
 	notifyWorker       *database.OutboxWorker
+	noticeWorker       *database.OutboxWorker
+	partnerWorker      *database.OutboxWorker
 	brokerOutboxWorker *database.OutboxWorker
 	tradeWorker        *worker.TradeIngestionWorker
 	withdrawalWorker   *worker.WithdrawalStatusWorker
@@ -71,6 +73,15 @@ type options struct {
 	payoutLimit  func() decimal.Decimal
 	refundCheck  service.RefundCheckFunc
 	paymentCheck service.PaymentCheckFunc
+
+	addressScreen service.AddressScreenFunc
+}
+
+// WithAddressScreen injects payout-svc's answer to whether an address is sanctioned; nil accepts every address.
+func WithAddressScreen(screen func(ctx context.Context, address string) (sanctioned bool, err error)) Option {
+	return func(o *options) {
+		o.addressScreen = screen
+	}
 }
 
 // WithPayoutLimit injects the largest withdrawal payout-svc accepts right now; it lowers the configured cap.
@@ -199,8 +210,10 @@ func New(opts ...Option) (*Module, error) {
 	}
 
 	m := wire(db, appLogger, metrics, jwtManager, pub, sub,
+		[]service.PayoutWalletOption{service.WithPayoutWalletCooldown(cfg.PayoutWalletCooldown), service.WithAddressScreen(opt.addressScreen)},
 		service.WithMaxWithdrawal(cfg.Withdrawal.Max()),
 		service.WithApprovalThreshold(cfg.Withdrawal.Threshold()),
+		service.WithOperatorApprovalMax(cfg.Withdrawal.OperatorMax()),
 		service.WithPayoutLimit(opt.payoutLimit),
 		service.WithRefundCheck(opt.refundCheck),
 		service.WithPaymentCheck(opt.paymentCheck))
@@ -218,6 +231,7 @@ func wire(
 	jwtManager *security.JWTManager,
 	pub messaging.Publisher,
 	sub messaging.Subscriber,
+	payoutWalletOpts []service.PayoutWalletOption,
 	walletOpts ...service.WalletOption,
 ) *Module {
 	m := &Module{log: appLogger, metrics: metrics, db: db, jwtManager: jwtManager, pub: pub, sub: sub}
@@ -238,36 +252,45 @@ func wire(
 	autoWithdrawRepo := repository.NewAutoWithdrawRepository(db)
 	outboxRepo := database.NewOutboxRepository(db)
 
-	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, repository.NewTradingAccountRepository(db), service.WithAffiliateMetrics(metrics))
+	notifier := service.NewNotifier(outboxRepo)
+	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, repository.NewTradingAccountRepository(db),
+		service.WithAffiliateMetrics(metrics), service.WithAffiliateNotifier(notifier))
 	flags := func(ctx context.Context, key string, tenantID uuid.UUID) (bool, error) {
 		return featureflag.Enabled(ctx, db, key, tenantID)
 	}
 	audit := func(ctx context.Context, e adminaccess.Entry) error { return adminaccess.Record(ctx, db, e) }
 	walletOpts = append(walletOpts, service.WithWalletMetrics(metrics), service.WithFlags(flags), service.WithAudit(audit))
 	walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, userWalletRepo, tenantUserRepo, userRepo, pub, outboxRepo, walletOpts...)
-	treeSvc := service.NewTreeService(txManager, tenantUserRepo, agreementRepo)
-	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo)
-	payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo)
+	settlementSvc := service.NewSettlementService(txManager, repository.NewSettlementRepository(db), notifier, audit)
+	ingestFailureSvc := service.NewIngestFailureService(txManager, repository.NewIngestFailureRepository(db), affiliateSvc, audit)
+	treeSvc := service.NewTreeService(txManager, tenantUserRepo, agreementRepo, notifier)
+	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo, notifier)
+	payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo, payoutWalletOpts...)
 	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, walletRepo)
 	autoWithdrawSvc := service.NewAutoWithdrawService(autoWithdrawRepo, userWalletRepo, func() decimal.Decimal { return walletSvc.WithdrawalLimits().MaxAmount }, flags)
 
 	m.handlers = &http.Handlers{
-		TradeHandler:        http.NewTradeHandler(appLogger, affiliateSvc),
+		TradeHandler:        http.NewTradeHandler(appLogger, affiliateSvc).WithRecalls(ingestFailureSvc),
 		TradeQueryHandler:   http.NewTradeQueryHandler(appLogger, tradeQuerySvc),
 		TreeHandler:         http.NewTreeHandler(appLogger, treeSvc),
 		AgreementHandler:    http.NewAgreementHandler(appLogger, agreementSvc),
 		WalletHandler:       http.NewWalletHandler(appLogger, walletSvc, payoutWalletSvc),
 		WithdrawalHandler:   http.NewWithdrawalHandler(appLogger, walletSvc),
 		AutoWithdrawHandler: http.NewAutoWithdrawHandler(appLogger, autoWithdrawSvc),
+
+		SettlementHandler:    http.NewSettlementHandler(settlementSvc),
+		IngestFailureHandler: http.NewIngestFailureHandler(appLogger, ingestFailureSvc),
 	}
 	m.tenantUserRepo = tenantUserRepo
 	m.admin = http.AdminGuard{Access: useraccess.Callers(db), Tx: txManager, Audit: audit}
 
 	m.outboxWorker = database.NewOutboxWorker(contracts.ServiceWallet, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.notifyWorker = database.NewOutboxWorker(service.NotificationOutboxService, outboxRepo, pub, metrics, appLogger, 1*time.Second)
+	m.noticeWorker = database.NewOutboxWorker(service.NoticeOutboxService, outboxRepo, pub, metrics, appLogger, 1*time.Second)
+	m.partnerWorker = database.NewOutboxWorker(service.PartnerOutboxService, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	// Dispatch rebate events persisted by standalone broker-svc onto this process's bus.
 	m.brokerOutboxWorker = database.NewOutboxWorker(contracts.ServiceBroker, outboxRepo, pub, metrics, appLogger, 1*time.Second)
-	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, appLogger)
+	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, ingestFailureSvc, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
 	m.autoWithdrawWorker = worker.NewAutoWithdrawWorker(
 		service.NewAutoWithdrawRunner(txManager, autoWithdrawRepo, userWalletRepo, walletRepo, withdrawalRepo, walletSvc, flags, appLogger),
@@ -300,6 +323,8 @@ func (m *Module) Start(ctx context.Context) error {
 	}
 	m.outboxWorker.Start(ctx)
 	m.notifyWorker.Start(ctx)
+	m.noticeWorker.Start(ctx)
+	m.partnerWorker.Start(ctx)
 	if err := m.tradeWorker.Start(ctx); err != nil {
 		return fmt.Errorf("start trade worker: %w", err)
 	}
@@ -325,6 +350,12 @@ func (m *Module) Stop(context.Context) error {
 	}
 	if m.notifyWorker != nil {
 		m.notifyWorker.Stop()
+	}
+	if m.noticeWorker != nil {
+		m.noticeWorker.Stop()
+	}
+	if m.partnerWorker != nil {
+		m.partnerWorker.Stop()
 	}
 	if m.withdrawalWorker != nil {
 		m.withdrawalWorker.Stop()

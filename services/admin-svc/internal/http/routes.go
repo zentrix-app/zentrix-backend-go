@@ -23,6 +23,12 @@ func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager, db d
 	g.GET("/agents", h.ListAgents)
 	g.GET("/activity", h.Activity)
 
+	g.GET("/settlements", h.ListSettlements)
+	g.GET("/receivables", h.ListReceivables)
+	g.GET("/reconciliation", h.Reconciliation)
+	g.GET("/ingest-failures", h.ListIngestFailures)
+	g.GET("/notices", h.ListNotices)
+
 	g.GET("/audit-logs", h.ListAuditLogs)
 	g.GET("/plans", h.ListPlans)
 	g.GET("/subscriptions", h.ListSubscriptions)
@@ -32,6 +38,7 @@ func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager, db d
 	g.GET("/feature-flags", h.ListFlags)
 
 	super := adminaccess.RequireSuperAdmin()
+	g.GET("/solvency", h.Solvency, super)
 	g.POST("/plans", h.CreatePlan, super)
 	g.PATCH("/plans/:id", h.UpdatePlan, super)
 	g.DELETE("/plans/:id", h.DeletePlan, super)

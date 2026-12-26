@@ -16,6 +16,7 @@ const (
 	AutoWithdraw      = "auto_withdraw"
 	StatementAutoPull = "statement_auto_pull"
 	AICashflow        = "ai_cashflow"
+	KYCRequired       = "kyc_required"
 )
 
 // Enabled reports a flag for one tenant: a globally disabled flag is off for everyone, otherwise the tenant override wins.

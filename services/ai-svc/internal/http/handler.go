@@ -178,6 +178,12 @@ func (h *Handler) load(ctx context.Context, caller *security.CallerClaims, s *se
 	if in.Unlinked, err = h.repo.UnlinkedCount(ctx, in.Viewer); err != nil {
 		return err
 	}
+	if in.Products, err = h.repo.ProductFlows(ctx, in.Viewer, insight.PreviousStart(in.Period, now), w.From, now); err != nil {
+		return err
+	}
+	if in.FirstCommission, err = h.repo.FirstCommission(ctx, in.Viewer); err != nil {
+		return err
+	}
 	s.input, s.report = in, insight.Build(in)
 	return nil
 }

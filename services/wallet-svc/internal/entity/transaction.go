@@ -35,6 +35,8 @@ type Transaction struct {
 	RebateCurrency        string          `json:"rebate_currency"`
 	RebateUsd             decimal.Decimal `json:"rebate_usd"` // P
 	Status                string          `json:"status"`
+	SettlementID          *uuid.UUID      `json:"settlement_id,omitempty"`
+	ClawbackReason        *string         `json:"clawback_reason,omitempty"`
 	ReceivedAt            time.Time       `json:"received_at"`
 	CreatedAt             time.Time       `json:"created_at"`
 	UpdatedAt             time.Time       `json:"updated_at"`

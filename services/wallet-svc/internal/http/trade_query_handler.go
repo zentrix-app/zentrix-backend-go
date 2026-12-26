@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -107,7 +108,10 @@ func (h *TradeQueryHandler) GetTradeDetailByTicket(c echo.Context) error {
 // @Param type query string false "Filter by type (TRADE or CLAWBACK)"
 // @Param status query string false "Filter by status (PENDING, PROCESSED, FAILED)"
 // @Param symbol query string false "Filter by trading symbol (e.g. XAUUSD)"
-// @Param search query string false "Search by ticket / external_transaction_id"
+// @Param search query string false "Search part of the ticket, symbol, account number or trader name"
+// @Param traderId query string false "Tenant User UUID: only trades this member owns"
+// @Param agentId query string false "F1 Tenant User UUID: its own trades and its downline's since they linked"
+// @Param account query string false "Exact trading account number"
 // @Param from query string false "Filter close_time >= from (RFC3339 or YYYY-MM-DD)"
 // @Param to query string false "Filter close_time < to (RFC3339 or YYYY-MM-DD)"
 // @Success 200 {object} response.ResponsePaginationModel{data=[]dto.TradeListItem} "Trades retrieved"
@@ -139,7 +143,10 @@ func (h *TradeQueryHandler) ListTrades(c echo.Context) error {
 // @Param type query string false "Filter by type (TRADE or CLAWBACK)"
 // @Param status query string false "Filter by status (PENDING, PROCESSED, FAILED)"
 // @Param symbol query string false "Filter by trading symbol (e.g. XAUUSD)"
-// @Param search query string false "Search by ticket / external_transaction_id"
+// @Param search query string false "Search part of the ticket, symbol, account number or trader name"
+// @Param traderId query string false "Tenant User UUID: only trades this member owns"
+// @Param agentId query string false "F1 Tenant User UUID: its own trades and its downline's since they linked"
+// @Param account query string false "Exact trading account number"
 // @Param from query string false "Filter close_time >= from (RFC3339 or YYYY-MM-DD)"
 // @Param to query string false "Filter close_time < to (RFC3339 or YYYY-MM-DD)"
 // @Success 200 {object} response.ResponsePaginationModel{data=[]dto.TradeListItem} "Trades retrieved"
@@ -164,6 +171,15 @@ func (h *TradeQueryHandler) listTrades(c echo.Context, tenantID, tenantUserID uu
 		return response.BadRequest(c, "invalid to date (use RFC3339 or YYYY-MM-DD)")
 	}
 
+	traderID, ok := parseOptionalUUIDParam(c.QueryParam("traderId"))
+	if !ok {
+		return response.BadRequest(c, "invalid traderId")
+	}
+	agentID, ok := parseOptionalUUIDParam(c.QueryParam("agentId"))
+	if !ok {
+		return response.BadRequest(c, "invalid agentId")
+	}
+
 	query := dto.TradeListQuery{
 		Page:     pg.Page,
 		PageSize: pg.PageSize,
@@ -173,7 +189,10 @@ func (h *TradeQueryHandler) listTrades(c echo.Context, tenantID, tenantUserID uu
 		Type:     c.QueryParam("type"),
 		Status:   c.QueryParam("status"),
 		Symbol:   c.QueryParam("symbol"),
-		Search:   c.QueryParam("search"),
+		Search:   strings.TrimSpace(c.QueryParam("search")),
+		TraderID: traderID,
+		AgentID:  agentID,
+		Account:  strings.TrimSpace(c.QueryParam("account")),
 		From:     from,
 		To:       to,
 	}

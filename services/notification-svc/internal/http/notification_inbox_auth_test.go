@@ -42,6 +42,16 @@ func (r *spyInboxRepo) MarkAsRead(_ context.Context, tenantID, tenantUserID, id 
 	return nil
 }
 
+func (r *spyInboxRepo) MemberContact(_ context.Context, tenantID, tenantUserID uuid.UUID) (entity.MemberContact, error) {
+	r.record(inboxCall{op: "contact", tenantID: tenantID, tenantUser: tenantUserID})
+	return entity.MemberContact{}, nil
+}
+
+func (r *spyInboxRepo) SetEmailEnabled(_ context.Context, tenantUserID uuid.UUID, _ bool) error {
+	r.record(inboxCall{op: "set-email", tenantUser: tenantUserID})
+	return nil
+}
+
 func (r *spyInboxRepo) ReceivedAmount(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (string, error) {
 	return "", nil
 }
@@ -157,6 +167,8 @@ func TestInboxWrites_ForbiddenForAdmin(t *testing.T) {
 	}{
 		{http.MethodPatch, "/api/v1/notifications/" + id + "/read", admin},
 		{http.MethodPost, "/api/v1/notifications/read-all", admin},
+		{http.MethodGet, "/api/v1/notifications/preferences", admin},
+		{http.MethodPut, "/api/v1/notifications/preferences", admin},
 	} {
 		if code := doInbox(e, tc.method, tc.path, tc.token); code != http.StatusForbidden {
 			t.Errorf("%s %s: expected 403, got %d", tc.method, tc.path, code)
