@@ -31,11 +31,17 @@ concurrency:
 
 permissions: {}
 
+# Every job skips pull requests from dev: the push to dev already ran CI on the
+# same commit, and the push to master runs it again after the merge.
+#
+# Each job has its own Go cache. With one shared key, the job that finished first
+# saved its build output and the others recompiled every dependency on each run.
 jobs:
-  lint-and-analysis:
-    name: Lint & Gohawk Analysis
+  lint-and-build:
+    name: Lint, Gohawk Analysis & Build
+    if: github.head_ref != 'dev'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -57,9 +63,9 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          key: ${{ runner.os }}-go-lint-build-${{ hashFiles('**/go.sum', 'go.work.sum') }}
           restore-keys: |
-            ${{ runner.os }}-go-
+            ${{ runner.os }}-go-lint-build-
 
       - name: Cache Gohawk Binary
         id: cache-gohawk
@@ -71,11 +77,15 @@ jobs:
       - name: Run Workspace Vet & Lint
         run: make lint
 
+      - name: Build Production Binaries
+        run: make build
+
       - name: Run Gohawk Static Analysis (Concurrency & Resources)
         run: make hawk
 
   unit-tests:
     name: Unit & Contract Tests
+    if: github.head_ref != 'dev'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -99,15 +109,16 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          key: ${{ runner.os }}-go-unit-${{ hashFiles('**/go.sum', 'go.work.sum') }}
           restore-keys: |
-            ${{ runner.os }}-go-
+            ${{ runner.os }}-go-unit-
 
       - name: Run Unit & Contract Tests (Race Detector)
         run: make test RACE_FLAG="-race"
 
   postgres-integration-tests:
     name: Postgres Integration Tests (Money Paths)
+    if: github.head_ref != 'dev'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -178,9 +189,9 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum', 'go.work.sum') }}
+          key: ${{ runner.os }}-go-postgres-${{ hashFiles('**/go.sum', 'go.work.sum') }}
           restore-keys: |
-            ${{ runner.os }}-go-
+            ${{ runner.os }}-go-postgres-
 
       - name: Run Database Migrations
         if: github.event_name == 'push' || steps.filter.outputs.money == 'true'
@@ -193,44 +204,3 @@ jobs:
           AUTH_REDIS_TEST_ADDR: "localhost:6379"
         run: |
           make test-pg PG_TEST_DSN="$PG_TEST_DSN" RACE_FLAG="-race"
-
-  build-binaries:
-    name: Build & Verify Production Binaries
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version: "1.27.5"
-          check-latest: true
-          cache: false
-
-      - name: Cache Go modules and build cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum', 'go.work.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
-
-      - name: Build & Verify Production Binaries
-        run: |
-          echo "==> Building production binaries: zentrix-server & migrate..."
-          make build-server migrate-build
-          echo "==> Verifying workspace compilation across all modules..."
-          make compile-check
-          echo "==> Verifying built binaries..."
-          ls -lh bin/
-          test -f bin/zentrix-server
-          test -f bin/migrate
-          echo "==> Core production binaries successfully verified!"

@@ -1,0 +1,6 @@
+rules:
+  cache-poisoning:
+    ignore:
+      # CI publishes nothing: its binaries are discarded, and the deploy workflows
+      # build their own images without the Go cache.
+      - ci.yml
