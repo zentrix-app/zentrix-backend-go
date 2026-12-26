@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
@@ -75,68 +74,6 @@ const (
 	queryTenantUserFindUnlinked = queryTenantUserSelect + `
 		WHERE tu.tenant_id = $1 AND tu.parent_tenant_user_id IS NULL AND tu.role = '` + entity.RoleF2 + `'
 		ORDER BY tu.created_at ASC
-	`
-
-	// queryTenantUserTotals visits a member and, for an F1, its downline; each scalar subquery is driven by an index on one owner.
-	// Lots follow the account's owner. Branch lots follow the trade's own owner, the account's only when it has none,
-	// and count a non-F1 owner only from its link time on. An F2's branch commission follows the same rule: what he earned
-	// under an earlier F1 is not the current one's to see. Clawbacks keep the close time of their trade.
-	queryTenantUserTotals = `
-		SELECT m.id, COALESCE(x.total, 0), COALESCE(x.branch, 0),
-		       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = m.id AND ct.status = 'POSTED'), 0),
-		       CASE WHEN m.role = 'F2' THEN COALESCE((
-		            SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id
-		            WHERE ct.beneficiary_tenant_user_id = m.id AND ct.status = 'POSTED' AND t.close_time >= date_trunc('second', m.linked_at)), 0) END
-		FROM tenant_users m
-		CROSS JOIN LATERAL (
-			SELECT SUM(l.total) AS total, SUM(l.branch) AS branch
-			FROM (
-				SELECT m.id, m.role, m.linked_at
-				UNION ALL
-				SELECT c.id, c.role, c.linked_at FROM tenant_users c
-				WHERE m.role = 'F1' AND c.parent_tenant_user_id = m.id AND c.id <> m.id
-			) o
-			CROSS JOIN LATERAL (
-				SELECT (SELECT SUM(t.lots) FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id
-				        WHERE ta.tenant_user_id = o.id AND t.type = 'TRADE') AS total,
-				       (SELECT SUM(b.lots) FROM (
-				            SELECT t.lots, t.close_time FROM transactions t
-				            WHERE t.tenant_user_id = o.id AND t.type = 'TRADE'
-				            UNION ALL
-				            SELECT t.lots, t.close_time FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id
-				            WHERE ta.tenant_user_id = o.id AND t.tenant_user_id IS NULL AND t.type = 'TRADE'
-				        ) b WHERE o.role = 'F1' OR b.close_time >= date_trunc('second', o.linked_at)) AS branch
-			) l
-		) x
-		WHERE m.id = ANY($1)
-	`
-
-	// queryViewerIncome covers, per node, its own trades and those of its downline, each owner from its link time on
-	// (a member who never linked: all of them). A clawback keeps the close time of its trade, so both count or neither does.
-	// Each step is driven by an index on one owner or trade; IS NOT DISTINCT FROM keeps the tenant check from pulling in a tenant-wide index.
-	queryViewerIncome = `
-		SELECT o.node_id, COALESCE(SUM(x.rebate), 0), COALESCE(SUM(x.commission), 0)
-		FROM (
-			SELECT id AS node_id, id, COALESCE(date_trunc('second', linked_at), '-infinity') AS since
-			FROM tenant_users WHERE id = ANY($3) AND tenant_id = $1
-			UNION ALL
-			SELECT parent_tenant_user_id, id, date_trunc('second', linked_at)
-			FROM tenant_users WHERE parent_tenant_user_id = ANY($3) AND tenant_id = $1 AND id <> parent_tenant_user_id
-		) o
-		CROSS JOIN LATERAL (
-			SELECT SUM(t.rebate_usd) AS rebate,
-			       SUM((SELECT SUM(ct.commission_amount) FROM commission_transactions ct
-			            WHERE ct.transaction_id = t.id AND ct.beneficiary_tenant_user_id IS NOT DISTINCT FROM $2 AND ct.status = 'POSTED')) AS commission
-			FROM (
-				SELECT id, tenant_id, status, close_time, rebate_usd FROM transactions WHERE tenant_user_id = o.id
-				UNION ALL
-				SELECT t.id, t.tenant_id, t.status, t.close_time, t.rebate_usd
-				FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id
-				WHERE ta.tenant_user_id = o.id AND t.tenant_user_id IS NULL
-			) t
-			WHERE t.tenant_id IS NOT DISTINCT FROM $1 AND t.status = 'PROCESSED' AND t.close_time >= o.since
-		) x
-		GROUP BY o.node_id
 	`
 
 	queryUserFindByID = `
@@ -293,74 +230,6 @@ func (r *tenantUserRepository) FindUnlinkedByTenant(ctx context.Context, tenantI
 		return nil, err
 	}
 	return scanTenantUserRows(rows)
-}
-
-func (r *tenantUserRepository) LoadTotals(ctx context.Context, users ...*entity.TenantUser) error {
-	if len(users) == 0 {
-		return nil
-	}
-	ids := make([]uuid.UUID, len(users))
-	byID := make(map[uuid.UUID][]*entity.TenantUser, len(users))
-	for i, u := range users {
-		ids[i] = u.ID
-		byID[u.ID] = append(byID[u.ID], u)
-	}
-	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx, queryTenantUserTotals, ids)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id uuid.UUID
-		var total, branch, commission decimal.Decimal
-		var branchCommission *decimal.Decimal
-		if err := rows.Scan(&id, &total, &branch, &commission, &branchCommission); err != nil {
-			return err
-		}
-		if branchCommission == nil { // only an F2 can have earned under another F1
-			branchCommission = &commission
-		}
-		for _, u := range byID[id] {
-			u.TotalLots, u.BranchLots, u.TotalCommission, u.BranchCommission = total, branch, commission, *branchCommission
-		}
-	}
-	return rows.Err()
-}
-
-func (r *tenantUserRepository) LoadViewerIncome(ctx context.Context, f0 *entity.TenantUser, nodes ...*entity.TenantUser) error {
-	if len(nodes) == 0 {
-		return nil
-	}
-	ids := make([]uuid.UUID, len(nodes))
-	for i, n := range nodes {
-		ids[i] = n.ID
-	}
-	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx, queryViewerIncome, f0.TenantID, f0.ID, ids)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	type income struct{ rebate, commission decimal.Decimal }
-	byID := make(map[uuid.UUID]income, len(nodes))
-	for rows.Next() {
-		var id uuid.UUID
-		var in income
-		if err := rows.Scan(&id, &in.rebate, &in.commission); err != nil {
-			return err
-		}
-		byID[id] = in
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, n := range nodes {
-		in := byID[n.ID] // no trades is a real zero
-		n.ViewerCommission = &in.commission
-		if n.Role == entity.RoleF1 {
-			n.BranchRebate = &in.rebate
-		}
-	}
-	return nil
 }
 
 func scanTenantUserRow(row interface{ Scan(...any) error }) (*entity.TenantUser, error) {
