@@ -99,18 +99,20 @@ test-e2e:
 test-e2e-full:
 	@./scripts/test-e2e-full-flow.sh
 
+# Finds every pgintegration package and DSN variable, so a new one cannot be left out.
+# Packages run one at a time because they share a database.
+PG_TEST_PKGS = $(sort $(patsubst %/,%,$(dir $(shell grep -rl --include='*_test.go' '^//go:build pgintegration' cmd pkg services))))
+PG_TEST_VARS = $(sort $(shell grep -rhoE --include='*_test.go' '[A-Z]+_PG_TEST_DSN' cmd pkg services))
+
 test-pg:
 	@test -n "$(PG_TEST_DSN)" || (echo "PG_TEST_DSN is required" && exit 1)
-	@for svc in auth-svc payout-svc; do \
-		(cd services/$$svc && AUTH_PG_TEST_DSN="$(PG_TEST_DSN)" PAYOUT_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/service/) || exit 1; \
+	@test -n "$(PG_TEST_PKGS)" || (echo "No pgintegration tests found" && exit 1)
+	@for var in $(PG_TEST_VARS); do \
+		export $$var="$(PG_TEST_DSN)"; \
+	done; \
+	for pkg in $(PG_TEST_PKGS); do \
+		go test -tags pgintegration $(RACE_FLAG) -count=1 ./$$pkg || exit 1; \
 	done
-	@cd services/auth-svc && AUTH_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./module/
-	@cd pkg/core && OUTBOX_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./database/
-	@cd services/notification-svc && NOTIFICATION_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/repository/
-	@cd services/admin-svc && ADMIN_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/...
-	@cd cmd/server && SERVER_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 .
-	@cd services/wallet-svc && WALLET_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./module/ ./internal/repository/
-	@cd services/ai-svc && AI_PG_TEST_DSN="$(PG_TEST_DSN)" go test -tags pgintegration $(RACE_FLAG) -count=1 ./internal/http/
 
 lint:
 	@for mod in $(TEST_MODULES); do \
