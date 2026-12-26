@@ -95,3 +95,14 @@ groups:
         annotations:
           summary: "PostgreSQL backup is stale (>26h)"
           description: "No verified PostgreSQL backup succeeded in the last 26 hours."
+
+      - alert: BackupOffsiteStale
+        expr: (time() - zentrix_backup_offsite_last_success_timestamp_seconds) > 93600
+        for: 10m
+        labels:
+          severity: critical
+          service: postgres-backup
+          env: production
+        annotations:
+          summary: "No PostgreSQL backup left the server for 26h"
+          description: "Uploads to R2 are failing. Check /opt/zentrix-backend-go/production/backups/cron-backup.log."
