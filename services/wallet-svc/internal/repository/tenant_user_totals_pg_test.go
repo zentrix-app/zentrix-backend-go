@@ -25,6 +25,97 @@ const referenceTotals = `
 	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED' AND (tu.role <> 'F2' OR t.close_time >= date_trunc('second', tu.linked_at))), 0)
 	FROM tenant_users tu WHERE tu.tenant_id = $1`
 
+// referenceIncome is what member $2 may see of each node: its own trades and those of the members below it.
+const referenceIncome = `
+	WITH counted AS (
+		SELECT n.id AS node_id, t.rebate_usd,
+		       (SELECT SUM(ct.commission_amount) FROM commission_transactions ct
+		        WHERE ct.transaction_id = t.id AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED') AS commission
+		FROM tenant_users n
+		JOIN tenant_users o ON o.tenant_id = n.tenant_id AND (o.id = n.id OR o.parent_tenant_user_id = n.id)
+		JOIN transactions t ON t.tenant_id = n.tenant_id AND t.status = 'PROCESSED'
+		JOIN trading_accounts ta ON ta.id = t.trading_account_id AND COALESCE(t.tenant_user_id, ta.tenant_user_id) = o.id
+		WHERE n.tenant_id = $1 AND (t.close_time >= date_trunc('second', o.linked_at) OR (o.id = n.id AND o.linked_at IS NULL))
+	)
+	SELECT n.id, n.role, COALESCE(SUM(c.rebate_usd), 0), COALESCE(SUM(c.commission), 0)
+	FROM tenant_users n LEFT JOIN counted c ON c.node_id = n.id WHERE n.tenant_id = $1 GROUP BY 1, 2`
+
+func TestPG_ViewerIncomeMatchesTheReference(t *testing.T) {
+	dsn := os.Getenv("WALLET_PG_TEST_DSN")
+	if dsn == "" {
+		t.Skip("WALLET_PG_TEST_DSN not set")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	seed := time.Now().UnixNano()
+	t.Logf("seed %d", seed)
+	rnd := rand.New(rand.NewSource(seed))
+	var withRebate, withCommission int
+	for range 8 {
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tenant := randomTree(t, tx, rnd)
+		viewer := &entity.TenantUser{TenantID: tenant}
+		if err := tx.QueryRow(ctx, `SELECT id FROM tenant_users WHERE tenant_id = $1 AND role = 'F0'`, tenant).Scan(&viewer.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		var nodes []*entity.TenantUser
+		want := map[uuid.UUID][2]decimal.Decimal{}
+		rows, err := tx.Query(ctx, referenceIncome, tenant, viewer.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			n := &entity.TenantUser{}
+			var w [2]decimal.Decimal
+			if err := rows.Scan(&n.ID, &n.Role, &w[0], &w[1]); err != nil {
+				t.Fatal(err)
+			}
+			want[n.ID] = w
+			nodes = append(nodes, n)
+		}
+		if rows.Err() != nil {
+			t.Fatal(rows.Err())
+		}
+		repo := NewTenantUserRepository(tx)
+		check := func(how string, n *entity.TenantUser) {
+			w := want[n.ID]
+			if n.ViewerCommission == nil || !n.ViewerCommission.Equal(w[1]) || (n.BranchRebate != nil) != (n.Role == entity.RoleF1) ||
+				(n.BranchRebate != nil && !n.BranchRebate.Equal(w[0])) {
+				t.Fatalf("seed %d %s %s %s: got %v/%v, want %v", seed, how, n.Role, n.ID, n.BranchRebate, n.ViewerCommission, w)
+			}
+			if n.BranchRebate != nil && !w[0].IsZero() {
+				withRebate++
+			}
+			if !w[1].IsZero() {
+				withCommission++
+			}
+		}
+		if err := repo.LoadViewerIncome(ctx, viewer, nodes...); err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range nodes {
+			check("batch", n)
+			single := &entity.TenantUser{ID: n.ID, Role: n.Role}
+			if err := repo.LoadViewerIncome(ctx, viewer, single); err != nil {
+				t.Fatal(err)
+			}
+			check("single", single)
+		}
+		_ = tx.Rollback(ctx)
+	}
+	if withRebate == 0 || withCommission == 0 {
+		t.Fatal("the random data exercised nothing")
+	}
+}
+
 func TestPG_TotalsMatchTheReference(t *testing.T) {
 	dsn := os.Getenv("WALLET_PG_TEST_DSN")
 	if dsn == "" {
@@ -159,9 +250,11 @@ func randomTree(t *testing.T, tx pgx.Tx, rnd *rand.Rand) uuid.UUID {
 			owner = nil
 		}
 		var id uuid.UUID
-		scan(&id, `INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, symbol, lots, close_time, rebate_amount, rebate_usd)
-			VALUES ($1, $2, $3, $4, $5, 'X', $6, $7, 1, 1) RETURNING id`, tenant, owner, accounts[rnd.Intn(len(accounts))], fmt.Sprint(i), kind,
-			decimal.New(int64(rnd.Intn(500)), -2), base.Add(time.Duration(rnd.Intn(40))*500*time.Millisecond))
+		rebate := decimal.New(int64(rnd.Intn(3_000_000)-500_000), -6)
+		scan(&id, `INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, symbol, lots, close_time, rebate_amount, rebate_usd, status)
+			VALUES ($1, $2, $3, $4, $5, 'X', $6, $7, $8, $8, $9) RETURNING id`, tenant, owner, accounts[rnd.Intn(len(accounts))], fmt.Sprint(i), kind,
+			decimal.New(int64(rnd.Intn(500)), -2), base.Add(time.Duration(rnd.Intn(40))*500*time.Millisecond),
+			rebate, []string{"PROCESSED", "PROCESSED", "PENDING"}[rnd.Intn(3)])
 		if b := pick(); b != nil {
 			scan(&id, `INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, base_amount, commission_amount, status)
 				VALUES ($1, $2, $3, 'F1', 1, $4, $5) RETURNING id`, tenant, id, *b, decimal.New(int64(rnd.Intn(2_000_000)-500_000), -6), []string{"POSTED", "REVERSED"}[rnd.Intn(2)])
