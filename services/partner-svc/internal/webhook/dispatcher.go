@@ -57,7 +57,7 @@ func (d *Dispatcher) HandleEvent(ctx context.Context, _ string, payload []byte) 
 	var ev contracts.PartnerEvent
 	if err := json.Unmarshal(payload, &ev); err != nil || ev.ID == uuid.Nil || ev.TenantID == uuid.Nil || ev.Type == "" {
 		// Publishing it again cannot fix it.
-		d.log.Error("partner event dropped: malformed payload", logger.Int("bytes", len(payload)))
+		d.log.WithContext(ctx).Error("partner event dropped: malformed payload", logger.Int("bytes", len(payload)))
 		return nil
 	}
 	if err := d.repo.Enqueue(ctx, ev, payload); err != nil {
@@ -127,7 +127,7 @@ func (d *Dispatcher) dispatchNext(ctx context.Context) bool {
 	}
 	j, err := d.repo.Claim(ctx, claimLease, full)
 	if err != nil {
-		d.log.Error("claim webhook delivery failed", logger.Error(err))
+		d.log.WithContext(ctx).Error("claim webhook delivery failed", logger.Error(err))
 		return false
 	}
 	if j == nil {
@@ -172,7 +172,7 @@ func (d *Dispatcher) track(endpoint uuid.UUID, delta int) {
 func (d *Dispatcher) attempt(ctx context.Context, j *repository.Job, final bool) {
 	var res repository.Result
 	if secret, err := d.repo.Secret(j); err != nil {
-		d.log.Error("webhook signing secret cannot be read", logger.String("endpoint_id", j.EndpointID.String()), logger.Error(err))
+		d.log.WithContext(ctx).Error("webhook signing secret cannot be read", logger.String("endpoint_id", j.EndpointID.String()), logger.Error(err))
 		res = failed("Không đọc được khóa ký của webhook")
 	} else {
 		res = send(ctx, d.client, j, secret)
@@ -184,7 +184,7 @@ func (d *Dispatcher) attempt(ctx context.Context, j *repository.Job, final bool)
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
 	if err := d.repo.Finish(rctx, j, res); err != nil {
-		d.log.Error("webhook result not recorded, it will be sent again", logger.String("delivery_id", j.ID.String()), logger.Error(err))
+		d.log.WithContext(ctx).Error("webhook result not recorded, it will be sent again", logger.String("delivery_id", j.ID.String()), logger.Error(err))
 	}
 }
 

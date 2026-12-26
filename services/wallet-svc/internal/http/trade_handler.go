@@ -185,7 +185,7 @@ func (h *TradeHandler) IngestClawback(ctx echo.Context) error {
 // applyRecalls runs after the trade committed: on an error the recalls stay OPEN for an admin, and the trade stands.
 func applyRecalls(ctx echo.Context, log logger.Logger, failures *service.IngestFailureService, tenantID uuid.UUID, ticket string) {
 	if err := failures.ApplyRecalls(ctx.Request().Context(), tenantID, ticket); err != nil && log != nil {
-		log.Error("recorded recalls not applied", logger.Error(err), logger.String("ticket", ticket))
+		log.WithContext(ctx.Request().Context()).Error("recorded recalls not applied", logger.Error(err), logger.String("ticket", ticket))
 	}
 }
 

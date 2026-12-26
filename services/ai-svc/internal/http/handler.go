@@ -214,7 +214,7 @@ func (h *Handler) phraseBriefing(ctx context.Context, s *session, b *insight.Bri
 	key := briefingKey{s.member, s.input.Period, s.language}
 	hash, err := factsHash(facts, draft)
 	if err != nil {
-		h.log.Warn("ai: briefing falls back to rule-based text", logger.Error(err))
+		h.log.WithContext(ctx).Warn("ai: briefing falls back to rule-based text", logger.Error(err))
 		return
 	}
 	out, cached := h.briefings.get(key, hash, h.now())
@@ -223,7 +223,7 @@ func (h *Handler) phraseBriefing(ctx context.Context, s *session, b *insight.Bri
 			return
 		}
 		if out, err = h.narrator.Briefing(ctx, s.language, facts, draft); err != nil {
-			h.log.Warn("ai: briefing falls back to rule-based text", logger.Error(err))
+			h.log.WithContext(ctx).Warn("ai: briefing falls back to rule-based text", logger.Error(err))
 			return
 		}
 		h.briefings.put(key, hash, out, h.now())
@@ -247,7 +247,7 @@ func (h *Handler) phraseChat(ctx context.Context, s *session, message string, br
 	draft := masked.Reply(message, focus, h.now()).Content
 	out, err := h.narrator.Chat(ctx, s.language, masked.Facts(focus), draft, m.Text(message), history(m, s.req.History, message))
 	if err != nil {
-		h.log.Warn("ai: chat falls back to rule-based text", logger.Error(err))
+		h.log.WithContext(ctx).Warn("ai: chat falls back to rule-based text", logger.Error(err))
 		return
 	}
 	reply.Content = m.Restore(out)

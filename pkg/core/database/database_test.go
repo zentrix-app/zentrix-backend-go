@@ -134,8 +134,8 @@ func TestOutboxRepository_SaveWithMock(t *testing.T) {
 	if msg.Status != OutboxStatusPending {
 		t.Fatalf("expected status PENDING, got %s", msg.Status)
 	}
-	if capturedSQL == "" || len(capturedArgs) != 10 {
-		t.Fatalf("expected query executed with 10 arguments, got %d", len(capturedArgs))
+	if capturedSQL == "" || len(capturedArgs) != 11 {
+		t.Fatalf("expected query executed with 11 arguments, got %d", len(capturedArgs))
 	}
 }
 

@@ -31,8 +31,11 @@ type LoggerConfig struct {
 type requestIDKey struct{}
 
 // ContextWithRequestID stores the request ID so loggers derived with
-// WithContext tag every line with it.
+// WithContext tag every line with it. An empty ID keeps the one ctx already has.
 func ContextWithRequestID(ctx context.Context, requestID string) context.Context {
+	if requestID == "" {
+		return ctx
+	}
 	return context.WithValue(ctx, requestIDKey{}, requestID)
 }
 

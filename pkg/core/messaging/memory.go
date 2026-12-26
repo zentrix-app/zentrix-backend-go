@@ -119,7 +119,7 @@ func (m *MemoryBus) dispatchSync(ctx context.Context, topic, key string, payload
 		if r := recover(); r != nil {
 			err = fmt.Errorf("messaging: panic in handler for topic %s: %v", topic, r)
 			if m.logger != nil {
-				m.logger.Error("messaging: memory bus handler panic",
+				m.logger.WithContext(ctx).Error("messaging: memory bus handler panic",
 					logger.String("topic", topic),
 					logger.Any("panic", r),
 				)
@@ -134,7 +134,7 @@ func (m *MemoryBus) dispatchSync(ctx context.Context, topic, key string, payload
 
 	if handlerErr := fn(callCtx, key, payload); handlerErr != nil {
 		if m.logger != nil {
-			m.logger.Error("messaging: memory bus handler failed",
+			m.logger.WithContext(ctx).Error("messaging: memory bus handler failed",
 				logger.String("topic", topic),
 				logger.Error(handlerErr),
 			)
@@ -151,7 +151,7 @@ func (m *MemoryBus) dispatch(ctx context.Context, topic string, key string, payl
 	defer func() {
 		if r := recover(); r != nil {
 			if m.logger != nil {
-				m.logger.Error("messaging: memory bus handler panic",
+				m.logger.WithContext(ctx).Error("messaging: memory bus handler panic",
 					logger.String("topic", topic),
 					logger.Any("panic", r),
 				)
@@ -162,7 +162,7 @@ func (m *MemoryBus) dispatch(ctx context.Context, topic string, key string, payl
 	}()
 	if err := fn(ctx, key, payload); err != nil {
 		if m.logger != nil {
-			m.logger.Error("messaging: memory bus handler failed",
+			m.logger.WithContext(ctx).Error("messaging: memory bus handler failed",
 				logger.String("topic", topic),
 				logger.Error(err),
 			)

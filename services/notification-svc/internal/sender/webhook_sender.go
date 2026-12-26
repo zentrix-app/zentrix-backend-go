@@ -116,7 +116,7 @@ func (s *HTTPWebhookSender) SendMessage(ctx context.Context, text string) error 
 	if err != nil {
 		sanitizedErr := maskWebhookURL(err, cleanURL)
 		if s.logger != nil {
-			s.logger.Error("webhook request execution failed", logger.Error(sanitizedErr))
+			s.logger.WithContext(ctx).Error("webhook request execution failed", logger.Error(sanitizedErr))
 		}
 		return fmt.Errorf("execute webhook request: %w", sanitizedErr)
 	}
@@ -134,7 +134,7 @@ func (s *HTTPWebhookSender) SendMessage(ctx context.Context, text string) error 
 			errMsg = fmt.Sprintf("%s (retry after %s)", errMsg, retryAfter)
 		}
 		if s.logger != nil {
-			s.logger.Error("webhook endpoint returned error",
+			s.logger.WithContext(ctx).Error("webhook endpoint returned error",
 				logger.Int("status_code", resp.StatusCode),
 				logger.String("body", errMsg),
 			)
@@ -143,7 +143,7 @@ func (s *HTTPWebhookSender) SendMessage(ctx context.Context, text string) error 
 	}
 
 	if s.logger != nil {
-		s.logger.Info("webhook alert sent successfully")
+		s.logger.WithContext(ctx).Info("webhook alert sent successfully")
 	}
 	return nil
 }
@@ -212,7 +212,7 @@ func (m *MockWebhookSender) SendMessage(ctx context.Context, text string) error 
 
 	m.sentMessages = append(m.sentMessages, text)
 	if m.logger != nil {
-		m.logger.Info("MockWebhookSender sent message")
+		m.logger.WithContext(ctx).Info("MockWebhookSender sent message")
 	}
 	return nil
 }

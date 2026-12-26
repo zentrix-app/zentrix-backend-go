@@ -27,6 +27,7 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/featureflag"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security/jwttest"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
@@ -72,6 +73,7 @@ func newPgEnv(t *testing.T) *pgEnv {
 		pgKeys = jwttest.NewPair(t)
 	}
 	p := &pgEnv{t: t, db: db, keys: pgKeys, e: echo.New()}
+	p.e.Use(middleware.RequestID())
 	p.vaultMax.Store(200)
 	p.super = p.admin(adminaccess.RoleSuperAdmin)
 	p.flag(featureflag.Withdrawals, true)
@@ -945,5 +947,30 @@ func TestPG_MemberNamesStayInTheirTenant(t *testing.T) {
 				t.Fatal("another tenant's name on", r.path, body)
 			}
 		}
+	}
+}
+
+func TestPG_PayoutRequestCarriesTheRequestID(t *testing.T) {
+	p := newPgEnv(t)
+	sent := func(m *pgMember) string {
+		return p.text(`SELECT COALESCE(string_agg(request_id, ','), '') FROM outbox_messages WHERE service = 'wallet-svc' AND key = $1`, m.id.String())
+	}
+
+	manual := p.member("50")
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/wallet/withdrawals/request", strings.NewReader(fmt.Sprintf(
+		`{"tenant_id":%q,"tenant_user_id":%q,"user_wallet_id":%q,"amount":"10","idempotency_key":"k"}`, manual.tenant, manual.id, manual.payout)))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	req.Header.Set("Authorization", "Bearer "+manual.token())
+	req.Header.Set(echo.HeaderXRequestID, "req-http")
+	rec := httptest.NewRecorder()
+	p.e.ServeHTTP(rec, req)
+	equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	equal(t, "req-http", sent(manual))
+
+	auto := p.member("50")
+	auto.enableAuto("20")
+	p.run()
+	if id := sent(auto); !strings.HasPrefix(id, "auto-") {
+		t.Fatalf("automatic withdrawal has request ID %q, want one of its own", id)
 	}
 }

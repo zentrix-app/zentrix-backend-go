@@ -56,7 +56,7 @@ func (h *TradeQueryHandler) GetTradeDetail(c echo.Context) error {
 		if errors.Is(err, service.ErrViewerNotFound) {
 			return response.NotFound(c, "user not found")
 		}
-		h.logger.Error("failed to get trade detail", logger.Error(err))
+		h.logger.WithContext(c.Request().Context()).Error("failed to get trade detail", logger.Error(err))
 		return response.InternalError(c, "failed to get trade detail", err)
 	}
 
@@ -86,7 +86,7 @@ func (h *TradeQueryHandler) GetTradeDetailByTicket(c echo.Context) error {
 		if errors.Is(err, service.ErrViewerNotFound) {
 			return response.NotFound(c, "user not found")
 		}
-		h.logger.Error("failed to get trade detail by ticket", logger.Error(err))
+		h.logger.WithContext(c.Request().Context()).Error("failed to get trade detail by ticket", logger.Error(err))
 		return response.InternalError(c, "failed to get trade detail", err)
 	}
 
@@ -202,7 +202,7 @@ func (h *TradeQueryHandler) listTrades(c echo.Context, tenantID, tenantUserID uu
 		if handled, rErr := writeViewerError(c, err); handled {
 			return rErr
 		}
-		h.logger.Error("failed to list trades", logger.Error(err))
+		h.logger.WithContext(c.Request().Context()).Error("failed to list trades", logger.Error(err))
 		return response.InternalError(c, "failed to list trades", err)
 	}
 
@@ -237,7 +237,7 @@ func (h *TradeQueryHandler) GetOverviewAnalytics(c echo.Context) error {
 		if handled, rErr := writeViewerError(c, err); handled {
 			return rErr
 		}
-		h.logger.Error("failed to get overview analytics", logger.Error(err))
+		h.logger.WithContext(c.Request().Context()).Error("failed to get overview analytics", logger.Error(err))
 		return response.InternalError(c, "failed to get overview analytics", err)
 	}
 
@@ -256,7 +256,7 @@ func (h *TradeQueryHandler) GetOverviewAnalyticsDefault(c echo.Context) error {
 		if handled, rErr := writeViewerError(c, err); handled {
 			return rErr
 		}
-		h.logger.Error("failed to get default overview analytics", logger.Error(err))
+		h.logger.WithContext(c.Request().Context()).Error("failed to get default overview analytics", logger.Error(err))
 		return response.InternalError(c, "failed to get overview analytics", err)
 	}
 

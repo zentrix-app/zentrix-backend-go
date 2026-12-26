@@ -59,7 +59,7 @@ func validScope(a *dto.AdminAccount) error {
 func (s *AdminOps) Me(ctx context.Context, access *adminaccess.Access) (*dto.CurrentAdminResponse, error) {
 	a, err := s.repo.FindAdmin(ctx, access.AdminID)
 	if err != nil {
-		return nil, s.fail("find admin", err)
+		return nil, s.fail(ctx, "find admin", err)
 	}
 	return &dto.CurrentAdminResponse{ID: a.ID, Email: a.Email, Name: a.Name, Role: a.Role,
 		AllTenants: access.SeesAllTenants(), TenantIDs: a.TenantIDs}, nil
@@ -68,7 +68,7 @@ func (s *AdminOps) Me(ctx context.Context, access *adminaccess.Access) (*dto.Cur
 func (s *AdminOps) ListAdmins(ctx context.Context) ([]dto.AdminAccount, error) {
 	list, err := s.repo.ListAdmins(ctx)
 	if err != nil {
-		return nil, s.fail("list admins", err)
+		return nil, s.fail(ctx, "list admins", err)
 	}
 	return list, nil
 }
@@ -144,7 +144,7 @@ func (s *AdminOps) CreateAdmin(ctx context.Context, actor uuid.UUID, req *dto.Cr
 	}
 	cred, err := s.newCredentials(a.Email)
 	if err != nil {
-		return nil, s.fail("generate admin credentials", err)
+		return nil, s.fail(ctx, "generate admin credentials", err)
 	}
 
 	err = s.repo.InTx(ctx, func(ctx context.Context) error {
@@ -164,7 +164,7 @@ func (s *AdminOps) CreateAdmin(ctx context.Context, actor uuid.UUID, req *dto.Cr
 			TargetType: "ADMIN", TargetID: a.ID.String(), NewValue: auditAdmin(a)})
 	})
 	if err != nil {
-		return nil, s.fail("create admin", err)
+		return nil, s.fail(ctx, "create admin", err)
 	}
 	return &dto.AdminCredentialsResponse{Admin: *a, TemporaryPassword: cred.password, TotpURI: cred.totpURI}, nil
 }
@@ -244,7 +244,7 @@ func (s *AdminOps) UpdateAdmin(ctx context.Context, actor, id uuid.UUID, req *dt
 		return nil
 	})
 	if err != nil {
-		return nil, s.fail("update admin", err)
+		return nil, s.fail(ctx, "update admin", err)
 	}
 	return a, nil
 }
@@ -257,11 +257,11 @@ func (s *AdminOps) ResetCredentials(ctx context.Context, actor, id uuid.UUID) (*
 	}
 	target, err := s.repo.FindAdmin(ctx, id)
 	if err != nil {
-		return nil, s.fail("find admin", err)
+		return nil, s.fail(ctx, "find admin", err)
 	}
 	cred, err := s.newCredentials(target.Email)
 	if err != nil {
-		return nil, s.fail("generate admin credentials", err)
+		return nil, s.fail(ctx, "generate admin credentials", err)
 	}
 	err = s.repo.InTx(ctx, func(ctx context.Context) error {
 		if err := s.lockTeam(ctx, actor, id); err != nil {
@@ -280,7 +280,7 @@ func (s *AdminOps) ResetCredentials(ctx context.Context, actor, id uuid.UUID) (*
 		return s.repo.RevokeSessions(ctx, id, time.Now())
 	})
 	if err != nil {
-		return nil, s.fail("reset admin credentials", err)
+		return nil, s.fail(ctx, "reset admin credentials", err)
 	}
 	s.auth.clearAttempts(ctx, loginAttemptKey(target.Email))
 	return &dto.AdminCredentialsResponse{Admin: *target, TemporaryPassword: cred.password, TotpURI: cred.totpURI}, nil
@@ -305,7 +305,7 @@ func (s *AdminOps) ChangePassword(ctx context.Context, actor uuid.UUID, req *dto
 	admin, err := s.auth.adminRepo.FindByID(ctx, actor)
 	if err != nil {
 		s.auth.releaseAttempt(ctx, key)
-		return s.fail("find admin", err)
+		return s.fail(ctx, "find admin", err)
 	}
 	if !security.CheckPassword(req.CurrentPassword, admin.PasswordHash) {
 		return ErrInvalidCredentials
@@ -322,7 +322,7 @@ func (s *AdminOps) ChangePassword(ctx context.Context, actor uuid.UUID, req *dto
 	if err != nil {
 		return ErrInternal
 	}
-	return s.fail("change admin password", s.repo.InTx(ctx, func(ctx context.Context) error {
+	return s.fail(ctx, "change admin password", s.repo.InTx(ctx, func(ctx context.Context) error {
 		if err := s.repo.ChangePassword(ctx, actor, admin.PasswordHash, hash); err != nil {
 			if errors.Is(err, repository.ErrAdminNotFound) {
 				return ErrInvalidCredentials

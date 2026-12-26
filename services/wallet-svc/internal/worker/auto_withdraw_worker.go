@@ -45,7 +45,7 @@ func (w *AutoWithdrawWorker) Start(ctx context.Context) {
 				return
 			case <-ticker.C:
 				if err := w.runner.RunOnce(ctx); err != nil && ctx.Err() == nil {
-					w.logger.Error("auto-withdraw cycle failed", logger.Error(err))
+					w.logger.WithContext(ctx).Error("auto-withdraw cycle failed", logger.Error(err))
 				}
 			}
 		}

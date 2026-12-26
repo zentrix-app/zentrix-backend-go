@@ -165,10 +165,10 @@ func (w *OutboxWorker) ProcessOnce(ctx context.Context) {
 	w.pruneBackoff()
 	if err != nil {
 		if w.logger != nil {
-			w.logger.Error("outbox worker batch failed", logger.Error(err), logger.String("service", w.service))
+			w.logger.WithContext(ctx).Error("outbox worker batch failed", logger.Error(err), logger.String("service", w.service))
 		}
 	} else if res.Failed > 0 && w.logger != nil {
-		w.logger.Warn("outbox worker could not publish some messages",
+		w.logger.WithContext(ctx).Warn("outbox worker could not publish some messages",
 			logger.String("service", w.service),
 			logger.Int("failed", res.Failed),
 			logger.Int("deferred", res.Deferred),
@@ -196,7 +196,7 @@ func (w *OutboxWorker) updateStats(ctx context.Context) {
 	pendingCount, oldestAge, err := w.repo.GetOutboxStats(queryCtx, w.service)
 	if err != nil {
 		if ctx.Err() == nil && w.logger != nil {
-			w.logger.Warn("read outbox backlog failed, keeping the previous gauges", logger.String("service", w.service), logger.Error(err))
+			w.logger.WithContext(ctx).Warn("read outbox backlog failed, keeping the previous gauges", logger.String("service", w.service), logger.Error(err))
 		}
 		return
 	}
@@ -253,7 +253,7 @@ func (w *OutboxWorker) publishWithBackoff(ctx context.Context, msg *OutboxMessag
 	}
 	w.retryAt[msg.ID] = now.Add(delay)
 	if w.logger != nil {
-		w.logger.Error("outbox message publish failed, will retry",
+		w.logger.WithContext(ctx).Error("outbox message publish failed, will retry",
 			logger.String("service", w.service),
 			logger.String("message_id", msg.ID.String()),
 			logger.String("topic", msg.Topic),

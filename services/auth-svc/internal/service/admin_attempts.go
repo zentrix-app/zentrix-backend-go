@@ -26,7 +26,7 @@ func passwordAttemptKey(adminID uuid.UUID) string { return "password:" + adminID
 func (s *authService) reserveAttempt(ctx context.Context, key string) error {
 	retryAfter, err := s.getTokenStore().ReserveAttempt(ctx, key, adminMaxFailedAttempts, adminLockoutDuration)
 	if err != nil {
-		s.logger.Error("reserve admin attempt failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("reserve admin attempt failed", logger.Error(err))
 		return ErrInternal
 	}
 	if retryAfter > 0 {
@@ -38,12 +38,12 @@ func (s *authService) reserveAttempt(ctx context.Context, key string) error {
 // releaseAttempt gives one reservation back when the credentials were not judged wrong.
 func (s *authService) releaseAttempt(ctx context.Context, key string) {
 	if err := s.getTokenStore().ReleaseAttempt(context.WithoutCancel(ctx), key); err != nil {
-		s.logger.Warn("release admin attempt failed", logger.Error(err))
+		s.logger.WithContext(ctx).Warn("release admin attempt failed", logger.Error(err))
 	}
 }
 
 func (s *authService) clearAttempts(ctx context.Context, key string) {
 	if err := s.getTokenStore().ClearAttempts(context.WithoutCancel(ctx), key); err != nil {
-		s.logger.Warn("clear admin attempts failed", logger.Error(err))
+		s.logger.WithContext(ctx).Warn("clear admin attempts failed", logger.Error(err))
 	}
 }

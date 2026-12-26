@@ -194,7 +194,7 @@ func (h *TreeHandler) GetMyNode(ctx echo.Context) error {
 		return response.NotFound(ctx, "tenant membership not found")
 	}
 	if err != nil {
-		h.logger.Error("failed to get tree node", logger.Error(err))
+		h.logger.WithContext(ctx.Request().Context()).Error("failed to get tree node", logger.Error(err))
 		return response.InternalError(ctx, "failed to get tree node", err)
 	}
 

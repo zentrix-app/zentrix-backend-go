@@ -23,14 +23,14 @@ var (
 
 const payoutColumns = `withdrawal_id, tenant_id, tenant_user_id, recipient_email, to_address,
 	amount, fee, receive_amount, tx_hash, status, broadcast_at, confirmed_block, failure_reason, updated_at, expires_at,
-	COALESCE(vault_address, ''), COALESCE(chain_id, 0), queued_since, next_attempt_at, queue_reason`
+	COALESCE(vault_address, ''), COALESCE(chain_id, 0), queued_since, next_attempt_at, queue_reason, COALESCE(request_id, '')`
 
 const (
 	sqlClaimPayout = `
 		INSERT INTO payout_transactions (
 			withdrawal_id, tenant_id, tenant_user_id, recipient_email, to_address,
-			amount, fee, receive_amount, tx_hash, status, broadcast_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', 'SIGNING', $9, $9)
+			amount, fee, receive_amount, tx_hash, status, broadcast_at, updated_at, request_id
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', 'SIGNING', $9, $9, NULLIF($10, ''))
 		ON CONFLICT (withdrawal_id) DO NOTHING
 	`
 	sqlSelectPayoutForUpdate = `SELECT ` + payoutColumns + ` FROM payout_transactions WHERE withdrawal_id = $1 FOR UPDATE`
@@ -187,7 +187,7 @@ func scanPayout(row pgx.Row) (*entity.TrackedPayout, error) {
 	err := row.Scan(&p.WithdrawalID, &p.TenantID, &p.TenantUserID, &email, &p.ToAddress,
 		&p.Amount, &p.Fee, &p.ReceiveAmount, &p.TxHash, &p.Status, &p.BroadcastAt,
 		&p.ConfirmedBlock, &p.FailureReason, &p.UpdatedAt, &p.ExpiresAt, &p.VaultAddress, &p.ChainID,
-		&p.QueuedSince, &p.NextAttemptAt, &p.QueueReason)
+		&p.QueuedSince, &p.NextAttemptAt, &p.QueueReason, &p.RequestID)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +199,7 @@ func scanPayout(row pgx.Row) (*entity.TrackedPayout, error) {
 
 func (r *payoutRepository) Claim(ctx context.Context, p *entity.TrackedPayout) (*entity.TrackedPayout, error) {
 	if _, err := r.exec(ctx).Exec(ctx, sqlClaimPayout, p.WithdrawalID, p.TenantID, p.TenantUserID,
-		p.RecipientEmail, p.ToAddress, p.Amount, p.Fee, p.ReceiveAmount, p.UpdatedAt); err != nil {
+		p.RecipientEmail, p.ToAddress, p.Amount, p.Fee, p.ReceiveAmount, p.UpdatedAt, p.RequestID); err != nil {
 		return nil, err
 	}
 	return scanPayout(r.exec(ctx).QueryRow(ctx, sqlSelectPayoutForUpdate, p.WithdrawalID))

@@ -35,7 +35,7 @@ func (h *Handler) vaultBalance(ctx context.Context) *decimal.Decimal {
 	defer cancel()
 	v, err := h.vault(ctx)
 	if err != nil {
-		h.log.Warn("read vault balance failed", logger.Error(err))
+		h.log.WithContext(ctx).Warn("read vault balance failed", logger.Error(err))
 		return nil
 	}
 	return &v

@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 )
 
 func outboxPG(t *testing.T) (*pgxpool.Pool, string) {
@@ -105,5 +107,42 @@ func TestPG_PublishPending_FreshKeyFullyClaimed(t *testing.T) {
 	res, err := repo.PublishPending(ctx, svc, 10, func(context.Context, *OutboxMessage) error { return nil })
 	if err != nil || res.Published != 4 {
 		t.Fatalf("res %+v err %v, want all 4 published in one batch", res, err)
+	}
+}
+
+func TestPG_RequestIDReachesTheHandler(t *testing.T) {
+	pool, svc := outboxPG(t)
+	repo := NewOutboxRepository(pool)
+	traced := logger.ContextWithRequestID(context.Background(), "req-1")
+	base := time.Now().UTC().Add(-time.Hour)
+	save := func(ctx context.Context, tx DBTX, key string, order int) {
+		t.Helper()
+		if err := repo.Save(ctx, tx, &OutboxMessage{Service: svc, Topic: "t", Key: key, Payload: []byte("{}"), CreatedAt: base.Add(time.Duration(order) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := pool.Begin(traced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(traced, tx, "in-tx", 0)
+	if err := tx.Commit(traced); err != nil {
+		t.Fatal(err)
+	}
+	// Must not inherit the ID of the message before it.
+	save(context.Background(), nil, "background", 1)
+	save(traced, nil, "direct", 2)
+
+	got := map[string]string{}
+	bus := messaging.NewMemoryBus().WithOptions(messaging.WithSyncDispatch(true))
+	if err := bus.Subscribe(context.Background(), "t", "g", func(ctx context.Context, key string, _ []byte) error {
+		got[key] = logger.RequestIDFromContext(ctx)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	NewOutboxWorker(svc, repo, bus, nil, nil, time.Second).ProcessOnce(context.Background())
+	if len(got) != 3 || got["in-tx"] != "req-1" || got["direct"] != "req-1" || got["background"] != "" {
+		t.Fatalf("request IDs seen by the handler = %v", got)
 	}
 }
