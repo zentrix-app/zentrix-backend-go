@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 )
 
 // Endpoint statuses.
@@ -264,10 +265,10 @@ func (r *Repository) RetryDelivery(ctx context.Context, admin, tenant, id uuid.U
 // Enqueue creates one delivery per subscribed endpoint of the event's tenant; a repeated event id adds nothing.
 func (r *Repository) Enqueue(ctx context.Context, ev contracts.PartnerEvent, payload []byte) error {
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO partner_webhook_deliveries (endpoint_id, event_id, event_type, payload)
-		SELECT e.id, $2, $3::varchar, $4::jsonb FROM partner_webhook_endpoints e
+		INSERT INTO partner_webhook_deliveries (endpoint_id, event_id, event_type, payload, request_id)
+		SELECT e.id, $2, $3::varchar, $4::jsonb, NULLIF($5, '') FROM partner_webhook_endpoints e
 		WHERE e.tenant_id = $1 AND e.enabled AND e.deleted_at IS NULL AND $3::text = ANY(e.events)
-		ON CONFLICT (endpoint_id, event_id) DO NOTHING`, ev.TenantID, ev.ID, string(ev.Type), string(payload))
+		ON CONFLICT (endpoint_id, event_id) DO NOTHING`, ev.TenantID, ev.ID, string(ev.Type), string(payload), logger.RequestIDFromContext(ctx))
 	if err != nil {
 		return fmt.Errorf("create webhook deliveries: %w", err)
 	}
@@ -282,18 +283,20 @@ type Job struct {
 	Attempt    int
 	Payload    []byte
 	URL        string
-	secretEnc  string
+	// RequestID is the request that caused the event; empty when none did.
+	RequestID string
+	secretEnc string
 }
 
 // Secret decrypts the endpoint's signing secret.
 func (r *Repository) Secret(j *Job) (string, error) { return r.openSecret(j.EndpointID, j.secretEnc) }
 
-const jobColumns = `d.id, d.endpoint_id, d.event_id, d.attempts, d.payload::text, e.url, e.secret_enc`
+const jobColumns = `d.id, d.endpoint_id, d.event_id, d.attempts, d.payload::text, e.url, e.secret_enc, COALESCE(d.request_id, '')`
 
 func scanJob(row pgx.CollectableRow) (Job, error) {
 	var j Job
 	var payload string
-	err := row.Scan(&j.ID, &j.EndpointID, &j.EventID, &j.Attempt, &payload, &j.URL, &j.secretEnc)
+	err := row.Scan(&j.ID, &j.EndpointID, &j.EventID, &j.Attempt, &payload, &j.URL, &j.secretEnc, &j.RequestID)
 	j.Payload = []byte(payload)
 	return j, err
 }
@@ -330,9 +333,9 @@ func (r *Repository) CreateTest(ctx context.Context, admin, tenant, endpoint uui
 			return err
 		}
 		id := uuid.New()
-		if _, err := r.q(ctx).Exec(ctx, `INSERT INTO partner_webhook_deliveries (id, endpoint_id, event_id, event_type, payload, attempts, next_attempt_at)
-			VALUES ($1, $2, $3, $4, $5::jsonb, 1, NOW() + make_interval(secs => $6))`,
-			id, endpoint, ev.ID, string(ev.Type), string(payload), lease.Seconds()); err != nil {
+		if _, err := r.q(ctx).Exec(ctx, `INSERT INTO partner_webhook_deliveries (id, endpoint_id, event_id, event_type, payload, attempts, next_attempt_at, request_id)
+			VALUES ($1, $2, $3, $4, $5::jsonb, 1, NOW() + make_interval(secs => $6), NULLIF($7, ''))`,
+			id, endpoint, ev.ID, string(ev.Type), string(payload), lease.Seconds(), logger.RequestIDFromContext(ctx)); err != nil {
 			return err
 		}
 		var err error

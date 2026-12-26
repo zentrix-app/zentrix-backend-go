@@ -116,3 +116,37 @@ tests:
       - expr: count(ALERTS{alertname=~"EmailDeliveryFailing|PartnerWebhookGivenUp|AIModelFailing"})
         eval_time: 40m
         exp_samples: []
+
+  - name: nginx cannot reach the app, and rate limits many requests
+    interval: 15s
+    input_series:
+      - series: 'zentrix_ingress_responses_total{status="502",answered_by="nginx",env="production",service="ingress"}'
+        values: "0+1x120"
+      - series: 'zentrix_ingress_responses_total{status="429",answered_by="nginx",env="production",service="ingress"}'
+        values: "0+5x120"
+      - series: 'zentrix_ingress_responses_total{status="200",answered_by="app",env="production",service="ingress"}'
+        values: "0+5x120"
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertname=~"Ingress.+",alertstate="firing"})
+        eval_time: 25m
+        exp_samples:
+          - labels: '{alertname="IngressCannotReachApp"}'
+            value: 1
+          - labels: '{alertname="IngressRateLimitHigh"}'
+            value: 1
+
+  - name: errors of the app, staging and a few rate limits are not ingress alerts
+    interval: 15s
+    input_series:
+      - series: 'zentrix_ingress_responses_total{status="500",answered_by="app",env="production",service="ingress"}'
+        values: "0+5x120"
+      - series: 'zentrix_ingress_responses_total{status="502",answered_by="nginx",env="staging",service="ingress-staging"}'
+        values: "0+5x120"
+      - series: 'zentrix_ingress_responses_total{status="429",answered_by="nginx",env="production",service="ingress"}'
+        values: "0+3x120"
+      - series: 'zentrix_ingress_responses_total{status="200",answered_by="app",env="production",service="ingress"}'
+        values: "0+20x120"
+    promql_expr_test:
+      - expr: count(ALERTS{alertname=~"Ingress.+"})
+        eval_time: 25m
+        exp_samples: []

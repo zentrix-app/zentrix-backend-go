@@ -30,6 +30,8 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/partner-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/partner-svc/internal/webhook"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 type env struct {
@@ -534,4 +536,39 @@ func TestPG_WebhookAttemptsAreCounted(t *testing.T) {
 	r.set(204)
 	v.publish(hooks, tenant)
 	wait("delivered=1 retry=1 given_up=1 timed=3")
+}
+
+func TestPG_WebhookKeepsTheRequestIDAcrossRetries(t *testing.T) {
+	v := newEnv(t)
+	tenant := v.tenant("trace")
+	r := newReceiver(t)
+	r.set(500)
+	h := v.hook(tenant, r, "trade.created")
+	v.exec(`UPDATE partner_webhook_deliveries SET status = 'FAILED' WHERE status = 'PENDING'`)
+	core, logs := observer.New(zap.WarnLevel)
+	hooks := webhook.NewDispatcher(v.repo, true, logger.NewZapLogger(zap.New(core)))
+	ev := contracts.PartnerEvent{ID: uuid.New(), Type: contracts.PartnerTradeCreated, TenantID: tenant, OccurredAt: time.Now()}
+	payload, _ := json.Marshal(ev)
+	if err := hooks.HandleEvent(logger.ContextWithRequestID(context.Background(), "req-1"), "", payload); err != nil {
+		t.Fatal(err)
+	}
+	v.start(hooks)
+	failures := func(n int) []observer.LoggedEntry {
+		t.Helper()
+		v.eventually(fmt.Sprintf("%d failed attempts", n), func() bool { return logs.FilterMessage("webhook attempt failed").Len() == n })
+		return logs.FilterMessage("webhook attempt failed").All()
+	}
+	failures(1)
+	// The first result is recorded after its log line, so wait for it before making the last attempt due.
+	v.eventually("the first result", func() bool { return v.deliveries(tenant)[0].HTTPStatus != nil })
+	v.exec(`UPDATE partner_webhook_deliveries SET attempts = 5, next_attempt_at = NOW() WHERE endpoint_id = $1`, h.Endpoint.ID)
+	for i, l := range failures(2) {
+		f := l.ContextMap()
+		if f["request_id"] != "req-1" || f["event_id"] != ev.ID.String() || f["will_retry"] != (i == 0) {
+			t.Errorf("attempt %d logged %v", i+1, f)
+		}
+		if strings.Contains(fmt.Sprint(f), "token=abc") {
+			t.Errorf("the log holds the receiver's token: %v", f)
+		}
+	}
 }
