@@ -446,7 +446,7 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	}
 	switch viewer.Role {
 	case entity.RoleF0:
-		err = s.addF0Reports(ctx, viewer, out)
+		err = s.addF0Reports(ctx, viewer, since30, now, out)
 	case entity.RoleF1:
 		err = s.addF1Reports(ctx, viewer, scope.children, now, out)
 	}
@@ -522,7 +522,10 @@ func (s *tradeQueryService) commissionSummary(ctx context.Context, tenantID, vie
 	}, nil
 }
 
-func (s *tradeQueryService) addF0Reports(ctx context.Context, f0 *entity.TenantUser, out *dto.OverviewAnalyticsResponse) (err error) {
+func (s *tradeQueryService) addF0Reports(ctx context.Context, f0 *entity.TenantUser, since, now time.Time, out *dto.OverviewAnalyticsResponse) (err error) {
+	if out.Network, err = s.txRepo.GetNetworkReport(ctx, f0.TenantID, since, now); err != nil {
+		return fmt.Errorf("network report: %w", err)
+	}
 	if out.TopAgents, err = s.commRepo.GetTopAgents(ctx, f0.TenantID, f0.ID); err != nil {
 		return fmt.Errorf("top agents: %w", err)
 	}
