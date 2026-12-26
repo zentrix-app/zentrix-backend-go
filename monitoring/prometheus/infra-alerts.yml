@@ -1,4 +1,26 @@
 groups:
+  - name: zentrix-monitoring
+    interval: 30s
+    rules:
+      # Always firing: Alertmanager forwards it to an external service that raises the alarm when it stops arriving.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "Alerting pipeline heartbeat"
+          description: "Always firing; it only shows that Prometheus and Alertmanager work."
+
+      # Without its exporter a metric disappears, and alerts such as PostgresDown stay silent.
+      - alert: MonitoringTargetDown
+        expr: max by (job) (up{job=~"prometheus|postgres-exporter|redis-exporter|node-exporter|cadvisor|nginx-exporter|blackbox-http"}) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Monitoring blind spot: {{ $labels.job }} is down"
+          description: "Prometheus has not been able to scrape {{ $labels.job }} for 5 minutes, so alerts that use its metrics cannot fire."
+
   - name: zentrix-infra-availability
     interval: 30s
     rules:

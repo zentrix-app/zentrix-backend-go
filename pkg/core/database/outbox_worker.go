@@ -18,6 +18,11 @@ import (
 // DefaultOutboxMaxBackoff caps the delay between retries of one failing message.
 const DefaultOutboxMaxBackoff = 5 * time.Minute
 
+const (
+	outboxStatsInterval = 10 * time.Second
+	outboxStatsTimeout  = 5 * time.Second
+)
+
 // OutboxWorker coordinates publishing outbox rows to a message broker and updating Prometheus metrics.
 type OutboxWorker struct {
 	service   string
@@ -36,10 +41,13 @@ type OutboxWorker struct {
 	backoffMu   sync.Mutex
 	retryAt     map[uuid.UUID]time.Time
 
+	statsInterval time.Duration
+	cancelStats   context.CancelFunc
+
 	started  atomic.Bool
 	stopOnce sync.Once
 	stopCh   chan struct{}
-	doneCh   chan struct{}
+	wg       sync.WaitGroup
 }
 
 // NewOutboxWorker creates an OutboxWorker.
@@ -76,8 +84,9 @@ func NewOutboxWorker(
 		now:         time.Now,
 		retryAt:     make(map[uuid.UUID]time.Time),
 
+		statsInterval: outboxStatsInterval,
+
 		stopCh: make(chan struct{}),
-		doneCh: make(chan struct{}),
 	}
 }
 
@@ -100,13 +109,24 @@ func (w *OutboxWorker) WithBackoff(base, max time.Duration) *OutboxWorker {
 	return w
 }
 
-// Start launches the worker in a background goroutine.
+// Start launches the publishing loop and, apart from it, the backlog gauges: a stuck publish must not freeze them.
 func (w *OutboxWorker) Start(ctx context.Context) {
 	if !w.started.CompareAndSwap(false, true) {
 		return
 	}
+	if w.metrics != nil {
+		statsCtx, cancel := context.WithCancel(ctx)
+		w.cancelStats = cancel
+		w.markStats()
+		w.wg.Add(1)
+		go func() {
+			defer w.wg.Done()
+			w.reportStats(statsCtx)
+		}()
+	}
+	w.wg.Add(1)
 	go func() {
-		defer close(w.doneCh)
+		defer w.wg.Done()
 		ticker := time.NewTicker(w.interval)
 		defer ticker.Stop()
 
@@ -127,12 +147,13 @@ func (w *OutboxWorker) Start(ctx context.Context) {
 // It is safe to call more than once, and before Start.
 func (w *OutboxWorker) Stop() {
 	w.stopOnce.Do(func() { close(w.stopCh) })
-	if w.started.Load() {
-		<-w.doneCh
+	if w.cancelStats != nil {
+		w.cancelStats()
 	}
+	w.wg.Wait()
 }
 
-// ProcessOnce processes a single batch and updates metrics.
+// ProcessOnce publishes a single batch.
 func (w *OutboxWorker) ProcessOnce(ctx context.Context) {
 	if w.publisher == nil {
 		// Without a publisher, leave rows PENDING rather than marking them
@@ -153,25 +174,51 @@ func (w *OutboxWorker) ProcessOnce(ctx context.Context) {
 			logger.Int("deferred", res.Deferred),
 		)
 	}
+}
 
-	// Update Prometheus gauges for production alerts:
-	// - outbox_pending_messages{service="..."}
-	// - outbox_oldest_pending_age_seconds{service="..."}
-	if w.metrics != nil {
-		pendingCount, oldestAge, statsErr := w.repo.GetOutboxStats(ctx, w.service)
-		if statsErr == nil {
-			w.metrics.SetRawGauge(
-				fmt.Sprintf("outbox_pending_messages{service=%q}", w.service),
-				"Number of unpublished messages in the outbox table",
-				pendingCount,
-			)
-			w.metrics.SetRawGauge(
-				fmt.Sprintf("outbox_oldest_pending_age_seconds{service=%q}", w.service),
-				"Age in seconds of the oldest pending message in the outbox table",
-				oldestAge,
-			)
+// reportStats refreshes the backlog gauges until ctx ends.
+func (w *OutboxWorker) reportStats(ctx context.Context) {
+	ticker := time.NewTicker(w.statsInterval)
+	defer ticker.Stop()
+	for {
+		w.updateStats(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
 	}
+}
+
+func (w *OutboxWorker) updateStats(ctx context.Context) {
+	queryCtx, cancel := context.WithTimeout(ctx, outboxStatsTimeout)
+	defer cancel()
+	pendingCount, oldestAge, err := w.repo.GetOutboxStats(queryCtx, w.service)
+	if err != nil {
+		if ctx.Err() == nil && w.logger != nil {
+			w.logger.Warn("read outbox backlog failed, keeping the previous gauges", logger.String("service", w.service), logger.Error(err))
+		}
+		return
+	}
+	w.metrics.SetRawGauge(
+		fmt.Sprintf("outbox_pending_messages{service=%q}", w.service),
+		"Number of unpublished messages in the outbox table",
+		pendingCount,
+	)
+	w.metrics.SetRawGauge(
+		fmt.Sprintf("outbox_oldest_pending_age_seconds{service=%q}", w.service),
+		"Age in seconds of the oldest pending message in the outbox table",
+		oldestAge,
+	)
+	w.markStats()
+}
+
+func (w *OutboxWorker) markStats() {
+	w.metrics.SetRawGauge(
+		fmt.Sprintf("outbox_stats_last_success_timestamp_seconds{service=%q}", w.service),
+		"When the outbox backlog was last read, or when the worker started",
+		time.Now().Unix(),
+	)
 }
 
 // publishWithBackoff defers a message still inside its retry delay.

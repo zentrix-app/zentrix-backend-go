@@ -1,7 +1,7 @@
 .PHONY: all build build-server migrate-build compile-check docker-compile docker-build-server docker-build \
         dev dev-setup run-server migrate \
         compose-up compose-down compose-logs compose-logs-server compose-ps run-infra stop-infra \
-        test test-server test-e2e test-e2e-full test-pg lint hawk hawk-install lint-all vulncheck \
+        test test-server test-e2e test-e2e-full test-pg lint hawk hawk-install lint-all vulncheck monitoring-check \
         jwt-keys seed-personas swagger tidy hooks clean
 
 # ------------------------------------------------------------------------------
@@ -138,6 +138,10 @@ hawk: hawk-install
 	@echo "==> Gohawk static analysis passed!"
 
 lint-all: lint hawk
+
+# Validates Prometheus and Alertmanager config and runs the alert rule tests (needs Docker)
+monitoring-check:
+	@./scripts/check-monitoring.sh
 
 vulncheck:
 	@for mod in $(TEST_MODULES); do \

@@ -66,6 +66,23 @@ Alertmanager (`zentrix-alertmanager`) chỉ gửi thông báo Telegram khi **c�
    docker logs --tail 20 zentrix-alertmanager
    ```
 
+## Dead-man's switch
+
+Alert `Watchdog` luôn bật. Alertmanager gửi nó tới `ALERT_DEADMAN_URL` mỗi 5 phút; khi VPS, Prometheus hoặc Alertmanager chết, dịch vụ bên ngoài không nhận được tín hiệu và sẽ cảnh báo.
+
+1. Tạo một check trên Healthchecks.io (hoặc dịch vụ tương đương): period `5 phút`, grace `10 phút`, gửi thông báo qua kênh không nằm trên VPS này.
+2. Thêm `ALERT_DEADMAN_URL=<ping_url>` vào secret `ENV_FILE` của môi trường production. Bỏ trống thì tính năng tắt.
+
+`ALERT_WEBHOOK_URL` chỉ dùng cho backup, báo cáo hằng ngày và cảnh báo quản trị. Alertmanager cần Discord hoặc Telegram.
+
+## Kiểm tra config và alert
+
+```bash
+make monitoring-check   # Cần Docker; CI cũng chạy lệnh này
+```
+
+Test của alert nằm ở `monitoring/prometheus/tests/alerts_test.yml`.
+
 ## Daily Telegram Health Summary (08:00 mỗi ngày)
 
 Cronjob chạy `monitoring/scripts/daily-telegram-summary.py` lúc `08:00` hằng ngày (`Asia/Ho_Chi_Minh`) để gửi báo cáo tổng hợp vào Telegram (`TELEGRAM_ADMIN_CHAT_ID` / `TELEGRAM_THREAD_ID`):

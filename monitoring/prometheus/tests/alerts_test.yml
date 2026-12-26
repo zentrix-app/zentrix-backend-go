@@ -1,0 +1,74 @@
+rule_files:
+  - ../production-alerts.yml
+  - ../host-alerts.yml
+  - ../infra-alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: one deadlock is reported, then clears
+    interval: 15s
+    input_series:
+      - series: 'pg_stat_database_deadlocks{datname="zentrix"}'
+        values: "0x40 1x120"
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="PostgresDeadlocksDetected",alertstate="firing"})
+        eval_time: 12m
+        exp_samples: [{ value: 1 }]
+      - expr: count(ALERTS{alertname="PostgresDeadlocksDetected",alertstate="firing"})
+        eval_time: 30m
+        exp_samples: []
+
+  - name: a dead exporter is reported although pg_up is gone
+    interval: 15s
+    input_series:
+      - series: 'up{job="postgres-exporter",service="postgres",env="production"}'
+        values: "1x20 0x60"
+      - series: 'pg_up{job="postgres-exporter"}'
+        values: "1x20 stale"
+      - series: 'up{job="redis-exporter",service="redis",env="production"}'
+        values: "1x80"
+    promql_expr_test:
+      - expr: count by (job) (ALERTS{alertname=~"MonitoringTargetDown|PostgresDown",alertstate="firing"})
+        eval_time: 15m
+        exp_samples: [{ labels: '{job="postgres-exporter"}', value: 1 }]
+
+  - name: one stuck payout is enough, on production only
+    interval: 15s
+    input_series:
+      - series: 'payout_stuck_pending_count{service="payout",env="production"}'
+        values: "1x60"
+      - series: 'payout_stuck_pending_count{service="payout",env="staging"}'
+        values: "1x60"
+    promql_expr_test:
+      - expr: count by (env) (ALERTS{alertname="PayoutStuckPendingHigh",alertstate="firing"})
+        eval_time: 12m
+        exp_samples: [{ labels: '{env="production"}', value: 1 }]
+
+  - name: only the check that stopped is reported
+    interval: 15s
+    input_series:
+      - series: 'zentrix_invariant_check_last_success_timestamp_seconds{check="reconciliation_mismatch_count",env="production"}'
+        values: "0x80"
+      - series: 'zentrix_invariant_check_last_success_timestamp_seconds{check="wallet_negative_balances_count",env="production"}'
+        values: "0+15x80"
+      - series: 'outbox_stats_last_success_timestamp_seconds{exported_service="wallet",env="production"}'
+        values: "0x80"
+      - series: 'outbox_stats_last_success_timestamp_seconds{exported_service="payout",env="production"}'
+        values: "0+15x80"
+    promql_expr_test:
+      - expr: count by (alertname, check, exported_service) (ALERTS{alertname=~"InvariantChecksStale|OutboxStatsStale",alertstate="firing"})
+        eval_time: 15m
+        exp_samples:
+          - labels: '{alertname="InvariantChecksStale",check="reconciliation_mismatch_count"}'
+            value: 1
+          - labels: '{alertname="OutboxStatsStale",exported_service="wallet"}'
+            value: 1
+
+  - name: the heartbeat always fires
+    interval: 15s
+    input_series: []
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="Watchdog",alertstate="firing"})
+        eval_time: 1m
+        exp_samples: [{ value: 1 }]

@@ -93,7 +93,8 @@ validate_prod_env() {
             errors+=("EMAIL_PROVIDER=smtp with SMTP_HOST and SMTP_USER is required in production")
         fi
         local has_webhook=false
-        if [[ -n "${ALERT_DISCORD_WEBHOOK_URL:-}" || -n "${ALERT_WEBHOOK_URL:-}" ]]; then
+        # ALERT_WEBHOOK_URL does not count: Alertmanager has no receiver for it and would drop every alert.
+        if [[ -n "${ALERT_DISCORD_WEBHOOK_URL:-}" ]]; then
             has_webhook=true
         fi
         local has_telegram=false
@@ -105,8 +106,11 @@ validate_prod_env() {
             fi
         fi
         if [[ "${has_webhook}" == "false" && "${has_telegram}" == "false" ]]; then
-            errors+=("At least one alert channel is required in production (ALERT_DISCORD_WEBHOOK_URL, ALERT_WEBHOOK_URL, or TELEGRAM_BOT_TOKEN + TELEGRAM_ADMIN_CHAT_ID)")
+            errors+=("Alertmanager needs an alert channel in production (ALERT_DISCORD_WEBHOOK_URL, or TELEGRAM_BOT_TOKEN + TELEGRAM_ADMIN_CHAT_ID)")
         fi
+    fi
+    if [[ -z "${ALERT_DEADMAN_URL:-}" ]]; then
+        log_warn "ALERT_DEADMAN_URL is not set: nobody is told when this host or Alertmanager itself goes down."
     fi
     if [[ -z "${TENANT_ID:-}" || -z "${BROKER_CODE:-}" ]]; then
         errors+=("TENANT_ID and BROKER_CODE must be set for production tenant bootstrap")

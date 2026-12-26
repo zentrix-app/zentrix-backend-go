@@ -66,7 +66,12 @@ def collect_alerts() -> tuple[list[dict], bool]:
     data = fetch_json(f"{AM_URL}/api/v2/alerts")
     if not isinstance(data, list):
         return [], False
-    active = [a for a in data if a.get("status", {}).get("state") == "active"]
+    # Watchdog always fires by design; it is not an incident.
+    active = [
+        a
+        for a in data
+        if a.get("status", {}).get("state") == "active" and a.get("labels", {}).get("alertname") != "Watchdog"
+    ]
     return active, True
 
 
