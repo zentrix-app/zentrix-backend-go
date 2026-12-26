@@ -4,12 +4,12 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v4"
-	echoSwagger "github.com/swaggo/echo-swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/swaggerdocs"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
-	_ "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/docs"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/docs"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	mw "github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
@@ -36,10 +36,7 @@ func SetupRoutes(
 	tenantUserRepo repository.TenantUserRepository,
 	admin AdminGuard,
 ) {
-	e.GET("/swagger/wallet", func(c echo.Context) error {
-		return c.Redirect(http.StatusMovedPermanently, "/swagger/wallet/index.html")
-	})
-	e.GET("/swagger/wallet/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("wallet")))
+	swaggerdocs.Mount(e, "wallet", docs.Flows)
 	e.GET("/health", healthCheck)
 	if metrics != nil {
 		e.GET("/metrics", metrics.Handler)

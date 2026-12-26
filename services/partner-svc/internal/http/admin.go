@@ -27,7 +27,18 @@ func randomSecret(prefix string) (string, error) {
 	return prefix + hex.EncodeToString(b), nil
 }
 
-// ListKeys handles GET /api/v1/admin/partner/:tenantId/keys
+// ListKeys godoc
+// @Summary List a tenant's API keys (SUPER_ADMIN)
+// @Description Live keys first, then revoked ones, newest first. Only the first characters of each key are shown. An unknown tenant gives an empty list.
+// @Tags API Keys
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Success 200 {object} response.ResponseModel{data=[]repository.APIKey}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Router /admin/partner/{tenantId}/keys [get]
 func (h *Handler) ListKeys(c echo.Context) error {
 	tenant, err := api.PathID(c, "tenantId")
 	if err != nil {
@@ -37,16 +48,33 @@ func (h *Handler) ListKeys(c echo.Context) error {
 	return h.respond(c, http.StatusOK, list, err)
 }
 
-// CreateKey handles POST /api/v1/admin/partner/:tenantId/keys; the secret is in this answer only.
+type createKeyBody struct {
+	Name   string   `json:"name"`
+	Scopes []string `json:"scopes"`
+}
+
+// CreateKey godoc
+// @Summary Create an API key (SUPER_ADMIN)
+// @Description The secret is in this answer only. The name has 1 to 80 characters. Scopes: trades:read, members:read, commissions:read, withdrawals:read; at least one.
+// @Tags API Keys
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param request body createKeyBody true "Name and scopes"
+// @Success 201 {object} response.ResponseModel{data=object{key=repository.APIKey,secret=string}}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel "Unknown tenant"
+// @Failure 422 {object} response.ResponseModel "invalid_input"
+// @Router /admin/partner/{tenantId}/keys [post]
 func (h *Handler) CreateKey(c echo.Context) error {
 	tenant, err := api.PathID(c, "tenantId")
 	if err != nil {
 		return h.fail(c, err)
 	}
-	var b struct {
-		Name   string   `json:"name"`
-		Scopes []string `json:"scopes"`
-	}
+	var b createKeyBody
 	if err := api.Decode(c, &b, maxBodyBytes); err != nil {
 		return h.fail(c, err)
 	}
@@ -66,7 +94,21 @@ func (h *Handler) CreateKey(c echo.Context) error {
 	return h.respond(c, http.StatusCreated, map[string]any{"key": key, "secret": secret}, err)
 }
 
-// RevokeKey handles DELETE /api/v1/admin/partner/:tenantId/keys/:id
+// RevokeKey godoc
+// @Summary Revoke an API key (SUPER_ADMIN)
+// @Description The key stops working at once and stays in the list as REVOKED.
+// @Tags API Keys
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param id path string true "Key UUID"
+// @Success 200 {object} response.ResponseModel{data=repository.APIKey}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Failure 409 {object} response.ResponseModel "key_already_revoked"
+// @Router /admin/partner/{tenantId}/keys/{id} [delete]
 func (h *Handler) RevokeKey(c echo.Context) error {
 	tenant, id, err := target(c)
 	if err != nil {
@@ -76,7 +118,18 @@ func (h *Handler) RevokeKey(c echo.Context) error {
 	return h.respond(c, http.StatusOK, key, err)
 }
 
-// ListWebhooks handles GET /api/v1/admin/partner/:tenantId/webhooks
+// ListWebhooks godoc
+// @Summary List a tenant's webhooks (SUPER_ADMIN)
+// @Description Newest first. Status is ACTIVE, DISABLED, or FAILING when under 90% of the last 24 hours' tried deliveries succeeded. An unknown tenant gives an empty list.
+// @Tags Webhooks
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Success 200 {object} response.ResponseModel{data=[]repository.Endpoint}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Router /admin/partner/{tenantId}/webhooks [get]
 func (h *Handler) ListWebhooks(c echo.Context) error {
 	tenant, err := api.PathID(c, "tenantId")
 	if err != nil {
@@ -121,7 +174,25 @@ func (h *Handler) validate(c echo.Context, b webhookBody) (func(*repository.Endp
 	}, nil
 }
 
-// CreateWebhook handles POST /api/v1/admin/partner/:tenantId/webhooks; the signing secret is in this answer only.
+// CreateWebhook godoc
+// @Summary Create a webhook (SUPER_ADMIN)
+// @Description The signing secret is in this answer only. url and events are required; enabled defaults to true. The URL must be public https, at most 500 characters.
+// @Description Events: trade.created, commission.settled, withdrawal.confirmed, member.linked, statement.processed.
+// @Description Each delivery carries X-Zentrix-Timestamp, X-Zentrix-Event-Id and X-Zentrix-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body)).
+// @Tags Webhooks
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param request body webhookBody true "Webhook"
+// @Success 201 {object} response.ResponseModel{data=object{endpoint=repository.Endpoint,signing_secret=string}}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel "Unknown tenant"
+// @Failure 422 {object} response.ResponseModel "invalid_input"
+// @Failure 503 {object} response.ResponseModel "encryption_not_configured"
+// @Router /admin/partner/{tenantId}/webhooks [post]
 func (h *Handler) CreateWebhook(c echo.Context) error {
 	tenant, err := api.PathID(c, "tenantId")
 	if err != nil {
@@ -148,7 +219,23 @@ func (h *Handler) CreateWebhook(c echo.Context) error {
 	return h.respond(c, http.StatusCreated, map[string]any{"endpoint": e, "signing_secret": secret}, err)
 }
 
-// UpdateWebhook handles PATCH /api/v1/admin/partner/:tenantId/webhooks/:id
+// UpdateWebhook godoc
+// @Summary Update, enable or disable a webhook (SUPER_ADMIN)
+// @Description An absent field keeps its current value. Deliveries waiting on a disabled webhook go out once it is enabled again.
+// @Tags Webhooks
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param id path string true "Webhook UUID"
+// @Param request body webhookBody true "Changes"
+// @Success 200 {object} response.ResponseModel{data=repository.Endpoint}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Failure 422 {object} response.ResponseModel "invalid_input"
+// @Router /admin/partner/{tenantId}/webhooks/{id} [patch]
 func (h *Handler) UpdateWebhook(c echo.Context) error {
 	tenant, id, err := target(c)
 	if err != nil {
@@ -166,7 +253,20 @@ func (h *Handler) UpdateWebhook(c echo.Context) error {
 	return h.respond(c, http.StatusOK, e, err)
 }
 
-// DeleteWebhook handles DELETE /api/v1/admin/partner/:tenantId/webhooks/:id
+// DeleteWebhook godoc
+// @Summary Delete a webhook (SUPER_ADMIN)
+// @Description Deliveries still waiting become FAILED. The webhook's delivery history is no longer listed.
+// @Tags Webhooks
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param id path string true "Webhook UUID"
+// @Success 200 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Router /admin/partner/{tenantId}/webhooks/{id} [delete]
 func (h *Handler) DeleteWebhook(c echo.Context) error {
 	tenant, id, err := target(c)
 	if err != nil {
@@ -175,7 +275,21 @@ func (h *Handler) DeleteWebhook(c echo.Context) error {
 	return h.respond(c, http.StatusOK, nil, h.repo.DeleteEndpoint(c.Request().Context(), adminID(c), tenant, id))
 }
 
-// RotateWebhookSecret handles POST /api/v1/admin/partner/:tenantId/webhooks/:id/rotate-secret
+// RotateWebhookSecret godoc
+// @Summary Replace a webhook's signing secret (SUPER_ADMIN)
+// @Description The new secret is in this answer only. Every later attempt is signed with it.
+// @Tags Webhooks
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param id path string true "Webhook UUID"
+// @Success 200 {object} response.ResponseModel{data=object{signing_secret=string}}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Failure 503 {object} response.ResponseModel "encryption_not_configured"
+// @Router /admin/partner/{tenantId}/webhooks/{id}/rotate-secret [post]
 func (h *Handler) RotateWebhookSecret(c echo.Context) error {
 	tenant, id, err := target(c)
 	if err != nil {
@@ -189,7 +303,20 @@ func (h *Handler) RotateWebhookSecret(c echo.Context) error {
 	return h.respond(c, http.StatusOK, map[string]any{"signing_secret": secret}, err)
 }
 
-// TestWebhook handles POST /api/v1/admin/partner/:tenantId/webhooks/:id/test: one attempt, answered with its result.
+// TestWebhook godoc
+// @Summary Send a test event to a webhook (SUPER_ADMIN)
+// @Description Makes one attempt with a webhook.test event, enabled or not, and answers with its result. A refused or failed delivery is still a 200, with status FAILED.
+// @Tags Webhooks
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param id path string true "Webhook UUID"
+// @Success 200 {object} response.ResponseModel{data=repository.Delivery}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Router /admin/partner/{tenantId}/webhooks/{id}/test [post]
 func (h *Handler) TestWebhook(c echo.Context) error {
 	tenant, id, err := target(c)
 	if err != nil {
@@ -199,7 +326,21 @@ func (h *Handler) TestWebhook(c echo.Context) error {
 	return h.respond(c, http.StatusOK, d, err)
 }
 
-// ListDeliveries handles GET /api/v1/admin/partner/:tenantId/deliveries?endpoint_id
+// ListDeliveries godoc
+// @Summary List webhook deliveries (SUPER_ADMIN)
+// @Description Newest first. Status is PENDING, DELIVERED or FAILED. Deliveries of deleted webhooks are left out.
+// @Tags Webhooks
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param endpoint_id query string false "Only this webhook UUID"
+// @Param page query int false "Page (default 1)"
+// @Param page_size query int false "Page size (default 50, max 200)"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Delivery}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Router /admin/partner/{tenantId}/deliveries [get]
 func (h *Handler) ListDeliveries(c echo.Context) error {
 	tenant, err := api.PathID(c, "tenantId")
 	if err != nil {
@@ -224,7 +365,21 @@ func (h *Handler) ListDeliveries(c echo.Context) error {
 	return response.SuccessPagination(c, http.StatusOK, "ok", response.NewPagination(page, size, total), list)
 }
 
-// RetryDelivery handles POST /api/v1/admin/partner/:tenantId/deliveries/:id/retry
+// RetryDelivery godoc
+// @Summary Send a delivery again (SUPER_ADMIN)
+// @Description Makes a FAILED or waiting delivery due now and answers before it is sent. A FAILED one gets a fresh set of attempts.
+// @Tags Webhooks
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param id path string true "Delivery UUID"
+// @Success 200 {object} response.ResponseModel{data=repository.Delivery}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Failure 409 {object} response.ResponseModel "delivery_already_delivered, delivery_in_progress or webhook_disabled"
+// @Router /admin/partner/{tenantId}/deliveries/{id}/retry [post]
 func (h *Handler) RetryDelivery(c echo.Context) error {
 	tenant, id, err := target(c)
 	if err != nil {

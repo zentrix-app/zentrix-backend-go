@@ -1,0 +1,1058 @@
+basePath: /api/v1
+definitions:
+  http.createKeyBody:
+    properties:
+      name:
+        type: string
+      scopes:
+        items:
+          type: string
+        type: array
+    type: object
+  http.webhookBody:
+    properties:
+      enabled:
+        type: boolean
+      events:
+        items:
+          type: string
+        type: array
+      url:
+        type: string
+    type: object
+  repository.APIKey:
+    properties:
+      created_at:
+        type: string
+      id:
+        type: string
+      last_used_at:
+        type: string
+      name:
+        type: string
+      prefix:
+        type: string
+      scopes:
+        items:
+          type: string
+        type: array
+      status:
+        type: string
+    type: object
+  repository.Commission:
+    properties:
+      amount_usd:
+        type: string
+      close_time:
+        type: string
+      created_at:
+        type: string
+      held:
+        description: Held is true until the broker's settlement covering the trade
+          is paid.
+        type: boolean
+      id:
+        type: string
+      member_id:
+        type: string
+      role:
+        type: string
+      ticket:
+        type: string
+    type: object
+  repository.Delivery:
+    properties:
+      attempts:
+        type: integer
+      created_at:
+        type: string
+      delivered_at:
+        type: string
+      endpoint_id:
+        type: string
+      error:
+        type: string
+      event:
+        type: string
+      http_status:
+        type: integer
+      id:
+        type: string
+      latency_ms:
+        type: integer
+      status:
+        type: string
+    type: object
+  repository.Endpoint:
+    properties:
+      created_at:
+        type: string
+      events:
+        items:
+          type: string
+        type: array
+      id:
+        type: string
+      secret_rotated_at:
+        type: string
+      status:
+        type: string
+      success_rate_24h:
+        description: SuccessRate24h is 0..1 over the deliveries tried in the last
+          24 hours, nil when there were none.
+        type: number
+      url:
+        type: string
+    type: object
+  repository.Member:
+    properties:
+      created_at:
+        type: string
+      external_uuid:
+        type: string
+      linked_at:
+        type: string
+      member_id:
+        type: string
+      parent_member_id:
+        type: string
+      referral_code:
+        type: string
+      role:
+        type: string
+      status:
+        type: string
+    type: object
+  repository.Trade:
+    properties:
+      account_number:
+        type: string
+      close_time:
+        type: string
+      lots:
+        type: string
+      member_id:
+        type: string
+      original_ticket:
+        type: string
+      rebate_usd:
+        type: string
+      received_at:
+        type: string
+      status:
+        type: string
+      symbol:
+        type: string
+      ticket:
+        type: string
+      type:
+        type: string
+    type: object
+  repository.Withdrawal:
+    properties:
+      amount:
+        type: string
+      completed_at:
+        type: string
+      fee:
+        type: string
+      member_id:
+        type: string
+      network:
+        type: string
+      receive_amount:
+        type: string
+      requested_at:
+        type: string
+      status:
+        type: string
+      tx_hash:
+        type: string
+      withdrawal_id:
+        type: string
+    type: object
+  response.FieldError:
+    properties:
+      field:
+        type: string
+      message:
+        type: string
+    type: object
+  response.Pagination:
+    properties:
+      limit:
+        type: integer
+      offset:
+        type: integer
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+      total_items:
+        type: integer
+      total_pages:
+        type: integer
+    type: object
+  response.ResponseModel:
+    properties:
+      code:
+        description: Code is a stable, machine-readable reason; only some refusals
+          have one.
+        type: string
+      data: {}
+      error:
+        type: string
+      errors:
+        items:
+          $ref: '#/definitions/response.FieldError'
+        type: array
+      message:
+        type: string
+      status_code:
+        type: integer
+      success:
+        type: boolean
+    type: object
+  response.ResponsePaginationModel:
+    properties:
+      data: {}
+      error:
+        type: string
+      message:
+        type: string
+      pagination:
+        $ref: '#/definitions/response.Pagination'
+      status_code:
+        type: integer
+      success:
+        type: boolean
+    type: object
+info:
+  contact: {}
+  description: 'Service Đối tác: API chỉ đọc, khóa API và webhook cho hệ thống riêng
+    của sàn.'
+  title: Zentrix Partner Service API
+  version: "1.0"
+paths:
+  /admin/partner/{tenantId}/deliveries:
+    get:
+      description: Newest first. Status is PENDING, DELIVERED or FAILED. Deliveries
+        of deleted webhooks are left out.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Only this webhook UUID
+        in: query
+        name: endpoint_id
+        type: string
+      - description: Page (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Page size (default 50, max 200)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Delivery'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List webhook deliveries (SUPER_ADMIN)
+      tags:
+      - Webhooks
+  /admin/partner/{tenantId}/deliveries/{id}/retry:
+    post:
+      description: Makes a FAILED or waiting delivery due now and answers before it
+        is sent. A FAILED one gets a fresh set of attempts.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Delivery UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Delivery'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: delivery_already_delivered, delivery_in_progress or webhook_disabled
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Send a delivery again (SUPER_ADMIN)
+      tags:
+      - Webhooks
+  /admin/partner/{tenantId}/keys:
+    get:
+      description: Live keys first, then revoked ones, newest first. Only the first
+        characters of each key are shown. An unknown tenant gives an empty list.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.APIKey'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List a tenant's API keys (SUPER_ADMIN)
+      tags:
+      - API Keys
+    post:
+      consumes:
+      - application/json
+      description: 'The secret is in this answer only. The name has 1 to 80 characters.
+        Scopes: trades:read, members:read, commissions:read, withdrawals:read; at
+        least one.'
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Name and scopes
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.createKeyBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  properties:
+                    key:
+                      $ref: '#/definitions/repository.APIKey'
+                    secret:
+                      type: string
+                  type: object
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Unknown tenant
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: invalid_input
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Create an API key (SUPER_ADMIN)
+      tags:
+      - API Keys
+  /admin/partner/{tenantId}/keys/{id}:
+    delete:
+      description: The key stops working at once and stays in the list as REVOKED.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Key UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.APIKey'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: key_already_revoked
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Revoke an API key (SUPER_ADMIN)
+      tags:
+      - API Keys
+  /admin/partner/{tenantId}/webhooks:
+    get:
+      description: Newest first. Status is ACTIVE, DISABLED, or FAILING when under
+        90% of the last 24 hours' tried deliveries succeeded. An unknown tenant gives
+        an empty list.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Endpoint'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List a tenant's webhooks (SUPER_ADMIN)
+      tags:
+      - Webhooks
+    post:
+      consumes:
+      - application/json
+      description: |-
+        The signing secret is in this answer only. url and events are required; enabled defaults to true. The URL must be public https, at most 500 characters.
+        Events: trade.created, commission.settled, withdrawal.confirmed, member.linked, statement.processed.
+        Each delivery carries X-Zentrix-Timestamp, X-Zentrix-Event-Id and X-Zentrix-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body)).
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Webhook
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.webhookBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  properties:
+                    endpoint:
+                      $ref: '#/definitions/repository.Endpoint'
+                    signing_secret:
+                      type: string
+                  type: object
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Unknown tenant
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: invalid_input
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: encryption_not_configured
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Create a webhook (SUPER_ADMIN)
+      tags:
+      - Webhooks
+  /admin/partner/{tenantId}/webhooks/{id}:
+    delete:
+      description: Deliveries still waiting become FAILED. The webhook's delivery
+        history is no longer listed.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Webhook UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Delete a webhook (SUPER_ADMIN)
+      tags:
+      - Webhooks
+    patch:
+      consumes:
+      - application/json
+      description: An absent field keeps its current value. Deliveries waiting on
+        a disabled webhook go out once it is enabled again.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Webhook UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Changes
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.webhookBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Endpoint'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: invalid_input
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Update, enable or disable a webhook (SUPER_ADMIN)
+      tags:
+      - Webhooks
+  /admin/partner/{tenantId}/webhooks/{id}/rotate-secret:
+    post:
+      description: The new secret is in this answer only. Every later attempt is signed
+        with it.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Webhook UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  properties:
+                    signing_secret:
+                      type: string
+                  type: object
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: encryption_not_configured
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Replace a webhook's signing secret (SUPER_ADMIN)
+      tags:
+      - Webhooks
+  /admin/partner/{tenantId}/webhooks/{id}/test:
+    post:
+      description: Makes one attempt with a webhook.test event, enabled or not, and
+        answers with its result. A refused or failed delivery is still a 200, with
+        status FAILED.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Webhook UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Delivery'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Send a test event to a webhook (SUPER_ADMIN)
+      tags:
+      - Webhooks
+  /partner/commissions:
+    get:
+      description: Needs scope commissions:read. One row per member's share of a trade,
+        windowed by the trade's close time, newest first; a reversal has a negative
+        amount. 120 requests per minute per key.
+      parameters:
+      - description: Trade closed at or after, RFC 3339 or YYYY-MM-DD (midnight UTC)
+        in: query
+        name: from
+        type: string
+      - description: Trade closed before (exclusive), RFC 3339 or YYYY-MM-DD (midnight
+          UTC)
+        in: query
+        name: to
+        type: string
+      - description: Page (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Page size (default 50, max 200)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Commission'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: invalid_api_key
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: tenant_not_active or missing_scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "429":
+          description: rate_limited, see Retry-After
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - PartnerKey: []
+      summary: List the commissions of the broker's members
+      tags:
+      - Partner API
+  /partner/members:
+    get:
+      description: Needs scope members:read. Windowed by the time the member joined,
+        newest first. Contact details are left out. 120 requests per minute per key.
+      parameters:
+      - description: Joined at or after, RFC 3339 or YYYY-MM-DD (midnight UTC)
+        in: query
+        name: from
+        type: string
+      - description: Joined before (exclusive), RFC 3339 or YYYY-MM-DD (midnight UTC)
+        in: query
+        name: to
+        type: string
+      - description: Page (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Page size (default 50, max 200)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Member'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: invalid_api_key
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: tenant_not_active or missing_scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "429":
+          description: rate_limited, see Retry-After
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - PartnerKey: []
+      summary: List the broker's members
+      tags:
+      - Partner API
+  /partner/trades:
+    get:
+      description: Needs scope trades:read. Windowed by close time, newest first.
+        type is TRADE or CLAWBACK; a clawback has a negative rebate and names its
+        original_ticket. 120 requests per minute per key.
+      parameters:
+      - description: Closed at or after, RFC 3339 or YYYY-MM-DD (midnight UTC)
+        in: query
+        name: from
+        type: string
+      - description: Closed before (exclusive), RFC 3339 or YYYY-MM-DD (midnight UTC)
+        in: query
+        name: to
+        type: string
+      - description: Page (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Page size (default 50, max 200)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Trade'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: invalid_api_key
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: tenant_not_active or missing_scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "429":
+          description: rate_limited, see Retry-After
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - PartnerKey: []
+      summary: List the broker's trades
+      tags:
+      - Partner API
+  /partner/withdrawals:
+    get:
+      description: Needs scope withdrawals:read. Windowed by request time, newest
+        first. 120 requests per minute per key.
+      parameters:
+      - description: Requested at or after, RFC 3339 or YYYY-MM-DD (midnight UTC)
+        in: query
+        name: from
+        type: string
+      - description: Requested before (exclusive), RFC 3339 or YYYY-MM-DD (midnight
+          UTC)
+        in: query
+        name: to
+        type: string
+      - description: Page (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Page size (default 50, max 200)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Withdrawal'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: invalid_api_key
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: tenant_not_active or missing_scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "429":
+          description: rate_limited, see Retry-After
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - PartnerKey: []
+      summary: List the withdrawals of the broker's members
+      tags:
+      - Partner API
+securityDefinitions:
+  BearerAuth:
+    description: Type "Bearer" followed by a space and JWT token.
+    in: header
+    name: Authorization
+    type: apiKey
+  PartnerKey:
+    description: Type "Bearer" followed by a space and the partner API key (zx_live_...).
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"
+tags:
+- description: Quản trị cấp cao tạo, xem và thu hồi khóa API của từng sàn; khóa đầy
+    đủ chỉ hiện một lần khi tạo.
+  name: API Keys
+- description: Hệ thống của sàn đọc lệnh, thành viên, hoa hồng và lệnh rút của chính
+    sàn đó bằng khóa API.<br>![Luồng gọi API đối tác](flows/partner-api.svg)
+  name: Partner API
+- description: Quản lý địa chỉ nhận webhook của sàn, theo dõi lịch sử gửi và gửi lại.<br>![Luồng
+    gửi webhook](flows/webhooks.svg)
+  name: Webhooks

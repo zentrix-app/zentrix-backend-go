@@ -17,7 +17,7 @@ const docTemplatepayout = `{
     "paths": {
         "/health": {
             "get": {
-                "description": "Health check and service readiness probe for the payout service",
+                "description": "Health check and service readiness probe for the payout service. Served at /health, without the /api/v1 prefix.",
                 "produces": [
                     "application/json"
                 ],
@@ -55,12 +55,7 @@ const docTemplatepayout = `{
         },
         "/payouts/hot-wallet/balance": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Query current native gas (BNB) and USDT liquidity in the BSC hot wallet.",
+                "description": "The hot wallet's native gas (BNB), the USDT the vault can still pay, and the number of payouts in progress. For admins who see every tenant.",
                 "produces": [
                     "application/json"
                 ],
@@ -105,17 +100,74 @@ const docTemplatepayout = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/payouts/{withdrawal_id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/payouts/service/ledger": {
+            "get": {
+                "description": "Every payout signed since the given time, by vault payout id. Needs Bearer PAYOUT_LEDGER_TOKEN; the body is not wrapped in data.",
+                "produces": [
+                    "application/json"
                 ],
-                "description": "Query on-chain broadcast and confirmation status for a withdrawal transaction.",
+                "tags": [
+                    "Payouts"
+                ],
+                "summary": "Signed payouts for vault-watchdog",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "RFC 3339 time, default 90 days ago",
+                        "name": "since",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/entity.PayoutLedger"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid since",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Invalid service token",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "PAYOUT_LEDGER_TOKEN is not set",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/payouts/{withdrawal_id}": {
+            "get": {
+                "description": "Query on-chain broadcast and confirmation status for a withdrawal transaction. QUEUED is unsigned and carries queue_reason (DAILY_LIMIT, VAULT_FUNDS, VAULT_PAUSED) and next_attempt_at.",
                 "produces": [
                     "application/json"
                 ],
@@ -165,7 +217,7 @@ const docTemplatepayout = `{
                         }
                     },
                     "403": {
-                        "description": "Tenant outside the admin's scope",
+                        "description": "Tenant outside the admin's scope, or account suspended",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -182,7 +234,12 @@ const docTemplatepayout = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         }
     },
@@ -205,6 +262,21 @@ const docTemplatepayout = `{
                 "tracked_count": {
                     "type": "integer",
                     "example": 5
+                }
+            }
+        },
+        "entity.LedgerPayout": {
+            "type": "object",
+            "properties": {
+                "gross": {
+                    "type": "string"
+                },
+                "payout_id": {
+                    "description": "the vault's id, not the withdrawal id",
+                    "type": "string"
+                },
+                "wallet": {
+                    "type": "string"
                 }
             }
         },
@@ -233,11 +305,22 @@ const docTemplatepayout = `{
                 }
             }
         },
+        "entity.PayoutLedger": {
+            "type": "object",
+            "properties": {
+                "payouts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/entity.LedgerPayout"
+                    }
+                }
+            }
+        },
         "entity.TrackedPayout": {
             "type": "object",
             "properties": {
                 "amount": {
-                    "type": "number"
+                    "type": "string"
                 },
                 "broadcast_at": {
                     "type": "string"
@@ -256,10 +339,21 @@ const docTemplatepayout = `{
                     "type": "string"
                 },
                 "fee": {
-                    "type": "number"
+                    "type": "string"
+                },
+                "next_attempt_at": {
+                    "description": "NextAttemptAt and QueueReason (DAILY_LIMIT, VAULT_FUNDS, VAULT_PAUSED) are set only while QUEUED.",
+                    "type": "string"
+                },
+                "queue_reason": {
+                    "type": "string"
+                },
+                "queued_since": {
+                    "description": "QueuedSince is when the payout was first queued; it stays after the payout leaves the queue.",
+                    "type": "string"
                 },
                 "receive_amount": {
-                    "type": "number"
+                    "type": "string"
                 },
                 "recipient_email": {
                     "type": "string"
@@ -338,7 +432,17 @@ const docTemplatepayout = `{
             "name": "Authorization",
             "in": "header"
         }
-    }
+    },
+    "tags": [
+        {
+            "description": "Ký, gửi và theo dõi lệnh chi trả USDT trên BNB Smart Chain.\u003cbr\u003e![Luồng chi trả](flows/payouts.svg)",
+            "name": "Payouts"
+        },
+        {
+            "description": "Kiểm tra tình trạng dịch vụ.",
+            "name": "System"
+        }
+    ]
 }`
 
 // SwaggerInfopayout holds exported Swagger Info so clients can modify it

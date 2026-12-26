@@ -29,6 +29,19 @@ func NewTradeQueryHandler(log logger.Logger, tradeQuerySvc service.TradeQuerySer
 }
 
 // GetTradeDetail handles GET /api/v1/wallet/trades/:tenantId/:tenantUserId/:ticket
+// @Summary Get Trade Detail of a Member
+// @Description The trade as that member sees it. scope tells which fields are set: exchange (F0: commission, splitRates, recipients), branch (F1: branchAmount, traderRate, recipients without the F0) or own (F2: rebate, rebateClawback, balanceAfterClawback). clawback is null when nothing was recalled. Every amount is in USD.
+// @Tags Trades
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param tenantUserId path string true "Tenant User UUID"
+// @Param ticket path string true "Broker ticket (external transaction id)"
+// @Success 200 {object} response.ResponseModel{data=dto.TradeDetailResponse} "Trade detail retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "Another member's account, a tenant outside the admin's scope, or a trade outside the member's branch"
+// @Failure 404 {object} response.ResponseModel "Trade or tenant user not found"
+// @Router /trades/{tenantId}/{tenantUserId}/{ticket} [get]
 func (h *TradeQueryHandler) GetTradeDetail(c echo.Context) error {
 	tenantID, err := uuid.Parse(c.Param("tenantId"))
 	if err != nil {
@@ -64,6 +77,19 @@ func (h *TradeQueryHandler) GetTradeDetail(c echo.Context) error {
 }
 
 // GetTradeDetailByTicket handles GET /api/v1/wallet/trades/:ticket (viewer from resolveQueryViewer).
+// @Summary Get Trade Detail
+// @Description The trade as the caller sees it; an admin names the member to view as. scope tells which fields are set: exchange (F0: commission, splitRates, recipients), branch (F1: branchAmount, traderRate, recipients without the F0) or own (F2: rebate, rebateClawback, balanceAfterClawback). clawback is null when nothing was recalled. Every amount is in USD.
+// @Tags Trades
+// @Produce json
+// @Security BearerAuth
+// @Param ticket path string true "Broker ticket (external transaction id)"
+// @Param tenantId query string false "Tenant UUID to view as; admins only, required for them"
+// @Param tenantUserId query string false "Tenant User UUID to view as; admins only, required for them"
+// @Success 200 {object} response.ResponseModel{data=dto.TradeDetailResponse} "Trade detail retrieved"
+// @Failure 400 {object} response.ResponseModel "An admin did not send tenantId and tenantUserId"
+// @Failure 403 {object} response.ResponseModel "Trade outside the caller's branch, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Trade or user not found"
+// @Router /trades/{ticket} [get]
 func (h *TradeQueryHandler) GetTradeDetailByTicket(c echo.Context) error {
 	ticket := c.Param("ticket")
 	if ticket == "" {
@@ -115,6 +141,9 @@ func (h *TradeQueryHandler) GetTradeDetailByTicket(c echo.Context) error {
 // @Param from query string false "Filter close_time >= from (RFC3339 or YYYY-MM-DD)"
 // @Param to query string false "Filter close_time < to (RFC3339 or YYYY-MM-DD)"
 // @Success 200 {object} response.ResponsePaginationModel{data=[]dto.TradeListItem} "Trades retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID or date"
+// @Failure 403 {object} response.ResponseModel "Another member's account, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
 // @Router /trades/{tenantId}/{tenantUserId} [get]
 func (h *TradeQueryHandler) ListTrades(c echo.Context) error {
 	tenantID, err := uuid.Parse(c.Param("tenantId"))
@@ -132,10 +161,12 @@ func (h *TradeQueryHandler) ListTrades(c echo.Context) error {
 
 // ListTradesDefault handles GET /api/v1/wallet/trades (viewer from resolveQueryViewer).
 // @Summary List Own Trades (Paginated)
-// @Description Returns paginated and optionally filtered trade/clawback history for the authenticated viewer. rebateUsd is the gross rebate for F0, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
+// @Description Returns paginated and optionally filtered trade/clawback history for the authenticated viewer; an admin names the member to view as. rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
 // @Tags Trades
 // @Produce json
 // @Security BearerAuth
+// @Param tenantId query string false "Tenant UUID to view as; admins only, required for them"
+// @Param tenantUserId query string false "Tenant User UUID to view as; admins only, required for them"
 // @Param page query int false "Page number (1-indexed, default 1)"
 // @Param page_size query int false "Items per page (default 20, max 100)"
 // @Param limit query int false "Pagination limit (legacy, default 20, max 100)"
@@ -150,6 +181,9 @@ func (h *TradeQueryHandler) ListTrades(c echo.Context) error {
 // @Param from query string false "Filter close_time >= from (RFC3339 or YYYY-MM-DD)"
 // @Param to query string false "Filter close_time < to (RFC3339 or YYYY-MM-DD)"
 // @Success 200 {object} response.ResponsePaginationModel{data=[]dto.TradeListItem} "Trades retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID or date, or an admin did not send tenantId and tenantUserId"
+// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "User not found"
 // @Router /trades [get]
 func (h *TradeQueryHandler) ListTradesDefault(c echo.Context) error {
 	tenantID, tenantUserID, handled, err := resolveQueryViewer(c)
@@ -221,6 +255,18 @@ func writeViewerError(c echo.Context, err error) (bool, error) {
 }
 
 // GetOverviewAnalytics handles GET /api/v1/wallet/analytics/overview/:tenantId/:tenantUserId
+// @Summary Get Overview Analytics of a Member
+// @Description Dashboard numbers in that member's scope; a value that cannot be computed is left out. Also served at /api/v1/analytics/overview/{tenantId}/{tenantUserId}.
+// @Tags Analytics
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID"
+// @Param tenantUserId path string true "Tenant User UUID"
+// @Success 200 {object} response.ResponseModel{data=dto.OverviewAnalyticsResponse} "Overview analytics retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "Another member's account, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Router /analytics/overview/{tenantId}/{tenantUserId} [get]
 func (h *TradeQueryHandler) GetOverviewAnalytics(c echo.Context) error {
 	tenantID, err := uuid.Parse(c.Param("tenantId"))
 	if err != nil {
@@ -245,6 +291,18 @@ func (h *TradeQueryHandler) GetOverviewAnalytics(c echo.Context) error {
 }
 
 // GetOverviewAnalyticsDefault handles GET /api/v1/analytics/overview and /api/v1/wallet/analytics/overview.
+// @Summary Get Overview Analytics
+// @Description Dashboard numbers in the caller's own scope; an admin names the member to view as. A value that cannot be computed is left out. Also served at /api/v1/analytics/overview and /api/v1/analytics/metrics.
+// @Tags Analytics
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId query string false "Tenant UUID to view as; admins only, required for them"
+// @Param tenantUserId query string false "Tenant User UUID to view as; admins only, required for them"
+// @Success 200 {object} response.ResponseModel{data=dto.OverviewAnalyticsResponse} "Overview analytics retrieved"
+// @Failure 400 {object} response.ResponseModel "An admin did not send tenantId and tenantUserId"
+// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "User not found"
+// @Router /analytics/overview [get]
 func (h *TradeQueryHandler) GetOverviewAnalyticsDefault(c echo.Context) error {
 	tenantID, tenantUserID, handled, err := resolveQueryViewer(c)
 	if handled {

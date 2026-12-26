@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="964" height="804" viewBox="0 0 964 804" role="img">
+<title>Luồng xây cây giới thiệu</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="963" height="803" rx="8"/>
+<text class="t" x="24" y="32">Luồng xây cây giới thiệu</text>
+<rect class="frame" x="12" y="434" width="940" height="276" rx="6"/>
+<path class="life" d="M90 88V770"/><rect class="head" x="24" y="56" width="132" height="32" rx="6"/><text class="a" x="90" y="77">SUPER_ADMIN</text>
+<path class="life" d="M236 88V770"/><rect class="head" x="181" y="56" width="110" height="32" rx="6"/><text class="a" x="236" y="77">Member</text>
+<path class="life" d="M403 88V770"/><rect class="head" x="348" y="56" width="110" height="32" rx="6"/><text class="a" x="403" y="77">wallet-svc</text>
+<path class="life" d="M733 88V770"/><rect class="head" x="662" y="56" width="141" height="32" rx="6"/><text class="a" x="733" y="77">notification-svc</text>
+<path class="life" d="M884 88V770"/><rect class="head" x="828" y="56" width="112" height="32" rx="6"/><text class="a" x="884" y="77">partner-svc</text>
+<text class="m" x="246" y="122">POST /wallet/tree/f0</text><path class="call" marker-end="url(#call)" d="M90 130H401"/>
+<text class="m" x="246" y="162">201 F0 với mã giới thiệu</text><path class="reply" marker-end="url(#reply)" d="M403 170H92"/>
+<text class="m" x="319" y="202">POST /wallet/tree/link</text><path class="call" marker-end="url(#call)" d="M236 210H401"/>
+<path class="call" marker-end="url(#call)" d="M403 236h26v18h-24"/><text x="439" y="249">Mã của F0: thành F1. Mã của F1: thành F2</text>
+<text class="m" x="568" y="282">Báo tuyến trên: MEMBER_LINKED</text><path class="event" marker-end="url(#event)" d="M403 290H731"/>
+<text class="m" x="643" y="322">partner-events: member.linked</text><path class="event" marker-end="url(#event)" d="M403 330H882"/>
+<text class="m" x="319" y="362">200 role, linked_at</text><path class="reply" marker-end="url(#reply)" d="M403 370H238"/>
+<rect class="note" x="336" y="392" width="293" height="26" rx="4"/><text class="m" x="482" y="409">Chỉ gắn một lần, không tự đổi tuyến trên</text>
+<text class="g" x="24" y="452">Chuyển nhánh</text>
+<text class="m" x="246" y="482">POST /wallet/tree/move-branch</text><path class="call" marker-end="url(#call)" d="M90 490H401"/>
+<path class="call" marker-end="url(#call)" d="M403 516h26v18h-24"/><text x="439" y="529">Lưu lịch sử, chuyển mọi F2 sang F1 khác</text>
+<text class="m" x="568" y="562">Thông báo BRANCH_MOVED</text><path class="event" marker-end="url(#event)" d="M403 570H731"/>
+<path class="frame" d="M12 592H952"/><text class="g" x="24" y="610">Thay F0</text>
+<text class="m" x="246" y="640">POST /wallet/tree/replace-f0</text><path class="call" marker-end="url(#call)" d="M90 648H401"/>
+<path class="call" marker-end="url(#call)" d="M403 674h26v18h-24"/><text x="439" y="687">Giao các F1 và R1 cho F0 mới</text>
+<rect class="note" x="340" y="724" width="285" height="26" rx="4"/><text class="m" x="482" y="741">Lệnh đóng trước đó vẫn trả theo cây cũ</text>
+<path class="call" d="M24 784h28"/><text x="58" y="788">gọi trực tiếp</text>
+<path class="event" d="M157 784h28"/><text x="191" y="788">bất đồng bộ</text>
+<path class="reply" d="M289 784h28"/><text x="323" y="788">trả lời</text>
+</svg>

@@ -19,7 +19,9 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/swaggerdocs"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/useraccess"
+	"github.com/zentrix-app/zentrix-backend-go/services/ai-svc/docs"
 	"github.com/zentrix-app/zentrix-backend-go/services/ai-svc/internal/insight"
 	"github.com/zentrix-app/zentrix-backend-go/services/ai-svc/internal/narrator"
 	"github.com/zentrix-app/zentrix-backend-go/services/ai-svc/internal/repository"
@@ -62,6 +64,8 @@ func NewHandler(db database.DBTX, n Narrator, log logger.Logger, perMinute, mode
 }
 
 func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager) {
+	swaggerdocs.Mount(e, "ai", docs.Flows)
+
 	g := e.Group("/api/v1/ai/cashflow", middleware.RequireAuth(jwtManager), useraccess.Middleware(h.db))
 	g.POST("/briefing", h.Briefing)
 	g.POST("/chat", h.Chat)
@@ -85,6 +89,20 @@ type session struct {
 	language string
 }
 
+// Briefing godoc
+// @Summary Summarize my cashflow
+// @Description Covers the caller and their downline only. Uses period (7d, 30d or 90d, default 30d) and locale (en... for English, otherwise Vietnamese); the other fields are for chat. The backend computes every number; a language model may only rephrase the headline and playbook summaries. product_analysis is null for an F2.
+// @Tags Cashflow AI
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body request true "Period and locale"
+// @Success 200 {object} response.ResponseModel{data=insight.Briefing}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel "Not an active member account, or the feature is turned off"
+// @Failure 429 {object} response.ResponseModel "Too many requests in a minute"
+// @Router /ai/cashflow/briefing [post]
 func (h *Handler) Briefing(c echo.Context) error {
 	s, err := h.open(c)
 	if s == nil {
@@ -95,6 +113,20 @@ func (h *Handler) Briefing(c echo.Context) error {
 	return response.Success(c, http.StatusOK, "Cashflow briefing", b)
 }
 
+// Chat godoc
+// @Summary Ask about my cashflow
+// @Description message has 1 to 1000 characters; branch_id, when sent, must be a direct branch of the caller. Of history, only the last 8 user and assistant turns are used. period and locale work as in the briefing. The backend computes every number; a language model may only rephrase the answer.
+// @Tags Cashflow AI
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body request true "Question and context"
+// @Success 200 {object} response.ResponseModel{data=insight.ChatReply}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel "Not an active member account, or the feature is turned off"
+// @Failure 429 {object} response.ResponseModel "Too many requests in a minute"
+// @Router /ai/cashflow/chat [post]
 func (h *Handler) Chat(c echo.Context) error {
 	s, err := h.open(c)
 	if s == nil {

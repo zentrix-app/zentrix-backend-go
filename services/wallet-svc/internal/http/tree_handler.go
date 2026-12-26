@@ -31,16 +31,17 @@ func NewTreeHandler(log logger.Logger, treeService service.TreeService) *TreeHan
 }
 
 // CreateF0 godoc
-// @Summary Create Master IB (F0)
-// @Description Super admin only: makes a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.
+// @Summary Create Master IB (F0) (SUPER_ADMIN)
+// @Description Makes a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.
 // @Tags Tree & Referrals
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.CreateF0Request true "F0 Creation Payload"
-// @Success 201 {object} response.ResponseModel "F0 created"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 201 {object} response.ResponseModel{data=entity.TenantUser} "F0 created"
+// @Failure 400 {object} response.ResponseModel "Bad request, the tenant already has an F0, the user is linked in the tree, or the code is taken"
 // @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 422 {object} response.ResponseModel "member_suspended"
 // @Router /tree/f0 [post]
 func (h *TreeHandler) CreateF0(ctx echo.Context) error {
 	var body dto.CreateF0Request
@@ -81,16 +82,16 @@ func (h *TreeHandler) CreateF0(ctx echo.Context) error {
 }
 
 // RegisterTrader godoc
-// @Summary Register Trader in Tenant
-// @Description Registers a trader under a broker tenant.
+// @Summary Register Trader in Tenant (member or SUPER_ADMIN)
+// @Description Returns the membership of external_uuid. A member may only name their own; a super admin also creates a missing one, as an unlinked F2. Admins also get parent_tenant_user_id and tree_path.
 // @Tags Tree & Referrals
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.RegisterTraderRequest true "Register Trader Payload"
-// @Success 200 {object} response.ResponseModel "Trader registered"
+// @Success 200 {object} response.ResponseModel{data=dto.MemberResponse} "Trader registered"
 // @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 404 {object} response.ResponseModel "No membership in this tenant (only a super admin may create one)"
+// @Failure 403 {object} response.ResponseModel "Not the member's own identity, or an operator"
 // @Router /tree/register-trader [post]
 func (h *TreeHandler) RegisterTrader(ctx echo.Context) error {
 	var body dto.RegisterTraderRequest
@@ -126,15 +127,17 @@ func (h *TreeHandler) RegisterTrader(ctx echo.Context) error {
 }
 
 // LinkReferral godoc
-// @Summary Link User to Referral Code
-// @Description Binds a trader or IB to an upline using a referral code.
+// @Summary Link User to Referral Code (member or SUPER_ADMIN)
+// @Description Binds a trader or IB to an upline using a referral code, once: an F0's code makes them F1 with a code of their own, an F1's code makes them F2. Admins also get parent_tenant_user_id and tree_path.
 // @Tags Tree & Referrals
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.LinkReferralRequest true "Link Referral Payload"
-// @Success 200 {object} response.ResponseModel "Referral linked"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 200 {object} response.ResponseModel{data=dto.MemberResponse} "Referral linked"
+// @Failure 400 {object} response.ResponseModel "Bad request, unknown code, or the user already has an upline"
+// @Failure 403 {object} response.ResponseModel "Another member's account, or an operator"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
 // @Router /tree/link [post]
 func (h *TreeHandler) LinkReferral(ctx echo.Context) error {
 	var body dto.LinkReferralRequest
@@ -221,14 +224,16 @@ func toTreeMeResponse(tu *entity.TenantUser) dto.TreeMeResponse {
 
 // GetDownline godoc
 // @Summary Get Downline Tree
-// @Description Retrieves downline tree hierarchy (transparent downwards, hiding upline).
+// @Description Retrieves downline tree hierarchy (transparent downwards, hiding upline). An F0 gets its F1s and their F2s plus unlinked, the members without an upline; an F1 gets its F2s and no unlinked. Admins also get tree_path on every node.
 // @Tags Tree & Referrals
 // @Produce json
 // @Security BearerAuth
 // @Param tenantId path string true "Tenant UUID"
 // @Param tenantUserId path string true "Tenant User UUID"
-// @Success 200 {object} response.ResponseModel "Downline retrieved"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 200 {object} response.ResponseModel{data=object{viewer=dto.MemberResponse,downlines=[]dto.MemberResponse,unlinked=[]dto.MemberResponse}} "Downline retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "The viewer is an F2, another member's account, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
 // @Router /tree/{tenantId}/{tenantUserId} [get]
 func (h *TreeHandler) GetDownline(ctx echo.Context) error {
 	tID, err := uuid.Parse(ctx.Param("tenantId"))

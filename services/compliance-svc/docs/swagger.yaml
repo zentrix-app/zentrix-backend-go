@@ -1,0 +1,1062 @@
+basePath: /api/v1
+definitions:
+  http.createTicketBody:
+    properties:
+      body:
+        type: string
+      category:
+        type: string
+      reference:
+        type: string
+      subject:
+        type: string
+    type: object
+  http.messageBody:
+    properties:
+      body:
+        type: string
+    type: object
+  http.reviewBody:
+    properties:
+      reason:
+        type: string
+      submitted_at:
+        type: string
+    type: object
+  repository.KYCDetail:
+    properties:
+      birth_date:
+        type: string
+      country:
+        type: string
+      documents:
+        items:
+          type: string
+        type: array
+      full_name:
+        type: string
+      id_number:
+        type: string
+      id_type:
+        type: string
+      member_email:
+        type: string
+      member_name:
+        type: string
+      reject_reason:
+        type: string
+      reviewed_at:
+        type: string
+      reviewed_by_email:
+        type: string
+      status:
+        type: string
+      submitted_at:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      tenant_user_id:
+        type: string
+    type: object
+  repository.KYCRow:
+    properties:
+      country:
+        type: string
+      id_type:
+        type: string
+      member_email:
+        type: string
+      member_name:
+        type: string
+      reviewed_at:
+        type: string
+      status:
+        type: string
+      submitted_at:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      tenant_user_id:
+        type: string
+    type: object
+  repository.KYCStatus:
+    properties:
+      reject_reason:
+        type: string
+      required:
+        type: boolean
+      status:
+        type: string
+      submitted_at:
+        type: string
+    type: object
+  repository.Message:
+    properties:
+      author_name:
+        type: string
+      body:
+        type: string
+      created_at:
+        type: string
+      from:
+        type: string
+      id:
+        type: string
+    type: object
+  repository.Ticket:
+    properties:
+      category:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      member_name:
+        type: string
+      messages:
+        description: Messages is absent from lists.
+        items:
+          $ref: '#/definitions/repository.Message'
+        type: array
+      reference:
+        type: string
+      status:
+        type: string
+      subject:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      tenant_user_id:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  response.FieldError:
+    properties:
+      field:
+        type: string
+      message:
+        type: string
+    type: object
+  response.Pagination:
+    properties:
+      limit:
+        type: integer
+      offset:
+        type: integer
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+      total_items:
+        type: integer
+      total_pages:
+        type: integer
+    type: object
+  response.ResponseModel:
+    properties:
+      code:
+        description: Code is a stable, machine-readable reason; only some refusals
+          have one.
+        type: string
+      data: {}
+      error:
+        type: string
+      errors:
+        items:
+          $ref: '#/definitions/response.FieldError'
+        type: array
+      message:
+        type: string
+      status_code:
+        type: integer
+      success:
+        type: boolean
+    type: object
+  response.ResponsePaginationModel:
+    properties:
+      data: {}
+      error:
+        type: string
+      message:
+        type: string
+      pagination:
+        $ref: '#/definitions/response.Pagination'
+      status_code:
+        type: integer
+      success:
+        type: boolean
+    type: object
+info:
+  contact: {}
+  description: 'Service Tuân thủ: xác minh danh tính (KYC) và yêu cầu hỗ trợ của thành
+    viên.'
+  title: Zentrix Compliance Service API
+  version: "1.0"
+paths:
+  /admin/kyc:
+    get:
+      description: PENDING profiles first, the longest wait on top, then the newest
+        others. Only the admin's tenants; no identity values.
+      parameters:
+      - description: Status
+        enum:
+        - PENDING
+        - APPROVED
+        - REJECTED
+        in: query
+        name: status
+        type: string
+      - description: Only this tenant UUID
+        in: query
+        name: tenant_id
+        type: string
+      - description: Page (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Page size (default 50, max 200)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.KYCRow'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List KYC profiles
+      tags:
+      - KYC
+  /admin/kyc/{tenantUserId}:
+    get:
+      description: Returns the decrypted identity values and the kinds of the stored
+        images. Every view is written to the audit log.
+      parameters:
+      - description: Tenant user UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.KYCDetail'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: encryption_not_configured
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: View a KYC profile
+      tags:
+      - KYC
+  /admin/kyc/{tenantUserId}/approve:
+    post:
+      consumes:
+      - application/json
+      description: submitted_at must be exactly the value the profile was read with;
+        reason is ignored. The member is notified.
+      parameters:
+      - description: Tenant user UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      - description: The reviewed submission
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.reviewBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.KYCRow'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: 'kyc_state_changed: not PENDING, or submitted again since'
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: invalid_submitted_at
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Approve a KYC profile
+      tags:
+      - KYC
+  /admin/kyc/{tenantUserId}/documents/{kind}:
+    get:
+      description: Returns the image itself, as uploaded; refusals are JSON. Every
+        view is written to the audit log.
+      parameters:
+      - description: Tenant user UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      - description: Image kind
+        enum:
+        - ID_FRONT
+        - ID_BACK
+        - SELFIE
+        in: path
+        name: kind
+        required: true
+        type: string
+      produces:
+      - image/jpeg
+      - image/png
+      - application/json
+      responses:
+        "200":
+          description: JPEG or PNG image
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: encryption_not_configured
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: View a KYC image
+      tags:
+      - KYC
+  /admin/kyc/{tenantUserId}/reject:
+    post:
+      consumes:
+      - application/json
+      description: submitted_at must be exactly the value the profile was read with;
+        reason has 1 to 500 characters and is shown to the member, who is notified
+        and may submit again.
+      parameters:
+      - description: Tenant user UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      - description: The reviewed submission and the reason
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.reviewBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.KYCRow'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: 'kyc_state_changed: not PENDING, or submitted again since'
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: invalid_submitted_at or invalid_reason
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Reject a KYC profile
+      tags:
+      - KYC
+  /admin/support/tickets:
+    get:
+      description: OPEN tickets first, the longest wait on top, then the last updated
+        others. Only the admin's tenants; without messages.
+      parameters:
+      - description: Status
+        enum:
+        - OPEN
+        - ANSWERED
+        - CLOSED
+        in: query
+        name: status
+        type: string
+      - description: Only this tenant UUID
+        in: query
+        name: tenant_id
+        type: string
+      - description: Page (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Page size (default 50, max 200)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Ticket'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List support tickets
+      tags:
+      - Support
+  /admin/support/tickets/{id}:
+    get:
+      description: Includes the messages, oldest first. A ticket outside the admin's
+        tenants is a 404.
+      parameters:
+      - description: Ticket UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Ticket'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get a support ticket
+      tags:
+      - Support
+  /admin/support/tickets/{id}/close:
+    post:
+      description: A closed ticket cannot be reopened. The member is not notified.
+      parameters:
+      - description: Ticket UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Ticket'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: ticket_closed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Close a support ticket
+      tags:
+      - Support
+  /admin/support/tickets/{id}/messages:
+    post:
+      consumes:
+      - application/json
+      description: The ticket becomes ANSWERED and the member is notified. body has
+        1 to 4000 characters.
+      parameters:
+      - description: Ticket UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Message
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.messageBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Ticket'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: ticket_closed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Reply to a support ticket
+      tags:
+      - Support
+  /kyc:
+    get:
+      description: Status is NONE before the first submission, then PENDING, APPROVED
+        or REJECTED. required tells whether the broker's members need an approved
+        KYC.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.KYCStatus'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get my KYC status
+      tags:
+      - KYC
+    post:
+      consumes:
+      - multipart/form-data
+      description: Allowed for a first submission or after a rejection. Images are
+        JPEG or PNG, at most 5 MB each and 16 MB for the whole form. An unknown or
+        repeated field is refused.
+      parameters:
+      - description: Full name, 2 to 200 characters
+        in: formData
+        name: full_name
+        required: true
+        type: string
+      - description: YYYY-MM-DD, at least 18 years old
+        in: formData
+        name: birth_date
+        required: true
+        type: string
+      - description: Two-letter country code
+        in: formData
+        name: country
+        required: true
+        type: string
+      - description: Document type
+        enum:
+        - NATIONAL_ID
+        - PASSPORT
+        - DRIVER_LICENSE
+        in: formData
+        name: id_type
+        required: true
+        type: string
+      - description: Document number, 4 to 40 characters
+        in: formData
+        name: id_number
+        required: true
+        type: string
+      - description: Front of the document
+        in: formData
+        name: id_front
+        required: true
+        type: file
+      - description: Back of the document, required unless id_type is PASSPORT
+        in: formData
+        name: id_back
+        type: file
+      - description: Selfie
+        in: formData
+        name: selfie
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.KYCStatus'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: 'kyc_state_changed: already PENDING or APPROVED'
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "413":
+          description: file_too_large
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Invalid or missing field, the code names it
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: encryption_not_configured
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Submit my KYC profile
+      tags:
+      - KYC
+  /support/tickets:
+    get:
+      description: Last updated first, without messages.
+      parameters:
+      - description: Page (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Page size (default 50, max 200)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Ticket'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List my support tickets
+      tags:
+      - Support
+    post:
+      consumes:
+      - application/json
+      description: category is WITHDRAWAL, COMMISSION, ACCOUNT or OTHER; subject has
+        1 to 150 characters, body 1 to 4000, the optional reference at most 120. A
+        member may have at most 5 OPEN tickets.
+      parameters:
+      - description: Ticket
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.createTicketBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Ticket'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: too_many_open_tickets
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Invalid field, the code names it
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Open a support ticket
+      tags:
+      - Support
+  /support/tickets/{id}:
+    get:
+      description: Includes the messages, oldest first. Admin messages are signed
+        Zentrix, never with the admin's name.
+      parameters:
+      - description: Ticket UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Ticket'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get my support ticket
+      tags:
+      - Support
+  /support/tickets/{id}/close:
+    post:
+      description: A closed ticket cannot be reopened.
+      parameters:
+      - description: Ticket UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Ticket'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: ticket_closed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Close my support ticket
+      tags:
+      - Support
+  /support/tickets/{id}/messages:
+    post:
+      consumes:
+      - application/json
+      description: It reopens an ANSWERED ticket. body has 1 to 4000 characters.
+      parameters:
+      - description: Ticket UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Message
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/http.messageBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.Ticket'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: ticket_closed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Add a message to my support ticket
+      tags:
+      - Support
+securityDefinitions:
+  BearerAuth:
+    description: Type "Bearer" followed by a space and JWT token.
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"
+tags:
+- description: Thành viên nộp hồ sơ định danh, quản trị xem và duyệt hoặc từ chối
+    trong phạm vi sàn của mình.<br>![Luồng xác minh KYC](flows/kyc.svg)
+  name: KYC
+- description: Thành viên gửi yêu cầu hỗ trợ, quản trị trả lời và đóng yêu cầu.<br>![Luồng
+    yêu cầu hỗ trợ](flows/support.svg)
+  name: Support

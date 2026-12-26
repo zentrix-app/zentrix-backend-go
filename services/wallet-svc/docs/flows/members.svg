@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="836" height="634" viewBox="0 0 836 634" role="img">
+<title>Luồng khóa và mở khóa thành viên</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="835" height="633" rx="8"/>
+<text class="t" x="24" y="32">Luồng khóa và mở khóa thành viên</text>
+<path class="life" d="M79 88V600"/><rect class="head" x="24" y="56" width="110" height="32" rx="6"/><text class="a" x="79" y="77">Admin</text>
+<path class="life" d="M213 88V600"/><rect class="head" x="158" y="56" width="110" height="32" rx="6"/><text class="a" x="213" y="77">Member</text>
+<path class="life" d="M459 88V600"/><rect class="head" x="404" y="56" width="110" height="32" rx="6"/><text class="a" x="459" y="77">wallet-svc</text>
+<path class="life" d="M742 88V600"/><rect class="head" x="671" y="56" width="141" height="32" rx="6"/><text class="a" x="742" y="77">notification-svc</text>
+<text class="m" x="269" y="122">POST /wallet/members/…/suspend</text><path class="call" marker-end="url(#call)" d="M79 130H457"/>
+<path class="call" marker-end="url(#call)" d="M459 156h26v18h-24"/><text x="495" y="169">ACTIVE → SUSPENDED, ghi nhật ký</text>
+<text class="m" x="600" y="202">Thông báo MEMBER_SUSPENDED</text><path class="event" marker-end="url(#event)" d="M459 210H740"/>
+<text class="m" x="269" y="242">200 SUSPENDED</text><path class="reply" marker-end="url(#reply)" d="M459 250H81"/>
+<rect class="note" x="274" y="272" width="288" height="26" rx="4"/><text class="m" x="418" y="289">F0 không khóa được: 409 member_is_f0</text>
+<text class="m" x="336" y="324">POST /wallet/withdrawals/request</text><path class="call" marker-end="url(#call)" d="M213 332H457"/>
+<text class="m" x="336" y="364">403 Account is locked</text><path class="reply" marker-end="url(#reply)" d="M459 372H215"/>
+<rect class="note" x="303" y="394" width="230" height="26" rx="4"/><text class="m" x="418" y="411">Vẫn nhận hoa hồng khi bị khóa</text>
+<text class="m" x="269" y="446">POST /wallet/members/…/activate</text><path class="call" marker-end="url(#call)" d="M79 454H457"/>
+<path class="call" marker-end="url(#call)" d="M459 480h26v18h-24"/><text x="495" y="493">SUSPENDED → ACTIVE, ghi nhật ký</text>
+<text class="m" x="600" y="526">Thông báo MEMBER_REACTIVATED</text><path class="event" marker-end="url(#event)" d="M459 534H740"/>
+<text class="m" x="269" y="566">200 ACTIVE</text><path class="reply" marker-end="url(#reply)" d="M459 574H81"/>
+<path class="call" d="M24 614h28"/><text x="58" y="618">gọi trực tiếp</text>
+<path class="event" d="M157 614h28"/><text x="191" y="618">bất đồng bộ</text>
+<path class="reply" d="M289 614h28"/><text x="323" y="618">trả lời</text>
+</svg>

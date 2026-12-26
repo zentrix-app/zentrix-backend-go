@@ -63,14 +63,15 @@ func (h *AuthHandler) Login(ctx echo.Context) error {
 
 // AdminLogin godoc
 // @Summary Internal Admin Login with 2FA
-// @Description Authenticates system administrators and operators with email, password and a TOTP code (totp_code).
+// @Description Authenticates admins with email, password and a TOTP code (totp_code). A TOTP code works only once. Five failed attempts lock the email for 15 minutes.
 // @Tags Auth
 // @Accept json
 // @Produce json
 // @Param request body dto.AdminLoginRequest true "Admin Credentials"
-// @Success 200 {object} response.ResponseModel "Admin login success"
+// @Success 200 {object} response.ResponseModel{data=dto.AdminLoginResponse} "Admin login success"
 // @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 401 {object} response.ResponseModel "Wrong email, password or TOTP code"
+// @Failure 403 {object} response.ResponseModel "Account locked"
 // @Failure 429 {object} response.ResponseModel "Too many failed attempts, see Retry-After"
 // @Router /auth/admin/login [post]
 func (h *AuthHandler) AdminLogin(ctx echo.Context) error {
@@ -103,9 +104,10 @@ func (h *AuthHandler) AdminLogin(ctx echo.Context) error {
 // @Accept json
 // @Produce json
 // @Param request body dto.SSOAuthorizeRequest true "Tenant and frontend callback URL"
-// @Success 200 {object} response.ResponseModel "Authorization URL created"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 200 {object} response.ResponseModel{data=dto.SSOAuthorizeResponse} "Authorization URL created"
+// @Failure 400 {object} response.ResponseModel "Missing field, unknown or inactive broker, or redirect_uri not allowed"
 // @Failure 409 {object} response.ResponseModel "Active brokers share the callback address"
+// @Failure 502 {object} response.ResponseModel "Broker SSO is unavailable"
 // @Router /auth/sso/authorize [post]
 func (h *AuthHandler) SSOAuthorize(ctx echo.Context) error {
 	var req dto.SSOAuthorizeRequest
@@ -129,15 +131,17 @@ func (h *AuthHandler) SSOAuthorize(ctx echo.Context) error {
 
 // SSOLogin godoc
 // @Summary Complete Broker SSO / OIDC Login
-// @Description Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only.
+// @Description Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only. A first login creates an unlinked F2 member.
 // @Tags Auth
 // @Accept json
 // @Produce json
 // @Param request body dto.SSOLoginRequest true "Code, state and login ticket from the SSO redirect"
-// @Success 200 {object} response.ResponseModel "SSO login success"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 200 {object} response.ResponseModel{data=dto.SSOLoginResponse} "SSO login success"
+// @Failure 400 {object} response.ResponseModel "Missing field, or unknown or inactive broker"
 // @Failure 401 {object} response.ResponseModel "SSO verification failed"
-// @Failure 409 {object} response.ResponseModel "Active brokers share the callback address"
+// @Failure 403 {object} response.ResponseModel "Account locked, or email missing or not verified by the broker"
+// @Failure 409 {object} response.ResponseModel "Active brokers share the callback address, or the account is linked to another broker identity"
+// @Failure 502 {object} response.ResponseModel "Broker SSO is unavailable"
 // @Router /auth/sso/callback [post]
 func (h *AuthHandler) SSOLogin(ctx echo.Context) error {
 	var req dto.SSOLoginRequest
@@ -160,12 +164,13 @@ func (h *AuthHandler) SSOLogin(ctx echo.Context) error {
 
 // RefreshToken godoc
 // @Summary Refresh Access Token
-// @Description Exchanges a user or admin refresh token for a new token pair. Account, membership and tenant status and the F0/F1/F2 role are re-read from the database.
+// @Description Exchanges a user or admin refresh token for a new token pair. Account, membership and tenant status and the F0/F1/F2 role are re-read from the database. The old refresh token stops working; using it again more than 10 seconds later ends the whole session.
 // @Tags Auth
 // @Accept json
 // @Produce json
 // @Param request body dto.RefreshTokenRequest true "Refresh token"
-// @Success 200 {object} response.ResponseModel "New token pair"
+// @Success 200 {object} response.ResponseModel{data=dto.RefreshTokenResponse} "New token pair"
+// @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "Invalid or expired refresh token"
 // @Failure 403 {object} response.ResponseModel "Account locked"
 // @Router /auth/token/refresh [post]
@@ -189,13 +194,14 @@ func (h *AuthHandler) RefreshToken(ctx echo.Context) error {
 
 // Logout godoc
 // @Summary Revoke Refresh Token
-// @Description Invalidates a refresh token so it cannot be used again to issue new tokens.
+// @Description Invalidates a refresh token and its session, so neither can issue new tokens. An expired token also returns 200.
 // @Tags Auth
 // @Accept json
 // @Produce json
 // @Param request body dto.LogoutRequest true "Refresh Token to Revoke"
 // @Success 200 {object} response.ResponseModel "Logout success"
 // @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 401 {object} response.ResponseModel "Invalid refresh token"
 // @Router /auth/logout [post]
 func (h *AuthHandler) Logout(ctx echo.Context) error {
 	var req dto.LogoutRequest
@@ -216,12 +222,13 @@ func (h *AuthHandler) Logout(ctx echo.Context) error {
 
 // GetProfile godoc
 // @Summary Get Current Authenticated User Profile
-// @Description Retrieves profile information of the authenticated user from JWT token.
+// @Description Retrieves profile information of the authenticated user from JWT token. Admin tokens get 401; admins use /auth/admin/me.
 // @Tags Auth
 // @Produce json
 // @Security BearerAuth
-// @Success 200 {object} response.ResponseModel "Profile retrieved"
+// @Success 200 {object} response.ResponseModel{data=dto.GetProfileResponse} "Profile retrieved"
 // @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Account, membership or tenant is not active"
 // @Router /auth/me [get]
 func (h *AuthHandler) GetProfile(ctx echo.Context) error {
 	caller, _ := middleware.GetCaller(ctx.Request().Context())

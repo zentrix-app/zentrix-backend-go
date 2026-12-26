@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1071" height="776" viewBox="0 0 1071 776" role="img">
+<title>Luồng chia và thu hồi hoa hồng</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="1070" height="775" rx="8"/>
+<text class="t" x="24" y="32">Luồng chia và thu hồi hoa hồng</text>
+<rect class="frame" x="12" y="112" width="1047" height="156" rx="6"/>
+<rect class="frame" x="12" y="484" width="1047" height="198" rx="6"/>
+<path class="life" d="M90 88V742"/><rect class="head" x="24" y="56" width="132" height="32" rx="6"/><text class="a" x="90" y="77">SUPER_ADMIN</text>
+<path class="life" d="M235 88V742"/><rect class="head" x="180" y="56" width="110" height="32" rx="6"/><text class="a" x="235" y="77">broker-svc</text>
+<path class="life" d="M480 88V742"/><rect class="head" x="425" y="56" width="110" height="32" rx="6"/><text class="a" x="480" y="77">wallet-svc</text>
+<path class="life" d="M787 88V742"/><rect class="head" x="727" y="56" width="120" height="32" rx="6"/><text class="a" x="787" y="77">Ví F0, F1, F2</text>
+<path class="life" d="M959 88V742"/><rect class="head" x="871" y="56" width="176" height="32" rx="6"/><text class="a" x="959" y="77">notification, partner</text>
+<text class="g" x="24" y="130">Sàn gửi lệnh đã đóng</text>
+<text class="m" x="357" y="160">broker.rebate-events: TRADE</text><path class="event" marker-end="url(#event)" d="M235 168H478"/>
+<path class="frame" d="M12 190H1059"/><text class="g" x="24" y="208">Nhập tay</text>
+<text class="m" x="285" y="238">POST /wallet/trades/ingest</text><path class="call" marker-end="url(#call)" d="M90 246H478"/>
+<path class="call" marker-end="url(#call)" d="M480 286h26v18h-24"/><text x="516" y="299">Tìm vị trí trong cây lúc đóng lệnh</text>
+<path class="call" marker-end="url(#call)" d="M480 326h26v18h-24"/><text x="516" y="339">F1 = R1 × rebate, F2 = R2 × phần F1</text>
+<rect class="note" x="382" y="362" width="307" height="26" rx="4"/><text class="m" x="535" y="379">F0 giữ phần còn lại; chưa gắn tuyến: 100%</text>
+<text class="m" x="633" y="414">Cộng vào số dư chờ đối soát</text><path class="call" marker-end="url(#call)" d="M480 422H785"/>
+<text class="m" x="719" y="454">partner-events: trade.created</text><path class="event" marker-end="url(#event)" d="M480 462H957"/>
+<text class="g" x="24" y="502">Sàn thu hồi hoa hồng</text>
+<text class="m" x="357" y="532">broker.rebate-events: CLAWBACK</text><path class="event" marker-end="url(#event)" d="M235 540H478"/>
+<path class="call" marker-end="url(#call)" d="M480 566h26v18h-24"/><text x="516" y="579">Chia số thu hồi theo tỷ lệ của lệnh gốc</text>
+<text class="m" x="633" y="612">Trừ chờ đối soát, đã giải ngân: khả dụng</text><path class="call" marker-end="url(#call)" d="M480 620H785"/>
+<text class="m" x="719" y="652">Thông báo CLAWBACK</text><path class="event" marker-end="url(#event)" d="M480 660H957"/>
+<rect class="note" x="392" y="696" width="287" height="26" rx="4"/><text class="m" x="535" y="713">Nhập tay: POST /wallet/trades/clawback</text>
+<path class="call" d="M24 756h28"/><text x="58" y="760">gọi trực tiếp</text>
+<path class="event" d="M157 756h28"/><text x="191" y="760">bất đồng bộ</text>
+</svg>

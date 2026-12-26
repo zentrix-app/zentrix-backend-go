@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="872" height="722" viewBox="0 0 872 722" role="img">
+<title>Luồng quản trị email</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="871" height="721" rx="8"/>
+<text class="t" x="24" y="32">Luồng quản trị email</text>
+<rect class="frame" x="12" y="432" width="848" height="196" rx="6"/>
+<path class="life" d="M85 88V688"/><rect class="head" x="24" y="56" width="121" height="32" rx="6"/><text class="a" x="85" y="77">Super admin</text>
+<path class="life" d="M412 88V688"/><rect class="head" x="341" y="56" width="141" height="32" rx="6"/><text class="a" x="412" y="77">notification-svc</text>
+<path class="life" d="M634 88V688"/><rect class="head" x="577" y="56" width="114" height="32" rx="6"/><text class="a" x="634" y="77">PostgreSQL</text>
+<path class="life" d="M781 88V688"/><rect class="head" x="714" y="56" width="133" height="32" rx="6"/><text class="a" x="781" y="77">Máy chủ email</text>
+<text class="m" x="248" y="122">POST /admin/emails/templates/{key}/preview</text><path class="call" marker-end="url(#call)" d="M85 130H410"/>
+<text class="m" x="248" y="162">200 subject, html, text với dữ liệu mẫu</text><path class="reply" marker-end="url(#reply)" d="M412 170H87"/>
+<text class="m" x="248" y="202">POST /admin/emails/templates/{key}/test</text><path class="call" marker-end="url(#call)" d="M85 210H410"/>
+<text class="m" x="596" y="242">Gửi thử, tiêu đề có [Thử]</text><path class="call" marker-end="url(#call)" d="M412 250H779"/>
+<text class="m" x="523" y="282">Ghi lịch sử SENT hoặc FAILED</text><path class="call" marker-end="url(#call)" d="M412 290H632"/>
+<text class="m" x="248" y="322">PUT /admin/emails/templates/{key}/content</text><path class="call" marker-end="url(#call)" d="M85 330H410"/>
+<text class="m" x="523" y="362">Lưu nội dung mới, ghi nhật ký</text><path class="call" marker-end="url(#call)" d="M412 370H632"/>
+<text class="m" x="248" y="402">POST /admin/emails/logs/{id}/resend</text><path class="call" marker-end="url(#call)" d="M85 410H410"/>
+<text class="g" x="24" y="450">Email gửi lại được</text>
+<text class="m" x="596" y="480">Gửi lại với nội dung hiện tại</text><path class="call" marker-end="url(#call)" d="M412 488H779"/>
+<text class="m" x="523" y="520">Ghi lịch sử kèm resent_from</text><path class="call" marker-end="url(#call)" d="M412 528H632"/>
+<path class="frame" d="M12 550H860"/><text class="g" x="24" y="568">Email có mã, gửi thử hoặc do sàn gửi</text>
+<text class="m" x="248" y="598">409</text><path class="reply" marker-end="url(#reply)" d="M412 606H87"/>
+<rect class="note" x="288" y="642" width="297" height="26" rx="4"/><text class="m" x="436" y="659">Gửi thử và gửi lại: tối đa 20 email mỗi giờ</text>
+<path class="call" d="M24 702h28"/><text x="58" y="706">gọi trực tiếp</text>
+<path class="reply" d="M157 702h28"/><text x="191" y="706">trả lời</text>
+</svg>
