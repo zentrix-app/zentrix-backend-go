@@ -72,7 +72,8 @@ groups:
 
       - alert: OutboxStatsStale
         expr: time() - outbox_stats_last_success_timestamp_seconds{env!="staging"} > 120
-        for: 3m
+        # At least 5m: that is how long the series of a slot stopped by a deploy linger.
+        for: 5m
         labels:
           severity: critical
         annotations:
