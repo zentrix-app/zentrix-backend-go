@@ -68,7 +68,7 @@ func TestPublishInOrder_DefersSameKeyAfterFailure(t *testing.T) {
 }
 
 func TestOutboxWorker_StopIsIdempotent(t *testing.T) {
-	w := NewOutboxWorker("svc", nil, nil, nil, nil, time.Millisecond)
+	w := NewOutboxWorker("svc", NewOutboxRepository(nil), nil, nil, nil, time.Millisecond)
 	w.Stop() // before Start: must not block or panic
 	w.Start(context.Background())
 	w.Stop()

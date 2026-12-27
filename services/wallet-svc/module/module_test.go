@@ -47,6 +47,10 @@ func (f *fakeOutboxRepo) PublishPending(ctx context.Context, service string, _ i
 	return res, nil
 }
 
+func (f *fakeOutboxRepo) DeletePublished(context.Context, string, time.Time, int) (int64, error) {
+	return 0, nil
+}
+
 func (f *fakeOutboxRepo) GetOutboxStats(context.Context, string) (int64, int64, error) {
 	return 0, 0, nil
 }

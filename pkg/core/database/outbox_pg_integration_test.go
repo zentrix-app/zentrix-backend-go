@@ -110,6 +110,40 @@ func TestPG_PublishPending_FreshKeyFullyClaimed(t *testing.T) {
 	}
 }
 
+func TestPG_DeletePublishedKeepsWhatIsStillNeeded(t *testing.T) {
+	pool, svc := outboxPG(t)
+	ctx := context.Background()
+	repo := NewOutboxRepository(pool)
+	old, recent := time.Now().Add(-8*24*time.Hour), time.Now().Add(-time.Hour)
+	add := func(service, key, status string, created time.Time, published *time.Time) {
+		t.Helper()
+		if err := repo.Save(ctx, nil, &OutboxMessage{Service: service, Topic: "t", Key: key, Payload: []byte("{}"), Status: status, CreatedAt: created, PublishedAt: published}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 5 {
+		add(svc, "old", OutboxStatusPublished, old, &old)
+	}
+	add(svc, "recent", OutboxStatusPublished, recent, &recent)
+	add(svc, "published late", OutboxStatusPublished, old, &recent)
+	add(svc, "pending", OutboxStatusPending, old, nil)
+	add(svc+"-other", "other service", OutboxStatusPublished, old, &old)
+
+	before := time.Now().Add(-7 * 24 * time.Hour)
+	for _, want := range []int64{3, 2, 0} {
+		if n, err := repo.DeletePublished(ctx, svc, before, 3); err != nil || n != want {
+			t.Fatalf("deleted %d, %v; want %d", n, err, want)
+		}
+	}
+	var left string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(key, ',' ORDER BY key) FROM outbox_messages WHERE service LIKE $1 || '%'`, svc).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != "other service,pending,published late,recent" {
+		t.Fatalf("left %s", left)
+	}
+}
+
 func TestPG_EventWaitsForASubscriber(t *testing.T) {
 	pool, svc := outboxPG(t)
 	ctx := context.Background()

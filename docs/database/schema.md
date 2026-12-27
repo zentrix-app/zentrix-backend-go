@@ -414,7 +414,7 @@ Mỗi sàn tối đa một dòng, sửa qua `/auth/admin/tenants/:id/connection`
 
 ## 13d. OutboxMessage – Sự kiện giao dịch tin cậy (Transactional Outbox)
 
-Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) để `OutboxWorker` đọc và xuất bản qua EventBus, bảo đảm zero event loss.
+Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) để `OutboxWorker` đọc và xuất bản qua EventBus, bảo đảm zero event loss. Dòng `PUBLISHED` tự xóa sau **7 ngày**; dòng `PENDING` không bao giờ bị xóa.
 
 | Field       | Kiểu         | Ý nghĩa                                                   | Ví dụ                  |
 | :---------- | :----------- | :-------------------------------------------------------- | :--------------------- |
@@ -598,7 +598,7 @@ Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn
 | `statement_submissions` | Sao kê do tài khoản của sàn gửi, chờ `SUPER_ADMIN` duyệt |
 | `tree_history` | Vị trí cũ trong cây. Lệnh chia theo vị trí tại giờ đóng lệnh |
 | `notification_preferences` | User tắt email; không có dòng nghĩa là nhận hết |
-| `partner_api_keys`, `partner_webhook_endpoints`, `partner_webhook_deliveries` | API và webhook cho đối tác. Khóa API chỉ lưu bản băm SHA-256. `partner_webhook_deliveries.request_id` là request tạo ra sự kiện, để tra log |
+| `partner_api_keys`, `partner_webhook_endpoints`, `partner_webhook_deliveries` | API và webhook cho đối tác. Khóa API chỉ lưu bản băm SHA-256. `partner_webhook_deliveries.request_id` là request tạo ra sự kiện, để tra log. Lượt gửi đã xong tự xóa sau **30 ngày** |
 | `kyc_profiles`, `kyc_documents` | Hồ sơ KYC, mã hóa bằng `DATA_ENCRYPTION_KEY` |
 | `support_tickets`, `support_messages` | Yêu cầu hỗ trợ |
 

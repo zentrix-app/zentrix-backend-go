@@ -89,6 +89,8 @@ type OutboxRepository interface {
 	// publishes them, and records the outcome in the same transaction.
 	PublishPending(ctx context.Context, service string, limit int, publish PublishFunc) (BatchResult, error)
 	GetOutboxStats(ctx context.Context, service string) (pendingCount int64, oldestAgeSeconds int64, err error)
+	// DeletePublished removes up to limit messages of service published before the given time and returns how many.
+	DeletePublished(ctx context.Context, service string, before time.Time, limit int) (int64, error)
 }
 
 // BatchResult summarises one PublishPending call.
@@ -376,6 +378,25 @@ func publishInOrder(ctx context.Context, items []*OutboxMessage, publish Publish
 		outcomes = append(outcomes, publishOutcome{msg: item, err: err})
 	}
 	return outcomes
+}
+
+func (r *outboxRepository) DeletePublished(ctx context.Context, service string, before time.Time, limit int) (int64, error) {
+	if r.pool == nil {
+		return 0, errors.New("outbox: nil pool")
+	}
+	// A message is never published before it is created, so created_at only lets ix_outbox_messages_fetch find the rows.
+	tag, err := r.pool.Exec(ctx, `
+		DELETE FROM outbox_messages WHERE id = ANY(ARRAY(
+			SELECT id FROM outbox_messages
+			WHERE service = $1 AND status = $2 AND created_at < $3 AND published_at < $3
+			ORDER BY created_at
+			LIMIT $4
+			FOR UPDATE SKIP LOCKED
+		))`, service, OutboxStatusPublished, before, limit)
+	if err != nil {
+		return 0, fmt.Errorf("delete published outbox messages: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 func (r *outboxRepository) GetOutboxStats(ctx context.Context, service string) (int64, int64, error) {
