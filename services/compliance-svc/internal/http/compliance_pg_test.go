@@ -400,6 +400,40 @@ func TestPG_TicketCategories(t *testing.T) {
 	want[any](v, 422, "invalid_category", m.token, "POST", "/support/tickets", obj{"category": "BUG", "subject": "s", "body": "b"})
 }
 
+// Feedback nobody answered must not stop a member from asking for help, nor the other way round.
+func TestPG_FeedbackHasItsOwnLimit(t *testing.T) {
+	v := newEnv(t)
+	m := v.member(v.tenant())
+	help, _ := json.Marshal(obj{"category": "WITHDRAWAL", "subject": "s", "body": "b"})
+	feedback, _ := json.Marshal(obj{"category": "FEEDBACK", "subject": "s", "body": "b"})
+	// Sent together, so the limit also has to hold for requests that race.
+	send := func(n int, body []byte) map[int]int {
+		codes := make([]int, n)
+		var wg sync.WaitGroup
+		for i := range codes {
+			wg.Go(func() { codes[i] = v.send(m.token, "POST", "/support/tickets", "application/json", body).Code })
+		}
+		wg.Wait()
+		tally := map[int]int{}
+		for _, c := range codes {
+			tally[c]++
+		}
+		return tally
+	}
+
+	if got := send(24, feedback); got[201] != 20 || got[429] != 4 {
+		t.Errorf("feedback = %v, want 20 created and 4 refused", got)
+	}
+	if got := send(6, help); got[201] != 5 || got[409] != 1 {
+		t.Errorf("help after feedback = %v, want 5 created and 1 refused", got)
+	}
+	want[any](v, 429, "too_much_feedback", m.token, "POST", "/support/tickets", json.RawMessage(feedback))
+
+	v.exec(`UPDATE support_tickets SET created_at = NOW() - INTERVAL '25 hours' WHERE tenant_user_id = $1 AND category = 'FEEDBACK'`, m.id)
+	want[any](v, 201, "", m.token, "POST", "/support/tickets", json.RawMessage(feedback))
+	want[any](v, 409, "too_many_open_tickets", m.token, "POST", "/support/tickets", json.RawMessage(help))
+}
+
 func TestPG_TicketOwnershipAndFlow(t *testing.T) {
 	v := newEnv(t)
 	tenant, other := v.tenant(), v.tenant()

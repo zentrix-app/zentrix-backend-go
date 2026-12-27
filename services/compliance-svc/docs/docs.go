@@ -1038,7 +1038,7 @@ const docTemplatecompliance = `{
                 ]
             },
             "post": {
-                "description": "category is WITHDRAWAL, COMMISSION, ACCOUNT, FEEDBACK or OTHER; subject has 1 to 150 characters, body 1 to 4000, the optional reference at most 120. A member may have at most 5 OPEN tickets.",
+                "description": "category is WITHDRAWAL, COMMISSION, ACCOUNT, FEEDBACK or OTHER; subject has 1 to 150 characters, body 1 to 4000, the optional reference at most 120. A member may have at most 5 OPEN tickets. FEEDBACK does not count towards them; its own limit is 20 in 24 hours.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1105,6 +1105,12 @@ const docTemplatecompliance = `{
                     },
                     "422": {
                         "description": "Invalid field, the code names it",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "429": {
+                        "description": "too_much_feedback",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }

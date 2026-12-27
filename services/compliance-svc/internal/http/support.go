@@ -17,7 +17,7 @@ const (
 	maxReference = 120
 )
 
-var categories = []string{"WITHDRAWAL", "COMMISSION", "ACCOUNT", "FEEDBACK", "OTHER"}
+var categories = []string{"WITHDRAWAL", "COMMISSION", "ACCOUNT", repository.CategoryFeedback, "OTHER"}
 
 func memberActor(c echo.Context) repository.Actor {
 	return repository.Actor{Member: caller(c).TenantUserID}
@@ -59,7 +59,7 @@ type createTicketBody struct {
 
 // CreateTicket godoc
 // @Summary Open a support ticket
-// @Description category is WITHDRAWAL, COMMISSION, ACCOUNT, FEEDBACK or OTHER; subject has 1 to 150 characters, body 1 to 4000, the optional reference at most 120. A member may have at most 5 OPEN tickets.
+// @Description category is WITHDRAWAL, COMMISSION, ACCOUNT, FEEDBACK or OTHER; subject has 1 to 150 characters, body 1 to 4000, the optional reference at most 120. A member may have at most 5 OPEN tickets. FEEDBACK does not count towards them; its own limit is 20 in 24 hours.
 // @Tags Support
 // @Accept json
 // @Produce json
@@ -71,6 +71,7 @@ type createTicketBody struct {
 // @Failure 403 {object} response.ResponseModel
 // @Failure 409 {object} response.ResponseModel "too_many_open_tickets"
 // @Failure 422 {object} response.ResponseModel "Invalid field, the code names it"
+// @Failure 429 {object} response.ResponseModel "too_much_feedback"
 // @Router /support/tickets [post]
 func (h *Handler) CreateTicket(c echo.Context) error {
 	var b createTicketBody

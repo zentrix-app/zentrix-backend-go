@@ -17,8 +17,13 @@ const (
 	TicketAnswered = "ANSWERED"
 	TicketClosed   = "CLOSED"
 
-	// maxOpenTickets is how many tickets of one member may wait for an answer at once.
+	// CategoryFeedback holds ideas and bug reports, which nobody has to answer before the member sends more.
+	CategoryFeedback = "FEEDBACK"
+
+	// maxOpenTickets is how many tickets of one member may wait for an answer at once, feedback aside.
 	maxOpenTickets = 5
+	// maxDailyFeedback stops spam: feedback one member may send in 24 hours, answered or not.
+	maxDailyFeedback = 20
 
 	FromMember = "MEMBER"
 	FromAdmin  = "ADMIN"
@@ -142,11 +147,17 @@ func (r *Repository) CreateTicket(ctx context.Context, tenant, member uuid.UUID,
 		if _, err := r.q(ctx).Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('support-ticket:' || $1::text, 0))`, member.String()); err != nil {
 			return err
 		}
-		var open int
-		if err := r.q(ctx).QueryRow(ctx, `SELECT COUNT(*) FROM support_tickets WHERE tenant_user_id = $1 AND status = 'OPEN'`, member).Scan(&open); err != nil {
+		var open, feedback int
+		if err := r.q(ctx).QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE status = 'OPEN' AND category <> $2),
+			COUNT(*) FILTER (WHERE category = $2 AND created_at > NOW() - INTERVAL '24 hours')
+			FROM support_tickets WHERE tenant_user_id = $1`, member, CategoryFeedback).Scan(&open, &feedback); err != nil {
 			return err
 		}
-		if open >= maxOpenTickets {
+		if in.Category == CategoryFeedback {
+			if feedback >= maxDailyFeedback {
+				return errFeedbackCap
+			}
+		} else if open >= maxOpenTickets {
 			return errTooManyOpen
 		}
 		id := uuid.New()

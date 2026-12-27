@@ -363,7 +363,7 @@ Có txHash **chưa** có nghĩa là thành công, và mất kết nối **chưa*
 - **KYC:** user gửi họ tên, ngày sinh (từ 18 tuổi), quốc gia, số giấy tờ và ảnh; Admin duyệt hoặc từ chối kèm lý do. Bị từ chối thì gửi lại được. Khi cờ `kyc_required` bật, chỉ người đã được duyệt mới rút được tiền. Cờ mặc định **tắt**.
 - Dữ liệu và ảnh giấy tờ được mã hóa khi lưu. Mỗi lần Admin mở hồ sơ đều ghi nhật ký.
 - **Ví bị cấm vận:** khi cấu hình `SANCTIONS_ORACLE_ADDRESS`, địa chỉ nằm trong danh sách cấm vận không đăng ký được, và được kiểm lại trước khi chi. Phát hiện lúc chi thì hoàn tiền và báo Admin. Mặc định **tắt**: oracle công khai của Chainalysis đã ngừng cập nhật danh sách từ 18/03/2026, nên cần chọn một nguồn còn được duy trì trước khi dựa vào kiểm tra này.
-- **Hỗ trợ:** user gửi yêu cầu trong ứng dụng, tối đa 5 yêu cầu đang mở; Admin trả lời, user nhận thông báo. Chủ đề: rút tiền, hoa hồng, tài khoản, góp ý / báo lỗi, khác.
+- **Hỗ trợ:** user gửi yêu cầu trong ứng dụng, tối đa 5 yêu cầu đang mở; Admin trả lời, user nhận thông báo. Chủ đề: rút tiền, hoa hồng, tài khoản, góp ý / báo lỗi, khác. Góp ý / báo lỗi không tính vào mức 5 yêu cầu; giới hạn riêng là 20 lần trong 24 giờ, dù Admin đã trả lời hay chưa.
 
 ## 9. (24/12) Thông báo cho user
 
