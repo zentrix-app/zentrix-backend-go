@@ -301,6 +301,7 @@ Nghiệp vụ: mục 4.6 của [`user-spec.md`](../business/user-spec.md).
 ## 14. KYC, hỗ trợ và cảnh báo (24/12)
 
 - Admin (T): `/admin/kyc` (hàng chờ, hồ sơ, ảnh, `approve`, `reject`), `/admin/support/tickets` (danh sách, trả lời, đóng). Thành viên: `/kyc`, `/support/tickets`.
+- `GET /admin/support/tickets` lọc được theo `status`, `category`, `tenant_id`. Yêu cầu chờ trả lời đứng trước: rút tiền và hoa hồng đầu tiên, rồi các chủ đề khác; trong mỗi nhóm, ai chờ lâu hơn đứng trên.
 - Mỗi lần mở hồ sơ hoặc ảnh ghi nhật ký loại `KYC`. Dữ liệu giấy tờ không bao giờ nằm trong nhật ký. Mất `DATA_ENCRYPTION_KEY` là mất hồ sơ KYC.
 - `GET /admin/notices` (V): cảnh báo đang hiệu lực. Vượt hạn mức gói và quá hạn hóa đơn **chỉ cảnh báo**, không chặn gì.
 - `POST /admin/invoices/:id/send` gửi email tới `billing_email` của sàn; kết quả có `emailed`.

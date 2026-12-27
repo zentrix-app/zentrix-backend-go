@@ -188,11 +188,12 @@ func (h *Handler) CloseTicket(c echo.Context) error { return h.close(c, memberAc
 
 // ListTickets godoc
 // @Summary List support tickets
-// @Description OPEN tickets first, the longest wait on top, then the last updated others. Only the admin's tenants; without messages.
+// @Description OPEN tickets first: WITHDRAWAL and COMMISSION, then the other categories, each with the longest wait on top. The rest follows, last updated first. Only the admin's tenants; without messages.
 // @Tags Support
 // @Produce json
 // @Security BearerAuth
 // @Param status query string false "Status" Enums(OPEN, ANSWERED, CLOSED)
+// @Param category query string false "Category" Enums(WITHDRAWAL, COMMISSION, ACCOUNT, FEEDBACK, OTHER)
 // @Param tenant_id query string false "Only this tenant UUID"
 // @Param page query int false "Page (default 1)"
 // @Param page_size query int false "Page size (default 50, max 200)"
@@ -205,6 +206,10 @@ func (h *Handler) ListTickets(c echo.Context) error {
 	f, page, err := adminFilter(c, repository.TicketOpen, repository.TicketAnswered, repository.TicketClosed)
 	if err != nil {
 		return h.fail(c, err)
+	}
+	f.Category = strings.ToUpper(c.QueryParam("category"))
+	if f.Category != "" && !slices.Contains(categories, f.Category) {
+		return h.fail(c, api.BadRequest("category must be one of %s", strings.Join(categories, ", ")))
 	}
 	list, total, err := h.repo.AdminTickets(c.Request().Context(), f)
 	return paged(h, c, page, f.Limit, list, total, err)

@@ -125,11 +125,12 @@ func (r *Repository) MemberTickets(ctx context.Context, member uuid.UUID, limit,
 	return r.tickets(ctx, ` WHERE s.tenant_user_id = $1`, ` ORDER BY s.updated_at DESC, s.id`, []any{member}, limit, offset)
 }
 
-// AdminTickets puts tickets waiting for an answer first, the longest wait on top.
+// AdminTickets puts tickets waiting for an answer first: those about money, then the rest, each with the longest wait on top.
 func (r *Repository) AdminTickets(ctx context.Context, f Filter) ([]Ticket, int64, error) {
-	return r.tickets(ctx, ` WHERE ($1::uuid[] IS NULL OR s.tenant_id = ANY($1::uuid[])) AND ($2 = '' OR s.status = $2)`,
-		` ORDER BY s.status <> 'OPEN', CASE WHEN s.status = 'OPEN' THEN s.updated_at END, s.updated_at DESC, s.id`,
-		[]any{f.Tenants, f.Status}, f.Limit, f.Offset)
+	return r.tickets(ctx, ` WHERE ($1::uuid[] IS NULL OR s.tenant_id = ANY($1::uuid[])) AND ($2 = '' OR s.status = $2) AND ($3 = '' OR s.category = $3)`,
+		` ORDER BY s.status <> 'OPEN', s.status = 'OPEN' AND s.category NOT IN ('WITHDRAWAL', 'COMMISSION'),
+			CASE WHEN s.status = 'OPEN' THEN s.updated_at END, s.updated_at DESC, s.id`,
+		[]any{f.Tenants, f.Status, f.Category}, f.Limit, f.Offset)
 }
 
 // TicketInput is a new ticket.

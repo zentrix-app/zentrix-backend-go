@@ -479,8 +479,9 @@ paths:
       - KYC
   /admin/support/tickets:
     get:
-      description: OPEN tickets first, the longest wait on top, then the last updated
-        others. Only the admin's tenants; without messages.
+      description: 'OPEN tickets first: WITHDRAWAL and COMMISSION, then the other
+        categories, each with the longest wait on top. The rest follows, last updated
+        first. Only the admin''s tenants; without messages.'
       parameters:
       - description: Status
         enum:
@@ -489,6 +490,16 @@ paths:
         - CLOSED
         in: query
         name: status
+        type: string
+      - description: Category
+        enum:
+        - WITHDRAWAL
+        - COMMISSION
+        - ACCOUNT
+        - FEEDBACK
+        - OTHER
+        in: query
+        name: category
         type: string
       - description: Only this tenant UUID
         in: query

@@ -448,7 +448,7 @@ const docTemplatecompliance = `{
         },
         "/admin/support/tickets": {
             "get": {
-                "description": "OPEN tickets first, the longest wait on top, then the last updated others. Only the admin's tenants; without messages.",
+                "description": "OPEN tickets first: WITHDRAWAL and COMMISSION, then the other categories, each with the longest wait on top. The rest follows, last updated first. Only the admin's tenants; without messages.",
                 "produces": [
                     "application/json"
                 ],
@@ -466,6 +466,19 @@ const docTemplatecompliance = `{
                         "type": "string",
                         "description": "Status",
                         "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "WITHDRAWAL",
+                            "COMMISSION",
+                            "ACCOUNT",
+                            "FEEDBACK",
+                            "OTHER"
+                        ],
+                        "type": "string",
+                        "description": "Category",
+                        "name": "category",
                         "in": "query"
                     },
                     {

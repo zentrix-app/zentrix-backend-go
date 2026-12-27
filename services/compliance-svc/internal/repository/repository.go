@@ -101,8 +101,10 @@ type Filter struct {
 	// Tenants is the allow list; nil means every tenant, empty means none.
 	Tenants []uuid.UUID
 	Status  string
-	Limit   int
-	Offset  int
+	// Category narrows support tickets; other lists ignore it.
+	Category string
+	Limit    int
+	Offset   int
 }
 
 // memberName is the name this tenant's own identity provider gave the member.
