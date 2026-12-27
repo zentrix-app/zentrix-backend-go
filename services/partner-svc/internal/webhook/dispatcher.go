@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/partner-svc/internal/repository"
@@ -26,6 +27,8 @@ const (
 	maxParallel   = 16
 	// maxPerEndpoint keeps one slow receiver from holding every slot.
 	maxPerEndpoint = 2
+	// deliveryRetention is how long the delivery history stays readable for admins.
+	deliveryRetention = 30 * 24 * time.Hour
 )
 
 // retryDelays is the wait after each failed attempt; the attempt after the last one is final.
@@ -48,6 +51,8 @@ type Dispatcher struct {
 	stop     chan struct{}
 	stopOnce sync.Once
 	wg       sync.WaitGroup
+
+	cancelPrune context.CancelFunc
 }
 
 // NewDispatcher allows http and internal receivers only with allowPrivate, which is for local development.
@@ -115,8 +120,19 @@ func (d *Dispatcher) signal() {
 	}
 }
 
-// Start runs the sending loop until Stop or ctx ends.
+// Start runs the sending loop and the clean-up of old deliveries until Stop or ctx ends.
 func (d *Dispatcher) Start(ctx context.Context) {
+	pruneCtx, cancel := context.WithCancel(ctx)
+	d.cancelPrune = cancel
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		database.PruneLoop(pruneCtx, func(ctx context.Context, limit int) (int64, error) {
+			return d.repo.DeleteOldDeliveries(ctx, time.Now().Add(-deliveryRetention), limit)
+		}, func(err error) {
+			d.log.Warn("old webhook deliveries not deleted", logger.Error(err))
+		})
+	}()
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
@@ -140,6 +156,9 @@ func (d *Dispatcher) Start(ctx context.Context) {
 // Stop ends the loop and waits for the attempts in flight, at most until ctx ends; an abandoned one is sent again after its lease.
 func (d *Dispatcher) Stop(ctx context.Context) error {
 	d.stopOnce.Do(func() { close(d.stop) })
+	if d.cancelPrune != nil {
+		d.cancelPrune()
+	}
 	done := make(chan struct{})
 	go func() {
 		d.wg.Wait()

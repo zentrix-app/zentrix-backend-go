@@ -59,31 +59,20 @@ func newOverviewFixture(t *testing.T) *overviewFixture {
 
 	tenantWide := []*entity.Transaction{f.foreignClawback, f.ownClawback, f.branchClawback}
 	f.txRepo = &testutil.MockTransactionRepository{
-		ListByTenantFn: func(_ context.Context, _ uuid.UUID, _, _ int) ([]*entity.Transaction, error) {
+		GetLatestClawbackFn: func(context.Context, uuid.UUID) (*entity.Transaction, error) {
 			f.tenantListCalls++
-			return tenantWide, nil
+			return tenantWide[0], nil
 		},
-		ListByTenantUserFn: func(_ context.Context, _ uuid.UUID, tuID uuid.UUID, _, _ int) ([]*entity.Transaction, error) {
-			f.listUserIDs = []uuid.UUID{tuID}
-			var out []*entity.Transaction
-			for _, tx := range tenantWide {
-				if *tx.TenantUserID == tuID {
-					out = append(out, tx)
-				}
-			}
-			return out, nil
-		},
-		ListByDownlinesFn: func(_ context.Context, _, _ uuid.UUID, ids []uuid.UUID, _, _ int) ([]*entity.Transaction, error) {
+		GetLatestClawbackByUsersFn: func(_ context.Context, _, _ uuid.UUID, ids []uuid.UUID) (*entity.Transaction, error) {
 			f.listUserIDs = ids
-			var out []*entity.Transaction
 			for _, tx := range tenantWide {
 				for _, id := range ids {
 					if *tx.TenantUserID == id {
-						out = append(out, tx)
+						return tx, nil
 					}
 				}
 			}
-			return out, nil
+			return nil, repository.ErrTransactionNotFound
 		},
 		ListTradesFilteredFn: func(_ context.Context, _ uuid.UUID, scopeIDs []uuid.UUID, allTenant bool, _ repository.TransactionListFilter, _, _ int) ([]*repository.TransactionWithAccount, int64, error) {
 			if allTenant {
@@ -386,8 +375,13 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 		"wallet": {"F2", func(r repos) {
 			r.wallet.FindByTenantUserFn = func(context.Context, uuid.UUID, uuid.UUID, string) (*entity.WalletAccount, error) { return nil, down }
 		}},
-		"recent trades": {"F0", func(r repos) {
-			r.tx.ListByTenantFn = func(context.Context, uuid.UUID, int, int) ([]*entity.Transaction, error) { return nil, down }
+		"latest clawback": {"F0", func(r repos) {
+			r.tx.GetLatestClawbackFn = func(context.Context, uuid.UUID) (*entity.Transaction, error) { return nil, down }
+		}},
+		"latest branch clawback": {"F1", func(r repos) {
+			r.tx.GetLatestClawbackByUsersFn = func(context.Context, uuid.UUID, uuid.UUID, []uuid.UUID) (*entity.Transaction, error) {
+				return nil, down
+			}
 		}},
 		"accumulated commission": {"F2", func(r repos) {
 			r.comm.GetAccumulatedCommissionFn = func(context.Context, uuid.UUID, uuid.UUID) (decimal.Decimal, error) { return sum(true) }

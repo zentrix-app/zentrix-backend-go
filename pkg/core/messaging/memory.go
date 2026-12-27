@@ -73,6 +73,7 @@ func (m *MemoryBus) WithOptions(opts ...MemoryBusOption) *MemoryBus {
 // Publish delivers the payload to all subscribers registered on topic.
 // In synchronous mode (WithSyncDispatch(true)), handlers run sequentially within
 // the configured handlerTimeout and any handler error is propagated back to the caller.
+// A topic without subscribers returns ErrNoSubscriber in both modes.
 func (m *MemoryBus) Publish(ctx context.Context, topic string, key string, payload []byte) error {
 	m.mu.RLock()
 	if m.closed {
@@ -88,6 +89,10 @@ func (m *MemoryBus) Publish(ctx context.Context, topic string, key string, paylo
 		timeout = DefaultHandlerTimeout
 	}
 	m.mu.RUnlock()
+
+	if len(handlers) == 0 {
+		return fmt.Errorf("%w: %s", ErrNoSubscriber, topic)
+	}
 
 	// The publisher's ctx is often an HTTP request context that is cancelled as
 	// soon as the response is written; handlers must outlive it.

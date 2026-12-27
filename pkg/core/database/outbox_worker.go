@@ -21,6 +21,9 @@ const DefaultOutboxMaxBackoff = 5 * time.Minute
 const (
 	outboxStatsInterval = 10 * time.Second
 	outboxStatsTimeout  = 5 * time.Second
+
+	// outboxRetention keeps published messages for tracing an incident; the business tables hold the lasting record.
+	outboxRetention = 7 * 24 * time.Hour
 )
 
 // OutboxWorker coordinates publishing outbox rows to a message broker and updating Prometheus metrics.
@@ -42,7 +45,8 @@ type OutboxWorker struct {
 	retryAt     map[uuid.UUID]time.Time
 
 	statsInterval time.Duration
-	cancelStats   context.CancelFunc
+	// cancelBackground ends the backlog gauges and the clean-up.
+	cancelBackground context.CancelFunc
 
 	started  atomic.Bool
 	stopOnce sync.Once
@@ -109,21 +113,32 @@ func (w *OutboxWorker) WithBackoff(base, max time.Duration) *OutboxWorker {
 	return w
 }
 
-// Start launches the publishing loop and, apart from it, the backlog gauges: a stuck publish must not freeze them.
+// Start launches the publishing loop and, apart from it, the clean-up and the backlog gauges: a stuck publish must not freeze them.
 func (w *OutboxWorker) Start(ctx context.Context) {
 	if !w.started.CompareAndSwap(false, true) {
 		return
 	}
+	backgroundCtx, cancel := context.WithCancel(ctx)
+	w.cancelBackground = cancel
 	if w.metrics != nil {
-		statsCtx, cancel := context.WithCancel(ctx)
-		w.cancelStats = cancel
 		w.markStats()
 		w.wg.Add(1)
 		go func() {
 			defer w.wg.Done()
-			w.reportStats(statsCtx)
+			w.reportStats(backgroundCtx)
 		}()
 	}
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		PruneLoop(backgroundCtx, func(ctx context.Context, limit int) (int64, error) {
+			return w.repo.DeletePublished(ctx, w.service, time.Now().Add(-outboxRetention), limit)
+		}, func(err error) {
+			if w.logger != nil {
+				w.logger.Warn("old outbox messages not deleted", logger.String("service", w.service), logger.Error(err))
+			}
+		})
+	}()
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
@@ -137,28 +152,42 @@ func (w *OutboxWorker) Start(ctx context.Context) {
 			case <-w.stopCh:
 				return
 			case <-ticker.C:
-				w.ProcessOnce(ctx)
+				w.drain(ctx)
 			}
 		}
 	}()
+}
+
+// drain publishes batch after batch until the backlog is gone, or Stop or ctx ends it between two batches.
+func (w *OutboxWorker) drain(ctx context.Context) {
+	for w.ProcessOnce(ctx) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-w.stopCh:
+			return
+		default:
+		}
+	}
 }
 
 // Stop signals the worker loop to stop and waits for the in-flight batch.
 // It is safe to call more than once, and before Start.
 func (w *OutboxWorker) Stop() {
 	w.stopOnce.Do(func() { close(w.stopCh) })
-	if w.cancelStats != nil {
-		w.cancelStats()
+	if w.cancelBackground != nil {
+		w.cancelBackground()
 	}
 	w.wg.Wait()
 }
 
-// ProcessOnce publishes a single batch.
-func (w *OutboxWorker) ProcessOnce(ctx context.Context) {
+// ProcessOnce publishes a single batch. It returns true when more messages are probably waiting: the batch was full,
+// and something was published, so a queue that only fails waits for the next tick.
+func (w *OutboxWorker) ProcessOnce(ctx context.Context) bool {
 	if w.publisher == nil {
 		// Without a publisher, leave rows PENDING rather than marking them
 		// published and losing them.
-		return
+		return false
 	}
 
 	res, err := w.repo.PublishPending(ctx, w.service, w.batchSize, w.publishWithBackoff)
@@ -167,13 +196,16 @@ func (w *OutboxWorker) ProcessOnce(ctx context.Context) {
 		if w.logger != nil {
 			w.logger.WithContext(ctx).Error("outbox worker batch failed", logger.Error(err), logger.String("service", w.service))
 		}
-	} else if res.Failed > 0 && w.logger != nil {
+		return false
+	}
+	if res.Failed > 0 && w.logger != nil {
 		w.logger.WithContext(ctx).Warn("outbox worker could not publish some messages",
 			logger.String("service", w.service),
 			logger.Int("failed", res.Failed),
 			logger.Int("deferred", res.Deferred),
 		)
 	}
+	return res.Published > 0 && res.Published+res.Failed+res.Deferred >= w.batchSize
 }
 
 // reportStats refreshes the backlog gauges until ctx ends.
