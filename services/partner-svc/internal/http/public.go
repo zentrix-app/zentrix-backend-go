@@ -109,14 +109,74 @@ func serve[T any](h *Handler, c echo.Context, read func(context.Context, reposit
 	return response.SuccessPagination(c, http.StatusOK, "ok", response.NewPagination(page, size, total), list)
 }
 
-// Trades handles GET /api/v1/partner/trades?from&to&page&page_size, windowed by close time; to is exclusive.
+// Trades godoc
+// @Summary List the broker's trades
+// @Description Needs scope trades:read. Windowed by close time, newest first. type is TRADE or CLAWBACK; a clawback has a negative rebate and names its original_ticket. 120 requests per minute per key.
+// @Tags Partner API
+// @Produce json
+// @Security PartnerKey
+// @Param from query string false "Closed at or after, RFC 3339 or YYYY-MM-DD (midnight UTC)"
+// @Param to query string false "Closed before (exclusive), RFC 3339 or YYYY-MM-DD (midnight UTC)"
+// @Param page query int false "Page (default 1)"
+// @Param page_size query int false "Page size (default 50, max 200)"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Trade}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel "invalid_api_key"
+// @Failure 403 {object} response.ResponseModel "tenant_not_active or missing_scope"
+// @Failure 429 {object} response.ResponseModel "rate_limited, see Retry-After"
+// @Router /partner/trades [get]
 func (h *Handler) Trades(c echo.Context) error { return serve(h, c, h.repo.Trades) }
 
-// Members handles GET /api/v1/partner/members, windowed by the day the member joined.
+// Members godoc
+// @Summary List the broker's members
+// @Description Needs scope members:read. Windowed by the time the member joined, newest first. Contact details are left out. 120 requests per minute per key.
+// @Tags Partner API
+// @Produce json
+// @Security PartnerKey
+// @Param from query string false "Joined at or after, RFC 3339 or YYYY-MM-DD (midnight UTC)"
+// @Param to query string false "Joined before (exclusive), RFC 3339 or YYYY-MM-DD (midnight UTC)"
+// @Param page query int false "Page (default 1)"
+// @Param page_size query int false "Page size (default 50, max 200)"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Member}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel "invalid_api_key"
+// @Failure 403 {object} response.ResponseModel "tenant_not_active or missing_scope"
+// @Failure 429 {object} response.ResponseModel "rate_limited, see Retry-After"
+// @Router /partner/members [get]
 func (h *Handler) Members(c echo.Context) error { return serve(h, c, h.repo.Members) }
 
-// Commissions handles GET /api/v1/partner/commissions, windowed by the trade's close time.
+// Commissions godoc
+// @Summary List the commissions of the broker's members
+// @Description Needs scope commissions:read. One row per member's share of a trade, windowed by the trade's close time, newest first; a reversal has a negative amount. 120 requests per minute per key.
+// @Tags Partner API
+// @Produce json
+// @Security PartnerKey
+// @Param from query string false "Trade closed at or after, RFC 3339 or YYYY-MM-DD (midnight UTC)"
+// @Param to query string false "Trade closed before (exclusive), RFC 3339 or YYYY-MM-DD (midnight UTC)"
+// @Param page query int false "Page (default 1)"
+// @Param page_size query int false "Page size (default 50, max 200)"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Commission}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel "invalid_api_key"
+// @Failure 403 {object} response.ResponseModel "tenant_not_active or missing_scope"
+// @Failure 429 {object} response.ResponseModel "rate_limited, see Retry-After"
+// @Router /partner/commissions [get]
 func (h *Handler) Commissions(c echo.Context) error { return serve(h, c, h.repo.Commissions) }
 
-// Withdrawals handles GET /api/v1/partner/withdrawals, windowed by request time.
+// Withdrawals godoc
+// @Summary List the withdrawals of the broker's members
+// @Description Needs scope withdrawals:read. Windowed by request time, newest first. 120 requests per minute per key.
+// @Tags Partner API
+// @Produce json
+// @Security PartnerKey
+// @Param from query string false "Requested at or after, RFC 3339 or YYYY-MM-DD (midnight UTC)"
+// @Param to query string false "Requested before (exclusive), RFC 3339 or YYYY-MM-DD (midnight UTC)"
+// @Param page query int false "Page (default 1)"
+// @Param page_size query int false "Page size (default 50, max 200)"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Withdrawal}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel "invalid_api_key"
+// @Failure 403 {object} response.ResponseModel "tenant_not_active or missing_scope"
+// @Failure 429 {object} response.ResponseModel "rate_limited, see Retry-After"
+// @Router /partner/withdrawals [get]
 func (h *Handler) Withdrawals(c echo.Context) error { return serve(h, c, h.repo.Withdrawals) }

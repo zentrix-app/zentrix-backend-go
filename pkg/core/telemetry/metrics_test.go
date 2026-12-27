@@ -212,3 +212,19 @@ func TestMetrics_DBPoolCollector(t *testing.T) {
 		}
 	}
 }
+
+func TestMetrics_ProbesAreNotCounted(t *testing.T) {
+	m := NewMetrics("svc")
+	e := echo.New()
+	e.Use(m.Middleware())
+	e.GET("/metrics", m.Handler)
+	e.GET("/health", func(c echo.Context) error { return c.NoContent(http.StatusServiceUnavailable) })
+	e.GET("/wallet", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+	for _, path := range []string{"/health", "/metrics", "/wallet"} {
+		e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	}
+	out := scrape(t, e)
+	if !strings.Contains(out, "svc_http_requests_total 1\n") || !strings.Contains(out, "svc_http_request_errors_total 0\n") || strings.Contains(out, `route="/health"`) {
+		t.Errorf("probes were counted:\n%s", out)
+	}
+}

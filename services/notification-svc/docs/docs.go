@@ -15,9 +15,750 @@ const docTemplatenotification = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/admin/emails/logs": {
+            "get": {
+                "description": "Newest first, kept for 90 days. One-time codes are masked in the subject.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Email Admin"
+                ],
+                "summary": "List the email history (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Template key",
+                        "name": "template",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "SENT",
+                            "FAILED",
+                            "SKIPPED"
+                        ],
+                        "type": "string",
+                        "description": "Result",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Part of the recipient address",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page, from 1",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Items per page",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponsePaginationModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/entity.EmailLog"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/emails/logs/{id}/resend": {
+            "post": {
+                "description": "Uses the recorded data with today's text and sender. Only entries with resendable true. Shares the limit of 20 per hour with test emails.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Email Admin"
+                ],
+                "summary": "Send a recorded email again (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Email log ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "No such entry",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "Test email, email with a one-time code, or email sent by the broker",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "Not sent, usually refused by the mail server; see the email history",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "429": {
+                        "description": "Hourly limit reached",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/emails/settings": {
+            "get": {
+                "description": "Empty from_name or from_email means the server default is used. broker_linked is false until EMAIL_SERVICE_TOKEN is set.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Email Admin"
+                ],
+                "summary": "Get the email sender (SUPER_ADMIN)",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.EmailSettingsView"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Replaces both fields; an empty value goes back to the server default.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Email Admin"
+                ],
+                "summary": "Change the email sender (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "description": "Sender",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.saveSettingsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid name or address",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/emails/templates": {
+            "get": {
+                "description": "Every email with its current and default text, its variables and whether it can be switched off (required is false).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Email Admin"
+                ],
+                "summary": "List email templates (SUPER_ADMIN)",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/entity.EmailTemplateView"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/emails/templates/{key}/content": {
+            "put": {
+                "description": "All four fields are saved together. Placeholders are variable names in double curly braces and must be variables of this template.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Email Admin"
+                ],
+                "summary": "Replace the text of an email (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "example": "PAYOUT_RECEIPT",
+                        "description": "Template key",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "New text",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/template.Content"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Empty or too long field, or unknown variable",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown template key",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "delete": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Email Admin"
+                ],
+                "summary": "Restore the default text of an email (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "example": "PAYOUT_RECEIPT",
+                        "description": "Template key",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown template key",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/emails/templates/{key}/enabled": {
+            "put": {
+                "description": "Required emails cannot be switched off. With MEMBER_NOTICE off, security notices are still emailed.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Email Admin"
+                ],
+                "summary": "Switch an email on or off (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "example": "PAYOUT_RECEIPT",
+                        "description": "Template key",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Switch",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.setEnabledRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "enabled is missing",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown template key",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "Required email",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/emails/templates/{key}/preview": {
+            "post": {
+                "description": "Renders the text with sample data. Nothing is saved or sent.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Email Admin"
+                ],
+                "summary": "Preview unsaved email text (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "example": "PAYOUT_RECEIPT",
+                        "description": "Template key",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Text to preview",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/template.Content"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "html": {
+                                                    "type": "string"
+                                                },
+                                                "subject": {
+                                                    "type": "string"
+                                                },
+                                                "text": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Empty or too long field, or unknown variable",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown template key",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/emails/templates/{key}/test": {
+            "post": {
+                "description": "Uses sample data and adds \"[Thử]\" to the subject. At most 20 test and resent emails per hour, counted for all admins together.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Email Admin"
+                ],
+                "summary": "Send a test email with unsaved text (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "example": "PAYOUT_RECEIPT",
+                        "description": "Template key",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Recipient and text",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.testEmailRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid recipient or text",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Admin token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown template key",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "Not sent, usually refused by the mail server; see the email history",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "429": {
+                        "description": "Hourly limit reached",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/health": {
             "get": {
-                "description": "Health check and service readiness probe for the notification service",
+                "description": "Health check and service readiness probe for the notification service. Served at /health, without the /api/v1 prefix.",
                 "produces": [
                     "application/json"
                 ],
@@ -47,13 +788,213 @@ const docTemplatenotification = `{
                 }
             }
         },
-        "/notifications/preview": {
-            "post": {
+        "/notifications": {
+            "get": {
+                "description": "The 20 newest notifications. Members always get their own inbox; admins must name the member with tenantId and tenantUserId.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "List Notifications",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant ID, required for admins and ignored for members",
+                        "name": "tenantId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Member ID, required for admins and ignored for members",
+                        "name": "tenantUserId",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "notifications retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/entity.UserNotification"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Admin caller without valid tenantId and tenantUserId",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope, or account suspended",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/notifications/preferences": {
+            "get": {
+                "produces": [
+                    "application/json"
                 ],
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "Get My Notification Preferences",
+                "responses": {
+                    "200": {
+                        "description": "notification preferences",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.NotificationPreferences"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Member token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Members only, or account suspended",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "put": {
+                "description": "Turns notice emails on or off. Security notices are always emailed.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "Update My Notification Preferences",
+                "parameters": [
+                    {
+                        "description": "Email choice",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.UpdatePreferencesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "notification preferences saved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.NotificationPreferences"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Member token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Members only, or account suspended",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/notifications/preview": {
+            "post": {
                 "description": "Render and preview HTML and plain text email content or Telegram HTML for a given template and dataset.",
                 "consumes": [
                     "application/json"
@@ -119,17 +1060,206 @@ const docTemplatenotification = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/notifications/test-send": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/notifications/read-all": {
+            "post": {
+                "produces": [
+                    "application/json"
                 ],
-                "description": "Dispatch a test notification via Email (SMTP or Mock) or Telegram (Bot API or Mock).",
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "Mark All My Notifications As Read",
+                "responses": {
+                    "200": {
+                        "description": "all notifications marked as read",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "status": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Member token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Members only, or account suspended",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/notifications/service/logs": {
+            "post": {
+                "description": "Needs Bearer EMAIL_SERVICE_TOKEN, not a user or admin token. Only template, recipient, from_email, subject, status (SENT or FAILED) and error are read. Digit runs of 4 or more in the subject are masked.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Service"
+                ],
+                "summary": "Report an email the broker sent",
+                "parameters": [
+                    {
+                        "description": "Attempt",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/entity.EmailLog"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid address or status",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Invalid service token",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Not a broker template, or EMAIL_SERVICE_TOKEN is not set",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/notifications/service/templates/{key}": {
+            "get": {
+                "description": "Needs Bearer EMAIL_SERVICE_TOKEN, not a user or admin token. A null content means the broker uses its own default.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Service"
+                ],
+                "summary": "Text and sender of an email the broker sends itself",
+                "parameters": [
+                    {
+                        "enum": [
+                            "LOGIN_CODE"
+                        ],
+                        "type": "string",
+                        "description": "Template key; only emails sent by the broker",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.ServiceTemplate"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Invalid service token",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Not a broker template, or EMAIL_SERVICE_TOKEN is not set",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/notifications/test-send": {
+            "post": {
+                "description": "Dispatch a test notification via Email (SMTP or Mock), Telegram (Bot API or Mock) or the admin alert webhook. The channel defaults to EMAIL, which needs a recipient.",
                 "consumes": [
                     "application/json"
                 ],
@@ -139,7 +1269,7 @@ const docTemplatenotification = `{
                 "tags": [
                     "Notifications"
                 ],
-                "summary": "Send Test Notification",
+                "summary": "Send Test Notification (SUPER_ADMIN)",
                 "parameters": [
                     {
                         "description": "Notification test send payload",
@@ -183,7 +1313,7 @@ const docTemplatenotification = `{
                         }
                     },
                     "403": {
-                        "description": "Forbidden - admin access required",
+                        "description": "Super admin access required",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -194,7 +1324,90 @@ const docTemplatenotification = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/notifications/{id}/read": {
+            "patch": {
+                "description": "Members only. An id that is not in the caller's inbox changes nothing and also returns 200.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "Mark One Notification As Read",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Notification ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "notification marked as read",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "id": {
+                                                    "type": "string"
+                                                },
+                                                "status": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid notification id",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Member token required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Members only, or account suspended",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         }
     },
@@ -206,14 +1419,16 @@ const docTemplatenotification = `{
                 "TELEGRAM",
                 "DISCORD",
                 "WEBHOOK",
-                "ADMIN_ALERT"
+                "ADMIN_ALERT",
+                "MEMBER"
             ],
             "x-enum-varnames": [
                 "ChannelEmail",
                 "ChannelTelegram",
                 "ChannelDiscord",
                 "ChannelWebhook",
-                "ChannelAdminAlert"
+                "ChannelAdminAlert",
+                "ChannelMember"
             ]
         },
         "contracts.TemplateID": {
@@ -221,13 +1436,140 @@ const docTemplatenotification = `{
             "enum": [
                 "WALLET_OTP",
                 "PAYOUT_RECEIPT",
-                "ADMIN_ALERT"
+                "ADMIN_ALERT",
+                "MEMBER_NOTICE"
             ],
             "x-enum-varnames": [
                 "TemplateWalletOtp",
                 "TemplatePayoutReceipt",
-                "TemplateAdminAlert"
+                "TemplateAdminAlert",
+                "TemplateMemberNotice"
             ]
+        },
+        "entity.EmailLog": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "from_email": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "is_test": {
+                    "type": "boolean"
+                },
+                "recipient": {
+                    "type": "string"
+                },
+                "resendable": {
+                    "type": "boolean"
+                },
+                "resent_from": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/entity.EmailStatus"
+                },
+                "subject": {
+                    "type": "string"
+                },
+                "template": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.EmailSettingsView": {
+            "type": "object",
+            "properties": {
+                "broker_linked": {
+                    "description": "BrokerLinked is false until EMAIL_SERVICE_TOKEN is set, and then login emails ignore this page.",
+                    "type": "boolean"
+                },
+                "default_from_email": {
+                    "type": "string"
+                },
+                "default_from_name": {
+                    "type": "string"
+                },
+                "from_email": {
+                    "type": "string"
+                },
+                "from_name": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "updated_by_email": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.EmailStatus": {
+            "type": "string",
+            "enum": [
+                "SENT",
+                "FAILED",
+                "SKIPPED"
+            ],
+            "x-enum-varnames": [
+                "EmailSent",
+                "EmailFailed",
+                "EmailSkipped"
+            ]
+        },
+        "entity.EmailTemplateView": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "$ref": "#/definitions/template.Content"
+                },
+                "customized": {
+                    "type": "boolean"
+                },
+                "default_content": {
+                    "$ref": "#/definitions/template.Content"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "required": {
+                    "type": "boolean"
+                },
+                "source": {
+                    "$ref": "#/definitions/template.Source"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "updated_by_email": {
+                    "type": "string"
+                },
+                "variables": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/template.Variable"
+                    }
+                }
+            }
         },
         "entity.NotificationHealthResponse": {
             "type": "object",
@@ -250,6 +1592,15 @@ const docTemplatenotification = `{
                 }
             }
         },
+        "entity.NotificationPreferences": {
+            "type": "object",
+            "properties": {
+                "email_enabled": {
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
         "entity.PreviewResponse": {
             "type": "object",
             "properties": {
@@ -268,6 +1619,20 @@ const docTemplatenotification = `{
                 "text_body": {
                     "type": "string",
                     "example": "Mã OTP xác thực đăng ký ví Zentrix của bạn là: 888999 (Hết hạn trong 15 phút)."
+                }
+            }
+        },
+        "entity.ServiceTemplate": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "$ref": "#/definitions/template.Content"
+                },
+                "from_email": {
+                    "type": "string"
+                },
+                "from_name": {
+                    "type": "string"
                 }
             }
         },
@@ -300,6 +1665,46 @@ const docTemplatenotification = `{
                 }
             }
         },
+        "entity.UserNotification": {
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "read_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "\"UNREAD\", \"READ\"",
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "topic": {
+                    "type": "string"
+                }
+            }
+        },
         "http.PreviewRequest": {
             "type": "object",
             "properties": {
@@ -310,8 +1715,11 @@ const docTemplatenotification = `{
                 "template": {
                     "type": "string",
                     "enum": [
+                        "LOGIN_CODE",
                         "WALLET_OTP",
                         "PAYOUT_RECEIPT",
+                        "MEMBER_NOTICE",
+                        "INVOICE_ISSUED",
                         "ADMIN_ALERT"
                     ],
                     "example": "WALLET_OTP"
@@ -325,7 +1733,10 @@ const docTemplatenotification = `{
                     "type": "string",
                     "enum": [
                         "EMAIL",
-                        "TELEGRAM"
+                        "TELEGRAM",
+                        "DISCORD",
+                        "WEBHOOK",
+                        "ADMIN_ALERT"
                     ],
                     "example": "EMAIL"
                 },
@@ -344,11 +1755,53 @@ const docTemplatenotification = `{
                 "template": {
                     "type": "string",
                     "enum": [
+                        "LOGIN_CODE",
                         "WALLET_OTP",
                         "PAYOUT_RECEIPT",
+                        "MEMBER_NOTICE",
+                        "INVOICE_ISSUED",
                         "ADMIN_ALERT"
                     ],
                     "example": "WALLET_OTP"
+                }
+            }
+        },
+        "http.UpdatePreferencesRequest": {
+            "type": "object",
+            "properties": {
+                "email_enabled": {
+                    "type": "boolean",
+                    "example": false
+                }
+            }
+        },
+        "http.saveSettingsRequest": {
+            "type": "object",
+            "properties": {
+                "from_email": {
+                    "type": "string"
+                },
+                "from_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "http.setEnabledRequest": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "http.testEmailRequest": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "$ref": "#/definitions/template.Content"
+                },
+                "recipient": {
+                    "type": "string"
                 }
             }
         },
@@ -363,9 +1816,39 @@ const docTemplatenotification = `{
                 }
             }
         },
+        "response.Pagination": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                },
+                "total_items": {
+                    "type": "integer"
+                },
+                "total_pages": {
+                    "type": "integer"
+                }
+            }
+        },
         "response.ResponseModel": {
             "type": "object",
             "properties": {
+                "code": {
+                    "description": "Code is a stable, machine-readable reason; only some refusals have one.",
+                    "type": "string"
+                },
                 "data": {},
                 "error": {
                     "type": "string"
@@ -386,6 +1869,69 @@ const docTemplatenotification = `{
                     "type": "boolean"
                 }
             }
+        },
+        "response.ResponsePaginationModel": {
+            "type": "object",
+            "properties": {
+                "data": {},
+                "error": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "pagination": {
+                    "$ref": "#/definitions/response.Pagination"
+                },
+                "status_code": {
+                    "type": "integer"
+                },
+                "success": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "template.Content": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "subject": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "template.Source": {
+            "type": "string",
+            "enum": [
+                "BACKEND",
+                "BROKER"
+            ],
+            "x-enum-varnames": [
+                "SourceBackend",
+                "SourceBroker"
+            ]
+        },
+        "template.Variable": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "sample": {
+                    "type": "string"
+                }
+            }
         }
     },
     "securityDefinitions": {
@@ -395,7 +1941,25 @@ const docTemplatenotification = `{
             "name": "Authorization",
             "in": "header"
         }
-    }
+    },
+    "tags": [
+        {
+            "description": "Hộp thư trong ứng dụng và tùy chọn nhận email của thành viên, cùng công cụ gửi thử cho admin.\u003cbr\u003e![Luồng thông báo](flows/notifications.svg)",
+            "name": "Notifications"
+        },
+        {
+            "description": "Super admin sửa nội dung email, người gửi và xem lịch sử gửi.\u003cbr\u003e![Luồng quản trị email](flows/email-admin.svg)",
+            "name": "Email Admin"
+        },
+        {
+            "description": "API cho máy chủ của sàn lấy mẫu email đăng nhập và báo kết quả gửi, dùng EMAIL_SERVICE_TOKEN.\u003cbr\u003e![Luồng email của sàn](flows/service.svg)",
+            "name": "Service"
+        },
+        {
+            "description": "Kiểm tra tình trạng dịch vụ.",
+            "name": "System"
+        }
+    ]
 }`
 
 // SwaggerInfonotification holds exported Swagger Info so clients can modify it

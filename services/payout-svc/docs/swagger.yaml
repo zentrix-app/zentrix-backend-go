@@ -15,6 +15,16 @@ definitions:
         example: 5
         type: integer
     type: object
+  entity.LedgerPayout:
+    properties:
+      gross:
+        type: string
+      payout_id:
+        description: the vault's id, not the withdrawal id
+        type: string
+      wallet:
+        type: string
+    type: object
   entity.PayoutHealthResponse:
     properties:
       chain_mode:
@@ -33,10 +43,17 @@ definitions:
         example: 0
         type: integer
     type: object
+  entity.PayoutLedger:
+    properties:
+      payouts:
+        items:
+          $ref: '#/definitions/entity.LedgerPayout'
+        type: array
+    type: object
   entity.TrackedPayout:
     properties:
       amount:
-        type: number
+        type: string
       broadcast_at:
         type: string
       chain_id:
@@ -50,9 +67,19 @@ definitions:
       failure_reason:
         type: string
       fee:
-        type: number
+        type: string
+      next_attempt_at:
+        description: NextAttemptAt and QueueReason (DAILY_LIMIT, VAULT_FUNDS, VAULT_PAUSED)
+          are set only while QUEUED.
+        type: string
+      queue_reason:
+        type: string
+      queued_since:
+        description: QueuedSince is when the payout was first queued; it stays after
+          the payout leaves the queue.
+        type: string
       receive_amount:
-        type: number
+        type: string
       recipient_email:
         type: string
       status:
@@ -110,7 +137,8 @@ info:
 paths:
   /health:
     get:
-      description: Health check and service readiness probe for the payout service
+      description: Health check and service readiness probe for the payout service.
+        Served at /health, without the /api/v1 prefix.
       produces:
       - application/json
       responses:
@@ -133,7 +161,8 @@ paths:
   /payouts/{withdrawal_id}:
     get:
       description: Query on-chain broadcast and confirmation status for a withdrawal
-        transaction.
+        transaction. QUEUED is unsigned and carries queue_reason (DAILY_LIMIT, VAULT_FUNDS,
+        VAULT_PAUSED) and next_attempt_at.
       parameters:
       - default: a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11
         description: Withdrawal UUID
@@ -162,7 +191,7 @@ paths:
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "403":
-          description: Tenant outside the admin's scope
+          description: Tenant outside the admin's scope, or account suspended
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "404":
@@ -180,8 +209,8 @@ paths:
       - Payouts
   /payouts/hot-wallet/balance:
     get:
-      description: Query current native gas (BNB) and USDT liquidity in the BSC hot
-        wallet.
+      description: The hot wallet's native gas (BNB), the USDT the vault can still
+        pay, and the number of payouts in progress. For admins who see every tenant.
       produces:
       - application/json
       responses:
@@ -211,6 +240,43 @@ paths:
       summary: Get Hot Wallet Balance
       tags:
       - Payouts
+  /payouts/service/ledger:
+    get:
+      description: Every payout signed since the given time, by vault payout id. Needs
+        Bearer PAYOUT_LEDGER_TOKEN; the body is not wrapped in data.
+      parameters:
+      - description: RFC 3339 time, default 90 days ago
+        in: query
+        name: since
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/entity.PayoutLedger'
+        "400":
+          description: Invalid since
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Invalid service token
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: PAYOUT_LEDGER_TOKEN is not set
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Signed payouts for vault-watchdog
+      tags:
+      - Payouts
 securityDefinitions:
   BearerAuth:
     description: Type "Bearer" followed by a space and JWT token.
@@ -218,3 +284,9 @@ securityDefinitions:
     name: Authorization
     type: apiKey
 swagger: "2.0"
+tags:
+- description: Ký, gửi và theo dõi lệnh chi trả USDT trên BNB Smart Chain.<br>![Luồng
+    chi trả](flows/payouts.svg)
+  name: Payouts
+- description: Kiểm tra tình trạng dịch vụ.
+  name: System

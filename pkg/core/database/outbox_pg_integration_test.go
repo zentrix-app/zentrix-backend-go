@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/messaging"
 )
 
 func outboxPG(t *testing.T) (*pgxpool.Pool, string) {
@@ -105,5 +107,109 @@ func TestPG_PublishPending_FreshKeyFullyClaimed(t *testing.T) {
 	res, err := repo.PublishPending(ctx, svc, 10, func(context.Context, *OutboxMessage) error { return nil })
 	if err != nil || res.Published != 4 {
 		t.Fatalf("res %+v err %v, want all 4 published in one batch", res, err)
+	}
+}
+
+func TestPG_DeletePublishedKeepsWhatIsStillNeeded(t *testing.T) {
+	pool, svc := outboxPG(t)
+	ctx := context.Background()
+	repo := NewOutboxRepository(pool)
+	old, recent := time.Now().Add(-8*24*time.Hour), time.Now().Add(-time.Hour)
+	add := func(service, key, status string, created time.Time, published *time.Time) {
+		t.Helper()
+		if err := repo.Save(ctx, nil, &OutboxMessage{Service: service, Topic: "t", Key: key, Payload: []byte("{}"), Status: status, CreatedAt: created, PublishedAt: published}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 5 {
+		add(svc, "old", OutboxStatusPublished, old, &old)
+	}
+	add(svc, "recent", OutboxStatusPublished, recent, &recent)
+	add(svc, "published late", OutboxStatusPublished, old, &recent)
+	add(svc, "pending", OutboxStatusPending, old, nil)
+	add(svc+"-other", "other service", OutboxStatusPublished, old, &old)
+
+	before := time.Now().Add(-7 * 24 * time.Hour)
+	for _, want := range []int64{3, 2, 0} {
+		if n, err := repo.DeletePublished(ctx, svc, before, 3); err != nil || n != want {
+			t.Fatalf("deleted %d, %v; want %d", n, err, want)
+		}
+	}
+	var left string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(key, ',' ORDER BY key) FROM outbox_messages WHERE service LIKE $1 || '%'`, svc).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != "other service,pending,published late,recent" {
+		t.Fatalf("left %s", left)
+	}
+}
+
+func TestPG_EventWaitsForASubscriber(t *testing.T) {
+	pool, svc := outboxPG(t)
+	ctx := context.Background()
+	repo := NewOutboxRepository(pool)
+	msg := &OutboxMessage{Service: svc, Topic: "t", Key: "k", Payload: []byte("{}")}
+	if err := repo.Save(ctx, nil, msg); err != nil {
+		t.Fatal(err)
+	}
+	status := func() (s string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT status FROM outbox_messages WHERE id = $1`, msg.ID).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	bus := messaging.NewMemoryBus().WithOptions(messaging.WithSyncDispatch(true))
+	worker := NewOutboxWorker(svc, repo, bus, nil, nil, time.Millisecond)
+	worker.ProcessOnce(ctx)
+	if got := status(); got != OutboxStatusPending {
+		t.Fatalf("status without a subscriber = %s, want PENDING", got)
+	}
+
+	delivered := 0
+	if err := bus.Subscribe(ctx, "t", "g", func(context.Context, string, []byte) error { delivered++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond) // past the retry delay
+	worker.ProcessOnce(ctx)
+	if got := status(); got != OutboxStatusPublished || delivered != 1 {
+		t.Fatalf("status = %s after %d deliveries, want PUBLISHED after 1", got, delivered)
+	}
+}
+
+func TestPG_RequestIDReachesTheHandler(t *testing.T) {
+	pool, svc := outboxPG(t)
+	repo := NewOutboxRepository(pool)
+	traced := logger.ContextWithRequestID(context.Background(), "req-1")
+	base := time.Now().UTC().Add(-time.Hour)
+	save := func(ctx context.Context, tx DBTX, key string, order int) {
+		t.Helper()
+		if err := repo.Save(ctx, tx, &OutboxMessage{Service: svc, Topic: "t", Key: key, Payload: []byte("{}"), CreatedAt: base.Add(time.Duration(order) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := pool.Begin(traced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(traced, tx, "in-tx", 0)
+	if err := tx.Commit(traced); err != nil {
+		t.Fatal(err)
+	}
+	// Must not inherit the ID of the message before it.
+	save(context.Background(), nil, "background", 1)
+	save(traced, nil, "direct", 2)
+
+	got := map[string]string{}
+	bus := messaging.NewMemoryBus().WithOptions(messaging.WithSyncDispatch(true))
+	if err := bus.Subscribe(context.Background(), "t", "g", func(ctx context.Context, key string, _ []byte) error {
+		got[key] = logger.RequestIDFromContext(ctx)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	NewOutboxWorker(svc, repo, bus, nil, nil, time.Second).ProcessOnce(context.Background())
+	if len(got) != 3 || got["in-tx"] != "req-1" || got["direct"] != "req-1" || got["background"] != "" {
+		t.Fatalf("request IDs seen by the handler = %v", got)
 	}
 }

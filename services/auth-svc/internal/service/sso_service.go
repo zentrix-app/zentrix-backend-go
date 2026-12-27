@@ -31,7 +31,7 @@ func (s *authService) SSOAuthorize(ctx context.Context, req *dto.SSOAuthorizeReq
 
 	authURL, ticket, err := s.ssoClient.Authorize(ctx, ssoTenant, req.RedirectURI)
 	if err != nil {
-		return nil, s.mapSSOError(err, tenant)
+		return nil, s.mapSSOError(ctx, err, tenant)
 	}
 	return &dto.SSOAuthorizeResponse{AuthorizationURL: authURL, LoginTicket: ticket}, nil
 }
@@ -53,7 +53,7 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 	identity, err := s.ssoClient.Exchange(ctx, ssoTenant, req.Code, req.State, req.LoginTicket, req.Iss)
 	if err != nil {
 		s.incLogin("user", "failed")
-		return nil, s.mapSSOError(err, tenant)
+		return nil, s.mapSSOError(ctx, err, tenant)
 	}
 
 	user, membership, err := s.resolveSSOUser(ctx, tenant, identity, true)
@@ -63,7 +63,7 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 	}
 
 	if err := waitPastSessionCutoff(ctx, tenant.SessionsRevokedAt); err != nil {
-		s.logger.Error("sso login could not get past the session cut-off", logger.Error(err))
+		s.logger.WithContext(ctx).Error("sso login could not get past the session cut-off", logger.Error(err))
 		s.incLogin("user", "error")
 		return nil, ErrInternal
 	}
@@ -77,13 +77,13 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 	}
 	accessToken, err := s.jwtManager.GenerateAccessToken(claims)
 	if err != nil {
-		s.logger.Error("generate user access token failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("generate user access token failed", logger.Error(err))
 		s.incLogin("user", "error")
 		return nil, ErrInternal
 	}
 	refreshToken, err := s.jwtManager.GenerateRefreshToken(claims)
 	if err != nil {
-		s.logger.Error("generate user refresh token failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("generate user refresh token failed", logger.Error(err))
 		s.incLogin("user", "error")
 		return nil, ErrInternal
 	}
@@ -91,11 +91,11 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 	// Runs after signing: a settings change that commits later also cuts off these tokens.
 	if err := s.tenantRepo.ConfirmUnchanged(ctx, tenant); err != nil {
 		if errors.Is(err, repository.ErrTenantChanged) {
-			s.logger.Warn("tenant settings changed during an sso login", logger.String("tenant", tenant.Code))
+			s.logger.WithContext(ctx).Warn("tenant settings changed during an sso login", logger.String("tenant", tenant.Code))
 			s.incLogin("user", "failed")
 			return nil, ErrSSOFailed
 		}
-		s.logger.Error("confirm tenant failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("confirm tenant failed", logger.Error(err))
 		s.incLogin("user", "error")
 		return nil, ErrDBError
 	}
@@ -116,11 +116,11 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 func (s *authService) refuseSharedRedirect(ctx context.Context, tenant *entity.Tenant) error {
 	active, err := s.tenantRepo.ActiveSSOCodes(ctx)
 	if err != nil {
-		s.logger.Error("list active tenants failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("list active tenants failed", logger.Error(err))
 		return ErrDBError
 	}
 	if others := s.ssoClient.SharedWith(tenant.Code, active); len(others) > 0 {
-		s.logger.Error("sso refused: active tenants share a callback, reserve one per tenant in AUTH_SSO_REDIRECT_URIS",
+		s.logger.WithContext(ctx).Error("sso refused: active tenants share a callback, reserve one per tenant in AUTH_SSO_REDIRECT_URIS",
 			logger.String("tenant", tenant.Code), logger.String("shared_with", strings.Join(others, ",")))
 		return ErrSSORedirectShared
 	}
@@ -133,7 +133,7 @@ func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.T
 		return nil, sso.Tenant{}, ErrSSOTenantNotFound
 	}
 	if err != nil {
-		s.logger.Error("find tenant failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("find tenant failed", logger.Error(err))
 		return nil, sso.Tenant{}, ErrDBError
 	}
 	if tenant.Status != entity.TenantStatusActive || tenant.SsoIssuer == "" || tenant.SsoClientID == "" {
@@ -144,12 +144,12 @@ func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.T
 	var clientSecret string
 	if tenant.SsoClientSecretEnc != "" {
 		if s.secretCipher == nil {
-			s.logger.Error("tenant has an encrypted SSO secret but DATA_ENCRYPTION_KEY is not set", logger.String("tenant", tenant.Code))
+			s.logger.WithContext(ctx).Error("tenant has an encrypted SSO secret but DATA_ENCRYPTION_KEY is not set", logger.String("tenant", tenant.Code))
 			return nil, sso.Tenant{}, ErrInternal
 		}
 		plain, err := s.secretCipher.DecryptWithAAD(tenant.SsoClientSecretEnc, sso.ClientSecretAAD)
 		if err != nil {
-			s.logger.Error("decrypt tenant SSO secret failed", logger.String("tenant", tenant.Code), logger.Error(err))
+			s.logger.WithContext(ctx).Error("decrypt tenant SSO secret failed", logger.String("tenant", tenant.Code), logger.Error(err))
 			return nil, sso.Tenant{}, ErrInternal
 		}
 		clientSecret = string(plain)
@@ -180,7 +180,7 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant,
 		return user, membership, nil
 
 	case !errors.Is(err, repository.ErrTenantUserNotFound):
-		s.logger.Error("find tenant membership failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("find tenant membership failed", logger.Error(err))
 		return nil, nil, ErrDBError
 	}
 
@@ -209,7 +209,7 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant,
 			LastLoginAt:   &now,
 		}
 	default:
-		s.logger.Error("find user by email failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("find user by email failed", logger.Error(err))
 		return nil, nil, ErrDBError
 	}
 
@@ -239,16 +239,16 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant,
 		if retry {
 			return s.resolveSSOUser(ctx, tenant, identity, false)
 		}
-		s.logger.Warn("sso membership conflict", logger.String("tenant", tenant.ID.String()))
+		s.logger.WithContext(ctx).Warn("sso membership conflict", logger.String("tenant", tenant.ID.String()))
 		return nil, nil, ErrSSOConflict
 	}
 	if err != nil {
-		s.logger.Error("create sso membership failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("create sso membership failed", logger.Error(err))
 		return nil, nil, ErrDBError
 	}
 	if !isNewUser {
 		if err := s.userRepo.RecordLogin(ctx, user.ID, now, identity.EmailVerified); err != nil {
-			s.logger.Warn("record sso login failed", logger.Error(err))
+			s.logger.WithContext(ctx).Warn("record sso login failed", logger.Error(err))
 		}
 	}
 	return user, membership, nil
@@ -258,7 +258,7 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant,
 func (s *authService) returningMember(ctx context.Context, tenant *entity.Tenant, membership *entity.TenantUser, identity *sso.Identity, displayName string, now time.Time) (*entity.User, error) {
 	user, err := s.userRepo.FindByIDAnyStatus(ctx, membership.UserID)
 	if err != nil {
-		s.logger.Error("find user of tenant membership failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("find user of tenant membership failed", logger.Error(err))
 		return nil, ErrDBError
 	}
 	if user.Status != entity.UserStatusActive || membership.Status != entity.TenantUserStatusActive {
@@ -266,18 +266,18 @@ func (s *authService) returningMember(ctx context.Context, tenant *entity.Tenant
 	}
 	// users is shared by every broker of this person, so only this membership takes the provider's name.
 	if err := s.userRepo.RecordLogin(ctx, user.ID, now, identity.EmailVerified && strings.EqualFold(identity.Email, user.Email)); err != nil {
-		s.logger.Warn("record sso login failed", logger.Error(err))
+		s.logger.WithContext(ctx).Warn("record sso login failed", logger.Error(err))
 	}
 	if displayName != "" && displayName != membership.DisplayName {
 		if err := s.tenantUserRepo.SetDisplayName(ctx, membership.ID, displayName); err != nil {
-			s.logger.Warn("update member display name failed", logger.Error(err))
+			s.logger.WithContext(ctx).Warn("update member display name failed", logger.Error(err))
 		}
 	}
 	if identity.EmailVerified && identity.Email != "" && !strings.EqualFold(identity.Email, membership.ContactEmail) {
 		if err := s.tenantUserRepo.SetContactEmail(ctx, tenant, membership.ID, identity.Email, func(previous string) contracts.MemberNotice {
 			return contactEmailNotice(membership, previous, identity.Email)
 		}); err != nil {
-			s.logger.Warn("update member contact email failed", logger.Error(err))
+			s.logger.WithContext(ctx).Warn("update member contact email failed", logger.Error(err))
 		}
 	}
 	return user, nil
@@ -306,8 +306,8 @@ func maskEmail(email string) string {
 }
 
 // mapSSOError logs the detailed cause and returns a client-safe error.
-func (s *authService) mapSSOError(err error, tenant *entity.Tenant) error {
-	s.logger.Warn("sso failed", logger.String("tenant", tenant.Code), logger.Error(err))
+func (s *authService) mapSSOError(ctx context.Context, err error, tenant *entity.Tenant) error {
+	s.logger.WithContext(ctx).Warn("sso failed", logger.String("tenant", tenant.Code), logger.Error(err))
 	switch {
 	case errors.Is(err, sso.ErrRedirectNotAllowed):
 		return ErrSSORedirectNotAllowed

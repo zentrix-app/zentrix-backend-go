@@ -65,7 +65,7 @@ func (f *FallbackDeduplicator) ShouldProcess(ctx context.Context, eventID string
 			return shouldProcess, nil
 		}
 		if f.logger != nil {
-			f.logger.Warn("primary deduplicator failed, falling back to in-memory deduplicator",
+			f.logger.WithContext(ctx).Warn("primary deduplicator failed, falling back to in-memory deduplicator",
 				logger.String("event_id", eventID),
 				logger.Error(err),
 			)

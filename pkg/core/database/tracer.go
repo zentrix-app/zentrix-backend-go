@@ -57,7 +57,7 @@ func (t *SlowQueryTracer) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, dat
 	// Don't report pgx.ErrNoRows as an error since finding 0 rows is expected in standard queries.
 	if data.Err != nil && !errors.Is(data.Err, pgx.ErrNoRows) {
 		if t.logger != nil {
-			t.logger.Error("database query error",
+			t.logger.WithContext(ctx).Error("database query error",
 				logger.String("sql", info.sql),
 				logger.Duration(duration),
 				logger.Error(data.Err),
@@ -68,7 +68,7 @@ func (t *SlowQueryTracer) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, dat
 
 	if duration >= t.slowThreshold {
 		if t.logger != nil {
-			t.logger.Warn("database slow query",
+			t.logger.WithContext(ctx).Warn("database slow query",
 				logger.String("sql", info.sql),
 				logger.Duration(duration),
 				logger.Any("threshold", t.slowThreshold),

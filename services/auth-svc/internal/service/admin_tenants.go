@@ -112,7 +112,7 @@ func (s *AdminOps) CreateTenant(ctx context.Context, actor uuid.UUID, req *dto.C
 		return nil, err
 	}
 	if t.SsoClientSecretEnc, err = s.ssoSecret(req.SSOClientSecret); err != nil {
-		return nil, s.fail("encrypt sso secret", err)
+		return nil, s.fail(ctx, "encrypt sso secret", err)
 	}
 
 	err = s.repo.InTx(ctx, func(ctx context.Context) error {
@@ -126,7 +126,7 @@ func (s *AdminOps) CreateTenant(ctx context.Context, actor uuid.UUID, req *dto.C
 			TenantID: tenantRef(t.ID), TargetType: "TENANT", TargetID: t.ID.String(), NewValue: auditTenant(t)})
 	})
 	if err != nil {
-		return nil, s.fail("create tenant", err)
+		return nil, s.fail(ctx, "create tenant", err)
 	}
 	return tenantResponse(t), nil
 }
@@ -174,7 +174,7 @@ func (s *AdminOps) cleanTenantUpdate(ctx context.Context, req dto.UpdateTenantRe
 	if req.SSOClientSecret != nil {
 		secretEnc, err := s.ssoSecret(*req.SSOClientSecret)
 		if err != nil {
-			return nil, s.fail("encrypt sso secret", err)
+			return nil, s.fail(ctx, "encrypt sso secret", err)
 		}
 		req.SSOClientSecret = &secretEnc
 	}
@@ -259,7 +259,7 @@ func (s *AdminOps) UpdateTenant(ctx context.Context, actor, id uuid.UUID, in *dt
 			TenantID: tenantRef(id), TargetType: "TENANT", TargetID: id.String(), OldValue: before, NewValue: after})
 	})
 	if err != nil {
-		return nil, s.fail("update tenant", err)
+		return nil, s.fail(ctx, "update tenant", err)
 	}
 	return tenantResponse(t), nil
 }
@@ -290,11 +290,11 @@ func connectionResponse(t *entity.Tenant, c *repository.BrokerConnection) *dto.T
 func (s *AdminOps) GetConnection(ctx context.Context, id uuid.UUID, fullURL bool) (*dto.TenantConnectionResponse, error) {
 	t, err := s.repo.FindTenant(ctx, id, repository.NoLock)
 	if err != nil {
-		return nil, s.fail("find tenant", err)
+		return nil, s.fail(ctx, "find tenant", err)
 	}
 	c, err := s.repo.FindConnection(ctx, id)
 	if err != nil {
-		return nil, s.fail("find broker connection", err)
+		return nil, s.fail(ctx, "find broker connection", err)
 	}
 	res := connectionResponse(t, c)
 	if !fullURL {
@@ -375,7 +375,7 @@ func (s *AdminOps) changeConnection(ctx context.Context, actor, id uuid.UUID, ac
 			TenantID: tenantRef(id), TargetType: "BROKER_CONNECTION", TargetID: id.String(), OldValue: before, NewValue: after})
 	})
 	if err != nil {
-		return nil, s.fail(action, err)
+		return nil, s.fail(ctx, action, err)
 	}
 	return res, nil
 }
@@ -402,7 +402,7 @@ func (s *AdminOps) UpdateConnection(ctx context.Context, actor, id uuid.UUID, re
 		if v != "" {
 			enc, err := s.encrypt(v, statementTokenAADPrefix+id.String())
 			if err != nil {
-				return nil, s.fail("encrypt statement token", err)
+				return nil, s.fail(ctx, "encrypt statement token", err)
 			}
 			tokenEnc = &enc
 		}
@@ -441,7 +441,7 @@ func (s *AdminOps) RotateWebhookSecret(ctx context.Context, actor, id uuid.UUID)
 	secret := hex.EncodeToString(raw)
 	enc, err := s.encrypt(secret, webhookSecretAADPrefix+id.String())
 	if err != nil {
-		return nil, s.fail("encrypt webhook secret", err)
+		return nil, s.fail(ctx, "encrypt webhook secret", err)
 	}
 	if _, err := s.changeConnection(ctx, actor, id, "connection.webhook_secret.rotate",
 		func(c *repository.BrokerConnection) error { c.WebhookSecretEnc = &enc; return nil },

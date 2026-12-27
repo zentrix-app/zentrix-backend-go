@@ -12,7 +12,21 @@ Stack chạy trên VPS `zentrix`:
    ssh -L 3000:127.0.0.1:3000 zentrix
    # Mở http://127.0.0.1:3000
    ```
-- Tài khoản: `admin` / mật khẩu lưu trong `/opt/zentrix-backend-go/production/monitoring/.env.observability` (`chmod 600`).
+- Tài khoản: `admin` / mật khẩu lưu trong `/opt/zentrix-backend-go/production/monitoring/.env.observability` (`chmod 600`):
+
+  ```env
+  GRAFANA_ADMIN_PASSWORD=<bắt buộc, không có giá trị mặc định>
+  # Tùy chọn: địa chỉ để mở Grafana qua Tailscale, mặc định 127.0.0.1
+  # GRAFANA_BIND_ADDR=<ip_tailscale>
+  ```
+
+- Grafana chỉ đọc mật khẩu này khi tạo volume lần đầu. Để đổi mật khẩu của Grafana đang chạy (gồm cả trường hợp deploy cảnh báo vẫn còn mật khẩu `changeme`), sửa file trên rồi chạy:
+
+  ```bash
+  cd /opt/zentrix-backend-go/production
+  sed -n 's/^GRAFANA_ADMIN_PASSWORD=//p' monitoring/.env.observability \
+    | docker exec -i zentrix-grafana grafana cli admin reset-admin-password --password-from-stdin
+  ```
 
 ## Truy cập Prometheus / Alertmanager
 
@@ -26,13 +40,30 @@ ssh -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 zentrix
 # Reload Prometheus config & alert rules (không cần restart container)
 curl -X POST http://127.0.0.1:9090/-/reload
 
-# Khởi động / cập nhật observability stack
-cd /opt/zentrix-backend-go/production/monitoring
-docker compose -f docker-compose.observability.yml up -d
+# Khởi động / cập nhật observability stack (deploy production cũng tự chạy bước này)
+cd /opt/zentrix-backend-go/production
+./scripts/deploy.sh observability
 
 # Host hardening (cần sudo, idempotent)
 sudo bash /opt/zentrix-backend-go/production/monitoring/scripts/host-hardening.sh
 ```
+
+Deploy production copy config của Grafana, Loki, Alloy và blackbox từ repo, nên sửa trực tiếp trên VPS sẽ bị ghi đè. Lỗi ở phần này chỉ tạo cảnh báo, không làm hỏng bản deploy. File đã xóa khỏi repo phải được xóa tay trên VPS.
+
+## Tra log theo request
+
+Mỗi response có header `X-Request-ID`. ID này đi theo log HTTP, service, SQL chậm hoặc lỗi, outbox, webhook đối tác và payout, kể cả khi gửi lại webhook hoặc poller xác nhận giao dịch sau đó. Lệnh rút tự động có ID dạng `auto-<uuid>`. Lệnh rút cần duyệt mang ID của request duyệt. Trong Grafana, mở **Explore → Loki**:
+
+```logql
+{env="production"} | request_id="<id>"   # log của server
+{service="ingress"} |= "rid=<id>"        # access log của Nginx, gồm cả 429 và 502
+```
+
+Tìm ID từ một lệnh rút: `SELECT request_id FROM payout_transactions WHERE withdrawal_id = '<id>'`.
+
+## Lỗi do Nginx tự trả
+
+`zentrix_ingress_responses_total{status, answered_by, env}` đếm từ access log. `answered_by="nginx"` là request không có phản hồi từ app: 429 (bị giới hạn tốc độ), 502 và 504 (không gọi được app). Các request này không có trong metric của app. Alert: `IngressCannotReachApp`, `IngressRateLimitHigh`.
 
 ## Backup Alert & Metrics
 
@@ -96,6 +127,23 @@ Alertmanager (`zentrix-alertmanager`) chỉ gửi thông báo Telegram khi **c�
    curl -s http://127.0.0.1:9093/api/v2/status | grep -o 'telegram-ops'
    docker logs --tail 20 zentrix-alertmanager
    ```
+
+## Dead-man's switch
+
+Alert `Watchdog` luôn bật. Alertmanager gửi nó tới `ALERT_DEADMAN_URL` mỗi 5 phút; khi VPS, Prometheus hoặc Alertmanager chết, dịch vụ bên ngoài không nhận được tín hiệu và sẽ cảnh báo.
+
+1. Tạo một check trên Healthchecks.io (hoặc dịch vụ tương đương): period `5 phút`, grace `10 phút`, gửi thông báo qua kênh không nằm trên VPS này.
+2. Thêm `ALERT_DEADMAN_URL=<ping_url>` vào secret `ENV_FILE` của môi trường production. Bỏ trống thì tính năng tắt.
+
+`ALERT_WEBHOOK_URL` chỉ dùng cho backup, báo cáo hằng ngày và cảnh báo quản trị. Alertmanager cần Discord hoặc Telegram.
+
+## Kiểm tra config và alert
+
+```bash
+make monitoring-check   # Cần Docker; CI cũng chạy lệnh này
+```
+
+Test của alert nằm ở `monitoring/prometheus/tests/alerts_test.yml`.
 
 ## Daily Telegram Health Summary (08:00 mỗi ngày)
 

@@ -29,15 +29,17 @@ func NewAgreementHandler(log logger.Logger, agreementSvc service.AgreementServic
 }
 
 // SetR1 godoc
-// @Summary Set R1 Commission Agreement (F0 -> F1)
-// @Description F0 sets custom commission percentage for an assigned F1 partner.
+// @Summary Set R1 Commission Agreement (F0 -> F1) (member or SUPER_ADMIN)
+// @Description F0 sets custom commission percentage for an assigned F1 partner: 0 to 100, at most 2 decimals. It replaces the current rate from now on; trades closed earlier keep the old one.
 // @Tags Agreements
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.SetR1Request true "R1 Agreement Payload"
-// @Success 200 {object} response.ResponseModel "R1 agreement set successfully"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 200 {object} response.ResponseModel{data=entity.CommissionAgreement} "R1 agreement set successfully"
+// @Failure 400 {object} response.ResponseModel "Bad request, invalid rate, or not an F0 and one of its F1s"
+// @Failure 403 {object} response.ResponseModel "Another member's account, or an operator"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
 // @Router /agreements/r1 [post]
 func (h *AgreementHandler) SetR1(ctx echo.Context) error {
 	var body dto.SetR1Request
@@ -81,15 +83,17 @@ func (h *AgreementHandler) SetR1(ctx echo.Context) error {
 }
 
 // SetR2 godoc
-// @Summary Set R2 Commission Agreement (F1 -> F2)
-// @Description F1 sets common commission percentage for all downline F2s.
+// @Summary Set R2 Commission Agreement (F1 -> F2) (member or SUPER_ADMIN)
+// @Description F1 sets common commission percentage for all downline F2s: 0 to 100, at most 2 decimals. It replaces the current rate from now on; trades closed earlier keep the old one.
 // @Tags Agreements
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.SetR2Request true "R2 Agreement Payload"
-// @Success 200 {object} response.ResponseModel "R2 set successfully"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 200 {object} response.ResponseModel{data=entity.CommissionAgreement} "R2 agreement set successfully"
+// @Failure 400 {object} response.ResponseModel "Bad request, invalid rate, or the user is not an F1"
+// @Failure 403 {object} response.ResponseModel "Another member's account, or an operator"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
 // @Router /agreements/r2 [post]
 func (h *AgreementHandler) SetR2(ctx echo.Context) error {
 	var body dto.SetR2Request
@@ -130,14 +134,17 @@ func (h *AgreementHandler) SetR2(ctx echo.Context) error {
 
 // GetCurrentR1 godoc
 // @Summary Get Current R1 Agreement
+// @Description Readable by that F0, that F1 and admins of the tenant.
 // @Tags Agreements
 // @Produce json
 // @Security BearerAuth
 // @Param tenantId path string true "Tenant UUID"
 // @Param f0Id path string true "F0 Tenant User UUID"
 // @Param f1Id path string true "F1 Tenant User UUID"
-// @Success 200 {object} response.ResponseModel "Current R1 agreement"
-// @Failure 404 {object} response.ResponseModel "Not found"
+// @Success 200 {object} response.ResponseModel{data=entity.CommissionAgreement} "Current R1 agreement"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "Not a party to this agreement, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "No agreement"
 // @Router /agreements/r1/{tenantId}/{f0Id}/{f1Id} [get]
 func (h *AgreementHandler) GetCurrentR1(ctx echo.Context) error {
 	tID, err := uuid.Parse(ctx.Param("tenantId"))
@@ -163,13 +170,16 @@ func (h *AgreementHandler) GetCurrentR1(ctx echo.Context) error {
 
 // GetCurrentR2 godoc
 // @Summary Get Current R2 Agreement
+// @Description Readable by that F1, its F0 and admins of the tenant.
 // @Tags Agreements
 // @Produce json
 // @Security BearerAuth
 // @Param tenantId path string true "Tenant UUID"
 // @Param f1Id path string true "F1 Tenant User UUID"
-// @Success 200 {object} response.ResponseModel "Current R2 agreement"
-// @Failure 404 {object} response.ResponseModel "Not found"
+// @Success 200 {object} response.ResponseModel{data=entity.CommissionAgreement} "Current R2 agreement"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "Not a party to this agreement, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "No agreement"
 // @Router /agreements/r2/{tenantId}/{f1Id} [get]
 func (h *AgreementHandler) GetCurrentR2(ctx echo.Context) error {
 	tID, err := uuid.Parse(ctx.Param("tenantId"))
@@ -191,6 +201,7 @@ func (h *AgreementHandler) GetCurrentR2(ctx echo.Context) error {
 
 // ListHistory godoc
 // @Summary List Agreement Rate History
+// @Description Every rate the parent has set (R1 for an F0, R2 for an F1), newest first.
 // @Tags Agreements
 // @Produce json
 // @Security BearerAuth
@@ -198,8 +209,10 @@ func (h *AgreementHandler) GetCurrentR2(ctx echo.Context) error {
 // @Param parentTenantUserId path string true "Parent Tenant User UUID"
 // @Param limit query int false "Page limit (default 50, max 100)"
 // @Param offset query int false "Page offset (default 0)"
-// @Success 200 {object} response.ResponseModel "Agreement history retrieved"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 200 {object} response.ResponseModel{data=[]entity.CommissionAgreement} "Agreement history retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "Another member's account, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
 // @Router /agreements/history/{tenantId}/{parentTenantUserId} [get]
 func (h *AgreementHandler) ListHistory(ctx echo.Context) error {
 	tID, err := uuid.Parse(ctx.Param("tenantId"))

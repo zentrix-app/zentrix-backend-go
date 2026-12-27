@@ -11,7 +11,7 @@ import (
 
 // jwksHandler godoc
 // @Summary JSON Web Key Set
-// @Description Public RSA key that verifies auth-svc RS256 tokens.
+// @Description Public RSA key that verifies auth-svc RS256 tokens. Served at /.well-known/jwks.json, without the /api/v1 prefix.
 // @Tags System
 // @Produce json
 // @Success 200 {object} map[string]any "JWKS"

@@ -34,12 +34,28 @@ Không dùng token. Nginx trả `403` cho `/metrics`. `/swagger` tắt ở produ
 | GET | `/swagger/index.html` | INTERNAL | Tài liệu API |
 | GET | `/swagger/auth` | INTERNAL | Tài liệu API |
 | GET | `/swagger/auth/*` | INTERNAL | Tài liệu API |
+| GET | `/swagger/auth/flows/*` | INTERNAL | Sơ đồ luồng |
 | GET | `/swagger/wallet` | INTERNAL | Tài liệu API |
 | GET | `/swagger/wallet/*` | INTERNAL | Tài liệu API |
+| GET | `/swagger/wallet/flows/*` | INTERNAL | Sơ đồ luồng |
 | GET | `/swagger/payout` | INTERNAL | Tài liệu API |
 | GET | `/swagger/payout/*` | INTERNAL | Tài liệu API |
+| GET | `/swagger/payout/flows/*` | INTERNAL | Sơ đồ luồng |
 | GET | `/swagger/notification` | INTERNAL | Tài liệu API |
 | GET | `/swagger/notification/*` | INTERNAL | Tài liệu API |
+| GET | `/swagger/notification/flows/*` | INTERNAL | Sơ đồ luồng |
+| GET | `/swagger/admin` | INTERNAL | Tài liệu API |
+| GET | `/swagger/admin/*` | INTERNAL | Tài liệu API |
+| GET | `/swagger/admin/flows/*` | INTERNAL | Sơ đồ luồng |
+| GET | `/swagger/ai` | INTERNAL | Tài liệu API |
+| GET | `/swagger/ai/*` | INTERNAL | Tài liệu API |
+| GET | `/swagger/ai/flows/*` | INTERNAL | Sơ đồ luồng |
+| GET | `/swagger/partner` | INTERNAL | Tài liệu API |
+| GET | `/swagger/partner/*` | INTERNAL | Tài liệu API |
+| GET | `/swagger/partner/flows/*` | INTERNAL | Sơ đồ luồng |
+| GET | `/swagger/compliance` | INTERNAL | Tài liệu API |
+| GET | `/swagger/compliance/*` | INTERNAL | Tài liệu API |
+| GET | `/swagger/compliance/flows/*` | INTERNAL | Sơ đồ luồng |
 
 ## Máy chủ gọi máy chủ
 

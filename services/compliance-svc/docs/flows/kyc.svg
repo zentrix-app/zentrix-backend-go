@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="887" height="762" viewBox="0 0 887 762" role="img">
+<title>Luồng xác minh KYC</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="886" height="761" rx="8"/>
+<text class="t" x="24" y="32">Luồng xác minh KYC</text>
+<rect class="frame" x="12" y="394" width="863" height="236" rx="6"/>
+<path class="life" d="M79 88V728"/><rect class="head" x="24" y="56" width="110" height="32" rx="6"/><text class="a" x="79" y="77">Member</text>
+<path class="life" d="M342 88V728"/><rect class="head" x="272" y="56" width="140" height="32" rx="6"/><text class="a" x="342" y="77">compliance-svc</text>
+<path class="life" d="M643 88V728"/><rect class="head" x="588" y="56" width="110" height="32" rx="6"/><text class="a" x="643" y="77">Admin</text>
+<path class="life" d="M792 88V728"/><rect class="head" x="721" y="56" width="141" height="32" rx="6"/><text class="a" x="792" y="77">notification-svc</text>
+<text class="m" x="210" y="122">POST /kyc (thông tin và ảnh giấy tờ)</text><path class="call" marker-end="url(#call)" d="M79 130H340"/>
+<path class="call" marker-end="url(#call)" d="M342 156h26v18h-24"/><text x="378" y="169">Kiểm tra, mã hóa, lưu hồ sơ PENDING</text>
+<text class="m" x="210" y="202">201 PENDING</text><path class="reply" marker-end="url(#reply)" d="M342 210H81"/>
+<rect class="note" x="298" y="232" width="290" height="26" rx="4"/><text class="m" x="443" y="249">Đang PENDING hoặc đã APPROVED: 409</text>
+<text class="m" x="492" y="284">GET /admin/kyc/{tenantUserId}</text><path class="call" marker-end="url(#call)" d="M643 292H344"/>
+<path class="call" marker-end="url(#call)" d="M342 318h26v18h-24"/><text x="378" y="331">Giải mã hồ sơ, ghi nhật ký kyc.view</text>
+<text class="m" x="492" y="364">200 hồ sơ và submitted_at</text><path class="reply" marker-end="url(#reply)" d="M342 372H641"/>
+<text class="g" x="24" y="412">Duyệt</text>
+<text class="m" x="492" y="442">POST /admin/kyc/{tenantUserId}/approve</text><path class="call" marker-end="url(#call)" d="M643 450H344"/>
+<path class="call" marker-end="url(#call)" d="M342 476h26v18h-24"/><text x="378" y="489">PENDING → APPROVED</text>
+<path class="frame" d="M12 512H875"/><text class="g" x="24" y="530">Từ chối, bắt buộc có lý do</text>
+<text class="m" x="492" y="560">POST /admin/kyc/{tenantUserId}/reject</text><path class="call" marker-end="url(#call)" d="M643 568H344"/>
+<path class="call" marker-end="url(#call)" d="M342 594h26v18h-24"/><text x="378" y="607">PENDING → REJECTED, được nộp lại</text>
+<text class="m" x="567" y="654">outbox: KYC_REVIEWED</text><path class="event" marker-end="url(#event)" d="M342 662H790"/>
+<text class="m" x="435" y="694">Thông báo trong hộp thư và email</text><path class="event" marker-end="url(#event)" d="M792 702H81"/>
+<path class="call" d="M24 742h28"/><text x="58" y="746">gọi trực tiếp</text>
+<path class="event" d="M157 742h28"/><text x="191" y="746">bất đồng bộ</text>
+<path class="reply" d="M289 742h28"/><text x="323" y="746">trả lời</text>
+</svg>

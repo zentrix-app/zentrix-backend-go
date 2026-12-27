@@ -96,10 +96,19 @@ func (m *Metrics) HTTPHandler() http.Handler {
 	return m.httpHandler
 }
 
-// Middleware records HTTP request count, error count, and latency using Prometheus collectors.
+// IsProbe reports whether the request comes from monitoring. Probes run all day, so counting them would
+// hide the error rate of real users.
+func IsProbe(c echo.Context) bool {
+	return c.Path() == "/health" || c.Path() == "/metrics"
+}
+
+// Middleware records HTTP request count, error count, and latency of every request except probes.
 func (m *Metrics) Middleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
+			if IsProbe(c) {
+				return next(c)
+			}
 			started := time.Now()
 			err := next(c)
 			duration := time.Since(started).Seconds()

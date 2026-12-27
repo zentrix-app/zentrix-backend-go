@@ -61,7 +61,7 @@ func (s *payoutService) signOrQueue(ctx context.Context, p *entity.TrackedPayout
 		}
 	}
 	if reason != "" {
-		s.logger.Warn("payout refused before signing", logger.String("withdrawal_id", p.WithdrawalID.String()), logger.String("reason", reason))
+		s.logger.WithContext(ctx).Warn("payout refused before signing", logger.String("withdrawal_id", p.WithdrawalID.String()), logger.String("reason", reason))
 		return nil, s.fail(ctx, p, nil, reason, now)
 	}
 
@@ -181,7 +181,7 @@ func (s *payoutService) queue(ctx context.Context, p *entity.TrackedPayout, d qu
 		return nil
 	}
 	s.incTx("queued")
-	s.logger.Warn("payout queued", logger.String("withdrawal_id", p.WithdrawalID.String()), logger.String("reason", d.reason))
+	s.logger.WithContext(ctx).Warn("payout queued", logger.String("withdrawal_id", p.WithdrawalID.String()), logger.String("reason", d.reason))
 	return s.save(ctx, NotificationOutboxService, s.topics.Notification, p.WithdrawalID, contracts.MemberNotice{
 		TenantID:     p.TenantID,
 		TenantUserID: p.TenantUserID,
@@ -206,7 +206,7 @@ func (s *payoutService) ProcessQueue(ctx context.Context) {
 			return
 		}
 		if err != nil {
-			s.logger.Error("process queued payout failed, will retry", logger.Error(err))
+			s.logger.WithContext(ctx).Error("process queued payout failed, will retry", logger.Error(err))
 			return
 		}
 		if !due {
@@ -228,6 +228,7 @@ func (s *payoutService) processNextQueued(ctx context.Context) (bool, error) {
 			if p, err = s.repo.NextQueued(ctx, now, now.Add(-queueTTL)); err != nil || p == nil {
 				return err
 			}
+			ctx = logger.ContextWithRequestID(ctx, p.RequestID)
 			if signed, err = s.settleQueued(ctx, p, now); err != nil {
 				return err
 			}
@@ -236,7 +237,7 @@ func (s *payoutService) processNextQueued(ctx context.Context) (bool, error) {
 		if err != nil || signed == nil {
 			return err
 		}
-		return s.broadcast(ctx, p.WithdrawalID, signed)
+		return s.broadcast(logger.ContextWithRequestID(ctx, p.RequestID), p.WithdrawalID, signed)
 	})
 	return p != nil, err
 }

@@ -73,6 +73,7 @@ func (m *MemoryBus) WithOptions(opts ...MemoryBusOption) *MemoryBus {
 // Publish delivers the payload to all subscribers registered on topic.
 // In synchronous mode (WithSyncDispatch(true)), handlers run sequentially within
 // the configured handlerTimeout and any handler error is propagated back to the caller.
+// A topic without subscribers returns ErrNoSubscriber in both modes.
 func (m *MemoryBus) Publish(ctx context.Context, topic string, key string, payload []byte) error {
 	m.mu.RLock()
 	if m.closed {
@@ -88,6 +89,10 @@ func (m *MemoryBus) Publish(ctx context.Context, topic string, key string, paylo
 		timeout = DefaultHandlerTimeout
 	}
 	m.mu.RUnlock()
+
+	if len(handlers) == 0 {
+		return fmt.Errorf("%w: %s", ErrNoSubscriber, topic)
+	}
 
 	// The publisher's ctx is often an HTTP request context that is cancelled as
 	// soon as the response is written; handlers must outlive it.
@@ -119,7 +124,7 @@ func (m *MemoryBus) dispatchSync(ctx context.Context, topic, key string, payload
 		if r := recover(); r != nil {
 			err = fmt.Errorf("messaging: panic in handler for topic %s: %v", topic, r)
 			if m.logger != nil {
-				m.logger.Error("messaging: memory bus handler panic",
+				m.logger.WithContext(ctx).Error("messaging: memory bus handler panic",
 					logger.String("topic", topic),
 					logger.Any("panic", r),
 				)
@@ -134,7 +139,7 @@ func (m *MemoryBus) dispatchSync(ctx context.Context, topic, key string, payload
 
 	if handlerErr := fn(callCtx, key, payload); handlerErr != nil {
 		if m.logger != nil {
-			m.logger.Error("messaging: memory bus handler failed",
+			m.logger.WithContext(ctx).Error("messaging: memory bus handler failed",
 				logger.String("topic", topic),
 				logger.Error(handlerErr),
 			)
@@ -151,7 +156,7 @@ func (m *MemoryBus) dispatch(ctx context.Context, topic string, key string, payl
 	defer func() {
 		if r := recover(); r != nil {
 			if m.logger != nil {
-				m.logger.Error("messaging: memory bus handler panic",
+				m.logger.WithContext(ctx).Error("messaging: memory bus handler panic",
 					logger.String("topic", topic),
 					logger.Any("panic", r),
 				)
@@ -162,7 +167,7 @@ func (m *MemoryBus) dispatch(ctx context.Context, topic string, key string, payl
 	}()
 	if err := fn(ctx, key, payload); err != nil {
 		if m.logger != nil {
-			m.logger.Error("messaging: memory bus handler failed",
+			m.logger.WithContext(ctx).Error("messaging: memory bus handler failed",
 				logger.String("topic", topic),
 				logger.Error(err),
 			)

@@ -48,7 +48,7 @@ func NewNotificationWorker(
 func (w *NotificationWorker) Start(ctx context.Context) error {
 	if w.subscriber == nil {
 		if w.logger != nil {
-			w.logger.Warn("messaging subscriber is nil, notification worker will not start consuming")
+			w.logger.WithContext(ctx).Warn("messaging subscriber is nil, notification worker will not start consuming")
 		}
 		return nil
 	}
@@ -64,7 +64,7 @@ func (w *NotificationWorker) handleMessage(ctx context.Context, key string, payl
 	if err := json.Unmarshal(payload, &event); err != nil {
 		// The payload and the decoder error text may carry the OTP or recipient, so neither is logged.
 		if w.logger != nil {
-			w.logger.Error("dropping malformed notification event",
+			w.logger.WithContext(ctx).Error("dropping malformed notification event",
 				logger.String("topic", w.topic),
 				logger.String("key", key),
 				logger.Int("payload_bytes", len(payload)),
@@ -81,7 +81,7 @@ func (w *NotificationWorker) handleMessage(ctx context.Context, key string, payl
 	switch {
 	case err == nil:
 		if w.logger != nil {
-			w.logger.Info("notification event processed",
+			w.logger.WithContext(ctx).Info("notification event processed",
 				logger.String("event_id", event.ID),
 				logger.String("template", string(event.Template)),
 				logger.String("channel", string(event.Channel)),
@@ -90,7 +90,7 @@ func (w *NotificationWorker) handleMessage(ctx context.Context, key string, payl
 		return nil
 	case errors.Is(err, service.ErrPermanent):
 		if w.logger != nil {
-			w.logger.Error("dropping notification event that cannot succeed",
+			w.logger.WithContext(ctx).Error("dropping notification event that cannot succeed",
 				logger.String("event_id", event.ID),
 				logger.String("template", string(event.Template)),
 				logger.String("channel", string(event.Channel)),

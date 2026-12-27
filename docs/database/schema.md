@@ -414,7 +414,7 @@ Mỗi sàn tối đa một dòng, sửa qua `/auth/admin/tenants/:id/connection`
 
 ## 13d. OutboxMessage – Sự kiện giao dịch tin cậy (Transactional Outbox)
 
-Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) để `OutboxWorker` đọc và xuất bản qua EventBus, bảo đảm zero event loss.
+Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) để `OutboxWorker` đọc và xuất bản qua EventBus, bảo đảm zero event loss. Dòng `PUBLISHED` tự xóa sau **7 ngày**; dòng `PENDING` không bao giờ bị xóa.
 
 | Field       | Kiểu         | Ý nghĩa                                                   | Ví dụ                  |
 | :---------- | :----------- | :-------------------------------------------------------- | :--------------------- |
@@ -428,6 +428,7 @@ Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) đ
 | LastError   | TEXT         | Chi tiết lỗi nếu publish thất bại                         | `null`                 |
 | CreatedAt   | TIMESTAMPTZ  | Lúc tạo sự kiện (cùng transaction nghiệp vụ)              | `2026-10-12 09:00`     |
 | PublishedAt | TIMESTAMPTZ  | Lúc xuất bản thành công qua EventBus                      | `2026-10-12 09:00:01`  |
+| RequestId   | TEXT         | `X-Request-ID` của request tạo ra sự kiện, để tra log; `null` nếu không có | `0199a1b2-...` |
 ---
 
 ## 14. PayoutTransaction – Quản lý trạng thái lệnh rút trên blockchain BSC (EVM BEP-20)
@@ -450,6 +451,7 @@ Bảng quản lý việc ký và theo dõi phát lệnh rút từ ví nóng (`pa
 | ConfirmedBlock | BIGINT        | Số block BSC khi đủ 15 confirmations                               | `43521000`                                     |
 | FailureReason  | VARCHAR(500)  | Lý do lỗi nếu revert / out of gas                                  | `null`                                         |
 | UpdatedAt      | TIMESTAMPTZ   | Lúc cập nhật trạng thái gần nhất                                   | `2026-10-12 09:02`                             |
+| RequestId      | TEXT          | Request yêu cầu chi trả (`auto-...` nếu là rút tự động), để tra log | `0199a1b2-...`                                 |
 
 - Mỗi lệnh rút chỉ được ký và gửi **một lần**: `SIGNING` được ghi và TxHash được lưu trước khi gửi. Nếu xử lý lại một lệnh đã có TxHash thì chỉ theo dõi hash đó, không ký lệnh mới. Lệnh `SIGNING` đã có TxHash mà đứng yên quá 5 phút sẽ được poller chuyển sang `BROADCAST` để theo dõi.
 - `FAILED` (wallet-svc hoàn tiền) chỉ khi chắc chắn tiền chưa đi: ký lỗi, mạng từ chối giao dịch, hoặc chain báo revert. Lỗi mạng không rõ kết quả thì giữ `BROADCAST`.
@@ -596,9 +598,9 @@ Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn
 | `statement_submissions` | Sao kê do tài khoản của sàn gửi, chờ `SUPER_ADMIN` duyệt |
 | `tree_history` | Vị trí cũ trong cây. Lệnh chia theo vị trí tại giờ đóng lệnh |
 | `notification_preferences` | User tắt email; không có dòng nghĩa là nhận hết |
-| `partner_api_keys`, `partner_webhook_endpoints`, `partner_webhook_deliveries` | API và webhook cho đối tác. Khóa API chỉ lưu bản băm SHA-256 |
+| `partner_api_keys`, `partner_webhook_endpoints`, `partner_webhook_deliveries` | API và webhook cho đối tác. Khóa API chỉ lưu bản băm SHA-256. `partner_webhook_deliveries.request_id` là request tạo ra sự kiện, để tra log. Lượt gửi đã xong tự xóa sau **30 ngày** |
 | `kyc_profiles`, `kyc_documents` | Hồ sơ KYC, mã hóa bằng `DATA_ENCRYPTION_KEY` |
-| `support_tickets`, `support_messages` | Yêu cầu hỗ trợ |
+| `support_tickets`, `support_messages` | Yêu cầu hỗ trợ. `category`: `WITHDRAWAL`, `COMMISSION`, `ACCOUNT`, `FEEDBACK` (góp ý, báo lỗi; thêm ở migration `000053`), `OTHER` |
 
 **Cột mới**
 

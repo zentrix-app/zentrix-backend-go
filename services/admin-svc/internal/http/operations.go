@@ -75,7 +75,24 @@ func respond(c echo.Context, h *Handler, status int, data any, err error) error 
 
 func adminID(c echo.Context) uuid.UUID { return adminaccess.From(c).AdminID }
 
-// ListAuditLogs handles GET /api/v1/admin/audit-logs
+// ListAuditLogs godoc
+// @Summary List admin actions
+// @Description Newest first. Only SUPER_ADMIN sees entries tied to no tenant.
+// @Tags Operations
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param category query string false "Category, any case" Enums(WITHDRAWAL, WALLET, STATEMENT, TENANT, CONNECTION, TEAM, BILLING, FLAG, EMAIL, SETTLEMENT, MEMBER, PARTNER, KYC, SUPPORT)
+// @Param admin_id query string false "Admin UUID" Format(uuid)
+// @Param from query string false "Start, RFC 3339 or YYYY-MM-DD (midnight in Vietnam)"
+// @Param to query string false "End (exclusive), same formats"
+// @Param page query int false "Page" default(1) minimum(1)
+// @Param page_size query int false "Rows per page; clamped to the range" default(50) minimum(1) maximum(500)
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.AuditLog}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, a TENANT account, or the tenant is outside your scope"
+// @Router /admin/audit-logs [get]
 func (h *Handler) ListAuditLogs(c echo.Context) error {
 	f, page, err := h.filter(c)
 	if err != nil {
@@ -93,7 +110,16 @@ func (h *Handler) ListAuditLogs(c echo.Context) error {
 	return paged(c, list, total, page, f, err, h)
 }
 
-// ListPlans handles GET /api/v1/admin/plans
+// ListPlans godoc
+// @Summary List plans
+// @Description Cheapest first, without archived plans. A TENANT account sees public plans and the ones it subscribes to.
+// @Tags Billing
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.ResponseModel{data=[]repository.Plan}
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Admin access required"
+// @Router /admin/plans [get]
 func (h *Handler) ListPlans(c echo.Context) error {
 	list, err := h.repo.ListPlans(c.Request().Context(), adminaccess.From(c).TenantFilter(), adminaccess.From(c).IsTenant())
 	return respond(c, h, http.StatusOK, list, err)
@@ -185,7 +211,20 @@ func normalizeLimits(in repository.Limits) (repository.Limits, error) {
 	return out, nil
 }
 
-// CreatePlan handles POST /api/v1/admin/plans
+// CreatePlan godoc
+// @Summary Create a plan (SUPER_ADMIN)
+// @Description tier (STARTER, GROWTH or ENTERPRISE), name and monthly_price_usd are required. limits accepts members, trades, payouts and operators; null means unlimited.
+// @Tags Billing
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body planBody true "Plan"
+// @Success 201 {object} response.ResponseModel{data=repository.Plan}
+// @Failure 400 {object} response.ResponseModel "Bad request body"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 422 {object} response.ResponseModel "A field breaks a rule"
+// @Router /admin/plans [post]
 func (h *Handler) CreatePlan(c echo.Context) error {
 	var b planBody
 	if err := decode(c, &b); err != nil {
@@ -202,7 +241,22 @@ func (h *Handler) CreatePlan(c echo.Context) error {
 	return respond(c, h, http.StatusCreated, p, err)
 }
 
-// UpdatePlan handles PATCH /api/v1/admin/plans/:id
+// UpdatePlan godoc
+// @Summary Update a plan (SUPER_ADMIN)
+// @Description An absent field keeps its value; limits is replaced as a whole. A new price applies to subscribers from their next period, a new revenue share to trades closed from now on.
+// @Tags Billing
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Plan UUID" Format(uuid)
+// @Param request body planBody true "Fields to change"
+// @Success 200 {object} response.ResponseModel{data=repository.Plan}
+// @Failure 400 {object} response.ResponseModel "Invalid id or request body"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Plan not found or archived"
+// @Failure 422 {object} response.ResponseModel "A field breaks a rule"
+// @Router /admin/plans/{id} [patch]
 func (h *Handler) UpdatePlan(c echo.Context) error {
 	id, err := pathID(c, "id")
 	if err != nil {
@@ -216,7 +270,19 @@ func (h *Handler) UpdatePlan(c echo.Context) error {
 	return respond(c, h, http.StatusOK, p, err)
 }
 
-// DeletePlan handles DELETE /api/v1/admin/plans/:id
+// DeletePlan godoc
+// @Summary Archive a plan (SUPER_ADMIN)
+// @Tags Billing
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Plan UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Plan not found or archived"
+// @Failure 409 {object} response.ResponseModel "A tenant still uses the plan"
+// @Router /admin/plans/{id} [delete]
 func (h *Handler) DeletePlan(c echo.Context) error {
 	id, err := pathID(c, "id")
 	if err != nil {
@@ -225,7 +291,18 @@ func (h *Handler) DeletePlan(c echo.Context) error {
 	return respond(c, h, http.StatusOK, nil, h.repo.ArchivePlan(c.Request().Context(), adminID(c), id))
 }
 
-// ListSubscriptions handles GET /api/v1/admin/subscriptions
+// ListSubscriptions godoc
+// @Summary List subscriptions
+// @Description One row per tenant: the live subscription, or the last one when canceled. status is TRIALING, ACTIVE, PAST_DUE (an invoice is overdue) or CANCELED.
+// @Tags Billing
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel{data=[]repository.Subscription}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/subscriptions [get]
 func (h *Handler) ListSubscriptions(c echo.Context) error {
 	f, _, err := h.filter(c)
 	if err != nil {
@@ -235,18 +312,36 @@ func (h *Handler) ListSubscriptions(c echo.Context) error {
 	return respond(c, h, http.StatusOK, list, err)
 }
 
-// PutSubscription handles PUT /api/v1/admin/subscriptions/:tenantId
+// subscriptionBody replaces every term of a tenant's subscription.
+type subscriptionBody struct {
+	PlanID         uuid.UUID        `json:"plan_id"`
+	Cycle          string           `json:"cycle"`
+	CustomPriceUSD *decimal.Decimal `json:"custom_price_usd"`
+	TrialEndsAt    *string          `json:"trial_ends_at"`
+}
+
+// PutSubscription godoc
+// @Summary Set a tenant's subscription (SUPER_ADMIN)
+// @Description Replaces all terms. cycle is MONTHLY or YEARLY. Without custom_price_usd the plan's price applies; without trial_ends_at (RFC 3339 or YYYY-MM-DD) there is no trial. A period already charged is kept and the new price starts with the next one.
+// @Tags Billing
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID" Format(uuid)
+// @Param request body subscriptionBody true "Subscription terms"
+// @Success 200 {object} response.ResponseModel{data=repository.Subscription}
+// @Failure 400 {object} response.ResponseModel "Invalid tenant id, request body or trial_ends_at"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Tenant not found"
+// @Failure 422 {object} response.ResponseModel "Unknown or archived plan, bad cycle or price, or a trial that is not allowed"
+// @Router /admin/subscriptions/{tenantId} [put]
 func (h *Handler) PutSubscription(c echo.Context) error {
 	tenant, err := pathID(c, "tenantId")
 	if err != nil {
 		return h.fail(c, err)
 	}
-	var b struct {
-		PlanID         uuid.UUID        `json:"plan_id"`
-		Cycle          string           `json:"cycle"`
-		CustomPriceUSD *decimal.Decimal `json:"custom_price_usd"`
-		TrialEndsAt    *string          `json:"trial_ends_at"`
-	}
+	var b subscriptionBody
 	if err := decode(c, &b); err != nil {
 		return h.fail(c, err)
 	}
@@ -269,7 +364,19 @@ func (h *Handler) PutSubscription(c echo.Context) error {
 	return respond(c, h, http.StatusOK, s, err)
 }
 
-// DeleteSubscription handles DELETE /api/v1/admin/subscriptions/:tenantId
+// DeleteSubscription godoc
+// @Summary Cancel a tenant's subscription (SUPER_ADMIN)
+// @Description Ends it now; the running period is not refunded.
+// @Tags Billing
+// @Produce json
+// @Security BearerAuth
+// @Param tenantId path string true "Tenant UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel "Invalid tenant id"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "The tenant has no live subscription"
+// @Router /admin/subscriptions/{tenantId} [delete]
 func (h *Handler) DeleteSubscription(c echo.Context) error {
 	tenant, err := pathID(c, "tenantId")
 	if err != nil {
@@ -278,7 +385,19 @@ func (h *Handler) DeleteSubscription(c echo.Context) error {
 	return respond(c, h, http.StatusOK, nil, h.repo.CancelSubscription(c.Request().Context(), adminID(c), tenant, h.clock))
 }
 
-// ListUsage handles GET /api/v1/admin/usage?month=YYYY-MM
+// ListUsage godoc
+// @Summary Monthly usage against plan limits
+// @Description One row per tenant. operators is today's count, whatever the month.
+// @Tags Billing
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param month query string false "YYYY-MM in Vietnam time, not in the future; default this month"
+// @Success 200 {object} response.ResponseModel{data=[]repository.Usage}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/usage [get]
 func (h *Handler) ListUsage(c echo.Context) error {
 	f, _, err := h.filter(c)
 	if err != nil {
@@ -297,7 +416,18 @@ func (h *Handler) ListUsage(c echo.Context) error {
 	return respond(c, h, http.StatusOK, list, err)
 }
 
-// BillingOverview handles GET /api/v1/admin/billing/overview?months=12
+// BillingOverview godoc
+// @Summary Monthly recurring revenue and revenue share (SUPER_ADMIN)
+// @Description Oldest month first; the last one is the running month.
+// @Tags Billing
+// @Produce json
+// @Security BearerAuth
+// @Param months query int false "Number of months; clamped to the range" default(12) minimum(1) maximum(36)
+// @Success 200 {object} response.ResponseModel{data=repository.BillingOverview}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Router /admin/billing/overview [get]
 func (h *Handler) BillingOverview(c echo.Context) error {
 	months, err := intParam(c, "months", defaultMRRMonths, 1, maxMRRMonths)
 	if err != nil {
@@ -307,7 +437,21 @@ func (h *Handler) BillingOverview(c echo.Context) error {
 	return respond(c, h, http.StatusOK, o, err)
 }
 
-// ListInvoices handles GET /api/v1/admin/invoices?status&tenant_id
+// ListInvoices godoc
+// @Summary List invoices
+// @Description Newest month first. OVERDUE is a SENT invoice past due_at. A TENANT account sees only invoices that were sent, with recorded_by null.
+// @Tags Billing
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param status query string false "Status, any case" Enums(DRAFT, SENT, OVERDUE, PAID, VOID)
+// @Param page query int false "Page" default(1) minimum(1)
+// @Param page_size query int false "Rows per page; clamped to the range" default(50) minimum(1) maximum(500)
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Invoice}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/invoices [get]
 func (h *Handler) ListInvoices(c echo.Context) error {
 	f, page, err := h.filter(c)
 	if err != nil {
@@ -324,7 +468,19 @@ func (h *Handler) ListInvoices(c echo.Context) error {
 	return paged(c, list, total, page, f, err, h)
 }
 
-// GetInvoice handles GET /api/v1/admin/invoices/:id
+// GetInvoice godoc
+// @Summary Get an invoice
+// @Description revenue_share_check compares the billed revenue share with today's transactions; a TENANT account does not get it.
+// @Tags Billing
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Invoice UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel{data=repository.Invoice}
+// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Failure 404 {object} response.ResponseModel "Invoice not found, or not sent yet for a TENANT account"
+// @Router /admin/invoices/{id} [get]
 func (h *Handler) GetInvoice(c echo.Context) error {
 	id, err := pathID(c, "id")
 	if err != nil {
@@ -343,11 +499,27 @@ func (h *Handler) GetInvoice(c echo.Context) error {
 	return respond(c, h, http.StatusOK, v, err)
 }
 
-// GenerateInvoices handles POST /api/v1/admin/invoices/generate
+// generateInvoicesBody names the billing month as YYYY-MM.
+type generateInvoicesBody struct {
+	Month string `json:"month"`
+}
+
+// GenerateInvoices godoc
+// @Summary Draft a month's invoices (SUPER_ADMIN)
+// @Description One DRAFT per tenant that had a paid subscription in the month (YYYY-MM, Vietnam time). Running it again adds nothing: existing counts tenants already billed, skipped lists tenants with nothing to charge.
+// @Tags Billing
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body generateInvoicesBody true "Billing month"
+// @Success 200 {object} response.ResponseModel{data=repository.GenerateResult}
+// @Failure 400 {object} response.ResponseModel "Bad request body or month"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 422 {object} response.ResponseModel "The month has not ended"
+// @Router /admin/invoices/generate [post]
 func (h *Handler) GenerateInvoices(c echo.Context) error {
-	var b struct {
-		Month string `json:"month"`
-	}
+	var b generateInvoicesBody
 	if err := decode(c, &b); err != nil {
 		return h.fail(c, err)
 	}
@@ -359,7 +531,20 @@ func (h *Handler) GenerateInvoices(c echo.Context) error {
 	return respond(c, h, http.StatusOK, res, err)
 }
 
-// SendInvoice handles POST /api/v1/admin/invoices/:id/send
+// SendInvoice godoc
+// @Summary Send a draft invoice (SUPER_ADMIN)
+// @Description The invoice becomes SENT and is due in 14 days. It is emailed to the tenant's billing_email; emailed is false when there is none.
+// @Tags Billing
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Invoice UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel{data=repository.SentInvoice}
+// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Invoice not found"
+// @Failure 409 {object} response.ResponseModel "The invoice is not a DRAFT"
+// @Router /admin/invoices/{id}/send [post]
 func (h *Handler) SendInvoice(c echo.Context) error {
 	id, err := pathID(c, "id")
 	if err != nil {
@@ -369,7 +554,20 @@ func (h *Handler) SendInvoice(c echo.Context) error {
 	return respond(c, h, http.StatusOK, v, err)
 }
 
-// VoidInvoice handles POST /api/v1/admin/invoices/:id/void
+// VoidInvoice godoc
+// @Summary Void an invoice (SUPER_ADMIN)
+// @Description Frees the month, so it can be generated again.
+// @Tags Billing
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Invoice UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel{data=repository.Invoice}
+// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Invoice not found"
+// @Failure 409 {object} response.ResponseModel "The invoice is PAID or VOID, or has a payment"
+// @Router /admin/invoices/{id}/void [post]
 func (h *Handler) VoidInvoice(c echo.Context) error {
 	id, err := pathID(c, "id")
 	if err != nil {
@@ -379,19 +577,38 @@ func (h *Handler) VoidInvoice(c echo.Context) error {
 	return respond(c, h, http.StatusOK, v, err)
 }
 
-// AddPayment handles POST /api/v1/admin/invoices/:id/payments
+// invoicePaymentBody is money received for an invoice.
+type invoicePaymentBody struct {
+	AmountUSD decimal.Decimal `json:"amount_usd"`
+	Method    string          `json:"method"`
+	Reference string          `json:"reference"`
+	Note      *string         `json:"note"`
+	PaidAt    string          `json:"paid_at"`
+}
+
+// AddPayment godoc
+// @Summary Record an invoice payment (SUPER_ADMIN)
+// @Description method is CARD or BANK_TRANSFER; paid_at is RFC 3339 or YYYY-MM-DD. The invoice becomes PAID once nothing is outstanding.
+// @Tags Billing
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Invoice UUID" Format(uuid)
+// @Param request body invoicePaymentBody true "Payment"
+// @Success 201 {object} response.ResponseModel{data=repository.Invoice}
+// @Failure 400 {object} response.ResponseModel "Invalid id, request body or paid_at"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Invoice not found"
+// @Failure 409 {object} response.ResponseModel "The invoice is not SENT or OVERDUE, or the reference is already recorded on it"
+// @Failure 422 {object} response.ResponseModel "A field breaks a rule, or the amount exceeds what is outstanding"
+// @Router /admin/invoices/{id}/payments [post]
 func (h *Handler) AddPayment(c echo.Context) error {
 	id, err := pathID(c, "id")
 	if err != nil {
 		return h.fail(c, err)
 	}
-	var b struct {
-		AmountUSD decimal.Decimal `json:"amount_usd"`
-		Method    string          `json:"method"`
-		Reference string          `json:"reference"`
-		Note      *string         `json:"note"`
-		PaidAt    string          `json:"paid_at"`
-	}
+	var b invoicePaymentBody
 	if err := decode(c, &b); err != nil {
 		return h.fail(c, err)
 	}
@@ -419,16 +636,28 @@ func (h *Handler) AddPayment(c echo.Context) error {
 	return respond(c, h, http.StatusCreated, v, err)
 }
 
-// ListFlags handles GET /api/v1/admin/feature-flags
+// ListFlags godoc
+// @Summary List feature flags
+// @Description overrides holds only the tenants in the caller's scope.
+// @Tags Feature Flags
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.ResponseModel{data=[]repository.FeatureFlag}
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or a TENANT account"
+// @Router /admin/feature-flags [get]
 func (h *Handler) ListFlags(c echo.Context) error {
 	list, err := h.repo.ListFlags(c.Request().Context(), adminaccess.From(c).TenantFilter())
 	return respond(c, h, http.StatusOK, list, err)
 }
 
+// enabledBody switches a flag; enabled is required.
+type enabledBody struct {
+	Enabled *bool `json:"enabled"`
+}
+
 func decodeEnabled(c echo.Context) (bool, error) {
-	var b struct {
-		Enabled *bool `json:"enabled"`
-	}
+	var b enabledBody
 	if err := decode(c, &b); err != nil {
 		return false, err
 	}
@@ -438,7 +667,21 @@ func decodeEnabled(c echo.Context) (bool, error) {
 	return *b.Enabled, nil
 }
 
-// PatchFlag handles PATCH /api/v1/admin/feature-flags/:key
+// PatchFlag godoc
+// @Summary Switch a feature flag for everyone (SUPER_ADMIN)
+// @Description A flag that is off here is off for every tenant, whatever its override says.
+// @Tags Feature Flags
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param key path string true "Flag key"
+// @Param request body enabledBody true "New value"
+// @Success 200 {object} response.ResponseModel{data=repository.FeatureFlag}
+// @Failure 400 {object} response.ResponseModel "Bad request body, or enabled is missing"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Flag not found"
+// @Router /admin/feature-flags/{key} [patch]
 func (h *Handler) PatchFlag(c echo.Context) error {
 	on, err := decodeEnabled(c)
 	if err != nil {
@@ -448,7 +691,22 @@ func (h *Handler) PatchFlag(c echo.Context) error {
 	return respond(c, h, http.StatusOK, f, err)
 }
 
-// PutFlagOverride handles PUT /api/v1/admin/feature-flags/:key/overrides/:tenantId
+// PutFlagOverride godoc
+// @Summary Set a tenant's feature flag override (SUPER_ADMIN)
+// @Description The override counts only while the flag is on for everyone.
+// @Tags Feature Flags
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param key path string true "Flag key"
+// @Param tenantId path string true "Tenant UUID" Format(uuid)
+// @Param request body enabledBody true "Value for this tenant"
+// @Success 200 {object} response.ResponseModel{data=repository.FeatureFlag}
+// @Failure 400 {object} response.ResponseModel "Invalid tenant id or request body, or enabled is missing"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Flag or tenant not found"
+// @Router /admin/feature-flags/{key}/overrides/{tenantId} [put]
 func (h *Handler) PutFlagOverride(c echo.Context) error {
 	tenant, err := pathID(c, "tenantId")
 	if err != nil {
@@ -462,7 +720,20 @@ func (h *Handler) PutFlagOverride(c echo.Context) error {
 	return respond(c, h, http.StatusOK, f, err)
 }
 
-// DeleteFlagOverride handles DELETE /api/v1/admin/feature-flags/:key/overrides/:tenantId
+// DeleteFlagOverride godoc
+// @Summary Remove a tenant's feature flag override (SUPER_ADMIN)
+// @Description The tenant then follows the global value. Also succeeds when there is no override.
+// @Tags Feature Flags
+// @Produce json
+// @Security BearerAuth
+// @Param key path string true "Flag key"
+// @Param tenantId path string true "Tenant UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel "Invalid tenant id"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "Flag or tenant not found"
+// @Router /admin/feature-flags/{key}/overrides/{tenantId} [delete]
 func (h *Handler) DeleteFlagOverride(c echo.Context) error {
 	tenant, err := pathID(c, "tenantId")
 	if err != nil {

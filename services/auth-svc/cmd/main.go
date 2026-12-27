@@ -2,6 +2,12 @@
 // @version 1.0
 // @description Service Quản lý Định danh, Phân quyền (Broker SSO & Admin 2FA) cho hệ thống Zentrix Affiliate.
 // @BasePath /api/v1
+// @tag.name Auth
+// @tag.description Đăng nhập qua SSO của sàn, đăng nhập admin, làm mới token, đăng xuất và xem hồ sơ của mình.<br>![Luồng đăng nhập SSO](flows/auth.svg)
+// @tag.name Admin
+// @tag.description Tài khoản admin, sàn (tenant) và kết nối của sàn.<br>![Luồng admin thêm sàn](flows/admin.svg)
+// @tag.name System
+// @tag.description Kiểm tra tình trạng dịch vụ và khóa công khai để xác minh token.
 // @securityDefinitions.apikey BearerAuth
 // @in header
 // @name Authorization

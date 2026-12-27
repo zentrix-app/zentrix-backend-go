@@ -7,11 +7,15 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/swaggerdocs"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/useraccess"
+	"github.com/zentrix-app/zentrix-backend-go/services/compliance-svc/docs"
 )
 
 // SetupRoutes mounts the member routes, which read identity from the token only, and the admin routes, limited to the admin's tenants.
 func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager, db database.DBTX) {
+	swaggerdocs.Mount(e, "compliance", docs.Flows)
+
 	member := []echo.MiddlewareFunc{middleware.RequireAuth(jwtManager), useraccess.Middleware(db), requireMember}
 	k := e.Group("/api/v1/kyc", member...)
 	k.GET("", h.KYCStatus)

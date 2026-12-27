@@ -292,7 +292,7 @@ func (s *FallbackTokenStore) Revoke(ctx context.Context, token string, ttl time.
 		return nil
 	}
 	if err := s.redis.Revoke(ctx, token, ttl); err != nil {
-		s.warn("redis token revoke failed", err)
+		s.warn(ctx, "redis token revoke failed", err)
 		return err
 	}
 	return nil
@@ -308,7 +308,7 @@ func (s *FallbackTokenStore) IsRevoked(ctx context.Context, token string) (bool,
 	}
 	revoked, err := s.redis.IsRevoked(ctx, token)
 	if err != nil {
-		s.warn("redis is_revoked check failed", err)
+		s.warn(ctx, "redis is_revoked check failed", err)
 		return false, err
 	}
 	return revoked, nil
@@ -324,7 +324,7 @@ func (s *FallbackTokenStore) Claim(ctx context.Context, token string, ttl time.D
 	}
 	claimed, err := s.redis.Claim(ctx, token, ttl)
 	if err != nil {
-		s.warn("redis token claim failed", err)
+		s.warn(ctx, "redis token claim failed", err)
 		return false, err
 	}
 	_ = s.mem.Revoke(ctx, token, ttl)
@@ -353,9 +353,9 @@ func (s *FallbackTokenStore) ClearAttempts(ctx context.Context, key string) erro
 	return s.redis.ClearAttempts(ctx, key)
 }
 
-func (s *FallbackTokenStore) warn(msg string, err error) {
+func (s *FallbackTokenStore) warn(ctx context.Context, msg string, err error) {
 	if s.logger != nil {
-		s.logger.Warn(msg, logger.Error(err))
+		s.logger.WithContext(ctx).Warn(msg, logger.Error(err))
 	}
 }
 

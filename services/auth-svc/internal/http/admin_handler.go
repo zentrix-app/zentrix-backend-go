@@ -93,6 +93,8 @@ func bindID(c echo.Context, req any) (id uuid.UUID, ok bool, err error) {
 // @Produce json
 // @Security BearerAuth
 // @Success 200 {object} response.ResponseModel{data=dto.CurrentAdminResponse}
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel "Not an admin token"
 // @Router /auth/admin/me [get]
 func (h *AdminHandler) Me(c echo.Context) error {
 	res, err := h.ops.Me(c.Request().Context(), adminaccess.From(c))
@@ -108,8 +110,10 @@ func (h *AdminHandler) Me(c echo.Context) error {
 // @Security BearerAuth
 // @Param request body dto.ChangePasswordRequest true "Passwords and TOTP code"
 // @Success 200 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel
 // @Failure 401 {object} response.ResponseModel
-// @Failure 422 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel "Not an admin token"
+// @Failure 422 {object} response.ResponseModel "New password is too short, too long or unchanged"
 // @Failure 429 {object} response.ResponseModel "Too many failed attempts, see Retry-After"
 // @Router /auth/admin/me/password [post]
 func (h *AdminHandler) ChangePassword(c echo.Context) error {
@@ -129,8 +133,12 @@ func (h *AdminHandler) ChangePassword(c echo.Context) error {
 // @Security BearerAuth
 // @Param request body dto.CreateTenantRequest true "Tenant"
 // @Success 201 {object} response.ResponseModel{data=dto.TenantResponse}
-// @Failure 409 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 409 {object} response.ResponseModel "Code already exists"
 // @Failure 422 {object} response.ResponseModel
+// @Failure 503 {object} response.ResponseModel "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored"
 // @Router /auth/admin/tenants [post]
 func (h *AdminHandler) CreateTenant(c echo.Context) error {
 	var req dto.CreateTenantRequest
@@ -151,9 +159,13 @@ func (h *AdminHandler) CreateTenant(c echo.Context) error {
 // @Param id path string true "Tenant ID"
 // @Param request body dto.UpdateTenantRequest true "Changes"
 // @Success 200 {object} response.ResponseModel{data=dto.TenantResponse}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
 // @Failure 404 {object} response.ResponseModel
 // @Failure 409 {object} response.ResponseModel "sso_issuer cannot change while the tenant has members"
 // @Failure 422 {object} response.ResponseModel
+// @Failure 503 {object} response.ResponseModel "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored"
 // @Router /auth/admin/tenants/{id} [patch]
 func (h *AdminHandler) UpdateTenant(c echo.Context) error {
 	var req dto.UpdateTenantRequest
@@ -167,12 +179,16 @@ func (h *AdminHandler) UpdateTenant(c echo.Context) error {
 
 // GetConnection godoc
 // @Summary Broker connection of a tenant
+// @Description Secrets are never returned. Only a SUPER_ADMIN sees the full statement URL; others get it without credentials, query and fragment.
 // @Tags Admin
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Tenant ID"
 // @Success 200 {object} response.ResponseModel{data=dto.TenantConnectionResponse}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
 // @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
 // @Router /auth/admin/tenants/{id}/connection [get]
 func (h *AdminHandler) GetConnection(c echo.Context) error {
 	id, ok, err := bindID(c, nil)
@@ -197,7 +213,12 @@ func (h *AdminHandler) GetConnection(c echo.Context) error {
 // @Param id path string true "Tenant ID"
 // @Param request body dto.UpdateConnectionRequest true "Changes"
 // @Success 200 {object} response.ResponseModel{data=dto.TenantConnectionResponse}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
 // @Failure 422 {object} response.ResponseModel
+// @Failure 503 {object} response.ResponseModel "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored"
 // @Router /auth/admin/tenants/{id}/connection [put]
 func (h *AdminHandler) UpdateConnection(c echo.Context) error {
 	var req dto.UpdateConnectionRequest
@@ -217,6 +238,11 @@ func (h *AdminHandler) UpdateConnection(c echo.Context) error {
 // @Security BearerAuth
 // @Param id path string true "Tenant ID"
 // @Success 200 {object} response.ResponseModel{data=dto.WebhookSecretResponse}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Failure 503 {object} response.ResponseModel "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored"
 // @Router /auth/admin/tenants/{id}/connection/webhook-secret [post]
 func (h *AdminHandler) RotateWebhookSecret(c echo.Context) error {
 	id, ok, err := bindID(c, nil)
@@ -233,6 +259,8 @@ func (h *AdminHandler) RotateWebhookSecret(c echo.Context) error {
 // @Produce json
 // @Security BearerAuth
 // @Success 200 {object} response.ResponseModel{data=[]dto.AdminAccount}
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
 // @Router /auth/admin/admins [get]
 func (h *AdminHandler) ListAdmins(c echo.Context) error {
 	res, err := h.ops.ListAdmins(c.Request().Context())
@@ -248,7 +276,12 @@ func (h *AdminHandler) ListAdmins(c echo.Context) error {
 // @Security BearerAuth
 // @Param request body dto.CreateAdminRequest true "Admin"
 // @Success 201 {object} response.ResponseModel{data=dto.AdminCredentialsResponse}
-// @Failure 409 {object} response.ResponseModel
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 409 {object} response.ResponseModel "Email already used by an admin"
+// @Failure 422 {object} response.ResponseModel "Invalid tenant scope"
+// @Failure 503 {object} response.ResponseModel "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored"
 // @Router /auth/admin/admins [post]
 func (h *AdminHandler) CreateAdmin(c echo.Context) error {
 	var req dto.CreateAdminRequest
@@ -269,8 +302,11 @@ func (h *AdminHandler) CreateAdmin(c echo.Context) error {
 // @Param id path string true "Admin ID"
 // @Param request body dto.UpdateAdminRequest true "Changes"
 // @Success 200 {object} response.ResponseModel{data=dto.AdminAccount}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
 // @Failure 403 {object} response.ResponseModel
-// @Failure 422 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Failure 422 {object} response.ResponseModel "Invalid tenant scope, or demoting or disabling yourself"
 // @Router /auth/admin/admins/{id} [patch]
 func (h *AdminHandler) UpdateAdmin(c echo.Context) error {
 	var req dto.UpdateAdminRequest
@@ -290,7 +326,12 @@ func (h *AdminHandler) UpdateAdmin(c echo.Context) error {
 // @Security BearerAuth
 // @Param id path string true "Admin ID"
 // @Success 200 {object} response.ResponseModel{data=dto.AdminCredentialsResponse}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
 // @Failure 422 {object} response.ResponseModel "Own account"
+// @Failure 503 {object} response.ResponseModel "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored"
 // @Router /auth/admin/admins/{id}/reset-credentials [post]
 func (h *AdminHandler) ResetCredentials(c echo.Context) error {
 	id, ok, err := bindID(c, nil)

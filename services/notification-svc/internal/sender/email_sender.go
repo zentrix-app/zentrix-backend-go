@@ -83,7 +83,7 @@ func (s *MockEmailSender) SendEmail(ctx context.Context, to, subject, htmlBody, 
 }
 
 // SendEmailFrom records the email with the sender it was asked to use.
-func (s *MockEmailSender) SendEmailFrom(_ context.Context, from Address, to, subject, htmlBody, textBody string) error {
+func (s *MockEmailSender) SendEmailFrom(ctx context.Context, from Address, to, subject, htmlBody, textBody string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -101,7 +101,7 @@ func (s *MockEmailSender) SendEmailFrom(_ context.Context, from Address, to, sub
 	s.SentMails = append(s.SentMails, record)
 
 	if s.logger != nil {
-		s.logger.Info("MockEmailSender sent email",
+		s.logger.WithContext(ctx).Info("MockEmailSender sent email",
 			logger.String("to", to),
 		)
 	}
@@ -260,7 +260,7 @@ func (s *SMTPEmailSender) SendEmailFrom(ctx context.Context, from Address, to, s
 
 	// The subject is never logged: admins may put the one-time code in it.
 	if s.logger != nil {
-		s.logger.Info("email dispatched successfully via SMTP")
+		s.logger.WithContext(ctx).Info("email dispatched successfully via SMTP")
 	}
 	return nil
 }

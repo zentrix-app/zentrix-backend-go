@@ -10,6 +10,8 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 )
 
 const (
@@ -50,7 +52,16 @@ type Claude struct {
 	client  anthropic.Client
 	model   string
 	timeout time.Duration
+
+	calls    *prometheus.CounterVec
+	duration *prometheus.HistogramVec
+	tokens   *prometheus.CounterVec
 }
+
+const (
+	taskBriefing = "briefing"
+	taskChat     = "chat"
+)
 
 // New builds the client; baseURL is empty in production and set only by tests.
 func New(apiKey, model, baseURL string, timeout time.Duration) *Claude {
@@ -68,8 +79,56 @@ func New(apiKey, model, baseURL string, timeout time.Duration) *Claude {
 	return &Claude{client: anthropic.NewClient(opts...), model: model, timeout: timeout}
 }
 
+// WithMetrics counts calls and tokens and times the answers; without it nothing is measured.
+func (c *Claude) WithMetrics(m *telemetry.Metrics) *Claude {
+	if m == nil {
+		return c
+	}
+	c.calls = m.GetOrCreateCounterVec(prometheus.CounterOpts{
+		Name: "zentrix_ai_model_calls_total",
+		Help: "Model calls by task and result: ok, error, unusable (answer refused by our checks), canceled (the user left).",
+	}, []string{"task", "result"})
+	c.duration = m.GetOrCreateHistogramVec(prometheus.HistogramOpts{
+		Name: "zentrix_ai_model_duration_seconds",
+		Help: "How long the model takes to answer, retry included.",
+		// Around DefaultTimeout, which the shared buckets do not reach.
+		Buckets: []float64{0.5, 1, 2, 3, 5, 8, 12, 20, 30},
+	}, []string{"task"})
+	c.tokens = m.GetOrCreateCounterVec(prometheus.CounterOpts{
+		Name: "zentrix_ai_model_tokens_total",
+		Help: "Tokens billed by the model provider, by type (input, output).",
+	}, []string{"type"})
+	for _, task := range []string{taskBriefing, taskChat} {
+		for _, result := range []string{"ok", "error", "unusable", "canceled"} {
+			c.calls.WithLabelValues(task, result)
+		}
+	}
+	for _, typ := range []string{"input", "output"} {
+		c.tokens.WithLabelValues(typ)
+	}
+	return c
+}
+
+func (c *Claude) observe(task string, started time.Time, err error) {
+	if c.calls == nil {
+		return
+	}
+	result := "ok"
+	switch {
+	case errors.Is(err, ErrUnusable):
+		result = "unusable"
+	case errors.Is(err, context.Canceled):
+		result = "canceled"
+	case err != nil:
+		result = "error"
+	}
+	c.calls.WithLabelValues(task, result).Inc()
+	c.duration.WithLabelValues(task).Observe(time.Since(started).Seconds())
+}
+
 // Briefing rewrites the headline and the summaries; the answer has exactly the draft's keys.
-func (c *Claude) Briefing(ctx context.Context, language string, facts any, draft BriefingDraft) (BriefingDraft, error) {
+func (c *Claude) Briefing(ctx context.Context, language string, facts any, draft BriefingDraft) (_ BriefingDraft, err error) {
+	defer func(started time.Time) { c.observe(taskBriefing, started, err) }(time.Now())
 	summaries := map[string]any{}
 	keys := make([]string, 0, len(draft.Summaries))
 	for id := range draft.Summaries {
@@ -80,7 +139,7 @@ func (c *Claude) Briefing(ctx context.Context, language string, facts any, draft
 		"headline":  map[string]any{"type": "string"},
 		"summaries": object(summaries, keys...),
 	}, "headline", "summaries")
-	input := map[string]any{"task": "briefing", "language": language, "facts": facts, "draft": draft}
+	input := map[string]any{"task": taskBriefing, "language": language, "facts": facts, "draft": draft}
 	var out BriefingDraft
 	if err := c.ask(ctx, input, schema, &out); err != nil {
 		return BriefingDraft{}, err
@@ -96,9 +155,10 @@ func (c *Claude) Briefing(ctx context.Context, language string, facts any, draft
 }
 
 // Chat rewrites one rule-based answer for the question asked.
-func (c *Claude) Chat(ctx context.Context, language string, facts any, draft, question string, history []Turn) (string, error) {
+func (c *Claude) Chat(ctx context.Context, language string, facts any, draft, question string, history []Turn) (_ string, err error) {
+	defer func(started time.Time) { c.observe(taskChat, started, err) }(time.Now())
 	schema := object(map[string]any{"answer": map[string]any{"type": "string"}}, "answer")
-	input := map[string]any{"task": "chat", "language": language, "facts": facts, "draft": draft, "history": history, "question": question}
+	input := map[string]any{"task": taskChat, "language": language, "facts": facts, "draft": draft, "history": history, "question": question}
 	var out struct {
 		Answer string `json:"answer"`
 	}
@@ -132,6 +192,10 @@ func (c *Claude) ask(ctx context.Context, input, schema map[string]any, out any)
 	})
 	if err != nil {
 		return fmt.Errorf("call model: %w", err)
+	}
+	if c.tokens != nil {
+		c.tokens.WithLabelValues("input").Add(float64(msg.Usage.InputTokens))
+		c.tokens.WithLabelValues("output").Add(float64(msg.Usage.OutputTokens))
 	}
 	if msg.StopReason != anthropic.StopReasonEndTurn {
 		return fmt.Errorf("%w: stop reason %q", ErrUnusable, msg.StopReason)

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 )
 
 const (
@@ -44,6 +45,8 @@ type OutboxMessage struct {
 	LastError   *string    `json:"last_error,omitempty" db:"last_error"`
 	CreatedAt   time.Time  `json:"created_at" db:"created_at"`
 	PublishedAt *time.Time `json:"published_at,omitempty" db:"published_at"`
+	// RequestID is the request that caused the event; Save takes it from ctx and handlers get it back in theirs.
+	RequestID string `json:"request_id,omitempty" db:"request_id"`
 }
 
 // PublishFunc publishes a single outbox message.
@@ -86,6 +89,8 @@ type OutboxRepository interface {
 	// publishes them, and records the outcome in the same transaction.
 	PublishPending(ctx context.Context, service string, limit int, publish PublishFunc) (BatchResult, error)
 	GetOutboxStats(ctx context.Context, service string) (pendingCount int64, oldestAgeSeconds int64, err error)
+	// DeletePublished removes up to limit messages of service published before the given time and returns how many.
+	DeletePublished(ctx context.Context, service string, before time.Time, limit int) (int64, error)
 }
 
 // BatchResult summarises one PublishPending call.
@@ -138,19 +143,22 @@ func (r *outboxRepository) SaveBatch(ctx context.Context, tx DBTX, msgs []*Outbo
 		if msg.CreatedAt.IsZero() {
 			msg.CreatedAt = time.Now().UTC()
 		}
+		if msg.RequestID == "" {
+			msg.RequestID = logger.RequestIDFromContext(ctx)
+		}
 	}
 
 	query := `
 		INSERT INTO outbox_messages (
-			id, service, topic, key, payload, status, retry_count, last_error, created_at, published_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
+			id, service, topic, key, payload, status, retry_count, last_error, created_at, published_at, request_id
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''))`
 
 	if bs, ok := exec.(batchSender); ok {
 		batch := &pgx.Batch{}
 		for _, msg := range msgs {
 			batch.Queue(query,
 				msg.ID, msg.Service, msg.Topic, msg.Key, msg.Payload,
-				msg.Status, msg.RetryCount, msg.LastError, msg.CreatedAt, msg.PublishedAt,
+				msg.Status, msg.RetryCount, msg.LastError, msg.CreatedAt, msg.PublishedAt, msg.RequestID,
 			)
 		}
 		br := bs.SendBatch(ctx, batch)
@@ -169,7 +177,7 @@ func (r *outboxRepository) SaveBatch(ctx context.Context, tx DBTX, msgs []*Outbo
 	for _, msg := range msgs {
 		if _, err := exec.Exec(ctx, query,
 			msg.ID, msg.Service, msg.Topic, msg.Key, msg.Payload,
-			msg.Status, msg.RetryCount, msg.LastError, msg.CreatedAt, msg.PublishedAt,
+			msg.Status, msg.RetryCount, msg.LastError, msg.CreatedAt, msg.PublishedAt, msg.RequestID,
 		); err != nil {
 			return fmt.Errorf("outbox save: %w", err)
 		}
@@ -209,7 +217,7 @@ func (r *outboxRepository) claimPendingBatch(ctx context.Context, service string
 
 	// A key whose head already failed contributes only that head, so it cannot starve other keys.
 	selectQuery := `
-		SELECT m.id, m.service, m.topic, m.key, m.payload, m.status, m.retry_count, m.last_error, m.created_at, m.published_at
+		SELECT m.id, m.service, m.topic, m.key, m.payload, m.status, m.retry_count, m.last_error, m.created_at, m.published_at, COALESCE(m.request_id, '')
 		FROM outbox_messages m
 		WHERE m.service = $1 AND m.status = $2
 		  AND (m.locked_until IS NULL OR m.locked_until <= $4)
@@ -244,6 +252,7 @@ func (r *outboxRepository) claimPendingBatch(ctx context.Context, service string
 			&item.LastError,
 			&item.CreatedAt,
 			&item.PublishedAt,
+			&item.RequestID,
 		); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("claim outbox messages: scan: %w", err)
@@ -358,7 +367,7 @@ func publishInOrder(ctx context.Context, items []*OutboxMessage, publish Publish
 			outcomes = append(outcomes, publishOutcome{msg: item, deferred: true})
 			continue
 		}
-		err := publish(ctx, item)
+		err := publish(logger.ContextWithRequestID(ctx, item.RequestID), item)
 		if err != nil {
 			blocked[blockKey] = struct{}{}
 		}
@@ -369,6 +378,25 @@ func publishInOrder(ctx context.Context, items []*OutboxMessage, publish Publish
 		outcomes = append(outcomes, publishOutcome{msg: item, err: err})
 	}
 	return outcomes
+}
+
+func (r *outboxRepository) DeletePublished(ctx context.Context, service string, before time.Time, limit int) (int64, error) {
+	if r.pool == nil {
+		return 0, errors.New("outbox: nil pool")
+	}
+	// A message is never published before it is created, so created_at only lets ix_outbox_messages_fetch find the rows.
+	tag, err := r.pool.Exec(ctx, `
+		DELETE FROM outbox_messages WHERE id = ANY(ARRAY(
+			SELECT id FROM outbox_messages
+			WHERE service = $1 AND status = $2 AND created_at < $3 AND published_at < $3
+			ORDER BY created_at
+			LIMIT $4
+			FOR UPDATE SKIP LOCKED
+		))`, service, OutboxStatusPublished, before, limit)
+	if err != nil {
+		return 0, fmt.Errorf("delete published outbox messages: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 func (r *outboxRepository) GetOutboxStats(ctx context.Context, service string) (int64, int64, error) {

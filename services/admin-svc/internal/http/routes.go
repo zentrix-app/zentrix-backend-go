@@ -6,10 +6,14 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/middleware"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/swaggerdocs"
+	"github.com/zentrix-app/zentrix-backend-go/services/admin-svc/docs"
 )
 
 // SetupRoutes mounts the admin API; every route needs an admin token and loads the admin's live scope from db.
 func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager, db database.DBTX) {
+	swaggerdocs.Mount(e, "admin", docs.Flows)
+
 	g := e.Group("/api/v1/admin", middleware.RequireAdminToken(jwtManager), adminaccess.Middleware(db))
 	g.GET("/tenants", h.ListTenants)
 	g.GET("/tenants/:id", h.GetTenant)

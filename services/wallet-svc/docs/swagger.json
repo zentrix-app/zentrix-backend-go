@@ -10,11 +10,6 @@
     "paths": {
         "/accounts/{tenantId}/{tenantUserId}/adjust": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Signed correction, once per idempotency_key; a negative amount cannot make Available negative.",
                 "consumes": [
                     "application/json"
@@ -25,7 +20,7 @@
                 "tags": [
                     "Wallet Admin"
                 ],
-                "summary": "Adjust Available Balance (Super Admin)",
+                "summary": "Adjust Available Balance (SUPER_ADMIN)",
                 "parameters": [
                     {
                         "type": "string",
@@ -55,6 +50,32 @@
                     "200": {
                         "description": "Wallet adjusted",
                         "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "adjustment": {
+                                                    "$ref": "#/definitions/entity.WalletAdjustment"
+                                                },
+                                                "wallet": {
+                                                    "$ref": "#/definitions/entity.WalletAccount"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request, invalid_reason, invalid_adjustment or invalid_idempotency_key",
+                        "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
@@ -64,8 +85,14 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "404": {
+                        "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "409": {
-                        "description": "Idempotency key used by another adjustment",
+                        "description": "idempotency_key_conflict: key used by another adjustment",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -77,21 +104,21 @@
                         }
                     },
                     "422": {
-                        "description": "Available would become negative",
+                        "description": "balance_below_zero: available would become negative",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/accounts/{tenantId}/{tenantUserId}/freeze": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/accounts/{tenantId}/{tenantUserId}/freeze": {
+            "post": {
                 "description": "Blocks new withdrawals; commissions, clawbacks and running withdrawals are unaffected.",
                 "consumes": [
                     "application/json"
@@ -132,17 +159,41 @@
                     "200": {
                         "description": "Wallet frozen",
                         "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.WalletAccount"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request or invalid_reason",
+                        "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "403": {
-                        "description": "Tenant outside the admin's scope",
+                        "description": "Not an admin, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "409": {
-                        "description": "Already frozen",
+                        "description": "wallet_already_frozen",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -153,16 +204,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/accounts/{tenantId}/{tenantUserId}/ledger": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/accounts/{tenantId}/{tenantUserId}/ledger": {
+            "get": {
                 "description": "Newest first.",
                 "produces": [
                     "application/json"
@@ -197,31 +248,70 @@
                         "description": "Items per page (default 20, max 100)",
                         "name": "page_size",
                         "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination limit (legacy, default 20, max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination offset (legacy, default 0)",
+                        "name": "offset",
+                        "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "Ledger retrieved",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponsePaginationModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponsePaginationModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/entity.LedgerEntry"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "403": {
-                        "description": "Tenant outside the admin's scope",
+                        "description": "Not an admin, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/accounts/{tenantId}/{tenantUserId}/unfreeze": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/accounts/{tenantId}/{tenantUserId}/unfreeze": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -261,17 +351,41 @@
                     "200": {
                         "description": "Wallet unfrozen",
                         "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.WalletAccount"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request or invalid_reason",
+                        "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "403": {
-                        "description": "Tenant outside the admin's scope",
+                        "description": "Not an admin, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "409": {
-                        "description": "Not frozen",
+                        "description": "wallet_not_frozen",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -282,16 +396,17 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/history/{tenantId}/{parentTenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/history/{tenantId}/{parentTenantUserId}": {
+            "get": {
+                "description": "Every rate the parent has set (R1 for an F0, R2 for an F1), newest first.",
                 "produces": [
                     "application/json"
                 ],
@@ -331,26 +446,53 @@
                     "200": {
                         "description": "Agreement history retrieved",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/entity.CommissionAgreement"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/r1": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "F0 sets custom commission percentage for an assigned F1 partner.",
+                ]
+            }
+        },
+        "/agreements/r1": {
+            "post": {
+                "description": "F0 sets custom commission percentage for an assigned F1 partner: 0 to 100, at most 2 decimals. It replaces the current rate from now on; trades closed earlier keep the old one.",
                 "consumes": [
                     "application/json"
                 ],
@@ -360,7 +502,7 @@
                 "tags": [
                     "Agreements"
                 ],
-                "summary": "Set R1 Commission Agreement (F0 -\u003e F1)",
+                "summary": "Set R1 Commission Agreement (F0 -\u003e F1) (member or SUPER_ADMIN)",
                 "parameters": [
                     {
                         "description": "R1 Agreement Payload",
@@ -376,25 +518,50 @@
                     "200": {
                         "description": "R1 agreement set successfully",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.CommissionAgreement"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Bad request, invalid rate, or not an F0 and one of its F1s",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, or an operator",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/r1/{tenantId}/{f0Id}/{f1Id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/r1/{tenantId}/{f0Id}/{f1Id}": {
+            "get": {
+                "description": "Readable by that F0, that F1 and admins of the tenant.",
                 "produces": [
                     "application/json"
                 ],
@@ -429,26 +596,50 @@
                     "200": {
                         "description": "Current R1 agreement",
                         "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.CommissionAgreement"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a party to this agreement, or a tenant outside the admin's scope",
+                        "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "404": {
-                        "description": "Not found",
+                        "description": "No agreement",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/r2": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "F1 sets common commission percentage for all downline F2s.",
+                ]
+            }
+        },
+        "/agreements/r2": {
+            "post": {
+                "description": "F1 sets common commission percentage for all downline F2s: 0 to 100, at most 2 decimals. It replaces the current rate from now on; trades closed earlier keep the old one.",
                 "consumes": [
                     "application/json"
                 ],
@@ -458,7 +649,7 @@
                 "tags": [
                     "Agreements"
                 ],
-                "summary": "Set R2 Commission Agreement (F1 -\u003e F2)",
+                "summary": "Set R2 Commission Agreement (F1 -\u003e F2) (member or SUPER_ADMIN)",
                 "parameters": [
                     {
                         "description": "R2 Agreement Payload",
@@ -472,27 +663,52 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "R2 set successfully",
+                        "description": "R2 agreement set successfully",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.CommissionAgreement"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request, invalid rate, or the user is not an F1",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
-                    "400": {
-                        "description": "Bad request",
+                    "403": {
+                        "description": "Another member's account, or an operator",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/r2/{tenantId}/{f1Id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/r2/{tenantId}/{f1Id}": {
+            "get": {
+                "description": "Readable by that F1, its F0 and admins of the tenant.",
                 "produces": [
                     "application/json"
                 ],
@@ -520,26 +736,330 @@
                     "200": {
                         "description": "Current R2 agreement",
                         "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.CommissionAgreement"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a party to this agreement, or a tenant outside the admin's scope",
+                        "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "404": {
-                        "description": "Not found",
+                        "description": "No agreement",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/balances/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/analytics/overview": {
+            "get": {
+                "description": "Dashboard numbers in the caller's own scope; an admin names the member to view as. A value that cannot be computed is left out. Also served at /api/v1/analytics/overview and /api/v1/analytics/metrics.",
+                "produces": [
+                    "application/json"
                 ],
-                "description": "Retrieves Available, Pending, and Withdrawn balances.",
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Get Overview Analytics",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID to view as; admins only, required for them",
+                        "name": "tenantId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID to view as; admins only, required for them",
+                        "name": "tenantUserId",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Overview analytics retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.OverviewAnalyticsResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "An admin did not send tenantId and tenantUserId",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "User not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/analytics/overview/{tenantId}/{tenantUserId}": {
+            "get": {
+                "description": "Dashboard numbers in that member's scope; a value that cannot be computed is left out. Also served at /api/v1/analytics/overview/{tenantId}/{tenantUserId}.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Get Overview Analytics of a Member",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Overview analytics retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.OverviewAnalyticsResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/auto-withdraw": {
+            "put": {
+                "description": "Replaces the whole setting. threshold is at least 10 USDT and, when enabled, at most the current max_amount. Without user_wallet_id, enabling uses the default payout wallet. Saving also lets a failed attempt run again the same day.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auto Withdraw"
+                ],
+                "summary": "Save Auto-Withdraw Setting (member or SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "description": "Auto-withdraw setting",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.updateAutoWithdrawRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Auto-withdraw config updated",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.AutoWithdrawConfig"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid field or threshold, or the payout wallet is not verified",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, or an operator",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/auto-withdraw/{tenantId}/{tenantUserId}": {
+            "get": {
+                "description": "A member who never saved one gets the default: off, threshold 100 USDT. available is false while the platform has the feature switched off; last_attempt_at and last_error describe the worker's latest attempt.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auto Withdraw"
+                ],
+                "summary": "Get Auto-Withdraw Setting",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Auto-withdraw config retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.AutoWithdrawConfig"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/balances/{tenantId}/{tenantUserId}": {
+            "get": {
+                "description": "Retrieves Available, Pending, Held (commission waiting for the broker's payment) and Withdrawn balances. frozen_reason is returned to admins only.",
                 "produces": [
                     "application/json"
                 ],
@@ -567,16 +1087,45 @@
                     "200": {
                         "description": "Wallet balance retrieved",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.WalletAccount"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/health": {
@@ -611,14 +1160,443 @@
                 }
             }
         },
-        "/payout-wallets": {
+        "/ingest-failures/{id}/ignore": {
             "post": {
+                "description": "Closes a failure of any source without processing it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Ingest Failures"
+                ],
+                "summary": "Ignore Refused Broker Data (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Ingest failure UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Failure ignored",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.IngestFailure"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request or invalid_reason",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "ingest_failure_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "ingest_failure_not_open",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/ingest-failures/{id}/retry": {
+            "post": {
+                "description": "Runs an event the commission engine refused again. Lines refused by broker-svc are retried there. No body, but Content-Type must be application/json.",
+                "consumes": [
+                    "application/json"
                 ],
-                "description": "Registers a new EVM wallet address and sends 15-minute OTP.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Ingest Failures"
+                ],
+                "summary": "Retry Refused Broker Event (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Ingest failure UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Accepted, the failure is RESOLVED",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.IngestFailure"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "ingest_failure_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "ingest_failure_not_open",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "still_refused with the reason, or ingest_failure_source",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/ledger": {
+            "get": {
+                "description": "Every movement of the member's own wallet, newest first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Wallet"
+                ],
+                "summary": "List My Wallet Ledger",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number (1-indexed, default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Items per page (default 20, max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination limit (legacy, default 20, max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination offset (legacy, default 0)",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Ledger retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponsePaginationModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/dto.MemberLedgerRow"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Not a member",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/members/{tenantId}/{tenantUserId}/activate": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Members"
+                ],
+                "summary": "Activate Member (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Member activated",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.TenantUser"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request or invalid_reason",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an admin, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "member_state_unchanged: already active",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/members/{tenantId}/{tenantUserId}/suspend": {
+            "post": {
+                "description": "The member cannot sign in or withdraw but still receives commission.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Members"
+                ],
+                "summary": "Suspend Member (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Member suspended",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.TenantUser"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request or invalid_reason",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an admin, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "member_is_f0 or member_state_unchanged",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/payout-wallets": {
+            "post": {
+                "description": "Registers a new EVM wallet address and sends 15-minute OTP. Registering the same address again sends a new code. otp_code is returned only when APP_ENV is local or development.",
                 "consumes": [
                     "application/json"
                 ],
@@ -628,7 +1606,7 @@
                 "tags": [
                     "Wallet"
                 ],
-                "summary": "Register EVM Payout Wallet (BEP-20)",
+                "summary": "Register EVM Payout Wallet (BEP-20) (member only)",
                 "parameters": [
                     {
                         "description": "Payout Wallet Payload",
@@ -644,11 +1622,31 @@
                     "201": {
                         "description": "Wallet registered, OTP sent",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "otp_code": {
+                                                    "type": "string"
+                                                },
+                                                "wallet": {
+                                                    "$ref": "#/definitions/entity.UserWallet"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Bad request, invalid address, or the email is not verified",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -659,23 +1657,41 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "404": {
+                        "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "address_sanctioned: the address is on a sanctions list",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "429": {
                         "description": "A code was just sent, or the 24-hour limit is reached",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "503": {
+                        "description": "address_screen_unavailable: the sanctions list cannot be read right now",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            }
-        },
-        "/payout-wallets/verify-otp": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Activates a registered payout wallet after OTP verification.",
+                ]
+            }
+        },
+        "/payout-wallets/verify-otp": {
+            "post": {
+                "description": "Activates a registered payout wallet after OTP verification and makes it the default. usable_at is when withdrawals to an address added after the first one open. A code is void after 5 wrong tries.",
                 "consumes": [
                     "application/json"
                 ],
@@ -685,7 +1701,7 @@
                 "tags": [
                     "Wallet"
                 ],
-                "summary": "Verify Payout Wallet OTP",
+                "summary": "Verify Payout Wallet OTP (member only)",
                 "parameters": [
                     {
                         "description": "OTP Verification Payload",
@@ -701,11 +1717,23 @@
                     "200": {
                         "description": "Wallet verified and activated",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.UserWallet"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Bad request, wrong or expired code, or not the member's wallet",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -716,22 +1744,99 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "404": {
+                        "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "429": {
                         "description": "Too many wrong codes in 24 hours",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/payout-wallets/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/payout-wallets/{id}": {
+            "delete": {
+                "description": "Disables the caller's own address and any auto-withdraw that pays to it; the newest other verified address becomes the default.",
+                "produces": [
+                    "application/json"
                 ],
+                "tags": [
+                    "Wallet"
+                ],
+                "summary": "Remove a Payout Wallet (member only)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Payout Wallet UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Payout wallet removed",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.UserWallet"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a member",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "wallet_not_found: not one of the caller's wallets",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "wallet_in_use: a withdrawal to it is still running",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/payout-wallets/{tenantId}/{tenantUserId}": {
+            "get": {
+                "description": "Every address in any status, newest first.",
                 "produces": [
                     "application/json"
                 ],
@@ -759,7 +1864,91 @@
                     "200": {
                         "description": "Payout wallets retrieved",
                         "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/entity.UserWallet"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid UUID",
+                        "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/settlements": {
+            "post": {
+                "description": "Takes every unsettled transaction of the tenant closed up to the end of cutoff_date (UTC).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Create Broker Settlement (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "description": "Settlement",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.CreateSettlementRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Settlement created",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Settlement"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
@@ -767,18 +1956,267 @@
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "cutoff_not_past or nothing_to_settle",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            }
-        },
-        "/trades": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/settlements/{id}": {
+            "delete": {
+                "description": "Only an open settlement without payments; its transactions fall into the next one.",
+                "produces": [
+                    "application/json"
                 ],
-                "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer. rebateUsd is the gross rebate for F0, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Delete Settlement (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Settlement UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Settlement deleted",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "settlement_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "settlement_has_payments or settlement_not_open",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/settlements/{id}/payments": {
+            "post": {
+                "description": "The payment that completes the expected amount releases the held commission in the same transaction.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Record Broker Payment (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Settlement UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Payment",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.SettlementPaymentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Payment recorded",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Settlement"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request, invalid_payment or invalid_note",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "settlement_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "duplicate_reference or settlement_not_open",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "payment_above_outstanding",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/settlements/{id}/release": {
+            "post": {
+                "description": "For a settlement covered without a further payment: clawbacks lowered the expected amount to what was already paid, or credit from earlier settlements covers it. No body, but Content-Type must be application/json.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Release Settlement (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Settlement UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Settlement released",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Settlement"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "settlement_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "settlement_underpaid or settlement_not_open",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/trades": {
+            "get": {
+                "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer; an admin names the member to view as. rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
                 ],
@@ -787,6 +2225,18 @@
                 ],
                 "summary": "List Own Trades (Paginated)",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID to view as; admins only, required for them",
+                        "name": "tenantId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID to view as; admins only, required for them",
+                        "name": "tenantUserId",
+                        "in": "query"
+                    },
                     {
                         "type": "integer",
                         "description": "Page number (1-indexed, default 1)",
@@ -887,18 +2337,36 @@
                                 }
                             ]
                         }
+                    },
+                    "400": {
+                        "description": "Invalid UUID or date, or an admin did not send tenantId and tenantUserId",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "User not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            }
-        },
-        "/trades/clawback": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Recalls commission previously distributed for an aborted/cancelled trade.",
+                ]
+            }
+        },
+        "/trades/clawback": {
+            "post": {
+                "description": "Recalls commission previously distributed for an aborted/cancelled trade, at the rates of that trade. It is taken from the held balance, or from the available balance (which may go negative) once the commission was released. close_time is optional and not stored. Sending the same recall again returns it without deducting twice.",
                 "consumes": [
                     "application/json"
                 ],
@@ -908,7 +2376,7 @@
                 "tags": [
                     "Trades"
                 ],
-                "summary": "Clawback Trade Commission (Admin / Broker)",
+                "summary": "Clawback Trade Commission (SUPER_ADMIN)",
                 "parameters": [
                     {
                         "description": "Clawback Payload",
@@ -924,17 +2392,40 @@
                     "200": {
                         "description": "Clawback processed",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "commissions": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/definitions/entity.CommissionTransaction"
+                                                    }
+                                                },
+                                                "transaction": {
+                                                    "$ref": "#/definitions/entity.Transaction"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Invalid field, original trade not received, another currency, or more than is left on the trade",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "403": {
-                        "description": "Super admin only",
+                        "description": "Super admin access required",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -951,17 +2442,17 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/trades/ingest": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Ingests a closed trade to calculate and distribute multi-tier affiliate rebates.",
+                ]
+            }
+        },
+        "/trades/ingest": {
+            "post": {
+                "description": "Ingests a closed trade to calculate and distribute multi-tier affiliate rebates. The commission stays in the held balance until the broker pays the settlement. Leave tenant_user_id empty for an account without a member: the F0 then keeps 100%. Sending the same trade again returns it without paying twice.",
                 "consumes": [
                     "application/json"
                 ],
@@ -971,7 +2462,7 @@
                 "tags": [
                     "Trades"
                 ],
-                "summary": "Ingest Trade Settlement (Admin / Broker)",
+                "summary": "Ingest Trade Settlement (SUPER_ADMIN)",
                 "parameters": [
                     {
                         "description": "Trade Ingestion Payload",
@@ -987,17 +2478,40 @@
                     "200": {
                         "description": "Trade processed",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "commissions": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/definitions/entity.CommissionTransaction"
+                                                    }
+                                                },
+                                                "transaction": {
+                                                    "$ref": "#/definitions/entity.Transaction"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Invalid field or currency, an account of another tenant or member, or the tenant has no F0",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "403": {
-                        "description": "Super admin only",
+                        "description": "Super admin access required",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1014,16 +2528,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/trades/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/trades/{tenantId}/{tenantUserId}": {
+            "get": {
                 "description": "Returns paginated and optionally filtered trade/clawback history scoped to the viewer. rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
@@ -1147,18 +2661,190 @@
                                 }
                             ]
                         }
+                    },
+                    "400": {
+                        "description": "Invalid UUID or date",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            }
-        },
-        "/tree/f0": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/trades/{tenantId}/{tenantUserId}/{ticket}": {
+            "get": {
+                "description": "The trade as that member sees it. scope tells which fields are set: exchange (F0: commission, splitRates, recipients), branch (F1: branchAmount, traderRate, recipients without the F0) or own (F2: rebate, rebateClawback, balanceAfterClawback). clawback is null when nothing was recalled. Every amount is in USD.",
+                "produces": [
+                    "application/json"
                 ],
-                "description": "Super admin only: makes a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.",
+                "tags": [
+                    "Trades"
+                ],
+                "summary": "Get Trade Detail of a Member",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Broker ticket (external transaction id)",
+                        "name": "ticket",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Trade detail retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.TradeDetailResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, a tenant outside the admin's scope, or a trade outside the member's branch",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Trade or tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/trades/{ticket}": {
+            "get": {
+                "description": "The trade as the caller sees it; an admin names the member to view as. scope tells which fields are set: exchange (F0: commission, splitRates, recipients), branch (F1: branchAmount, traderRate, recipients without the F0) or own (F2: rebate, rebateClawback, balanceAfterClawback). clawback is null when nothing was recalled. Every amount is in USD.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Trades"
+                ],
+                "summary": "Get Trade Detail",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Broker ticket (external transaction id)",
+                        "name": "ticket",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID to view as; admins only, required for them",
+                        "name": "tenantId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID to view as; admins only, required for them",
+                        "name": "tenantUserId",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Trade detail retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.TradeDetailResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "An admin did not send tenantId and tenantUserId",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Trade outside the caller's branch, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Trade or user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/tree/f0": {
+            "post": {
+                "description": "Makes a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1168,7 +2854,7 @@
                 "tags": [
                     "Tree \u0026 Referrals"
                 ],
-                "summary": "Create Master IB (F0)",
+                "summary": "Create Master IB (F0) (SUPER_ADMIN)",
                 "parameters": [
                     {
                         "description": "F0 Creation Payload",
@@ -1184,11 +2870,23 @@
                     "201": {
                         "description": "F0 created",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.TenantUser"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Bad request, the tenant already has an F0, the user is linked in the tree, or the code is taken",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1198,18 +2896,24 @@
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "422": {
+                        "description": "member_suspended",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            }
-        },
-        "/tree/link": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Binds a trader or IB to an upline using a referral code.",
+                ]
+            }
+        },
+        "/tree/link": {
+            "post": {
+                "description": "Binds a trader or IB to an upline using a referral code, once: an F0's code makes them F1 with a code of their own, an F1's code makes them F2. Admins also get parent_tenant_user_id and tree_path.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1219,7 +2923,7 @@
                 "tags": [
                     "Tree \u0026 Referrals"
                 ],
-                "summary": "Link User to Referral Code",
+                "summary": "Link User to Referral Code (member or SUPER_ADMIN)",
                 "parameters": [
                     {
                         "description": "Link Referral Payload",
@@ -1235,25 +2939,49 @@
                     "200": {
                         "description": "Referral linked",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.MemberResponse"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Bad request, unknown code, or the user already has an upline",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, or an operator",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/tree/me": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/tree/me": {
+            "get": {
                 "description": "Returns the caller's own role, referral code and link time in the tenant tree; the upline is never shown. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.",
                 "produces": [
                     "application/json"
@@ -1299,17 +3027,17 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/tree/register-trader": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Registers a trader under a broker tenant.",
+                ]
+            }
+        },
+        "/tree/move-branch": {
+            "post": {
+                "description": "Puts every F2 of one F1 under another. Trades closed before the move keep paying the old F1 at the old rates.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1319,7 +3047,82 @@
                 "tags": [
                     "Tree \u0026 Referrals"
                 ],
-                "summary": "Register Trader in Tenant",
+                "summary": "Move a Branch (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "description": "Branch to move",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.MoveBranchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Branch moved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.MoveBranchResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request or invalid_reason",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_branch: not two different F1s of the tenant",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/tree/register-trader": {
+            "post": {
+                "description": "Returns the membership of external_uuid. A member may only name their own; a super admin also creates a missing one, as an unlinked F2. Admins also get parent_tenant_user_id and tree_path.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Tree \u0026 Referrals"
+                ],
+                "summary": "Register Trader in Tenant (member or SUPER_ADMIN)",
                 "parameters": [
                     {
                         "description": "Register Trader Payload",
@@ -1335,7 +3138,19 @@
                     "200": {
                         "description": "Trader registered",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.MemberResponse"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
@@ -1344,23 +3159,98 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
-                    "404": {
-                        "description": "No membership in this tenant (only a super admin may create one)",
+                    "403": {
+                        "description": "Not the member's own identity, or an operator",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/tree/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/tree/replace-f0": {
+            "post": {
+                "description": "Hands the tree, its R1 deals and, without a new code, the referral code to another member. The old F0 becomes an unlinked F2 and keeps his balance; trades closed before the change still pay him.",
+                "consumes": [
+                    "application/json"
                 ],
-                "description": "Retrieves downline tree hierarchy (transparent downwards, hiding upline).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Tree \u0026 Referrals"
+                ],
+                "summary": "Replace the Master IB (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "description": "New F0",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.ReplaceF0Request"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "New F0",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.TenantUser"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request, invalid_reason, or the user cannot become F0",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "tenant_has_no_f0 or member_suspended",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/tree/{tenantId}/{tenantUserId}": {
+            "get": {
+                "description": "Retrieves downline tree hierarchy (transparent downwards, hiding upline). An F0 gets its F1s and their F2s plus unlinked, the members without an upline; an F1 gets its F2s and no unlinked. Admins also get tree_path on every node.",
                 "produces": [
                     "application/json"
                 ],
@@ -1388,26 +3278,67 @@
                     "200": {
                         "description": "Downline retrieved",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "downlines": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/definitions/dto.MemberResponse"
+                                                    }
+                                                },
+                                                "unlinked": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/definitions/dto.MemberResponse"
+                                                    }
+                                                },
+                                                "viewer": {
+                                                    "$ref": "#/definitions/dto.MemberResponse"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "The viewer is an F2, another member's account, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user not found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Returns paginated withdrawal history for the authenticated user or specified tenant user.",
+                ]
+            }
+        },
+        "/withdrawals": {
+            "get": {
+                "description": "Returns paginated withdrawal history, newest first. Members always get their own. Admins name a member with tenant_id and tenant_user_id, which win over the path; without a member the list is empty. approved_by, reviewed_by and requested_by_admin are returned to admins only.",
                 "produces": [
                     "application/json"
                 ],
@@ -1418,14 +3349,14 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Tenant UUID (Admin or own tenant)",
-                        "name": "tenantId",
+                        "description": "Tenant UUID (admins only, ignored for members)",
+                        "name": "tenant_id",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "Tenant User UUID (Admin or own tenant user)",
-                        "name": "tenantUserId",
+                        "description": "Tenant User UUID (admins only, ignored for members)",
+                        "name": "tenant_user_id",
                         "in": "query"
                     },
                     {
@@ -1457,20 +3388,53 @@
                     "200": {
                         "description": "Withdrawals retrieved",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponsePaginationModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponsePaginationModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/entity.Withdrawal"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user in the path not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/limits": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "max_amount is the lower of the wallet setting and what the payout vault accepts right now; approval_threshold 0 means no manual approval. Users also get auto_approve_remaining, what they can still withdraw before the total of the last 24 hours needs an admin (null when approval is off).",
+                ]
+            }
+        },
+        "/withdrawals/limits": {
+            "get": {
+                "description": "max_amount is the lower of the wallet setting and what the payout vault accepts right now; approval_threshold 0 means no manual approval. Admins also get operator_approval_max. Users also get auto_approve_remaining, what they can still withdraw before the total of the last 24 hours needs an admin (null when approval is off).",
                 "produces": [
                     "application/json"
                 ],
@@ -1480,22 +3444,34 @@
                 "summary": "Get Withdrawal Limits",
                 "responses": {
                     "200": {
-                        "description": "Withdrawal limits retrieved",
+                        "description": "Withdrawal limits retrieved; admins get operator_approval_max instead of auto_approve_remaining",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/http.userWithdrawalLimits"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/request": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee 0.2 USDT). When the user's total of the last 24 hours exceeds the approval threshold it waits in PENDING_APPROVAL.",
+                ]
+            }
+        },
+        "/withdrawals/request": {
+            "post": {
+                "description": "Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee 0.2 USDT). When the user's total of the last 24 hours exceeds the approval threshold it waits in PENDING_APPROVAL. Sending the same idempotency_key again returns the first withdrawal. approved_by, reviewed_by and requested_by_admin are returned to admins only.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1505,7 +3481,7 @@
                 "tags": [
                     "Withdrawals"
                 ],
-                "summary": "Request USDT Withdrawal (BEP-20)",
+                "summary": "Request USDT Withdrawal (BEP-20) (member or SUPER_ADMIN)",
                 "parameters": [
                     {
                         "description": "Withdrawal Request Payload",
@@ -1521,11 +3497,23 @@
                     "201": {
                         "description": "Withdrawal requested",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Withdrawal"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Bad request, insufficient balance, payout wallet not verified, or idempotency key used by another request",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1536,23 +3524,32 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "404": {
+                        "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "422": {
-                        "description": "Above the maximum, wallet frozen, member suspended, negative balance or withdrawals disabled",
+                        "description": "above_max_amount, wallet_frozen, member_suspended, negative_balance, withdrawals_disabled, kyc_required or payout_wallet_cooling_down",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{id}/approve": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/withdrawals/{id}/approve": {
+            "post": {
+                "description": "PENDING_APPROVAL to PENDING; only now is it handed to payout. An operator may approve up to operator_approval_max. No body, but Content-Type must be application/json.",
+                "consumes": [
+                    "application/json"
                 ],
-                "description": "PENDING_APPROVAL to PENDING; only now is it handed to payout.",
                 "produces": [
                     "application/json"
                 ],
@@ -1573,23 +3570,41 @@
                     "200": {
                         "description": "Withdrawal approved",
                         "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Withdrawal"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id",
+                        "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "403": {
-                        "description": "Tenant outside the admin's scope, or this admin created the withdrawal or its auto-withdraw setting",
+                        "description": "Tenant outside the admin's scope, own_withdrawal (this admin created the withdrawal or its auto-withdraw setting) or above_operator_limit",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "404": {
-                        "description": "Withdrawal not found",
+                        "description": "withdrawal_not_found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "409": {
-                        "description": "Not waiting for approval",
+                        "description": "withdrawal_state_changed: not waiting for approval",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1601,21 +3616,92 @@
                         }
                     },
                     "422": {
-                        "description": "Above the maximum, wallet frozen, negative balance or withdrawals disabled",
+                        "description": "above_max_amount, wallet_frozen, member_suspended, negative_balance, withdrawals_disabled, kyc_required or payout_wallet_cooling_down",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{id}/confirm": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/withdrawals/{id}/cancel": {
+            "post": {
+                "description": "The member takes back a withdrawal still in PENDING_APPROVAL; it becomes FAILED with failure_reason canceled_by_member and a full refund.",
+                "produces": [
+                    "application/json"
                 ],
+                "tags": [
+                    "Withdrawals"
+                ],
+                "summary": "Cancel My Withdrawal (member only)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Withdrawal UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Withdrawal canceled and refunded",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Withdrawal"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a member",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "withdrawal_not_found: not the member's withdrawal",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "withdrawal_state_changed: no longer waiting for approval",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/withdrawals/{id}/confirm": {
+            "post": {
+                "description": "Closes a NEEDS_REVIEW withdrawal as CONFIRMED once the chain shows that tx_hash paid it; the block read from the chain replaces block_number. override_chain_check (super admin only) skips a refusal that allows it. Repeating it on a CONFIRMED withdrawal changes nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1648,7 +3734,19 @@
                     "200": {
                         "description": "Withdrawal confirmed",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Withdrawal"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
@@ -1658,13 +3756,19 @@
                         }
                     },
                     "403": {
-                        "description": "Tenant outside the admin's scope, or override without super admin",
+                        "description": "Tenant outside the admin's scope, or override_needs_super_admin",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "withdrawal_not_found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "409": {
-                        "description": "Not in review, or the transaction did not pay this withdrawal",
+                        "description": "Not in review (withdrawal_state_changed), or the transaction did not pay this withdrawal",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1681,16 +3785,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{id}/fail": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/{id}/fail": {
+            "post": {
                 "description": "Refunds a NEEDS_REVIEW withdrawal once the chain shows its transfer can never land. override_chain_check (super admin only) skips the check, but never after a transfer that succeeded.",
                 "consumes": [
                     "application/json"
@@ -1724,23 +3828,41 @@
                     "200": {
                         "description": "Withdrawal failed and refunded",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Withdrawal"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Bad request or invalid_reason",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "403": {
-                        "description": "Tenant outside the admin's scope, or override without super admin",
+                        "description": "Tenant outside the admin's scope, or override_needs_super_admin",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "withdrawal_not_found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "409": {
-                        "description": "Not in review, or the transfer succeeded or can still land",
+                        "description": "Not in review (withdrawal_state_changed), or the transfer succeeded or can still land",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1757,16 +3879,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{id}/reject": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/{id}/reject": {
+            "post": {
                 "description": "PENDING_APPROVAL to FAILED with a full refund.",
                 "consumes": [
                     "application/json"
@@ -1800,11 +3922,23 @@
                     "200": {
                         "description": "Withdrawal rejected and refunded",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Withdrawal"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Reason missing or too long",
+                        "description": "Bad request, or invalid_reason: reason missing or too long",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1816,13 +3950,13 @@
                         }
                     },
                     "404": {
-                        "description": "Withdrawal not found",
+                        "description": "withdrawal_not_found",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
                     "409": {
-                        "description": "Not waiting for approval",
+                        "description": "withdrawal_state_changed: not waiting for approval",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1833,11 +3967,167 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/withdrawals/{tenantId}/{tenantUserId}": {
+            "get": {
+                "description": "Returns paginated withdrawal history, newest first. Members always get their own. Admins name a member with tenant_id and tenant_user_id, which win over the path; without a member the list is empty. approved_by, reviewed_by and requested_by_admin are returned to admins only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Withdrawals"
+                ],
+                "summary": "List User Withdrawals",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID (admins only, ignored for members)",
+                        "name": "tenant_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID (admins only, ignored for members)",
+                        "name": "tenant_user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (1-indexed, default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Items per page (default 20, max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination limit (default 20, max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagination offset (default 0)",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Withdrawals retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponsePaginationModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/entity.Withdrawal"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Another member's account, or a tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant user in the path not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         }
     },
     "definitions": {
+        "dto.ActionItemDTO": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "asset": {
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "confirmations": {
+                    "type": "integer"
+                },
+                "count": {
+                    "type": "integer"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "keepPct": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "linkedThisMonth": {
+                    "type": "integer"
+                },
+                "requiredConfirmations": {
+                    "type": "integer"
+                },
+                "ticket": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.AdjustWalletRequest": {
             "type": "object",
             "properties": {
@@ -1883,6 +4173,10 @@
                     "type": "string",
                     "example": "TX-123456"
                 },
+                "reason": {
+                    "type": "string",
+                    "example": "SCALPING"
+                },
                 "recall_amount": {
                     "type": "string",
                     "example": "15.000000"
@@ -1890,6 +4184,88 @@
                 "tenant_id": {
                     "type": "string",
                     "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+                }
+            }
+        },
+        "dto.CommissionPointDTO": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "type": "string"
+                },
+                "isToday": {
+                    "type": "boolean"
+                },
+                "previousDate": {
+                    "type": "string"
+                },
+                "previousValue": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string"
+                },
+                "weekday": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.CommissionSplitDTO": {
+            "type": "object",
+            "properties": {
+                "currency": {
+                    "type": "string"
+                },
+                "f1": {
+                    "$ref": "#/definitions/dto.SplitPartDTO"
+                },
+                "f2": {
+                    "$ref": "#/definitions/dto.SplitPartDTO"
+                },
+                "r2Rate": {
+                    "description": "omitted without a deal",
+                    "type": "string"
+                },
+                "sampleTicket": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "string"
+                },
+                "traders": {
+                    "$ref": "#/definitions/dto.SplitPartDTO"
+                },
+                "you": {
+                    "$ref": "#/definitions/dto.SplitPartDTO"
+                }
+            }
+        },
+        "dto.CommissionSummaryDTO": {
+            "type": "object",
+            "properties": {
+                "avgPerDay": {
+                    "type": "string"
+                },
+                "changePct": {
+                    "type": "string"
+                },
+                "chartMax": {
+                    "type": "string"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.CommissionPointDTO"
+                    }
+                },
+                "today": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "string"
                 }
             }
         },
@@ -1931,6 +4307,43 @@
                 }
             }
         },
+        "dto.CreateSettlementRequest": {
+            "type": "object",
+            "properties": {
+                "cutoff_date": {
+                    "type": "string",
+                    "example": "2026-10-31"
+                },
+                "note": {
+                    "type": "string",
+                    "example": "October"
+                },
+                "tenant_id": {
+                    "type": "string",
+                    "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+                }
+            }
+        },
+        "dto.ExchangeMetricItem": {
+            "type": "object",
+            "properties": {
+                "exchange": {
+                    "type": "string"
+                },
+                "fill": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string"
+                },
+                "volume": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.FailWithdrawalRequest": {
             "type": "object",
             "properties": {
@@ -1956,8 +4369,8 @@
                     "example": "TX-123456"
                 },
                 "lots": {
-                    "type": "number",
-                    "example": 1.5
+                    "type": "string",
+                    "example": "1.50"
                 },
                 "rebate_amount": {
                     "type": "string",
@@ -2002,6 +4415,237 @@
                 }
             }
         },
+        "dto.MemberLedgerRow": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "always positive",
+                    "type": "string"
+                },
+                "available_after": {
+                    "type": "string"
+                },
+                "available_before": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "held_after": {
+                    "type": "string"
+                },
+                "held_before": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "pending_after": {
+                    "type": "string"
+                },
+                "pending_before": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "ref": {
+                    "type": "string"
+                },
+                "reference_type": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.MemberResponse": {
+            "type": "object",
+            "properties": {
+                "account_number": {
+                    "type": "string"
+                },
+                "branch_rebate": {
+                    "description": "BranchRebate and ViewerCommission are set only on nodes shown to their F0.",
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "external_user_uuid": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "linked_at": {
+                    "type": "string"
+                },
+                "parent_tenant_user_id": {
+                    "type": "string"
+                },
+                "rebate_rate": {
+                    "type": "string"
+                },
+                "referral_code": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "total_commission": {
+                    "type": "string"
+                },
+                "total_lots": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_email": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                },
+                "user_name": {
+                    "type": "string"
+                },
+                "viewer_commission": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.MoveBranchRequest": {
+            "type": "object",
+            "properties": {
+                "from_f1_id": {
+                    "type": "string",
+                    "example": "c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2"
+                },
+                "reason": {
+                    "type": "string",
+                    "example": "F1 stopped working with us"
+                },
+                "tenant_id": {
+                    "type": "string",
+                    "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+                },
+                "to_f1_id": {
+                    "type": "string",
+                    "example": "d3e4f5a1-b2c3-d4e5-f6a7-b8c9d0e1f2a3"
+                }
+            }
+        },
+        "dto.MoveBranchResponse": {
+            "type": "object",
+            "properties": {
+                "moved": {
+                    "type": "integer",
+                    "example": 12
+                }
+            }
+        },
+        "dto.NetworkReportDTO": {
+            "type": "object",
+            "properties": {
+                "activeTraders": {
+                    "type": "integer"
+                },
+                "clawbackAmount": {
+                    "description": "ClawbackAmount is the gross rebate the broker recalled in the period, whenever the trade closed; never negative.",
+                    "type": "string"
+                },
+                "traders": {
+                    "description": "Traders counts active F2s, linked or not; ActiveTraders are those with a trade closed in the period.",
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.OverviewAnalyticsResponse": {
+            "type": "object",
+            "properties": {
+                "actions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ActionItemDTO"
+                    }
+                },
+                "commission": {
+                    "$ref": "#/definitions/dto.CommissionSummaryDTO"
+                },
+                "metrics": {
+                    "$ref": "#/definitions/dto.OverviewMetricsDTO"
+                },
+                "network": {
+                    "$ref": "#/definitions/dto.NetworkReportDTO"
+                },
+                "profitByExchange": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ExchangeMetricItem"
+                    }
+                },
+                "split": {
+                    "$ref": "#/definitions/dto.CommissionSplitDTO"
+                },
+                "topAgents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.TopAgentDTO"
+                    }
+                },
+                "topTraders": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.TopTraderDTO"
+                    }
+                },
+                "volumeByExchange": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ExchangeMetricItem"
+                    }
+                }
+            }
+        },
+        "dto.OverviewMetricsDTO": {
+            "type": "object",
+            "properties": {
+                "accumulatedCommissionF0": {
+                    "type": "string"
+                },
+                "actualProfit": {
+                    "type": "string"
+                },
+                "actualProfitChangePercent": {
+                    "type": "string"
+                },
+                "availableBalance": {
+                    "type": "string"
+                },
+                "f1MembersCount": {
+                    "type": "integer"
+                },
+                "f2MembersCount": {
+                    "type": "integer"
+                },
+                "totalVolume": {
+                    "description": "TotalVolume and ActualProfit (commission earned minus clawbacks, held money included) cover the last 30 days; the\nchange percentages compare them with the 30 days before and are omitted without a base.",
+                    "type": "string"
+                },
+                "totalVolumeChangePercent": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.RegisterPayoutWalletRequest": {
             "type": "object",
             "properties": {
@@ -2033,6 +4677,31 @@
                 "user_id": {
                     "type": "integer",
                     "example": 1002
+                }
+            }
+        },
+        "dto.ReplaceF0Request": {
+            "type": "object",
+            "properties": {
+                "external_uuid": {
+                    "type": "string",
+                    "example": "f0-lan"
+                },
+                "new_user_id": {
+                    "type": "integer",
+                    "example": 1002
+                },
+                "reason": {
+                    "type": "string",
+                    "example": "Contract with the old master IB ended"
+                },
+                "referral_code": {
+                    "type": "string",
+                    "example": "LAN888"
+                },
+                "tenant_id": {
+                    "type": "string",
+                    "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
                 }
             }
         },
@@ -2103,6 +4772,196 @@
                 }
             }
         },
+        "dto.SettlementPaymentRequest": {
+            "type": "object",
+            "properties": {
+                "amount_usd": {
+                    "type": "string",
+                    "example": "12500.50"
+                },
+                "note": {
+                    "type": "string",
+                    "example": "First half"
+                },
+                "paid_at": {
+                    "type": "string",
+                    "example": "2026-11-03T08:00:00Z"
+                },
+                "reference": {
+                    "type": "string",
+                    "example": "FT26300123456"
+                }
+            }
+        },
+        "dto.SplitPartDTO": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "count": {
+                    "type": "integer"
+                },
+                "pct": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SplitRatesDTO": {
+            "type": "object",
+            "properties": {
+                "r1": {
+                    "type": "string"
+                },
+                "r2": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.TopAgentDTO": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "initials": {
+                    "type": "string"
+                },
+                "keepAmount": {
+                    "type": "string"
+                },
+                "lots": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "r1Rate": {
+                    "description": "omitted without a deal",
+                    "type": "string"
+                },
+                "tone": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.TopTraderDTO": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "initials": {
+                    "type": "string"
+                },
+                "isNew": {
+                    "type": "boolean"
+                },
+                "keepAmount": {
+                    "type": "string"
+                },
+                "lots": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tone": {
+                    "type": "integer"
+                },
+                "traderAmount": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.TradeClawbackDTO": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "at": {
+                    "type": "string"
+                },
+                "ratePercent": {
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "broker's code, \"\" for a recall from before it was stored",
+                    "type": "string"
+                },
+                "reference": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.TradeDetailResponse": {
+            "type": "object",
+            "properties": {
+                "balanceAfterClawback": {
+                    "type": "string"
+                },
+                "branchAmount": {
+                    "type": "string"
+                },
+                "broker": {
+                    "type": "string"
+                },
+                "clawback": {
+                    "$ref": "#/definitions/dto.TradeClawbackDTO"
+                },
+                "closedAt": {
+                    "type": "string"
+                },
+                "commission": {
+                    "type": "string"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "mt5Account": {
+                    "type": "string"
+                },
+                "rebate": {
+                    "type": "string"
+                },
+                "rebateClawback": {
+                    "type": "string"
+                },
+                "recipients": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.TradeRecipientDTO"
+                    }
+                },
+                "scope": {
+                    "description": "\"exchange\", \"branch\", \"own\"",
+                    "type": "string"
+                },
+                "splitRates": {
+                    "$ref": "#/definitions/dto.SplitRatesDTO"
+                },
+                "statementAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "\"settled\", \"partialClawback\", \"fullClawback\"",
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "ticket": {
+                    "type": "string"
+                },
+                "traderRate": {
+                    "type": "string"
+                },
+                "volume": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.TradeListItem": {
             "type": "object",
             "properties": {
@@ -2110,10 +4969,10 @@
                     "type": "string"
                 },
                 "lots": {
-                    "type": "number"
+                    "type": "string"
                 },
                 "rebateUsd": {
-                    "type": "number"
+                    "type": "string"
                 },
                 "status": {
                     "type": "string"
@@ -2131,6 +4990,42 @@
                     "type": "string"
                 },
                 "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.TradeRecipientDTO": {
+            "type": "object",
+            "properties": {
+                "avatarTone": {
+                    "type": "integer"
+                },
+                "clawback": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "initials": {
+                    "type": "string"
+                },
+                "level": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "original": {
+                    "type": "string"
+                },
+                "role": {
+                    "description": "\"self\", \"agent\", \"trader\"",
+                    "type": "string"
+                },
+                "sharePercent": {
+                    "type": "string"
+                },
+                "shortName": {
                     "type": "string"
                 }
             }
@@ -2196,6 +5091,689 @@
                 "status": {
                     "type": "string",
                     "example": "ready"
+                }
+            }
+        },
+        "entity.AutoWithdrawConfig": {
+            "type": "object",
+            "properties": {
+                "available": {
+                    "description": "false while the platform has the feature switched off",
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "last_attempt_at": {
+                    "description": "LastAttemptAt and LastError describe the worker's latest attempt; LastError is empty after a success.",
+                    "type": "string"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
+                },
+                "threshold": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_wallet_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.CommissionAgreement": {
+            "type": "object",
+            "properties": {
+                "child_tenant_user_id": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
+                    "type": "string"
+                },
+                "effective_from": {
+                    "type": "string"
+                },
+                "effective_to": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "parent_tenant_user_id": {
+                    "type": "string"
+                },
+                "rate": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.CommissionTransaction": {
+            "type": "object",
+            "properties": {
+                "base_amount": {
+                    "description": "P",
+                    "type": "string"
+                },
+                "beneficiary_tenant_user_id": {
+                    "type": "string"
+                },
+                "commission_amount": {
+                    "description": "negative for clawback",
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "held": {
+                    "description": "still in held_balance, waiting for the broker's payment",
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "r1_agreement_id": {
+                    "type": "string"
+                },
+                "r1_used": {
+                    "type": "string"
+                },
+                "r2_agreement_id": {
+                    "type": "string"
+                },
+                "r2_used": {
+                    "type": "string"
+                },
+                "reversal_of_id": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "transaction_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.IngestFailure": {
+            "type": "object",
+            "properties": {
+                "attempts": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "ref": {
+                    "type": "string"
+                },
+                "resolved_note": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "statement_date": {
+                    "description": "YYYY-MM-DD",
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenant_code": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.LedgerEntry": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "always positive",
+                    "type": "string"
+                },
+                "available_after": {
+                    "type": "string"
+                },
+                "available_before": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "held_after": {
+                    "type": "string"
+                },
+                "held_before": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "pending_after": {
+                    "type": "string"
+                },
+                "pending_before": {
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "clawback reason code, adjustment reason, or \"\"",
+                    "type": "string"
+                },
+                "ref": {
+                    "description": "ticket of the trade, withdrawal id, or \"\"",
+                    "type": "string"
+                },
+                "reference_id": {
+                    "type": "string"
+                },
+                "reference_type": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "wallet_account_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.Settlement": {
+            "type": "object",
+            "properties": {
+                "carried_usd": {
+                    "description": "credit from earlier settlements the broker overpaid",
+                    "type": "string"
+                },
+                "clawback_count": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "cutoff": {
+                    "type": "string"
+                },
+                "expected_usd": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "outstanding_usd": {
+                    "type": "string"
+                },
+                "paid_usd": {
+                    "type": "string"
+                },
+                "payments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/entity.SettlementPayment"
+                    }
+                },
+                "released_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenant_code": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "trade_count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "entity.SettlementPayment": {
+            "type": "object",
+            "properties": {
+                "amount_usd": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "paid_at": {
+                    "type": "string"
+                },
+                "reference": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.TenantUser": {
+            "type": "object",
+            "properties": {
+                "account_number": {
+                    "type": "string"
+                },
+                "branch_rebate": {
+                    "description": "BranchRebate and ViewerCommission are set only on nodes shown to their F0.",
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "external_user_uuid": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "linked_at": {
+                    "type": "string"
+                },
+                "parent_tenant_user_id": {
+                    "type": "string"
+                },
+                "rebate_rate": {
+                    "type": "string"
+                },
+                "referral_code": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "total_commission": {
+                    "type": "string"
+                },
+                "total_lots": {
+                    "type": "string"
+                },
+                "tree_path": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_email": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                },
+                "user_name": {
+                    "description": "Enriched display fields",
+                    "type": "string"
+                },
+                "viewer_commission": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.Transaction": {
+            "type": "object",
+            "properties": {
+                "clawback_reason": {
+                    "type": "string"
+                },
+                "close_time": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "external_transaction_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "lots": {
+                    "type": "string"
+                },
+                "open_time": {
+                    "type": "string"
+                },
+                "original_transaction_id": {
+                    "type": "string"
+                },
+                "rebate_amount": {
+                    "type": "string"
+                },
+                "rebate_currency": {
+                    "type": "string"
+                },
+                "rebate_usd": {
+                    "description": "P",
+                    "type": "string"
+                },
+                "received_at": {
+                    "type": "string"
+                },
+                "settlement_id": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "description": "TenantUserID is the trader; nil when the trading account has no Zentrix\nmember yet (the tenant's F0 then keeps 100%).",
+                    "type": "string"
+                },
+                "trading_account_id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.UserWallet": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "is_default": {
+                    "type": "boolean"
+                },
+                "network": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "usable_at": {
+                    "description": "UsableAt is when withdrawals to a newly added address open; nil means as soon as it is ACTIVE.",
+                    "type": "string"
+                },
+                "verified_at": {
+                    "type": "string"
+                },
+                "wallet_address": {
+                    "description": "lowercase 0x...",
+                    "type": "string"
+                }
+            }
+        },
+        "entity.WalletAccount": {
+            "type": "object",
+            "properties": {
+                "available_balance": {
+                    "description": "CAN BE NEGATIVE after clawback",
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "frozen_reason": {
+                    "description": "admins only, handlers clear it for users",
+                    "type": "string"
+                },
+                "held_balance": {
+                    "description": "commission waiting for the broker's payment",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "pending_balance": {
+                    "description": "locked in pending withdrawal",
+                    "type": "string"
+                },
+                "row_version": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
+                },
+                "total_withdrawn": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.WalletAdjustment": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "idempotency_key": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
+                },
+                "wallet_account_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.Withdrawal": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "min 10",
+                    "type": "string"
+                },
+                "approved_at": {
+                    "type": "string"
+                },
+                "approved_by": {
+                    "type": "string"
+                },
+                "broadcast_at": {
+                    "type": "string"
+                },
+                "completed_at": {
+                    "type": "string"
+                },
+                "confirmed_block": {
+                    "description": "requires 15 blocks",
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "failure_reason": {
+                    "type": "string"
+                },
+                "fee": {
+                    "description": "0.2 USDT",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "idempotency_key": {
+                    "type": "string"
+                },
+                "network": {
+                    "type": "string"
+                },
+                "receive_amount": {
+                    "description": "amount - fee",
+                    "type": "string"
+                },
+                "requested_at": {
+                    "type": "string"
+                },
+                "requested_by_admin": {
+                    "description": "RequestedByAdmin created it in the member's place, or last changed the auto-withdraw setting behind it.",
+                    "type": "string"
+                },
+                "reviewed_by": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "MANUAL or AUTO",
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
+                },
+                "tx_hash": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_wallet_id": {
+                    "type": "string"
+                },
+                "wallet_account_id": {
+                    "type": "string"
+                },
+                "wallet_address": {
+                    "description": "snapshot at requested time",
+                    "type": "string"
+                }
+            }
+        },
+        "http.updateAutoWithdrawRequest": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
+                },
+                "threshold": {
+                    "type": "string",
+                    "example": "100.000000"
+                },
+                "user_wallet_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "http.userWithdrawalLimits": {
+            "type": "object",
+            "properties": {
+                "approval_threshold": {
+                    "description": "0 = no manual approval",
+                    "type": "string"
+                },
+                "auto_approve_remaining": {
+                    "type": "string"
+                },
+                "fee": {
+                    "type": "string"
+                },
+                "max_amount": {
+                    "type": "string"
+                },
+                "min_amount": {
+                    "type": "string"
                 }
             }
         },
@@ -2293,5 +5871,55 @@
             "name": "Authorization",
             "in": "header"
         }
-    }
+    },
+    "tags": [
+        {
+            "description": "Nhận lệnh đã đóng từ sàn, chia hoa hồng R1/R2, thu hồi hoa hồng và tra cứu lệnh.\u003cbr\u003e![Luồng chia và thu hồi hoa hồng](flows/trades.svg)",
+            "name": "Trades"
+        },
+        {
+            "description": "Kỳ đối soát: ghi nhận tiền sàn trả và chuyển hoa hồng từ chờ đối soát sang khả dụng.\u003cbr\u003e![Luồng đối soát với sàn](flows/settlements.svg)",
+            "name": "Settlements"
+        },
+        {
+            "description": "Rút USDT mạng BEP-20: tạo lệnh, duyệt, chi trả trên chain và xử lý lệnh cần kiểm tra.\u003cbr\u003e![Luồng rút tiền](flows/withdrawals.svg)",
+            "name": "Withdrawals"
+        },
+        {
+            "description": "Cài đặt rút tự động khi số dư khả dụng đạt ngưỡng.\u003cbr\u003e![Luồng rút tự động](flows/auto-withdraw.svg)",
+            "name": "Auto Withdraw"
+        },
+        {
+            "description": "Số dư, sổ cái của thành viên và ví nhận tiền được xác nhận bằng OTP.\u003cbr\u003e![Luồng đăng ký ví nhận tiền](flows/wallet.svg)",
+            "name": "Wallet"
+        },
+        {
+            "description": "Admin khóa, mở khóa, điều chỉnh số dư và xem sổ cái của ví.\u003cbr\u003e![Luồng khóa và điều chỉnh ví](flows/wallet-admin.svg)",
+            "name": "Wallet Admin"
+        },
+        {
+            "description": "Cây F0, F1, F2: tạo F0, nhập mã giới thiệu, chuyển nhánh và thay F0.\u003cbr\u003e![Luồng xây cây giới thiệu](flows/tree-referrals.svg)",
+            "name": "Tree \u0026 Referrals"
+        },
+        {
+            "description": "Tỷ lệ hoa hồng R1 (F0 trả F1) và R2 (F1 trả F2), có lịch sử theo thời gian hiệu lực.\u003cbr\u003e![Luồng đặt tỷ lệ hoa hồng](flows/agreements.svg)",
+            "name": "Agreements"
+        },
+        {
+            "description": "Admin tạm khóa và mở khóa thành viên.\u003cbr\u003e![Luồng khóa và mở khóa thành viên](flows/members.svg)",
+            "name": "Members"
+        },
+        {
+            "description": "Chạy lại hoặc bỏ qua dữ liệu sàn bị từ chối.\u003cbr\u003e![Luồng xử lý dữ liệu bị từ chối](flows/ingest-failures.svg)",
+            "name": "Ingest Failures"
+        },
+        {
+            "description": "Số liệu tổng quan về khối lượng, hoa hồng và tuyến dưới.",
+            "name": "Analytics"
+        },
+        {
+            "description": "Kiểm tra tình trạng dịch vụ.",
+            "name": "System"
+        }
+    ]
 }

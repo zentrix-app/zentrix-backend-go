@@ -137,11 +137,11 @@ func (s *authService) Logout(ctx context.Context, req *dto.LogoutRequest) error 
 		return ErrUnauthorized
 	}
 	if err := s.getTokenStore().Revoke(ctx, claims.ID, revocationTTL(claims.ExpiresAt)); err != nil {
-		s.logger.Error("logout: revoke refresh token failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("logout: revoke refresh token failed", logger.Error(err))
 		return ErrInternal
 	}
 	if err := s.revokeSession(ctx, claims); err != nil {
-		s.logger.Error("logout: revoke session failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("logout: revoke session failed", logger.Error(err))
 		return ErrInternal
 	}
 	return nil
@@ -163,7 +163,7 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 	if err := s.reserveAttempt(ctx, key); err != nil {
 		var throttled *ThrottledError
 		if errors.As(err, &throttled) {
-			s.logger.Warn("admin login throttled due to repeated failures", logger.String("email", req.Email))
+			s.logger.WithContext(ctx).Warn("admin login throttled due to repeated failures", logger.String("email", req.Email))
 			s.incLogin("admin", "throttled")
 			return nil, err
 		}
@@ -179,7 +179,7 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 			return nil, ErrInvalidCredentials
 		}
 		s.releaseAttempt(ctx, key)
-		s.logger.Error("find admin by email failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("find admin by email failed", logger.Error(err))
 		s.incLogin("admin", "error")
 		return nil, ErrDBError
 	}
@@ -203,20 +203,20 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 	s.clearAttempts(ctx, key)
 
 	if err := waitPastSessionCutoff(ctx, admin.SessionsRevokedAt); err != nil {
-		s.logger.Error("admin login could not get past the session cut-off", logger.Error(err))
+		s.logger.WithContext(ctx).Error("admin login could not get past the session cut-off", logger.Error(err))
 		s.incLogin("admin", "error")
 		return nil, ErrInternal
 	}
 
 	accessToken, err := s.jwtManager.GenerateAdminAccessToken(admin.ID.String(), admin.Role)
 	if err != nil {
-		s.logger.Error("generate admin access token failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("generate admin access token failed", logger.Error(err))
 		s.incLogin("admin", "error")
 		return nil, ErrInternal
 	}
 	refreshToken, err := s.jwtManager.GenerateAdminRefreshToken(admin.ID.String(), admin.Role)
 	if err != nil {
-		s.logger.Error("generate admin refresh token failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("generate admin refresh token failed", logger.Error(err))
 		s.incLogin("admin", "error")
 		return nil, ErrInternal
 	}
@@ -227,7 +227,7 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 			s.incLogin("admin", "failed")
 			return nil, ErrInvalidCredentials
 		}
-		s.logger.Error("record admin login failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("record admin login failed", logger.Error(err))
 		s.incLogin("admin", "error")
 		return nil, ErrDBError
 	}
@@ -253,7 +253,7 @@ func (s *authService) GetProfile(ctx context.Context, userID uint, tenantUserID 
 		if errors.Is(err, repository.ErrUserNotFound) {
 			return nil, ErrUserNotFound
 		}
-		s.logger.Error("find user by id failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("find user by id failed", logger.Error(err))
 		return nil, ErrDBError
 	}
 

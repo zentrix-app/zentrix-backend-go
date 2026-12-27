@@ -17,7 +17,7 @@ const docTemplateauth = `{
     "paths": {
         "/.well-known/jwks.json": {
             "get": {
-                "description": "Public RSA key that verifies auth-svc RS256 tokens.",
+                "description": "Public RSA key that verifies auth-svc RS256 tokens. Served at /.well-known/jwks.json, without the /api/v1 prefix.",
                 "produces": [
                     "application/json"
                 ],
@@ -38,11 +38,6 @@ const docTemplateauth = `{
         },
         "/auth/admin/admins": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "produces": [
                     "application/json"
                 ],
@@ -71,16 +66,28 @@ const docTemplateauth = `{
                                 }
                             ]
                         }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "temporary_password and totp_uri are returned only once.",
+                ]
+            },
+            "post": {
+                "description": "A TENANT account (a broker's own read-only login) needs all_tenants false and at least one tenant. temporary_password and totp_uri are returned only once.",
                 "consumes": [
                     "application/json"
                 ],
@@ -121,22 +128,52 @@ const docTemplateauth = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "409": {
-                        "description": "Conflict",
+                        "description": "Email already used by an admin",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid tenant scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "503": {
+                        "description": "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auth/admin/admins/{id}": {
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/admins/{id}": {
+            "patch": {
                 "description": "Only the fields present change. Disabling ends the admin's sessions.",
                 "consumes": [
                     "application/json"
@@ -185,28 +222,46 @@ const docTemplateauth = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "422": {
-                        "description": "Unprocessable Entity",
+                        "description": "Invalid tenant scope, or demoting or disabling yourself",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auth/admin/admins/{id}/reset-credentials": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/admins/{id}/reset-credentials": {
+            "post": {
                 "description": "Returned only once; every session of that admin ends.",
                 "produces": [
                     "application/json"
@@ -243,18 +298,53 @@ const docTemplateauth = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "422": {
                         "description": "Own account",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "503": {
+                        "description": "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/auth/admin/login": {
             "post": {
-                "description": "Authenticates system administrators and operators with email, password and a TOTP code (totp_code).",
+                "description": "Authenticates admins with email, password and a TOTP code (totp_code). A TOTP code works only once. Five failed attempts lock the email for 15 minutes.",
                 "consumes": [
                     "application/json"
                 ],
@@ -280,7 +370,19 @@ const docTemplateauth = `{
                     "200": {
                         "description": "Admin login success",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.AdminLoginResponse"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
@@ -290,7 +392,13 @@ const docTemplateauth = `{
                         }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "Wrong email, password or TOTP code",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Account locked",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -306,11 +414,6 @@ const docTemplateauth = `{
         },
         "/auth/admin/me": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "produces": [
                     "application/json"
                 ],
@@ -336,17 +439,29 @@ const docTemplateauth = `{
                                 }
                             ]
                         }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an admin token",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            }
-        },
-        "/auth/admin/me/password": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/me/password": {
+            "post": {
                 "description": "Needs the current password and an unused TOTP code (401 when wrong). Every session of the caller ends, so log in again.",
                 "consumes": [
                     "application/json"
@@ -376,14 +491,26 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "403": {
+                        "description": "Not an admin token",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "422": {
-                        "description": "Unprocessable Entity",
+                        "description": "New password is too short, too long or unchanged",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -394,16 +521,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auth/admin/tenants": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/tenants": {
+            "post": {
                 "description": "The tenant starts SUSPENDED.",
                 "consumes": [
                     "application/json"
@@ -445,8 +572,26 @@ const docTemplateauth = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "409": {
-                        "description": "Conflict",
+                        "description": "Code already exists",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -456,17 +601,23 @@ const docTemplateauth = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "503": {
+                        "description": "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            }
-        },
-        "/auth/admin/tenants/{id}": {
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/tenants/{id}": {
+            "patch": {
                 "description": "Only the fields present change. ACTIVE needs sso_issuer and sso_client_id. A new sso_issuer needs sso_client_secret when one is stored.",
                 "consumes": [
                     "application/json"
@@ -515,6 +666,24 @@ const docTemplateauth = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {
@@ -532,17 +701,24 @@ const docTemplateauth = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "503": {
+                        "description": "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            }
-        },
-        "/auth/admin/tenants/{id}/connection": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/tenants/{id}/connection": {
+            "get": {
+                "description": "Secrets are never returned. Only a SUPER_ADMIN sees the full statement URL; others get it without credentials, query and fragment.",
                 "produces": [
                     "application/json"
                 ],
@@ -578,20 +754,38 @@ const docTemplateauth = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            },
-            "put": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "put": {
                 "description": "Only the fields present change; an empty string clears the value. A new statement_url origin needs statement_token when one is stored; clearing the URL clears the token.",
                 "consumes": [
                     "application/json"
@@ -640,22 +834,52 @@ const docTemplateauth = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "422": {
                         "description": "Unprocessable Entity",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "503": {
+                        "description": "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
-            }
-        },
-        "/auth/admin/tenants/{id}/connection/webhook-secret": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/tenants/{id}/connection/webhook-secret": {
+            "post": {
                 "description": "The secret is returned only once and replaces the old one at once.",
                 "produces": [
                     "application/json"
@@ -691,8 +915,43 @@ const docTemplateauth = `{
                                 }
                             ]
                         }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "503": {
+                        "description": "DATA_ENCRYPTION_KEY is not set, secrets cannot be stored",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/auth/login": {
@@ -737,7 +996,7 @@ const docTemplateauth = `{
         },
         "/auth/logout": {
             "post": {
-                "description": "Invalidates a refresh token so it cannot be used again to issue new tokens.",
+                "description": "Invalidates a refresh token and its session, so neither can issue new tokens. An expired token also returns 200.",
                 "consumes": [
                     "application/json"
                 ],
@@ -771,18 +1030,19 @@ const docTemplateauth = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "401": {
+                        "description": "Invalid refresh token",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
                 }
             }
         },
         "/auth/me": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Retrieves profile information of the authenticated user from JWT token.",
+                "description": "Retrieves profile information of the authenticated user from JWT token. Admin tokens get 401; admins use /auth/admin/me.",
                 "produces": [
                     "application/json"
                 ],
@@ -794,7 +1054,19 @@ const docTemplateauth = `{
                     "200": {
                         "description": "Profile retrieved",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.GetProfileResponse"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "401": {
@@ -802,8 +1074,19 @@ const docTemplateauth = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "403": {
+                        "description": "Account, membership or tenant is not active",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/auth/sso/authorize": {
@@ -834,11 +1117,23 @@ const docTemplateauth = `{
                     "200": {
                         "description": "Authorization URL created",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.SSOAuthorizeResponse"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Missing field, unknown or inactive broker, or redirect_uri not allowed",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -848,13 +1143,19 @@ const docTemplateauth = `{
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
+                    },
+                    "502": {
+                        "description": "Broker SSO is unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
                     }
                 }
             }
         },
         "/auth/sso/callback": {
             "post": {
-                "description": "Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only.",
+                "description": "Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only. A first login creates an unlinked F2 member.",
                 "consumes": [
                     "application/json"
                 ],
@@ -880,11 +1181,23 @@ const docTemplateauth = `{
                     "200": {
                         "description": "SSO login success",
                         "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.SSOLoginResponse"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
-                        "description": "Bad request",
+                        "description": "Missing field, or unknown or inactive broker",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -895,8 +1208,20 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "403": {
+                        "description": "Account locked, or email missing or not verified by the broker",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "409": {
-                        "description": "Active brokers share the callback address",
+                        "description": "Active brokers share the callback address, or the account is linked to another broker identity",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "502": {
+                        "description": "Broker SSO is unavailable",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -906,7 +1231,7 @@ const docTemplateauth = `{
         },
         "/auth/token/refresh": {
             "post": {
-                "description": "Exchanges a user or admin refresh token for a new token pair. Account, membership and tenant status and the F0/F1/F2 role are re-read from the database.",
+                "description": "Exchanges a user or admin refresh token for a new token pair. Account, membership and tenant status and the F0/F1/F2 role are re-read from the database. The old refresh token stops working; using it again more than 10 seconds later ends the whole session.",
                 "consumes": [
                     "application/json"
                 ],
@@ -931,6 +1256,24 @@ const docTemplateauth = `{
                 "responses": {
                     "200": {
                         "description": "New token pair",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.RefreshTokenResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1048,6 +1391,26 @@ const docTemplateauth = `{
                 },
                 "totp_code": {
                     "type": "string"
+                }
+            }
+        },
+        "dto.AdminLoginResponse": {
+            "type": "object",
+            "properties": {
+                "access_token": {
+                    "type": "string"
+                },
+                "admin_id": {
+                    "type": "string"
+                },
+                "refresh_token": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "boolean"
                 }
             }
         },
@@ -1169,6 +1532,47 @@ const docTemplateauth = `{
                 }
             }
         },
+        "dto.GetProfileResponse": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "email_verified": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "is_linked": {
+                    "type": "boolean"
+                },
+                "linked_at": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parent_referral_code": {
+                    "type": "string"
+                },
+                "referral_code": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.LoginRequest": {
             "type": "object",
             "required": [
@@ -1206,6 +1610,20 @@ const docTemplateauth = `{
                 }
             }
         },
+        "dto.RefreshTokenResponse": {
+            "type": "object",
+            "properties": {
+                "access_token": {
+                    "type": "string"
+                },
+                "refresh_token": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "boolean"
+                }
+            }
+        },
         "dto.SSOAuthorizeRequest": {
             "type": "object",
             "required": [
@@ -1217,6 +1635,17 @@ const docTemplateauth = `{
                     "type": "string"
                 },
                 "tenant_code": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SSOAuthorizeResponse": {
+            "type": "object",
+            "properties": {
+                "authorization_url": {
+                    "type": "string"
+                },
+                "login_ticket": {
                     "type": "string"
                 }
             }
@@ -1248,6 +1677,32 @@ const docTemplateauth = `{
                 }
             }
         },
+        "dto.SSOLoginResponse": {
+            "type": "object",
+            "properties": {
+                "access_token": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "refresh_token": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "boolean"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "dto.TenantConnectionResponse": {
             "type": "object",
             "properties": {
@@ -1271,6 +1726,10 @@ const docTemplateauth = `{
         "dto.TenantResponse": {
             "type": "object",
             "properties": {
+                "billing_email": {
+                    "description": "BillingEmail receives issued invoices; empty means they are not emailed.",
+                    "type": "string"
+                },
                 "code": {
                     "type": "string"
                 },
@@ -1348,6 +1807,9 @@ const docTemplateauth = `{
         "dto.UpdateTenantRequest": {
             "type": "object",
             "properties": {
+                "billing_email": {
+                    "type": "string"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -1387,6 +1849,10 @@ const docTemplateauth = `{
         "response.ResponseModel": {
             "type": "object",
             "properties": {
+                "code": {
+                    "description": "Code is a stable, machine-readable reason; only some refusals have one.",
+                    "type": "string"
+                },
                 "data": {},
                 "error": {
                     "type": "string"
@@ -1416,7 +1882,21 @@ const docTemplateauth = `{
             "name": "Authorization",
             "in": "header"
         }
-    }
+    },
+    "tags": [
+        {
+            "description": "Đăng nhập qua SSO của sàn, đăng nhập admin, làm mới token, đăng xuất và xem hồ sơ của mình.\u003cbr\u003e![Luồng đăng nhập SSO](flows/auth.svg)",
+            "name": "Auth"
+        },
+        {
+            "description": "Tài khoản admin, sàn (tenant) và kết nối của sàn.\u003cbr\u003e![Luồng admin thêm sàn](flows/admin.svg)",
+            "name": "Admin"
+        },
+        {
+            "description": "Kiểm tra tình trạng dịch vụ và khóa công khai để xác minh token.",
+            "name": "System"
+        }
+    ]
 }`
 
 // SwaggerInfoauth holds exported Swagger Info so clients can modify it

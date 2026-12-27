@@ -12,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
@@ -67,22 +68,13 @@ const (
 		ORDER BY received_at, id
 	`
 
-	queryTransactionListByTenant = `
+	// Latest by received_at: a recall keeps the close time of its trade.
+	queryTransactionLatestClawback = `
 		SELECT ` + transactionColumns + `
 		FROM transactions
-		WHERE tenant_id = $1
-		ORDER BY close_time DESC
-		LIMIT $2 OFFSET $3
-	`
-
-	queryTransactionListByTenantUser = `
-		SELECT ` + transactionColumns + `
-		FROM transactions
-		WHERE tenant_id = $1 AND (tenant_user_id = $2 OR trading_account_id IN (
-			SELECT id FROM trading_accounts WHERE tenant_user_id = $2
-		))
-		ORDER BY close_time DESC
-		LIMIT $3 OFFSET $4
+		WHERE tenant_id = $1 AND type = 'CLAWBACK'
+		ORDER BY received_at DESC, id DESC
+		LIMIT 1
 	`
 
 	// branchTradeScope: the viewer's own trades, plus a downline's trades closed from their link time on
@@ -95,10 +87,11 @@ const (
 		  AND (o.id = $2 OR t.close_time >= date_trunc('second', o.linked_at))
 	`
 
-	queryTransactionListByDownlines = `
+	queryTransactionLatestClawbackByUsers = `
 		SELECT ` + transactionColumnsT + branchTradeScope + `
-		ORDER BY t.close_time DESC
-		LIMIT $4 OFFSET $5
+		  AND t.type = 'CLAWBACK'
+		ORDER BY t.received_at DESC, t.id DESC
+		LIMIT 1
 	`
 
 	queryTransactionPeriodVolumeSumByUsers = `
@@ -109,6 +102,19 @@ const (
 
 	// tradeOwner is the member a trade belongs to, for a query that does not join trading_accounts.
 	tradeOwner = `COALESCE(t.tenant_user_id, (SELECT tenant_user_id FROM trading_accounts WHERE id = t.trading_account_id))`
+
+	// A recall keeps the close time of its trade, so only received_at tells when it happened.
+	queryTransactionNetworkReport = `
+		SELECT COUNT(*),
+			COUNT(*) FILTER (WHERE tu.id IN (
+				SELECT ` + tradeOwner + ` FROM transactions t
+				WHERE t.tenant_id = $1 AND t.type = 'TRADE' AND t.close_time >= $2 AND t.close_time < $3
+			)),
+			(SELECT COALESCE(SUM(-rebate_usd), 0) FROM transactions
+			 WHERE tenant_id = $1 AND type = 'CLAWBACK' AND received_at >= $2 AND received_at < $3)
+		FROM tenant_users tu
+		WHERE tu.tenant_id = $1 AND tu.role = 'F2' AND tu.status = 'ACTIVE'
+	`
 
 	queryGetTradingAccountNumber = `
 		SELECT COALESCE((SELECT account_number FROM trading_accounts WHERE id = $1 LIMIT 1), '')
@@ -154,10 +160,10 @@ type TransactionRepository interface {
 	LockSettlement(ctx context.Context, settlementID uuid.UUID) error
 	// ListClawbacks returns every recall of a trade, oldest first.
 	ListClawbacks(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) ([]*entity.Transaction, error)
-	ListByTenant(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
-	// ListByDownlines lists the same trades GetPeriodVolumeSumByUsers counts, plus clawbacks.
-	ListByDownlines(ctx context.Context, tenantID, viewerID uuid.UUID, scopeUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
-	ListByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	// GetLatestClawback returns the tenant's most recently received recall, or ErrTransactionNotFound.
+	GetLatestClawback(ctx context.Context, tenantID uuid.UUID) (*entity.Transaction, error)
+	// GetLatestClawbackByUsers is GetLatestClawback for the trades GetPeriodVolumeSumByUsers counts.
+	GetLatestClawbackByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID) (*entity.Transaction, error)
 	ListTradesFiltered(ctx context.Context, tenantID uuid.UUID, scopeUserIDs []uuid.UUID, allTenant bool, filter TransactionListFilter, limit, offset int) ([]*TransactionWithAccount, int64, error)
 	GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
 	// GetBroker returns the code and display name of the tenant.
@@ -170,6 +176,7 @@ type TransactionRepository interface {
 	GetPeriodVolumeSum(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 	// GetPeriodVolumeSumByUsers sums the lots a viewer may count: their own, and a downline's since it linked.
 	GetPeriodVolumeSumByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error)
+	GetNetworkReport(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error)
 }
 
 type transactionRepository struct {
@@ -247,34 +254,14 @@ func (r *transactionRepository) ListClawbacks(ctx context.Context, tenantID uuid
 	return scanTransactionRows(rows)
 }
 
-func (r *transactionRepository) ListByTenant(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
-	limit, offset = response.NormalizeLimitOffset(limit, offset, 20, 100)
+func (r *transactionRepository) GetLatestClawback(ctx context.Context, tenantID uuid.UUID) (*entity.Transaction, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	rows, err := executor.Query(ctx, queryTransactionListByTenant, tenantID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	return scanTransactionRows(rows)
+	return scanTransactionRow(executor.QueryRow(ctx, queryTransactionLatestClawback, tenantID))
 }
 
-func (r *transactionRepository) ListByDownlines(ctx context.Context, tenantID, viewerID uuid.UUID, scopeUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
-	limit, offset = response.NormalizeLimitOffset(limit, offset, 20, 100)
+func (r *transactionRepository) GetLatestClawbackByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID) (*entity.Transaction, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	rows, err := executor.Query(ctx, queryTransactionListByDownlines, tenantID, viewerID, scopeUserIDs, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	return scanTransactionRows(rows)
-}
-
-func (r *transactionRepository) ListByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
-	limit, offset = response.NormalizeLimitOffset(limit, offset, 20, 100)
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	rows, err := executor.Query(ctx, queryTransactionListByTenantUser, tenantID, tenantUserID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	return scanTransactionRows(rows)
+	return scanTransactionRow(executor.QueryRow(ctx, queryTransactionLatestClawbackByUsers, tenantID, viewerID, tenantUserIDs))
 }
 
 func (r *transactionRepository) GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error) {
@@ -367,6 +354,16 @@ func (r *transactionRepository) GetPeriodVolumeSumByUsers(ctx context.Context, t
 	var sum decimal.Decimal
 	err := executor.QueryRow(ctx, queryTransactionPeriodVolumeSumByUsers, tenantID, viewerID, tenantUserIDs, from, to).Scan(&sum)
 	return sum, err
+}
+
+func (r *transactionRepository) GetNetworkReport(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	var out dto.NetworkReportDTO
+	err := executor.QueryRow(ctx, queryTransactionNetworkReport, tenantID, from, to).Scan(&out.Traders, &out.ActiveTraders, &out.ClawbackAmount)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func (r *transactionRepository) ListTradesFiltered(

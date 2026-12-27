@@ -3,10 +3,12 @@ package database
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 )
 
 func TestPublishInOrder_DeferredSentinelBlocksKeyWithoutAttempt(t *testing.T) {
@@ -202,5 +204,114 @@ func TestOutboxWorker_KeepsTheDelayTheHandlerAskedFor(t *testing.T) {
 		if next := w.retryAt[msg.ID]; !next.Equal(clock.Add(tc.want)) {
 			t.Errorf("%s: next try at %s", name, next)
 		}
+	}
+}
+
+// batchOutboxRepo claims at most limit messages per call, like the real one.
+type batchOutboxRepo struct {
+	OutboxRepository
+	pending int
+	fail    bool
+	claims  int
+	onClaim func()
+}
+
+func (r *batchOutboxRepo) PublishPending(_ context.Context, _ string, limit int, _ PublishFunc) (BatchResult, error) {
+	r.claims++
+	if r.onClaim != nil {
+		r.onClaim()
+	}
+	n := min(limit, r.pending)
+	if r.fail {
+		return BatchResult{Failed: n}, nil
+	}
+	r.pending -= n
+	return BatchResult{Published: n}, nil
+}
+
+func TestOutboxWorker_DrainsTheBacklogInOneTick(t *testing.T) {
+	for name, tc := range map[string]struct {
+		repo          *batchOutboxRepo
+		stop          bool
+		claims, still int
+	}{
+		"several batches":         {&batchOutboxRepo{pending: 120}, false, 3, 0},
+		"exactly full batches":    {&batchOutboxRepo{pending: 100}, false, 3, 0},
+		"less than a batch":       {&batchOutboxRepo{pending: 7}, false, 1, 0},
+		"only failures":           {&batchOutboxRepo{pending: 120, fail: true}, false, 1, 120},
+		"stopped during a batch":  {&batchOutboxRepo{pending: 120}, true, 1, 70},
+		"nothing waits to be run": {&batchOutboxRepo{}, false, 1, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := NewOutboxWorker("svc", tc.repo, &flakyPublisher{}, nil, nil, time.Second)
+			if tc.stop {
+				tc.repo.onClaim = w.Stop
+			}
+			w.drain(context.Background())
+			if tc.repo.claims != tc.claims || tc.repo.pending != tc.still {
+				t.Fatalf("%d claims, %d left; want %d and %d", tc.repo.claims, tc.repo.pending, tc.claims, tc.still)
+			}
+		})
+	}
+}
+
+// stuckOutboxRepo never finishes a batch while its backlog keeps ageing.
+type stuckOutboxRepo struct {
+	OutboxRepository
+	release chan struct{}
+	age     atomic.Int64
+	fail    atomic.Bool
+}
+
+func (r *stuckOutboxRepo) PublishPending(context.Context, string, int, PublishFunc) (BatchResult, error) {
+	<-r.release
+	return BatchResult{}, nil
+}
+
+func (r *stuckOutboxRepo) GetOutboxStats(context.Context, string) (int64, int64, error) {
+	if r.fail.Load() {
+		return 0, 0, errors.New("db down")
+	}
+	return 1, r.age.Add(400), nil
+}
+
+func (r *stuckOutboxRepo) DeletePublished(context.Context, string, time.Time, int) (int64, error) {
+	return 0, nil
+}
+
+func TestOutboxWorker_BacklogIsMeasuredWhilePublishingIsStuck(t *testing.T) {
+	metrics := telemetry.NewMetrics("outbox_test")
+	gauge := func(name string) float64 {
+		families, err := metrics.Registry().Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range families {
+			if f.GetName() == name {
+				return f.GetMetric()[0].GetGauge().GetValue()
+			}
+		}
+		return 0
+	}
+	repo := &stuckOutboxRepo{release: make(chan struct{})}
+	w := NewOutboxWorker("svc", repo, &flakyPublisher{}, metrics, nil, time.Millisecond)
+	w.statsInterval = time.Millisecond
+	w.Start(context.Background())
+	deadline := time.Now().Add(5 * time.Second)
+	for gauge("outbox_oldest_pending_age_seconds") < 2000 {
+		if time.Now().After(deadline) {
+			t.Fatal("the backlog age stopped growing while a publish was stuck")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(repo.release)
+	w.Stop()
+
+	const lastSuccess = "outbox_stats_last_success_timestamp_seconds"
+	metrics.SetRawGauge(lastSuccess+`{service="svc"}`, "", 1)
+	repo.fail.Store(true)
+	w.updateStats(context.Background())
+	if got := gauge(lastSuccess); got != 1 {
+		t.Fatalf("last success = %v after a failed read, want it unchanged", got)
 	}
 }

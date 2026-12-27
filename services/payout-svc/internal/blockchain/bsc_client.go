@@ -215,7 +215,7 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		return nil, fmt.Errorf("read vault token(): %w", err)
 	}
 	if tokenAddr != usdtAddr {
-		log.Warn("configured usdt contract differs from the vault token, using the vault token",
+		log.WithContext(ctx).Warn("configured usdt contract differs from the vault token, using the vault token",
 			logger.String("configured", usdtAddr.Hex()), logger.String("vault_token", tokenAddr.Hex()))
 	}
 
@@ -246,7 +246,7 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		maxGasPrice = new(big.Int).Set(defaultMaxBscGasPrice)
 	}
 
-	log.Info("initialized BSC Chain Client",
+	log.WithContext(ctx).Info("initialized BSC Chain Client",
 		logger.String("from_address", fromAddr.Hex()),
 		logger.String("usdt_contract", tokenAddr.Hex()),
 		logger.String("vault_contract", vaultAddr.Hex()),
@@ -542,7 +542,7 @@ func (c *BscChainClient) SignTransfer(ctx context.Context, toAddress string, amo
 func (c *BscChainClient) suggestSafeGasPrice(ctx context.Context) (*big.Int, error) {
 	gasPrice, err := c.client.SuggestGasPrice(ctx)
 	if err != nil {
-		c.logger.Warn("suggest gas price failed, using min 3 gwei", logger.Error(err))
+		c.logger.WithContext(ctx).Warn("suggest gas price failed, using min 3 gwei", logger.Error(err))
 		return new(big.Int).Set(minBscGasPrice), nil
 	}
 	if gasPrice == nil || gasPrice.Cmp(minBscGasPrice) < 0 {
@@ -574,14 +574,14 @@ func (c *BscChainClient) Broadcast(ctx context.Context, tx *SignedTx) error {
 		if strings.Contains(errLower, "already known") ||
 			strings.Contains(errLower, "known transaction") ||
 			strings.Contains(errLower, "transaction already in pool") {
-			c.logger.Info("transaction already known in pool", logger.String("tx_hash", tx.Hash))
+			c.logger.WithContext(ctx).Info("transaction already known in pool", logger.String("tx_hash", tx.Hash))
 			return nil
 		}
 
 		return err
 	}
 
-	c.logger.Info("broadcast payout transaction to BSC", logger.String("tx_hash", tx.Hash))
+	c.logger.WithContext(ctx).Info("broadcast payout transaction to BSC", logger.String("tx_hash", tx.Hash))
 	return nil
 }
 

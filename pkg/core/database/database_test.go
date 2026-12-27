@@ -68,7 +68,7 @@ func TestPublishInOrder_DefersSameKeyAfterFailure(t *testing.T) {
 }
 
 func TestOutboxWorker_StopIsIdempotent(t *testing.T) {
-	w := NewOutboxWorker("svc", nil, nil, nil, nil, time.Millisecond)
+	w := NewOutboxWorker("svc", NewOutboxRepository(nil), nil, nil, nil, time.Millisecond)
 	w.Stop() // before Start: must not block or panic
 	w.Start(context.Background())
 	w.Stop()
@@ -134,8 +134,8 @@ func TestOutboxRepository_SaveWithMock(t *testing.T) {
 	if msg.Status != OutboxStatusPending {
 		t.Fatalf("expected status PENDING, got %s", msg.Status)
 	}
-	if capturedSQL == "" || len(capturedArgs) != 10 {
-		t.Fatalf("expected query executed with 10 arguments, got %d", len(capturedArgs))
+	if capturedSQL == "" || len(capturedArgs) != 11 {
+		t.Fatalf("expected query executed with 11 arguments, got %d", len(capturedArgs))
 	}
 }
 

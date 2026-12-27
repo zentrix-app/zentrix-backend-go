@@ -387,6 +387,96 @@ func TestPG_KYCRefusesBadForms(t *testing.T) {
 	}
 }
 
+// The list in the handler and the CHECK in the database have to agree.
+func TestPG_TicketCategories(t *testing.T) {
+	v := newEnv(t)
+	m := v.member(v.tenant())
+	for _, category := range categories {
+		body := obj{"category": category, "subject": "s", "body": "b"}
+		if tk := want[repository.Ticket](v, 201, "", m.token, "POST", "/support/tickets", body); tk.Category != category {
+			t.Errorf("category = %q, want %q", tk.Category, category)
+		}
+	}
+	want[any](v, 422, "invalid_category", m.token, "POST", "/support/tickets", obj{"category": "BUG", "subject": "s", "body": "b"})
+}
+
+// Feedback nobody answered must not stop a member from asking for help, nor the other way round.
+func TestPG_FeedbackHasItsOwnLimit(t *testing.T) {
+	v := newEnv(t)
+	m := v.member(v.tenant())
+	help, _ := json.Marshal(obj{"category": "WITHDRAWAL", "subject": "s", "body": "b"})
+	feedback, _ := json.Marshal(obj{"category": "FEEDBACK", "subject": "s", "body": "b"})
+	// Sent together, so the limit also has to hold for requests that race.
+	send := func(n int, body []byte) map[int]int {
+		codes := make([]int, n)
+		var wg sync.WaitGroup
+		for i := range codes {
+			wg.Go(func() { codes[i] = v.send(m.token, "POST", "/support/tickets", "application/json", body).Code })
+		}
+		wg.Wait()
+		tally := map[int]int{}
+		for _, c := range codes {
+			tally[c]++
+		}
+		return tally
+	}
+
+	if got := send(24, feedback); got[201] != 20 || got[429] != 4 {
+		t.Errorf("feedback = %v, want 20 created and 4 refused", got)
+	}
+	if got := send(6, help); got[201] != 5 || got[409] != 1 {
+		t.Errorf("help after feedback = %v, want 5 created and 1 refused", got)
+	}
+	want[any](v, 429, "too_much_feedback", m.token, "POST", "/support/tickets", json.RawMessage(feedback))
+
+	v.exec(`UPDATE support_tickets SET created_at = NOW() - INTERVAL '25 hours' WHERE tenant_user_id = $1 AND category = 'FEEDBACK'`, m.id)
+	want[any](v, 201, "", m.token, "POST", "/support/tickets", json.RawMessage(feedback))
+	want[any](v, 409, "too_many_open_tickets", m.token, "POST", "/support/tickets", json.RawMessage(help))
+}
+
+func TestPG_AdminTicketQueue(t *testing.T) {
+	v := newEnv(t)
+	tenant := v.tenant()
+	m, op, foreign := v.member(tenant), v.admin("OPERATOR", tenant), v.admin("OPERATOR", v.tenant())
+	for _, tk := range []struct {
+		subject, category, status string
+		hoursAgo                  int
+	}{
+		{"feedback", "FEEDBACK", "OPEN", 9},
+		{"account", "ACCOUNT", "OPEN", 8},
+		{"commission", "COMMISSION", "OPEN", 3},
+		{"withdrawal", "WITHDRAWAL", "OPEN", 2},
+		{"answered withdrawal", "WITHDRAWAL", "ANSWERED", 7},
+		{"answered feedback", "FEEDBACK", "ANSWERED", 1},
+	} {
+		v.exec(`INSERT INTO support_tickets (tenant_id, tenant_user_id, category, subject, status, updated_at) VALUES ($1, $2, $3, $4, $5, NOW() - $6 * INTERVAL '1 hour')`,
+			tenant, m.id, tk.category, tk.subject, tk.status, tk.hoursAgo)
+	}
+	subjects := func(token, query string) string {
+		t.Helper()
+		var out []string
+		for _, tk := range want[[]repository.Ticket](v, 200, "", token, "GET", "/admin/support/tickets"+query, nil) {
+			out = append(out, tk.Subject)
+		}
+		return strings.Join(out, ", ")
+	}
+
+	for _, tc := range []struct{ token, query, want string }{
+		{op, "", "commission, withdrawal, feedback, account, answered feedback, answered withdrawal"},
+		{op, "?status=OPEN&page_size=1&page=2", "withdrawal"},
+		{op, "?status=ANSWERED", "answered feedback, answered withdrawal"},
+		{op, "?category=feedback", "feedback, answered feedback"},
+		{op, "?category=WITHDRAWAL&status=OPEN", "withdrawal"},
+		{op, "?category=OTHER", ""},
+		{foreign, "?category=WITHDRAWAL", ""},
+	} {
+		if got := subjects(tc.token, tc.query); got != tc.want {
+			t.Errorf("%q = %q, want %q", tc.query, got, tc.want)
+		}
+	}
+	want[any](v, 400, "bad_request", op, "GET", "/admin/support/tickets?category=BUG", nil)
+}
+
 func TestPG_TicketOwnershipAndFlow(t *testing.T) {
 	v := newEnv(t)
 	tenant, other := v.tenant(), v.tenant()

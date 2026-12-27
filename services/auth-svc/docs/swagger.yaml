@@ -44,6 +44,19 @@ definitions:
     - email
     - password
     type: object
+  dto.AdminLoginResponse:
+    properties:
+      access_token:
+        type: string
+      admin_id:
+        type: string
+      refresh_token:
+        type: string
+      role:
+        type: string
+      status:
+        type: boolean
+    type: object
   dto.AuthHealthResponse:
     properties:
       service:
@@ -121,6 +134,33 @@ definitions:
           type: string
         type: array
     type: object
+  dto.GetProfileResponse:
+    properties:
+      email:
+        type: string
+      email_verified:
+        type: boolean
+      id:
+        type: integer
+      is_linked:
+        type: boolean
+      linked_at:
+        type: string
+      name:
+        type: string
+      parent_referral_code:
+        type: string
+      referral_code:
+        type: string
+      role:
+        type: string
+      status:
+        type: string
+      tenant_id:
+        type: string
+      tenant_user_id:
+        type: string
+    type: object
   dto.LoginRequest:
     properties:
       email:
@@ -145,6 +185,15 @@ definitions:
     required:
     - refresh_token
     type: object
+  dto.RefreshTokenResponse:
+    properties:
+      access_token:
+        type: string
+      refresh_token:
+        type: string
+      status:
+        type: boolean
+    type: object
   dto.SSOAuthorizeRequest:
     properties:
       redirect_uri:
@@ -154,6 +203,13 @@ definitions:
     required:
     - redirect_uri
     - tenant_code
+    type: object
+  dto.SSOAuthorizeResponse:
+    properties:
+      authorization_url:
+        type: string
+      login_ticket:
+        type: string
     type: object
   dto.SSOLoginRequest:
     properties:
@@ -175,6 +231,23 @@ definitions:
     - state
     - tenant_code
     type: object
+  dto.SSOLoginResponse:
+    properties:
+      access_token:
+        type: string
+      email:
+        type: string
+      refresh_token:
+        type: string
+      status:
+        type: boolean
+      tenant_id:
+        type: string
+      tenant_user_id:
+        type: string
+      user_id:
+        type: integer
+    type: object
   dto.TenantConnectionResponse:
     properties:
       enabled:
@@ -190,6 +263,10 @@ definitions:
     type: object
   dto.TenantResponse:
     properties:
+      billing_email:
+        description: BillingEmail receives issued invoices; empty means they are not
+          emailed.
+        type: string
       code:
         type: string
       created_at:
@@ -240,6 +317,8 @@ definitions:
     type: object
   dto.UpdateTenantRequest:
     properties:
+      billing_email:
+        type: string
       name:
         type: string
       sso_client_id:
@@ -265,6 +344,10 @@ definitions:
     type: object
   response.ResponseModel:
     properties:
+      code:
+        description: Code is a stable, machine-readable reason; only some refusals
+          have one.
+        type: string
       data: {}
       error:
         type: string
@@ -288,7 +371,8 @@ info:
 paths:
   /.well-known/jwks.json:
     get:
-      description: Public RSA key that verifies auth-svc RS256 tokens.
+      description: Public RSA key that verifies auth-svc RS256 tokens. Served at /.well-known/jwks.json,
+        without the /api/v1 prefix.
       produces:
       - application/json
       responses:
@@ -316,6 +400,14 @@ paths:
                     $ref: '#/definitions/dto.AdminAccount'
                   type: array
               type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
       summary: List admins (SUPER_ADMIN)
@@ -324,7 +416,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: temporary_password and totp_uri are returned only once.
+      description: A TENANT account (a broker's own read-only login) needs all_tenants
+        false and at least one tenant. temporary_password and totp_uri are returned
+        only once.
       parameters:
       - description: Admin
         in: body
@@ -344,8 +438,28 @@ paths:
                 data:
                   $ref: '#/definitions/dto.AdminCredentialsResponse'
               type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "409":
-          description: Conflict
+          description: Email already used by an admin
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Invalid tenant scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: DATA_ENCRYPTION_KEY is not set, secrets cannot be stored
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -382,12 +496,24 @@ paths:
                 data:
                   $ref: '#/definitions/dto.AdminAccount'
               type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "403":
           description: Forbidden
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "422":
-          description: Unprocessable Entity
+          description: Invalid tenant scope, or demoting or disabling yourself
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -416,8 +542,28 @@ paths:
                 data:
                   $ref: '#/definitions/dto.AdminCredentialsResponse'
               type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "422":
           description: Own account
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: DATA_ENCRYPTION_KEY is not set, secrets cannot be stored
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -429,8 +575,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Authenticates system administrators and operators with email, password
-        and a TOTP code (totp_code).
+      description: Authenticates admins with email, password and a TOTP code (totp_code).
+        A TOTP code works only once. Five failed attempts lock the email for 15 minutes.
       parameters:
       - description: Admin Credentials
         in: body
@@ -444,13 +590,22 @@ paths:
         "200":
           description: Admin login success
           schema:
-            $ref: '#/definitions/response.ResponseModel'
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.AdminLoginResponse'
+              type: object
         "400":
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "401":
-          description: Unauthorized
+          description: Wrong email, password or TOTP code
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Account locked
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "429":
@@ -474,6 +629,14 @@ paths:
                 data:
                   $ref: '#/definitions/dto.CurrentAdminResponse'
               type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin token
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
       summary: Current admin
@@ -499,12 +662,20 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "401":
           description: Unauthorized
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin token
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "422":
-          description: Unprocessable Entity
+          description: New password is too short, too long or unchanged
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "429":
@@ -540,12 +711,28 @@ paths:
                 data:
                   $ref: '#/definitions/dto.TenantResponse'
               type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "409":
-          description: Conflict
+          description: Code already exists
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "422":
           description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: DATA_ENCRYPTION_KEY is not set, secrets cannot be stored
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -583,6 +770,18 @@ paths:
                 data:
                   $ref: '#/definitions/dto.TenantResponse'
               type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "404":
           description: Not Found
           schema:
@@ -595,6 +794,10 @@ paths:
           description: Unprocessable Entity
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: DATA_ENCRYPTION_KEY is not set, secrets cannot be stored
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
       summary: Update a tenant (SUPER_ADMIN)
@@ -602,6 +805,8 @@ paths:
       - Admin
   /auth/admin/tenants/{id}/connection:
     get:
+      description: Secrets are never returned. Only a SUPER_ADMIN sees the full statement
+        URL; others get it without credentials, query and fragment.
       parameters:
       - description: Tenant ID
         in: path
@@ -620,8 +825,20 @@ paths:
                 data:
                   $ref: '#/definitions/dto.TenantConnectionResponse'
               type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "403":
           description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -659,8 +876,28 @@ paths:
                 data:
                   $ref: '#/definitions/dto.TenantConnectionResponse'
               type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "422":
           description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: DATA_ENCRYPTION_KEY is not set, secrets cannot be stored
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -689,6 +926,26 @@ paths:
                 data:
                   $ref: '#/definitions/dto.WebhookSecretResponse'
               type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: DATA_ENCRYPTION_KEY is not set, secrets cannot be stored
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
       summary: Generate a new webhook secret (SUPER_ADMIN)
@@ -725,8 +982,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Invalidates a refresh token so it cannot be used again to issue
-        new tokens.
+      description: Invalidates a refresh token and its session, so neither can issue
+        new tokens. An expired token also returns 200.
       parameters:
       - description: Refresh Token to Revoke
         in: body
@@ -745,22 +1002,35 @@ paths:
           description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Invalid refresh token
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
       summary: Revoke Refresh Token
       tags:
       - Auth
   /auth/me:
     get:
       description: Retrieves profile information of the authenticated user from JWT
-        token.
+        token. Admin tokens get 401; admins use /auth/admin/me.
       produces:
       - application/json
       responses:
         "200":
           description: Profile retrieved
           schema:
-            $ref: '#/definitions/response.ResponseModel'
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.GetProfileResponse'
+              type: object
         "401":
           description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Account, membership or tenant is not active
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -788,13 +1058,23 @@ paths:
         "200":
           description: Authorization URL created
           schema:
-            $ref: '#/definitions/response.ResponseModel'
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.SSOAuthorizeResponse'
+              type: object
         "400":
-          description: Bad request
+          description: Missing field, unknown or inactive broker, or redirect_uri
+            not allowed
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "409":
           description: Active brokers share the callback address
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "502":
+          description: Broker SSO is unavailable
           schema:
             $ref: '#/definitions/response.ResponseModel'
       summary: Start Broker SSO / OIDC Login
@@ -805,7 +1085,8 @@ paths:
       consumes:
       - application/json
       description: Exchanges the authorization code returned by the broker. The user
-        is identified from the verified id_token only.
+        is identified from the verified id_token only. A first login creates an unlinked
+        F2 member.
       parameters:
       - description: Code, state and login ticket from the SSO redirect
         in: body
@@ -819,17 +1100,31 @@ paths:
         "200":
           description: SSO login success
           schema:
-            $ref: '#/definitions/response.ResponseModel'
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.SSOLoginResponse'
+              type: object
         "400":
-          description: Bad request
+          description: Missing field, or unknown or inactive broker
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "401":
           description: SSO verification failed
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Account locked, or email missing or not verified by the broker
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "409":
-          description: Active brokers share the callback address
+          description: Active brokers share the callback address, or the account is
+            linked to another broker identity
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "502":
+          description: Broker SSO is unavailable
           schema:
             $ref: '#/definitions/response.ResponseModel'
       summary: Complete Broker SSO / OIDC Login
@@ -841,6 +1136,8 @@ paths:
       - application/json
       description: Exchanges a user or admin refresh token for a new token pair. Account,
         membership and tenant status and the F0/F1/F2 role are re-read from the database.
+        The old refresh token stops working; using it again more than 10 seconds later
+        ends the whole session.
       parameters:
       - description: Refresh token
         in: body
@@ -853,6 +1150,15 @@ paths:
       responses:
         "200":
           description: New token pair
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.RefreshTokenResponse'
+              type: object
+        "400":
+          description: Bad request
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "401":
@@ -891,3 +1197,12 @@ securityDefinitions:
     name: Authorization
     type: apiKey
 swagger: "2.0"
+tags:
+- description: Đăng nhập qua SSO của sàn, đăng nhập admin, làm mới token, đăng xuất
+    và xem hồ sơ của mình.<br>![Luồng đăng nhập SSO](flows/auth.svg)
+  name: Auth
+- description: Tài khoản admin, sàn (tenant) và kết nối của sàn.<br>![Luồng admin
+    thêm sàn](flows/admin.svg)
+  name: Admin
+- description: Kiểm tra tình trạng dịch vụ và khóa công khai để xác minh token.
+  name: System

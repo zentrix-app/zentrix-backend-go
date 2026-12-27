@@ -62,6 +62,12 @@ scrape_configs:
           service: "zentrix-ingress"
           env: "production"
 
+  # Also carries zentrix_ingress_responses_total, whose service and env come from the container that logged the line
+  - job_name: alloy
+    honor_labels: true
+    static_configs:
+      - targets: ["alloy:12345"]
+
   - job_name: blackbox-http
     metrics_path: /probe
     params:

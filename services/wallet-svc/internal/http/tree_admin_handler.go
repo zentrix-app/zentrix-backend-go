@@ -15,7 +15,7 @@ import (
 )
 
 // MoveBranch godoc
-// @Summary Move a Branch (Super Admin)
+// @Summary Move a Branch (SUPER_ADMIN)
 // @Description Puts every F2 of one F1 under another. Trades closed before the move keep paying the old F1 at the old rates.
 // @Tags Tree & Referrals
 // @Accept json
@@ -23,8 +23,10 @@ import (
 // @Security BearerAuth
 // @Param request body dto.MoveBranchRequest true "Branch to move"
 // @Success 200 {object} response.ResponseModel{data=dto.MoveBranchResponse} "Branch moved"
+// @Failure 400 {object} response.ResponseModel "Bad request or invalid_reason"
 // @Failure 403 {object} response.ResponseModel "Super admin access required"
-// @Failure 422 {object} response.ResponseModel "Not two different F1s of the tenant"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
+// @Failure 422 {object} response.ResponseModel "invalid_branch: not two different F1s of the tenant"
 // @Router /tree/move-branch [post]
 func (h *TreeHandler) MoveBranch(ctx echo.Context) error {
 	var body dto.MoveBranchRequest
@@ -74,17 +76,18 @@ func (h *TreeHandler) MoveBranch(ctx echo.Context) error {
 }
 
 // ReplaceF0 godoc
-// @Summary Replace the Master IB (Super Admin)
+// @Summary Replace the Master IB (SUPER_ADMIN)
 // @Description Hands the tree, its R1 deals and, without a new code, the referral code to another member. The old F0 becomes an unlinked F2 and keeps his balance; trades closed before the change still pay him.
 // @Tags Tree & Referrals
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.ReplaceF0Request true "New F0"
-// @Success 200 {object} response.ResponseModel "New F0"
-// @Failure 400 {object} response.ResponseModel "The user cannot become F0"
+// @Success 200 {object} response.ResponseModel{data=entity.TenantUser} "New F0"
+// @Failure 400 {object} response.ResponseModel "Bad request, invalid_reason, or the user cannot become F0"
 // @Failure 403 {object} response.ResponseModel "Super admin access required"
-// @Failure 422 {object} response.ResponseModel "The tenant has no F0 yet, or the member is suspended"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
+// @Failure 422 {object} response.ResponseModel "tenant_has_no_f0 or member_suspended"
 // @Router /tree/replace-f0 [post]
 func (h *TreeHandler) ReplaceF0(ctx echo.Context) error {
 	var body dto.ReplaceF0Request
@@ -146,9 +149,12 @@ func (h *TreeHandler) ReplaceF0(ctx echo.Context) error {
 // @Param tenantId path string true "Tenant UUID"
 // @Param tenantUserId path string true "Tenant User UUID"
 // @Param request body dto.AdminReasonRequest true "Reason"
-// @Success 200 {object} response.ResponseModel "Member suspended"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
-// @Failure 409 {object} response.ResponseModel "The member is the F0 or already suspended"
+// @Success 200 {object} response.ResponseModel{data=entity.TenantUser} "Member suspended"
+// @Failure 400 {object} response.ResponseModel "Bad request or invalid_reason"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Failure 409 {object} response.ResponseModel "member_is_f0 or member_state_unchanged"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /members/{tenantId}/{tenantUserId}/suspend [post]
 func (h *TreeHandler) SuspendMember(ctx echo.Context) error {
 	return h.setMemberActive(ctx, false)
@@ -163,9 +169,12 @@ func (h *TreeHandler) SuspendMember(ctx echo.Context) error {
 // @Param tenantId path string true "Tenant UUID"
 // @Param tenantUserId path string true "Tenant User UUID"
 // @Param request body dto.AdminReasonRequest true "Reason"
-// @Success 200 {object} response.ResponseModel "Member activated"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
-// @Failure 409 {object} response.ResponseModel "The member is already active"
+// @Success 200 {object} response.ResponseModel{data=entity.TenantUser} "Member activated"
+// @Failure 400 {object} response.ResponseModel "Bad request or invalid_reason"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Failure 409 {object} response.ResponseModel "member_state_unchanged: already active"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /members/{tenantId}/{tenantUserId}/activate [post]
 func (h *TreeHandler) ActivateMember(ctx echo.Context) error {
 	return h.setMemberActive(ctx, true)

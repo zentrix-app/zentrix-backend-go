@@ -1,7 +1,7 @@
 .PHONY: all build build-server migrate-build compile-check docker-compile docker-build-server docker-build \
         dev dev-setup run-server migrate \
         compose-up compose-down compose-logs compose-logs-server compose-ps run-infra stop-infra \
-        test test-server test-e2e test-e2e-full test-pg lint hawk hawk-install lint-all vulncheck \
+        test test-server test-e2e test-e2e-full test-pg lint hawk hawk-install lint-all vulncheck monitoring-check \
         jwt-keys seed-personas swagger tidy hooks clean
 
 # ------------------------------------------------------------------------------
@@ -17,7 +17,7 @@ GOHAWK          ?= $(shell which gohawk 2>/dev/null || echo $(shell go env GOPAT
 HAWK_FLAGS      ?=
 
 SERVICES     := auth-svc wallet-svc payout-svc notification-svc
-# Library modules have no cmd/ or swagger, so they are tested but not in SERVICES
+# Library modules have no cmd/, so they are tested but not in SERVICES
 LIB_SERVICES := admin-svc ai-svc partner-svc compliance-svc
 TEST_MODULES := pkg/core cmd/server cmd/migrate $(addprefix services/,$(SERVICES) $(LIB_SERVICES))
 ALL_MODULES  := $(TEST_MODULES) migrations
@@ -139,6 +139,10 @@ hawk: hawk-install
 
 lint-all: lint hawk
 
+# Validates Prometheus and Alertmanager config and runs the alert rule tests (needs Docker)
+monitoring-check:
+	@./scripts/check-monitoring.sh
+
 vulncheck:
 	@for mod in $(TEST_MODULES); do \
 		echo "  -> Checking vulnerabilities in $$mod..."; \
@@ -162,9 +166,10 @@ seed-personas:
 		|| (echo "!! Seeding failed: is Postgres running (make compose-up)?"; exit 1)
 
 swagger:
-	@for svc in $(SERVICES); do \
+	@for svc in $(SERVICES) $(LIB_SERVICES); do \
 		name=$${svc%-svc}; \
-		(cd services/$$svc && swag init --instanceName $$name -g cmd/main.go -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/response && \
+		(cd services/$$svc && if [ -f cmd/main.go ]; then main=cmd/main.go; else main=internal/http/swagger.go; fi && \
+			swag init --instanceName $$name -g $$main --overridesFile ../../.swaggo -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/response && \
 			for f in docs.go swagger.json swagger.yaml; do mv docs/$${name}_$$f docs/$$f || exit 1; done) || exit 1; \
 	done
 	@echo "==> Swagger docs updated!"
