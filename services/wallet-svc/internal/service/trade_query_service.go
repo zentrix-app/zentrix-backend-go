@@ -383,12 +383,6 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 		return nil, err
 	}
 
-	// Volume and clawbacks only from the viewer's own scope (user-spec §1)
-	recentTrades, err := s.listScopedTrades(ctx, tenantID, viewer.ID, scope, 100)
-	if err != nil {
-		return nil, fmt.Errorf("list recent trades: %w", err)
-	}
-
 	f1Count, f2Count, err := s.countDownline(ctx, viewer, scope)
 	if err != nil {
 		return nil, err
@@ -404,6 +398,7 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	since30 := now.AddDate(0, 0, -30)
 	prevSince30 := now.AddDate(0, 0, -60)
 
+	// Volume and clawbacks only from the viewer's own scope (user-spec §1)
 	totalVol, err := s.scopedVolumeSum(ctx, tenantID, viewer.ID, scope, since30, now)
 	if err != nil {
 		return nil, fmt.Errorf("sum volume: %w", err)
@@ -453,7 +448,7 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.addClawbackAction(ctx, viewer.ID, scope, recentTrades, out); err != nil {
+	if err := s.addClawbackAction(ctx, viewer, scope, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -558,15 +553,17 @@ func (s *tradeQueryService) addF1Reports(ctx context.Context, f1 *entity.TenantU
 }
 
 // addClawbackAction points at the latest recall with what the viewer's scope lost.
-func (s *tradeQueryService) addClawbackAction(ctx context.Context, viewerID uuid.UUID, scope tradeScope, recent []*entity.Transaction, out *dto.OverviewAnalyticsResponse) error {
-	i := slices.IndexFunc(recent, func(t *entity.Transaction) bool { return t.Type == entity.TransactionTypeClawback })
-	if i < 0 {
+func (s *tradeQueryService) addClawbackAction(ctx context.Context, viewer *entity.TenantUser, scope tradeScope, out *dto.OverviewAnalyticsResponse) error {
+	clawback, err := s.latestClawback(ctx, viewer, scope)
+	if errors.Is(err, repository.ErrTransactionNotFound) {
 		return nil
 	}
-	clawback := recent[i]
+	if err != nil {
+		return fmt.Errorf("find latest clawback: %w", err)
+	}
 	amount := clawback.RebateUsd
 	if !scope.tenantWide {
-		shares, err := s.commRepo.SumSlices(ctx, viewerID, []uuid.UUID{clawback.ID}, scope.userIDs)
+		shares, err := s.commRepo.SumSlices(ctx, viewer.ID, []uuid.UUID{clawback.ID}, scope.userIDs)
 		if err != nil {
 			return fmt.Errorf("sum clawback shares: %w", err)
 		}
@@ -668,16 +665,11 @@ func (s *tradeQueryService) resolveTradeScope(ctx context.Context, viewer *entit
 	return tradeScope{}, ErrTradeAccessDenied
 }
 
-func (s *tradeQueryService) listScopedTrades(ctx context.Context, tenantID, viewerID uuid.UUID, scope tradeScope, limit int) ([]*entity.Transaction, error) {
-	switch {
-	case scope.tenantWide:
-		return s.txRepo.ListByTenant(ctx, tenantID, limit, 0)
-	case len(scope.userIDs) == 1:
-		return s.txRepo.ListByTenantUser(ctx, tenantID, scope.userIDs[0], limit, 0)
-	case len(scope.userIDs) > 1:
-		return s.txRepo.ListByDownlines(ctx, tenantID, viewerID, scope.userIDs, limit, 0)
+func (s *tradeQueryService) latestClawback(ctx context.Context, viewer *entity.TenantUser, scope tradeScope) (*entity.Transaction, error) {
+	if scope.tenantWide {
+		return s.txRepo.GetLatestClawback(ctx, viewer.TenantID)
 	}
-	return nil, nil
+	return s.txRepo.GetLatestClawbackByUsers(ctx, viewer.TenantID, viewer.ID, scope.userIDs)
 }
 
 func (s *tradeQueryService) scopedVolumeSum(ctx context.Context, tenantID, viewerID uuid.UUID, scope tradeScope, from, to time.Time) (decimal.Decimal, error) {
