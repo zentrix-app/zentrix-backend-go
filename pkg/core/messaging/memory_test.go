@@ -136,6 +136,16 @@ func TestMemoryBus_Closed(t *testing.T) {
 	}
 }
 
+func TestMemoryBus_PublishWithoutSubscriberFails(t *testing.T) {
+	for _, sync := range []bool{true, false} {
+		bus := NewMemoryBus().WithOptions(WithSyncDispatch(sync))
+		_ = bus.Subscribe(context.Background(), "other", "g", func(context.Context, string, []byte) error { return nil })
+		if err := bus.Publish(context.Background(), "t", "k", []byte("v")); !errors.Is(err, ErrNoSubscriber) {
+			t.Errorf("sync=%v: got %v, want ErrNoSubscriber", sync, err)
+		}
+	}
+}
+
 func TestMemoryBus_ConcurrentPublishAndSubscribe(t *testing.T) {
 	bus := NewMemoryBus()
 	var wg sync.WaitGroup

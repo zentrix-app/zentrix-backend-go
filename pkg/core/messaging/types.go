@@ -10,6 +10,8 @@ var (
 	ErrSubscriberClosed = errors.New("messaging: subscriber is closed")
 	// ErrPublisherClosed is returned when attempting an operation on a closed publisher.
 	ErrPublisherClosed = errors.New("messaging: publisher is closed")
+	// ErrNoSubscriber is returned when nobody listens on the topic, so an outbox keeps the event instead of losing it.
+	ErrNoSubscriber = errors.New("messaging: topic has no subscriber")
 )
 
 // Publisher publishes integration events to a message broker.

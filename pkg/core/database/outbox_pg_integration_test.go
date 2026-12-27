@@ -110,6 +110,39 @@ func TestPG_PublishPending_FreshKeyFullyClaimed(t *testing.T) {
 	}
 }
 
+func TestPG_EventWaitsForASubscriber(t *testing.T) {
+	pool, svc := outboxPG(t)
+	ctx := context.Background()
+	repo := NewOutboxRepository(pool)
+	msg := &OutboxMessage{Service: svc, Topic: "t", Key: "k", Payload: []byte("{}")}
+	if err := repo.Save(ctx, nil, msg); err != nil {
+		t.Fatal(err)
+	}
+	status := func() (s string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT status FROM outbox_messages WHERE id = $1`, msg.ID).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	bus := messaging.NewMemoryBus().WithOptions(messaging.WithSyncDispatch(true))
+	worker := NewOutboxWorker(svc, repo, bus, nil, nil, time.Millisecond)
+	worker.ProcessOnce(ctx)
+	if got := status(); got != OutboxStatusPending {
+		t.Fatalf("status without a subscriber = %s, want PENDING", got)
+	}
+
+	delivered := 0
+	if err := bus.Subscribe(ctx, "t", "g", func(context.Context, string, []byte) error { delivered++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond) // past the retry delay
+	worker.ProcessOnce(ctx)
+	if got := status(); got != OutboxStatusPublished || delivered != 1 {
+		t.Fatalf("status = %s after %d deliveries, want PUBLISHED after 1", got, delivered)
+	}
+}
+
 func TestPG_RequestIDReachesTheHandler(t *testing.T) {
 	pool, svc := outboxPG(t)
 	repo := NewOutboxRepository(pool)
