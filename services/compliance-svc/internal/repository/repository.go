@@ -25,6 +25,7 @@ var (
 	errKYCState     = api.Refuse(http.StatusConflict, "kyc_state_changed", "the profile is not in a state that allows this")
 	errTicketClosed = api.Refuse(http.StatusConflict, "ticket_closed", "the ticket is closed")
 	errTooManyOpen  = api.Refuse(http.StatusConflict, "too_many_open_tickets", "too many tickets are waiting for an answer")
+	errFeedbackCap  = api.Refuse(http.StatusTooManyRequests, "too_much_feedback", "too much feedback in the last 24 hours")
 )
 
 // DB is a pool that can also open transactions, as *pgxpool.Pool does.
@@ -100,8 +101,10 @@ type Filter struct {
 	// Tenants is the allow list; nil means every tenant, empty means none.
 	Tenants []uuid.UUID
 	Status  string
-	Limit   int
-	Offset  int
+	// Category narrows support tickets; other lists ignore it.
+	Category string
+	Limit    int
+	Offset   int
 }
 
 // memberName is the name this tenant's own identity provider gave the member.

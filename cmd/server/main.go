@@ -70,7 +70,7 @@ func main() {
 		Password:           dbPassword,
 		DBName:             getEnv("DB_NAME", "zentrix"),
 		SSLMode:            getEnv("DB_SSLMODE", "disable"),
-		MaxOpenConns:       getIntEnv("DB_MAX_OPEN_CONNS", 150),
+		MaxOpenConns:       getIntEnv("DB_MAX_OPEN_CONNS", defaultMaxOpenConns),
 		MaxIdleConns:       getIntEnv("DB_MAX_IDLE_CONNS", 20),
 		ConnMaxLifetime:    1 * time.Hour,
 		SlowQueryThreshold: time.Duration(getIntEnv("DB_SLOW_QUERY_MS", 200)) * time.Millisecond,
@@ -226,7 +226,7 @@ func main() {
 
 	if err := app.Run(ctx, cfg,
 		authMod,
-		// Before walletMod: the bus drops an event nobody subscribed to yet, and wallet's outbox workers publish partner events.
+		// Before walletMod: the bus refuses an event nobody subscribed to yet, and wallet's outbox workers publish partner events.
 		partnerMod,
 		walletMod,
 		payoutMod,
@@ -521,6 +521,10 @@ func bootstrapTenant(ctx context.Context, pool *pgxpool.Pool, cfg tenantBootstra
 
 // devDBPassword is the local docker-compose password; production must never use it.
 const devDBPassword = "admin123"
+
+// defaultMaxOpenConns lets blue and green run together during a deploy, next to the migration (10) and the exporter,
+// within PostgreSQL's default max_connections of 100.
+const defaultMaxOpenConns = 40
 
 // resolveDBPassword applies the dev default outside production and refuses it in production.
 func resolveDBPassword(env, password string) (string, error) {

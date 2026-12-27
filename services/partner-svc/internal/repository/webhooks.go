@@ -275,6 +275,24 @@ func (r *Repository) Enqueue(ctx context.Context, ev contracts.PartnerEvent, pay
 	return nil
 }
 
+// DeleteOldDeliveries removes up to limit deliveries created and last tried before the given time. A waiting one is kept
+// unless its endpoint is deleted, because then nobody sends it any more.
+func (r *Repository) DeleteOldDeliveries(ctx context.Context, before time.Time, limit int) (int64, error) {
+	// Per endpoint, so ix_partner_webhook_deliveries_endpoint finds the rows. The outer status check sees a retry made meanwhile.
+	tag, err := r.db.Exec(ctx, `
+		DELETE FROM partner_webhook_deliveries d USING partner_webhook_endpoints e
+		WHERE e.id = d.endpoint_id AND (d.status <> 'PENDING' OR e.deleted_at IS NOT NULL) AND d.id = ANY(ARRAY(
+			SELECT o.id FROM partner_webhook_endpoints p CROSS JOIN LATERAL (
+				SELECT id FROM partner_webhook_deliveries
+				WHERE endpoint_id = p.id AND created_at < $1 AND next_attempt_at < $1 AND (status <> 'PENDING' OR p.deleted_at IS NOT NULL)
+				ORDER BY created_at LIMIT $2) o
+			LIMIT $2))`, before, limit)
+	if err != nil {
+		return 0, fmt.Errorf("delete old webhook deliveries: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // Job is a claimed delivery. Attempt also fences the result: only the latest claim may record one.
 type Job struct {
 	ID         uuid.UUID

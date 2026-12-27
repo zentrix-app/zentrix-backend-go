@@ -722,9 +722,8 @@ type MockTransactionRepository struct {
 	FindByIDFn                  func(ctx context.Context, id uuid.UUID) (*entity.Transaction, error)
 	FindByExternalIDFn          func(ctx context.Context, tenantID uuid.UUID, externalID string) (*entity.Transaction, error)
 	ListClawbacksFn             func(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) ([]*entity.Transaction, error)
-	ListByTenantFn              func(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
-	ListByDownlinesFn           func(ctx context.Context, tenantID, viewerID uuid.UUID, scopeUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
-	ListByTenantUserFn          func(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error)
+	GetLatestClawbackFn         func(ctx context.Context, tenantID uuid.UUID) (*entity.Transaction, error)
+	GetLatestClawbackByUsersFn  func(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID) (*entity.Transaction, error)
 	ListTradesFilteredFn        func(ctx context.Context, tenantID uuid.UUID, scopeUserIDs []uuid.UUID, allTenant bool, filter repository.TransactionListFilter, limit, offset int) ([]*repository.TransactionWithAccount, int64, error)
 	GetTradingAccountNumberFn   func(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
 	CreateFn                    func(ctx context.Context, tx *entity.Transaction) error
@@ -778,25 +777,18 @@ func (m *MockTransactionRepository) ListClawbacks(ctx context.Context, tenantID 
 	return nil, nil
 }
 
-func (m *MockTransactionRepository) ListByTenant(ctx context.Context, tenantID uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
-	if m.ListByTenantFn != nil {
-		return m.ListByTenantFn(ctx, tenantID, limit, offset)
+func (m *MockTransactionRepository) GetLatestClawback(ctx context.Context, tenantID uuid.UUID) (*entity.Transaction, error) {
+	if m.GetLatestClawbackFn != nil {
+		return m.GetLatestClawbackFn(ctx, tenantID)
 	}
-	return nil, nil
+	return nil, repository.ErrTransactionNotFound
 }
 
-func (m *MockTransactionRepository) ListByDownlines(ctx context.Context, tenantID, viewerID uuid.UUID, scopeUserIDs []uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
-	if m.ListByDownlinesFn != nil {
-		return m.ListByDownlinesFn(ctx, tenantID, viewerID, scopeUserIDs, limit, offset)
+func (m *MockTransactionRepository) GetLatestClawbackByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID) (*entity.Transaction, error) {
+	if m.GetLatestClawbackByUsersFn != nil {
+		return m.GetLatestClawbackByUsersFn(ctx, tenantID, viewerID, tenantUserIDs)
 	}
-	return nil, nil
-}
-
-func (m *MockTransactionRepository) ListByTenantUser(ctx context.Context, tenantID, tenantUserID uuid.UUID, limit, offset int) ([]*entity.Transaction, error) {
-	if m.ListByTenantUserFn != nil {
-		return m.ListByTenantUserFn(ctx, tenantID, tenantUserID, limit, offset)
-	}
-	return nil, nil
+	return nil, repository.ErrTransactionNotFound
 }
 
 func (m *MockTransactionRepository) ListTradesFiltered(ctx context.Context, tenantID uuid.UUID, scopeUserIDs []uuid.UUID, allTenant bool, filter repository.TransactionListFilter, limit, offset int) ([]*repository.TransactionWithAccount, int64, error) {

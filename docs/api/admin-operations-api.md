@@ -295,12 +295,13 @@ Nghiệp vụ: mục 4.6 của [`user-spec.md`](../business/user-spec.md).
 
 - Quản lý (S), prefix `/admin/partner/:tenantId`: `/keys`, `/webhooks`, `/deliveries`. Khóa API và khóa ký chỉ trả **một lần**.
 - Đối tác gọi `GET /partner/trades`, `/members`, `/commissions`, `/withdrawals` bằng `Authorization: Bearer zx_live_...`. Chỉ đọc, sàn lấy từ khóa, 120 request mỗi phút.
-- Webhook ký như webhook sàn gửi vào: `X-Zentrix-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body))`. Gửi lại sau 1 phút, 5 phút, 30 phút, 2 giờ, 12 giờ. `X-Zentrix-Event-Id` không đổi giữa các lần gửi, dùng để bỏ trùng.
+- Webhook ký như webhook sàn gửi vào: `X-Zentrix-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body))`. Gửi lại sau 1 phút, 5 phút, 30 phút, 2 giờ, 12 giờ. `X-Zentrix-Event-Id` không đổi giữa các lần gửi, dùng để bỏ trùng. Lịch sử `/deliveries` giữ 30 ngày.
 - Sự kiện: `trade.created`, `commission.settled`, `withdrawal.confirmed`, `member.linked`. Tên khác bị từ chối `422`.
 
 ## 14. KYC, hỗ trợ và cảnh báo (24/12)
 
 - Admin (T): `/admin/kyc` (hàng chờ, hồ sơ, ảnh, `approve`, `reject`), `/admin/support/tickets` (danh sách, trả lời, đóng). Thành viên: `/kyc`, `/support/tickets`.
+- `GET /admin/support/tickets` lọc được theo `status`, `category`, `tenant_id`. Yêu cầu chờ trả lời đứng trước: rút tiền và hoa hồng đầu tiên, rồi các chủ đề khác; trong mỗi nhóm, ai chờ lâu hơn đứng trên.
 - Mỗi lần mở hồ sơ hoặc ảnh ghi nhật ký loại `KYC`. Dữ liệu giấy tờ không bao giờ nằm trong nhật ký. Mất `DATA_ENCRYPTION_KEY` là mất hồ sơ KYC.
 - `GET /admin/notices` (V): cảnh báo đang hiệu lực. Vượt hạn mức gói và quá hạn hóa đơn **chỉ cảnh báo**, không chặn gì.
 - `POST /admin/invoices/:id/send` gửi email tới `billing_email` của sàn; kết quả có `emailed`.
