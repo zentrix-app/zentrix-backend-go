@@ -456,6 +456,55 @@ func TestPG_TwoWorkersNeverSendTheSameDeliveryAtOnce(t *testing.T) {
 	}
 }
 
+func TestPG_OldDeliveriesAreDeleted(t *testing.T) {
+	v := newEnv(t)
+	tenant := v.tenant("prune")
+	live, deleted := uuid.New(), uuid.New()
+	for id, deletedAt := range map[uuid.UUID]*time.Time{live: nil, deleted: ptr(time.Now())} {
+		v.exec(`INSERT INTO partner_webhook_endpoints (id, tenant_id, url, events, secret_enc, created_by, deleted_at)
+			SELECT $1, $2, 'https://x.test', '{trade.created}', 'x', id, $3 FROM admins LIMIT 1`, id, tenant, deletedAt)
+	}
+	old, recent := time.Now().Add(-31*24*time.Hour), time.Now().Add(-time.Hour)
+	add := func(endpoint uuid.UUID, name, status string, created, lastTry time.Time) {
+		t.Helper()
+		v.exec(`INSERT INTO partner_webhook_deliveries (endpoint_id, event_id, event_type, payload, status, created_at, next_attempt_at)
+			VALUES ($1, $2, $3, '{}', $4, $5, $6)`, endpoint, uuid.New(), name, status, created, lastTry)
+	}
+	for range 3 {
+		add(live, "delivered", "DELIVERED", old, old)
+	}
+	add(live, "failed", "FAILED", old, old)
+	add(deleted, "orphan", "PENDING", old, old)
+	add(live, "waiting", "PENDING", old, old)
+	add(live, "retried lately", "DELIVERED", old, recent)
+	add(live, "recent", "DELIVERED", recent, recent)
+
+	var total int64
+	for {
+		n, err := v.repo.DeleteOldDeliveries(context.Background(), time.Now().Add(-30*24*time.Hour), 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n > 2 {
+			t.Fatalf("deleted %d in one batch of 2", n)
+		}
+		if n == 0 {
+			break
+		}
+		total += n
+	}
+	if total < 5 { // other tests share the table
+		t.Fatalf("deleted %d, want at least 5", total)
+	}
+	var left string
+	v.scan(&left, `SELECT string_agg(event_type, ',' ORDER BY event_type) FROM partner_webhook_deliveries WHERE endpoint_id = ANY($1)`, []uuid.UUID{live, deleted})
+	if left != "recent,retried lately,waiting" {
+		t.Fatalf("left %s", left)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
 func TestPG_ExpiredClaimCannotOverwriteTheNewOne(t *testing.T) {
 	v := newEnv(t)
 	tenant := v.tenant("lease")
