@@ -126,7 +126,7 @@ func newOverviewFixture(t *testing.T) *overviewFixture {
 	}
 
 	tuRepo := testutil.NewMockTenantUserRepository(f.f0, f.f1, f.f2a, f.f2b, f.f1x)
-	f.svc = NewTradeQueryService(f.txRepo, commRepo, tuRepo, &testutil.MockWalletRepository{})
+	f.svc = NewTradeQueryService(f.txRepo, commRepo, tuRepo, &testutil.MockAgreementRepository{}, &testutil.MockWalletRepository{})
 	return f
 }
 
@@ -301,7 +301,7 @@ func TestTrades_NeverRevealUplineIncome(t *testing.T) {
 	}
 	commRepo := &testutil.MockCommissionRepository{FindByTransactionIDFn: func(_ context.Context, id uuid.UUID) ([]*entity.CommissionTransaction, error) { return slices[id], nil }}
 	members := testutil.NewMockTenantUserRepository(f0, f1, f2)
-	svc := NewTradeQueryService(txRepo, commRepo, members, testutil.NewMockWalletRepository())
+	svc := NewTradeQueryService(txRepo, commRepo, members, &testutil.MockAgreementRepository{}, testutil.NewMockWalletRepository())
 	ctx := context.Background()
 
 	for name, tc := range map[string]struct {
@@ -366,7 +366,18 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 		tx     *testutil.MockTransactionRepository
 		comm   *testutil.MockCommissionRepository
 		member *testutil.MockTenantUserRepository
+		deals  *testutil.MockAgreementRepository
 		wallet *testutil.MockWalletRepository
+	}
+	noIncome := func(r repos) {
+		r.member.IncomeFromFn = func(context.Context, *entity.TenantUser, []*entity.TenantUser) (map[uuid.UUID]repository.TradeIncome, error) {
+			return nil, down
+		}
+	}
+	noRates := func(r repos) {
+		r.deals.RatesInForceFn = func(context.Context, uuid.UUID, []uuid.UUID, time.Time) (repository.Rates, error) {
+			return repository.Rates{}, down
+		}
 	}
 	for name, tc := range map[string]struct {
 		role   string
@@ -411,17 +422,18 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 				return nil, down
 			}
 		}},
-		"top agents": {"F0", func(r repos) {
-			r.comm.GetTopAgentsFn = func(context.Context, uuid.UUID, uuid.UUID) ([]dto.TopAgentDTO, error) { return nil, down }
-		}},
-		"top traders": {"F1", func(r repos) {
-			r.comm.GetTopTradersFn = func(context.Context, uuid.UUID, uuid.UUID) ([]dto.TopTraderDTO, error) { return nil, down }
+		"top agents":  {"F0", noIncome},
+		"F0 rates":    {"F0", noRates},
+		"top traders": {"F1", noIncome},
+		"F1 rates":    {"F1", noRates},
+		"trader commission": {"F1", func(r repos) {
+			r.comm.GetEarnedSinceLinkFn = func(context.Context, []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) { return nil, down }
 		}},
 		"F0 split": {"F0", func(r repos) {
 			r.comm.GetCommissionSplitF0Fn = func(context.Context, uuid.UUID, uuid.UUID) (*dto.CommissionSplitDTO, error) { return nil, down }
 		}},
 		"F1 split": {"F1", func(r repos) {
-			r.comm.GetCommissionSplitF1Fn = func(context.Context, uuid.UUID, uuid.UUID) (*dto.CommissionSplitDTO, error) { return nil, down }
+			r.tx.GetLatestDownlineTicketFn = func(context.Context, uuid.UUID, uuid.UUID) (string, error) { return "", down }
 		}},
 		"network report": {"F0", func(r repos) {
 			r.tx.GetNetworkReportFn = func(context.Context, uuid.UUID, time.Time, time.Time) (*dto.NetworkReportDTO, error) {
@@ -435,11 +447,11 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			viewer := &entity.TenantUser{ID: uuid.New(), TenantID: uuid.New(), Role: tc.role}
-			r := repos{&testutil.MockTransactionRepository{}, &testutil.MockCommissionRepository{}, testutil.NewMockTenantUserRepository(viewer), testutil.NewMockWalletRepository()}
+			r := repos{&testutil.MockTransactionRepository{}, &testutil.MockCommissionRepository{}, testutil.NewMockTenantUserRepository(viewer), &testutil.MockAgreementRepository{}, testutil.NewMockWalletRepository()}
 			if tc.breaks != nil {
 				tc.breaks(r)
 			}
-			_, err := NewTradeQueryService(r.tx, r.comm, r.member, r.wallet).GetOverviewAnalytics(context.Background(), viewer.TenantID, viewer.ID)
+			_, err := NewTradeQueryService(r.tx, r.comm, r.member, r.deals, r.wallet).GetOverviewAnalytics(context.Background(), viewer.TenantID, viewer.ID)
 			if (tc.breaks != nil) != errors.Is(err, down) {
 				t.Fatalf("err = %v", err)
 			}
@@ -457,7 +469,7 @@ func TestGetOverviewAnalytics_NetworkReportIsForF0Only(t *testing.T) {
 			}
 			return report, nil
 		}}
-		svc := NewTradeQueryService(tx, &testutil.MockCommissionRepository{}, testutil.NewMockTenantUserRepository(viewer), testutil.NewMockWalletRepository())
+		svc := NewTradeQueryService(tx, &testutil.MockCommissionRepository{}, testutil.NewMockTenantUserRepository(viewer), &testutil.MockAgreementRepository{}, testutil.NewMockWalletRepository())
 		out, err := svc.GetOverviewAnalytics(context.Background(), viewer.TenantID, viewer.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -480,7 +492,7 @@ func TestGetOverviewAnalytics_OmitsWhatItCannotCompute(t *testing.T) {
 	wallets := &testutil.MockWalletRepository{FindByTenantUserFn: func(context.Context, uuid.UUID, uuid.UUID, string) (*entity.WalletAccount, error) {
 		return &entity.WalletAccount{AvailableBalance: decimal.NewFromInt(77)}, nil
 	}}
-	svc := NewTradeQueryService(&testutil.MockTransactionRepository{}, comm, testutil.NewMockTenantUserRepository(viewer), wallets)
+	svc := NewTradeQueryService(&testutil.MockTransactionRepository{}, comm, testutil.NewMockTenantUserRepository(viewer), &testutil.MockAgreementRepository{}, wallets)
 	out, err := svc.GetOverviewAnalytics(context.Background(), viewer.TenantID, viewer.ID)
 	if err != nil {
 		t.Fatal(err)

@@ -369,6 +369,60 @@ func TestPG_SolvencyIgnoresDebts(t *testing.T) {
 	}
 }
 
+// A trade that arrived before the client's first login names nobody; it belongs to whoever owns the account now.
+func TestPG_TradesFromBeforeTheAccountWasClaimed(t *testing.T) {
+	pool := open(t)
+	ctx, now := context.Background(), time.Now().UTC()
+	s := seed(t, pool, now)
+	repo := New(pool)
+	mustExec(t, pool, `INSERT INTO transactions (tenant_id, trading_account_id, external_transaction_id, symbol, lots, close_time, rebate_amount, rebate_usd, status)
+		VALUES ($1, $2, 'EARLY', 'GBPUSD', 7, $3, 9, 9, 'PROCESSED')`, s.tenant, s.freeAcc, now.Add(-time.Hour))
+	show := func() (owner *Trade, member Member, lots map[string]string) {
+		t.Helper()
+		trades, total, err := repo.ListTrades(ctx, Filter{TenantID: &s.tenant, Symbol: "GBPUSD", Limit: 10})
+		if err != nil || total != 1 || len(trades) != 1 {
+			t.Fatalf("trades: %v total=%d", err, total)
+		}
+		members, _, err := repo.ListMembers(ctx, Filter{TenantID: &s.tenant, Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range members {
+			if m.TenantUserID == s.f2 {
+				member = m
+			}
+		}
+		facts, err := repo.AnalyticsFacts(ctx, []uuid.UUID{s.tenant}, now.AddDate(0, 0, -7), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lots = map[string]string{}
+		for _, f := range facts.Trades {
+			if f.Symbol == "GBPUSD" {
+				lots[f.Tier] = f.Lots.String()
+			}
+		}
+		return &trades[0], member, lots
+	}
+
+	trade, before, lots := show()
+	if trade.TenantUserID != nil || trade.UserName != nil || lots[TierUnowned] != "7" || len(lots) != 1 {
+		t.Errorf("unclaimed: owner %v %v, lots %v", trade.TenantUserID, trade.UserName, lots)
+	}
+	mustExec(t, pool, `UPDATE trading_accounts SET tenant_user_id = $2 WHERE id = $1`, s.freeAcc, s.f2)
+	trade, after, lots := show()
+	if trade.TenantUserID == nil || *trade.TenantUserID != s.f2 || trade.UserName == nil || *trade.UserName != "An" || lots["F2"] != "7" || len(lots) != 1 {
+		t.Errorf("claimed: owner %v %v, lots %v", trade.TenantUserID, trade.UserName, lots)
+	}
+	if after.Trades != before.Trades+1 {
+		t.Errorf("member trades %d -> %d", before.Trades, after.Trades)
+	}
+	eq(t, "member rebate", after.RebateUSD.Sub(before.RebateUSD), "9")
+	if _, total, err := repo.ListTrades(ctx, Filter{TenantID: &s.tenant, Search: "An", Symbol: "GBPUSD", Limit: 10}); err != nil || total != 1 {
+		t.Errorf("search by owner: %v total=%d", err, total)
+	}
+}
+
 // An F2 changes branch and the F0 is replaced: past trades stay with the people who earned from them.
 func TestPG_ReportsKeepTheTreeOfEachTrade(t *testing.T) {
 	pool := open(t)

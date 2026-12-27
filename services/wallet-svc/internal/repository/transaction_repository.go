@@ -12,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/tradesql"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
@@ -77,14 +78,19 @@ const (
 		LIMIT 1
 	`
 
-	// branchTradeScope: the viewer's own trades, plus a downline's trades closed from their link time on
-	// (user-spec section 2, same whole-second rule as calculateTradeSplit).
+	queryGetTradingAccountNumber = `
+		SELECT COALESCE((SELECT account_number FROM trading_accounts WHERE id = $1 LIMIT 1), '')
+	`
+)
+
+var (
+	// branchTradeScope: the viewer's own trades, plus a downline's trades closed from their link time on.
 	branchTradeScope = `
 		FROM transactions t
 		LEFT JOIN trading_accounts ta ON ta.id = t.trading_account_id
-		JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
+		JOIN tenant_users o ON o.id = ` + tradesql.Owner("t", "ta") + `
 		WHERE t.tenant_id = $1 AND o.id = ANY($3)
-		  AND (o.id = $2 OR t.close_time >= date_trunc('second', o.linked_at))
+		  AND (o.id = $2 OR ` + tradesql.SinceLink("t", "o") + `)
 	`
 
 	queryTransactionLatestClawbackByUsers = `
@@ -100,8 +106,16 @@ const (
 		  AND t.type = 'TRADE' AND t.close_time >= $4 AND t.close_time < $5
 	`
 
-	// tradeOwner is the member a trade belongs to, for a query that does not join trading_accounts.
-	tradeOwner = `COALESCE(t.tenant_user_id, (SELECT tenant_user_id FROM trading_accounts WHERE id = t.trading_account_id))`
+	queryTransactionLatestDownlineTicket = `
+		SELECT t.external_transaction_id
+		FROM tenant_users o
+		JOIN trading_accounts ta ON ta.tenant_user_id = o.id
+		JOIN transactions t ON t.trading_account_id = ta.id AND ` + tradesql.Owner("t", "ta") + ` = o.id
+		WHERE t.tenant_id = $1 AND o.parent_tenant_user_id = $2 AND t.type = 'TRADE' AND ` + tradesql.SinceLink("t", "o") + `
+		ORDER BY t.close_time DESC LIMIT 1
+	`
+
+	tradeOwner = tradesql.OwnerLookup("t")
 
 	// A recall keeps the close time of its trade, so only received_at tells when it happened.
 	queryTransactionNetworkReport = `
@@ -114,10 +128,6 @@ const (
 			 WHERE tenant_id = $1 AND type = 'CLAWBACK' AND received_at >= $2 AND received_at < $3)
 		FROM tenant_users tu
 		WHERE tu.tenant_id = $1 AND tu.role = 'F2' AND tu.status = 'ACTIVE'
-	`
-
-	queryGetTradingAccountNumber = `
-		SELECT COALESCE((SELECT account_number FROM trading_accounts WHERE id = $1 LIMIT 1), '')
 	`
 )
 
@@ -164,6 +174,8 @@ type TransactionRepository interface {
 	GetLatestClawback(ctx context.Context, tenantID uuid.UUID) (*entity.Transaction, error)
 	// GetLatestClawbackByUsers is GetLatestClawback for the trades GetPeriodVolumeSumByUsers counts.
 	GetLatestClawbackByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID) (*entity.Transaction, error)
+	// GetLatestDownlineTicket returns the last trade an F1 may open that one of his traders closed; "" when there is none.
+	GetLatestDownlineTicket(ctx context.Context, tenantID, f1ID uuid.UUID) (string, error)
 	ListTradesFiltered(ctx context.Context, tenantID uuid.UUID, scopeUserIDs []uuid.UUID, allTenant bool, filter TransactionListFilter, limit, offset int) ([]*TransactionWithAccount, int64, error)
 	GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
 	// GetBroker returns the code and display name of the tenant.
@@ -262,6 +274,16 @@ func (r *transactionRepository) GetLatestClawback(ctx context.Context, tenantID 
 func (r *transactionRepository) GetLatestClawbackByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID) (*entity.Transaction, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	return scanTransactionRow(executor.QueryRow(ctx, queryTransactionLatestClawbackByUsers, tenantID, viewerID, tenantUserIDs))
+}
+
+func (r *transactionRepository) GetLatestDownlineTicket(ctx context.Context, tenantID, f1ID uuid.UUID) (string, error) {
+	executor := database.ResolveExecutor(ctx, r.db, nil)
+	var ticket string
+	err := executor.QueryRow(ctx, queryTransactionLatestDownlineTicket, tenantID, f1ID).Scan(&ticket)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return ticket, err
 }
 
 func (r *transactionRepository) GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error) {
@@ -441,27 +463,15 @@ func buildTransactionFilterWhere(
 	args := []any{tenantID}
 
 	if !allTenant {
-		idx := len(args) + 1
-		if len(scopeUserIDs) == 1 {
-			clauses = append(clauses, fmt.Sprintf(
-				"(t.tenant_user_id = $%d OR t.trading_account_id IN (SELECT id FROM trading_accounts WHERE tenant_user_id = $%d))",
-				idx, idx,
-			))
-			args = append(args, scopeUserIDs[0])
-		} else {
-			clauses = append(clauses, fmt.Sprintf(
-				"(t.tenant_user_id = ANY($%d) OR t.trading_account_id IN (SELECT id FROM trading_accounts WHERE tenant_user_id = ANY($%d)))",
-				idx, idx,
-			))
-			args = append(args, scopeUserIDs)
-		}
+		args = append(args, scopeUserIDs)
+		clauses = append(clauses, tradesql.OwnedBy("t", fmt.Sprintf("$%d", len(args))))
 	}
 	if filter.BranchViewer != nil {
 		args = append(args, *filter.BranchViewer)
 		clauses = append(clauses, fmt.Sprintf(`EXISTS (
 			SELECT 1 FROM tenant_users o
 			WHERE o.id = `+tradeOwner+`
-			  AND (o.id = $%d OR t.close_time >= date_trunc('second', o.linked_at)))`, len(args)))
+			  AND (o.id = $%d OR `+tradesql.SinceLink("t", "o")+`))`, len(args)))
 	}
 
 	if filter.Type != "" {
@@ -485,17 +495,15 @@ func buildTransactionFilterWhere(
 				WHERE o.tenant_id = $1 AND COALESCE(NULLIF(u.name, ''), u.email) ILIKE $%[1]d))`, len(args)))
 	}
 	if filter.TraderID != nil {
-		args = append(args, *filter.TraderID)
-		// tradeOwner spelled out so both owner indexes apply
-		clauses = append(clauses, fmt.Sprintf(`(t.tenant_user_id = $%[1]d OR (t.tenant_user_id IS NULL
-			AND t.trading_account_id IN (SELECT id FROM trading_accounts WHERE tenant_user_id = $%[1]d)))`, len(args)))
+		args = append(args, []uuid.UUID{*filter.TraderID})
+		clauses = append(clauses, tradesql.OwnedBy("t", fmt.Sprintf("$%d", len(args))))
 	}
 	if filter.AgentID != nil {
 		args = append(args, *filter.AgentID)
 		clauses = append(clauses, fmt.Sprintf(`EXISTS (
 			SELECT 1 FROM tenant_users o
 			WHERE o.id = `+tradeOwner+`
-			  AND (o.id = $%[1]d OR (o.parent_tenant_user_id = $%[1]d AND t.close_time >= date_trunc('second', o.linked_at))))`, len(args)))
+			  AND (o.id = $%[1]d OR (o.parent_tenant_user_id = $%[1]d AND `+tradesql.SinceLink("t", "o")+`)))`, len(args)))
 	}
 	if filter.Account != "" {
 		args = append(args, filter.Account)

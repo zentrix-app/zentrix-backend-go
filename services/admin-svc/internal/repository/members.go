@@ -27,7 +27,14 @@ LEFT JOIN LATERAL (
          SUM(lots) FILTER (WHERE type = 'TRADE') AS lots,
          SUM(lots) FILTER (WHERE type = 'TRADE' AND close_time >= ` + monthStart + `) AS month_lots,
          SUM(rebate_usd) AS rebate, MAX(close_time) AS last_at
-  FROM transactions x WHERE x.tenant_user_id = tu.id) tr ON TRUE
+  FROM (
+    -- tradesql.Owner as two index lookups; as one condition every member would scan all trades that name nobody.
+    SELECT type, lots, close_time, rebate_usd FROM transactions WHERE tenant_user_id = tu.id
+    UNION ALL
+    SELECT x.type, x.lots, x.close_time, x.rebate_usd
+    FROM trading_accounts ta JOIN transactions x ON x.trading_account_id = ta.id
+    WHERE ta.tenant_user_id = tu.id AND x.tenant_user_id IS NULL
+  ) own) tr ON TRUE
 LEFT JOIN LATERAL (
   SELECT SUM(commission_amount) AS commission
   FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id) cm ON TRUE

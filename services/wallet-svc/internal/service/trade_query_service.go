@@ -45,6 +45,7 @@ type tradeQueryService struct {
 	txRepo         repository.TransactionRepository
 	commRepo       repository.CommissionRepository
 	tenantUserRepo repository.TenantUserRepository
+	agreementRepo  repository.AgreementRepository
 	walletRepo     repository.WalletRepository
 }
 
@@ -52,12 +53,14 @@ func NewTradeQueryService(
 	txRepo repository.TransactionRepository,
 	commRepo repository.CommissionRepository,
 	tenantUserRepo repository.TenantUserRepository,
+	agreementRepo repository.AgreementRepository,
 	walletRepo repository.WalletRepository,
 ) TradeQueryService {
 	return &tradeQueryService{
 		txRepo:         txRepo,
 		commRepo:       commRepo,
 		tenantUserRepo: tenantUserRepo,
+		agreementRepo:  agreementRepo,
 		walletRepo:     walletRepo,
 	}
 }
@@ -383,7 +386,7 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 		return nil, err
 	}
 
-	f1Count, f2Count, err := s.countDownline(ctx, viewer, scope)
+	f1s, f2s, err := s.downline(ctx, viewer, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -429,8 +432,8 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 			ActualProfit:          curProfit,
 			ActualProfitChangePct: changePercent(curProfit, prevProfit),
 			AccumulatedCommission: accumulatedCommission,
-			F1MembersCount:        f1Count,
-			F2MembersCount:        f2Count,
+			F1MembersCount:        len(f1s),
+			F2MembersCount:        len(f2s),
 			AvailableBalance:      availableBal,
 		},
 		ProfitByExchange: []dto.ExchangeMetricItem{{Name: brokerName, Value: decimal.NewFromInt(100), Fill: fillColor}},
@@ -441,9 +444,9 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	}
 	switch viewer.Role {
 	case entity.RoleF0:
-		err = s.addF0Reports(ctx, viewer, since30, now, out)
+		err = s.addF0Reports(ctx, viewer, f1s, f2s, since30, now, out)
 	case entity.RoleF1:
-		err = s.addF1Reports(ctx, viewer, scope.children, now, out)
+		err = s.addF1Reports(ctx, viewer, f2s, now, out)
 	}
 	if err != nil {
 		return nil, err
@@ -454,26 +457,29 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	return out, nil
 }
 
-func (s *tradeQueryService) countDownline(ctx context.Context, viewer *entity.TenantUser, scope tradeScope) (f1s, f2s int, err error) {
+// downline lists the F1s of an F0 and the F2s below the viewer.
+func (s *tradeQueryService) downline(ctx context.Context, viewer *entity.TenantUser, scope tradeScope) (f1s, f2s []*entity.TenantUser, err error) {
 	if viewer.Role != entity.RoleF0 {
-		return 0, len(scope.children), nil
+		return nil, scope.children, nil
 	}
-	f1Children, err := s.tenantUserRepo.FindChildren(ctx, viewer.ID)
-	if err != nil {
-		return 0, 0, fmt.Errorf("find F1s: %w", err)
+	if f1s, err = s.tenantUserRepo.FindChildren(ctx, viewer.ID); err != nil {
+		return nil, nil, fmt.Errorf("find F1s: %w", err)
 	}
-	if len(f1Children) == 0 {
-		return 0, 0, nil
+	if len(f1s) == 0 {
+		return nil, nil, nil
 	}
-	f1IDs := make([]uuid.UUID, len(f1Children))
-	for i, f1 := range f1Children {
-		f1IDs[i] = f1.ID
+	if f2s, err = s.tenantUserRepo.FindChildrenByParentIDs(ctx, memberIDs(f1s)); err != nil {
+		return nil, nil, fmt.Errorf("find F2s: %w", err)
 	}
-	f2Children, err := s.tenantUserRepo.FindChildrenByParentIDs(ctx, f1IDs)
-	if err != nil {
-		return 0, 0, fmt.Errorf("find F2s: %w", err)
+	return f1s, f2s, nil
+}
+
+func memberIDs(members []*entity.TenantUser) []uuid.UUID {
+	ids := make([]uuid.UUID, len(members))
+	for i, m := range members {
+		ids[i] = m.ID
 	}
-	return len(f1Children), len(f2Children), nil
+	return ids
 }
 
 // commissionSummary compares each of the last 8 days with the same date one month before.
@@ -517,11 +523,11 @@ func (s *tradeQueryService) commissionSummary(ctx context.Context, tenantID, vie
 	}, nil
 }
 
-func (s *tradeQueryService) addF0Reports(ctx context.Context, f0 *entity.TenantUser, since, now time.Time, out *dto.OverviewAnalyticsResponse) (err error) {
+func (s *tradeQueryService) addF0Reports(ctx context.Context, f0 *entity.TenantUser, f1s, f2s []*entity.TenantUser, since, now time.Time, out *dto.OverviewAnalyticsResponse) (err error) {
 	if out.Network, err = s.txRepo.GetNetworkReport(ctx, f0.TenantID, since, now); err != nil {
 		return fmt.Errorf("network report: %w", err)
 	}
-	if out.TopAgents, err = s.commRepo.GetTopAgents(ctx, f0.TenantID, f0.ID); err != nil {
+	if out.TopAgents, err = s.topAgents(ctx, f0, f1s, f2s, now); err != nil {
 		return fmt.Errorf("top agents: %w", err)
 	}
 	if out.Split, err = s.commRepo.GetCommissionSplitF0(ctx, f0.TenantID, f0.ID); err != nil {
@@ -536,11 +542,100 @@ func (s *tradeQueryService) addF0Reports(ctx context.Context, f0 *entity.TenantU
 	return nil
 }
 
-func (s *tradeQueryService) addF1Reports(ctx context.Context, f1 *entity.TenantUser, f2s []*entity.TenantUser, now time.Time, out *dto.OverviewAnalyticsResponse) (err error) {
-	if out.TopTraders, err = s.commRepo.GetTopTraders(ctx, f1.TenantID, f1.ID); err != nil {
+// topAgents ranks the F1s by what the F0 earned from their traders since those linked; an F1's own trades are left out.
+func (s *tradeQueryService) topAgents(ctx context.Context, f0 *entity.TenantUser, f1s, f2s []*entity.TenantUser, now time.Time) ([]dto.TopAgentDTO, error) {
+	incomes, err := s.tenantUserRepo.IncomeFrom(ctx, f0, f2s)
+	if err != nil {
+		return nil, err
+	}
+	rates, err := s.agreementRepo.RatesInForce(ctx, f0.TenantID, []uuid.UUID{f0.ID}, now)
+	if err != nil {
+		return nil, err
+	}
+	branches := make(map[uuid.UUID]repository.TradeIncome, len(f1s))
+	for _, f2 := range f2s {
+		branch, in := branches[*f2.ParentTenantUserID], incomes[f2.ID]
+		branch.Lots, branch.Commission = branch.Lots.Add(in.Lots), branch.Commission.Add(in.Commission)
+		branches[*f2.ParentTenantUserID] = branch
+	}
+	agents := make([]dto.TopAgentDTO, len(f1s))
+	for i, f1 := range f1s {
+		agents[i] = dto.TopAgentDTO{ID: f1.ID.String(), Name: f1.UserName, Initials: dto.Initials(f1.UserName), Lots: branches[f1.ID].Lots, KeepAmount: branches[f1.ID].Commission}
+		if rate, ok := rates.R1[f1.ID]; ok {
+			agents[i].R1Rate = &rate
+		}
+	}
+	slices.SortStableFunc(agents, func(a, b dto.TopAgentDTO) int { return b.KeepAmount.Cmp(a.KeepAmount) })
+	for i := range agents {
+		agents[i].Tone = i%5 + 1
+	}
+	return agents, nil
+}
+
+// topTraders ranks an F1's traders by their lots since they linked.
+func (s *tradeQueryService) topTraders(ctx context.Context, f1 *entity.TenantUser, f2s []*entity.TenantUser, earned map[uuid.UUID]decimal.Decimal, now time.Time) ([]dto.TopTraderDTO, error) {
+	incomes, err := s.tenantUserRepo.IncomeFrom(ctx, f1, f2s)
+	if err != nil {
+		return nil, err
+	}
+	traders := make([]dto.TopTraderDTO, len(f2s))
+	for i, f2 := range f2s {
+		traders[i] = dto.TopTraderDTO{
+			ID: f2.ID.String(), Name: f2.UserName, Initials: dto.Initials(f2.UserName),
+			Lots: incomes[f2.ID].Lots, TraderAmount: earned[f2.ID], KeepAmount: incomes[f2.ID].Commission,
+			IsNew: !f2.CreatedAt.Before(now.AddDate(0, 0, -30)),
+		}
+	}
+	slices.SortStableFunc(traders, func(a, b dto.TopTraderDTO) int { return b.Lots.Cmp(a.Lots) })
+	for i := range traders {
+		traders[i].Tone = i%5 + 1
+	}
+	return traders, nil
+}
+
+// splitF1 compares the F1's own commission with what his F2s earned since linking to him.
+func (s *tradeQueryService) splitF1(ctx context.Context, f1 *entity.TenantUser, own decimal.Decimal, earned map[uuid.UUID]decimal.Decimal, now time.Time) (*dto.CommissionSplitDTO, error) {
+	rates, err := s.agreementRepo.RatesInForce(ctx, f1.TenantID, []uuid.UUID{f1.ID}, now)
+	if err != nil {
+		return nil, err
+	}
+	ticket, err := s.txRepo.GetLatestDownlineTicket(ctx, f1.TenantID, f1.ID)
+	if err != nil {
+		return nil, err
+	}
+	traders := decimal.Zero
+	for _, amount := range earned {
+		traders = traders.Add(amount)
+	}
+	total := own.Add(traders)
+	share := func(part decimal.Decimal) decimal.Decimal {
+		if total.IsZero() {
+			return decimal.Zero
+		}
+		return part.Div(total).Mul(entity.Hundred).Round(1)
+	}
+	split := &dto.CommissionSplitDTO{
+		Total:        total,
+		Currency:     contracts.CurrencyUSD,
+		SampleTicket: ticket,
+		You:          dto.SplitPartDTO{Amount: own, Pct: share(own)},
+		Traders:      &dto.SplitPartDTO{Count: len(earned), Amount: traders, Pct: share(traders)},
+	}
+	if rate, ok := rates.R2[f1.ID]; ok {
+		split.R2Rate = &rate
+	}
+	return split, nil
+}
+
+func (s *tradeQueryService) addF1Reports(ctx context.Context, f1 *entity.TenantUser, f2s []*entity.TenantUser, now time.Time, out *dto.OverviewAnalyticsResponse) error {
+	earned, err := s.commRepo.GetEarnedSinceLink(ctx, memberIDs(f2s))
+	if err != nil {
+		return fmt.Errorf("sum trader commission: %w", err)
+	}
+	if out.TopTraders, err = s.topTraders(ctx, f1, f2s, earned, now); err != nil {
 		return fmt.Errorf("top traders: %w", err)
 	}
-	if out.Split, err = s.commRepo.GetCommissionSplitF1(ctx, f1.TenantID, f1.ID); err != nil {
+	if out.Split, err = s.splitF1(ctx, f1, out.Metrics.AccumulatedCommission, earned, now); err != nil {
 		return fmt.Errorf("commission split: %w", err)
 	}
 	linkedNow := linkedInMonth(f2s, now)

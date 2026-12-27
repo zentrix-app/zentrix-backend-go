@@ -439,7 +439,7 @@ func (s *treeService) GetDownline(
 	return viewer, result, nil
 }
 
-// enrichDownlineRates sets the current R1/R2 on downline nodes; nil means that no deal was made.
+// enrichDownlineRates sets the R1/R2 now in force on downline nodes; nil means that no deal was made.
 func (s *treeService) enrichDownlineRates(
 	ctx context.Context,
 	tenantID uuid.UUID,
@@ -450,47 +450,34 @@ func (s *treeService) enrichDownlineRates(
 		return nil
 	}
 
-	r2ByF1 := make(map[uuid.UUID]*decimal.Decimal)
-	rateOf := func(ag *entity.CommissionAgreement, err error) (*decimal.Decimal, error) {
-		if errors.Is(err, repository.ErrAgreementNotFound) || (err == nil && ag == nil) {
-			return nil, nil
+	givers := []uuid.UUID{viewer.ID}
+	for _, node := range nodes {
+		if node.Role == entity.RoleF1 {
+			givers = append(givers, node.ID)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("find current rate: %w", err)
-		}
-		return &ag.Rate, nil
 	}
-	lookupR2 := func(f1ID uuid.UUID) (*decimal.Decimal, error) {
-		if rate, cached := r2ByF1[f1ID]; cached {
-			return rate, nil
+	rates, err := s.agreementRepo.RatesInForce(ctx, tenantID, givers, time.Now())
+	if err != nil {
+		return fmt.Errorf("find current rates: %w", err)
+	}
+	rateOf := func(deals map[uuid.UUID]decimal.Decimal, id uuid.UUID) *decimal.Decimal {
+		if rate, ok := deals[id]; ok {
+			return &rate
 		}
-		rate, err := rateOf(s.agreementRepo.FindCurrentR2(ctx, tenantID, f1ID))
-		if err == nil {
-			r2ByF1[f1ID] = rate
-		}
-		return rate, err
+		return nil
 	}
 
-	var err error
 	if viewer.Role == entity.RoleF1 {
-		if viewer.RebateRate, err = lookupR2(viewer.ID); err != nil {
-			return err
-		}
+		viewer.RebateRate = rateOf(rates.R2, viewer.ID)
 	}
-
 	for _, node := range nodes {
 		switch node.Role {
 		case entity.RoleF1:
-			if viewer.Role == entity.RoleF0 {
-				node.RebateRate, err = rateOf(s.agreementRepo.FindCurrentR1(ctx, tenantID, viewer.ID, node.ID))
-			}
+			node.RebateRate = rateOf(rates.R1, node.ID)
 		case entity.RoleF2:
 			if node.ParentTenantUserID != nil {
-				node.RebateRate, err = lookupR2(*node.ParentTenantUserID)
+				node.RebateRate = rateOf(rates.R2, *node.ParentTenantUserID)
 			}
-		}
-		if err != nil {
-			return err
 		}
 	}
 	return nil

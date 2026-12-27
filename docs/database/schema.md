@@ -163,7 +163,7 @@ Mỗi dòng là một lệnh đã đóng mà sàn trả hoa hồng, hoặc một
 | :-------------------- | :------------ | :--------------------------------------------------------------------------------- | :------------------ | :------------------ |
 | Id                    | UUID          | Mã trong hệ thống                                                                  | `tx-001`            | `tx-002`            |
 | TenantId              | UUID          | Sàn                                                                                | `t-exness`          | `t-exness`          |
-| TenantUserId          | UUID          | Trader đặt lệnh. **Trống** khi tài khoản chưa có chủ (F0 giữ 100%)                 | `tu-hung`           | `tu-hung`           |
+| TenantUserId          | UUID          | Trader đặt lệnh. **Trống** khi lúc nhận lệnh tài khoản chưa có chủ (F0 giữ 100%); về sau lệnh tính cho chủ của tài khoản (`pkg/core/tradesql`) | `tu-hung`           | `tu-hung`           |
 | TradingAccountId      | UUID          | Tài khoản MT đặt lệnh                                                              | `ta-hung-1`         | `ta-hung-1`         |
 | ExternalTransactionId | VARCHAR(120)  | Mã của sàn (ticket). Duy nhất trong 1 sàn, chống nhận trùng                        | `88812345`          | `CB-88812345`       |
 | Type                  | VARCHAR(16)   | `TRADE` (lệnh) / `CLAWBACK` (sàn thu hồi)                                          | `TRADE`             | `CLAWBACK`          |

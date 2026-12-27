@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/tradesql"
 )
 
 const (
@@ -176,10 +177,10 @@ func (r *Repository) SymbolVolumes(ctx context.Context, v *Viewer, w Window) ([]
 		SELECT UPPER(t.symbol), SUM(t.lots), COUNT(*)
 		FROM transactions t
 		JOIN trading_accounts ta ON ta.id = t.trading_account_id
-		LEFT JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
+		LEFT JOIN tenant_users o ON o.id = `+tradesql.Owner("t", "ta")+`
 		WHERE t.tenant_id = $1 AND t.type = 'TRADE' AND t.close_time >= $4 AND t.close_time < $5
 		  AND ($3 = 'F0' OR o.id = $2 OR ($3 = 'F1' AND o.parent_tenant_user_id = $2
-		       AND t.close_time >= date_trunc('second', o.linked_at)))
+		       AND `+tradesql.SinceLink("t", "o")+`))
 		GROUP BY 1 ORDER BY 1`, v.TenantID, v.ID, v.Role, w.From, w.To)
 	if err != nil {
 		return nil, fmt.Errorf("read volume by symbol: %w", err)
@@ -208,10 +209,11 @@ func (r *Repository) Branches(ctx context.Context, v *Viewer, w Window) ([]Branc
 			SELECT m.branch_id, SUM(t.lots) FILTER (WHERE t.close_time >= m.linked_at) AS lots
 			FROM transactions t
 			JOIN trading_accounts ta ON ta.id = t.trading_account_id
-			LEFT JOIN member m ON m.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
+			LEFT JOIN member m ON m.id = `+tradesql.Owner("t", "ta")+`
 			WHERE t.tenant_id = $1 AND t.type = 'TRADE' AND t.close_time >= $3 AND t.close_time < $4
 			GROUP BY 1
 		), flow AS (
+			-- A trade without a named owner only ever paid the F0, whose slices are left out, so its account is not looked up.
 			SELECT m.branch_id, SUM(ct.commission_amount) AS received, -SUM(ct.commission_amount) FILTER (WHERE ct.commission_amount < 0) AS recalled
 			FROM commission_transactions ct
 			JOIN transactions t ON t.id = ct.transaction_id
@@ -265,7 +267,8 @@ func (r *Repository) ProductFlows(ctx context.Context, v *Viewer, w Window) ([]P
 			       COUNT(*) AS n, SUM(t.lots) AS lots, SUM(ct.commission_amount) AS amount
 			FROM commission_transactions ct
 			JOIN transactions t ON t.id = ct.transaction_id
-			LEFT JOIN member m ON m.id = t.tenant_user_id AND `+tradeClosed+` >= m.linked_at
+			JOIN trading_accounts ta ON ta.id = t.trading_account_id
+			LEFT JOIN member m ON m.id = `+tradesql.Owner("t", "ta")+` AND `+tradeClosed+` >= m.linked_at
 			WHERE ct.tenant_id = $1 AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED'
 			  AND ct.created_at >= $3 AND ct.created_at < $7
 			GROUP BY 1, 2, 3, 4, 5, 6, 7
@@ -274,7 +277,8 @@ func (r *Repository) ProductFlows(ctx context.Context, v *Viewer, w Window) ([]P
 			SELECT m.branch_id, UPPER(t.symbol) AS symbol, COUNT(DISTINCT COALESCE(t.original_transaction_id, t.id)) AS trades
 			FROM commission_transactions ct
 			JOIN transactions t ON t.id = ct.transaction_id
-			LEFT JOIN member m ON m.id = t.tenant_user_id AND `+tradeClosed+` >= m.linked_at
+			JOIN trading_accounts ta ON ta.id = t.trading_account_id
+			LEFT JOIN member m ON m.id = `+tradesql.Owner("t", "ta")+` AND `+tradeClosed+` >= m.linked_at
 			WHERE ct.tenant_id = $1 AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED' AND ct.commission_amount < 0
 			  AND ct.created_at >= $4 AND ct.created_at < $7
 			GROUP BY 1, 2

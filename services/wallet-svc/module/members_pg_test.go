@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -367,6 +368,60 @@ func TestPG_TopAgentsCountABranchFromTheMove(t *testing.T) {
 	equal(t, "A 0 lots, keep 0; B 0 lots, keep 0", show(), "B did not bring the old trade")
 	f2.trade("new", "2", time.Now().Add(3*time.Second))
 	equal(t, "A 0 lots, keep 0; B 2 lots, keep 500", show())
+}
+
+// The tree reads every rate at once: an ended deal, one that starts later and another F1's deal must not slip in.
+func TestPG_TreeShowsTheRatesInForce(t *testing.T) {
+	p := newPgEnv(t)
+	now := time.Now().UTC()
+	f0 := p.member("1")
+	a, b := f0.child("F1", now.AddDate(0, 0, -20)), f0.child("F1", now.AddDate(0, 0, -20))
+	a2, b2 := a.child("F2", now.AddDate(0, 0, -10)), b.child("F2", now.AddDate(0, 0, -10))
+	p.deal(f0, &a.id, "60", now.AddDate(0, 0, -20))
+	p.exec(`UPDATE commission_agreements SET effective_to = $2 WHERE child_tenant_user_id = $1`, a.id, now.AddDate(0, 0, -5))
+	p.deal(f0, &a.id, "70", now.AddDate(0, 0, -5))
+	p.deal(f0, &a.id, "90", now.AddDate(0, 0, 1))
+	p.deal(a, nil, "0", now.AddDate(0, 0, -5)) // a deal of 0% is a deal
+	p.deal(b, nil, "35", now.AddDate(0, 0, -20))
+	p.exec(`UPDATE commission_agreements SET effective_to = $2 WHERE parent_tenant_user_id = $1`, b.id, now.AddDate(0, 0, -5))
+
+	repo := repository.NewAgreementRepository(p.db)
+	rates, err := repo.RatesInForce(context.Background(), f0.tenant, []uuid.UUID{f0.id, a.id, b.id}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, 1, len(rates.R1), "R1 deals in force")
+	equal(t, "70", rates.R1[a.id].String())
+	equal(t, 1, len(rates.R2), "R2 deals in force")
+	equal(t, "0", rates.R2[a.id].String())
+
+	downline := func(m *pgMember) map[string]string {
+		t.Helper()
+		code, body := p.do(m.token(), http.MethodGet, "/tree/"+m.path(), "")
+		equal(t, http.StatusOK, code, body)
+		var res struct {
+			Data struct {
+				Downlines []struct {
+					ID   uuid.UUID `json:"id"`
+					Rate *string   `json:"rebate_rate"`
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &res); err != nil {
+			t.Fatal(err, body)
+		}
+		got := map[string]string{}
+		for _, n := range res.Data.Downlines {
+			got[n.ID.String()] = "none"
+			if n.Rate != nil {
+				got[n.ID.String()] = *n.Rate
+			}
+		}
+		return got
+	}
+	got := downline(f0)
+	equal(t, "70 none 0 none", got[a.id.String()]+" "+got[b.id.String()]+" "+got[a2.id.String()]+" "+got[b2.id.String()], "F0's tree")
+	equal(t, "0", downline(a)[a2.id.String()], "F1's tree")
 }
 
 // Close times are whole seconds, so many trades share one: no page may repeat or skip them.

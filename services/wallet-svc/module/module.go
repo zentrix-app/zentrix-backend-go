@@ -266,7 +266,7 @@ func wire(
 	treeSvc := service.NewTreeService(txManager, tenantUserRepo, agreementRepo, notifier)
 	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo, notifier)
 	payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo, payoutWalletOpts...)
-	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, walletRepo)
+	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, agreementRepo, walletRepo)
 	autoWithdrawSvc := service.NewAutoWithdrawService(autoWithdrawRepo, userWalletRepo, func() decimal.Decimal { return walletSvc.WithdrawalLimits().MaxAmount }, flags)
 
 	m.handlers = &http.Handlers{

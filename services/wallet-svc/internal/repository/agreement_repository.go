@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
@@ -60,6 +61,13 @@ const (
 		LIMIT 1
 	`
 
+	queryAgreementRatesInForce = `
+		SELECT DISTINCT ON (parent_tenant_user_id, child_tenant_user_id) parent_tenant_user_id, child_tenant_user_id, rate
+		FROM commission_agreements
+		WHERE tenant_id = $1 AND parent_tenant_user_id = ANY($2) AND effective_from <= $3 AND (effective_to IS NULL OR effective_to > $3)
+		ORDER BY parent_tenant_user_id, child_tenant_user_id, effective_from DESC
+	`
+
 	queryAgreementTransferR1 = `
 		WITH closed AS (
 			UPDATE commission_agreements
@@ -82,6 +90,12 @@ const (
 	`
 )
 
+// Rates are the deals in force at one moment; a member without a deal is absent.
+type Rates struct {
+	R1 map[uuid.UUID]decimal.Decimal // by the F1 who receives it
+	R2 map[uuid.UUID]decimal.Decimal // by the F1 who gives it to all his traders
+}
+
 type AgreementRepository interface {
 	FindEffectiveR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error)
 	FindEffectiveR2(ctx context.Context, tenantID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error)
@@ -89,6 +103,8 @@ type AgreementRepository interface {
 	CloseAgreement(ctx context.Context, id uuid.UUID, effectiveTo time.Time) error
 	FindCurrentR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
 	FindCurrentR2(ctx context.Context, tenantID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
+	// RatesInForce reads every deal these members give at once.
+	RatesInForce(ctx context.Context, tenantID uuid.UUID, givers []uuid.UUID, at time.Time) (Rates, error)
 	ListHistory(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error)
 	// TransferR1 closes every current R1 of one F0 and gives another F0 the same deals from that instant on.
 	TransferR1(ctx context.Context, tenantID, fromF0, toF0 uuid.UUID, at time.Time) error
@@ -226,6 +242,31 @@ func (r *agreementRepository) FindCurrentR2(ctx context.Context, tenantID, f1ID 
 		return nil, err
 	}
 	return &agreement, nil
+}
+
+func (r *agreementRepository) RatesInForce(ctx context.Context, tenantID uuid.UUID, givers []uuid.UUID, at time.Time) (Rates, error) {
+	rates := Rates{R1: map[uuid.UUID]decimal.Decimal{}, R2: map[uuid.UUID]decimal.Decimal{}}
+	if len(givers) == 0 {
+		return rates, nil
+	}
+	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx, queryAgreementRatesInForce, tenantID, givers, at)
+	if err != nil {
+		return Rates{}, err
+	}
+	var giver uuid.UUID
+	var receiver *uuid.UUID
+	var rate decimal.Decimal
+	if _, err := pgx.ForEachRow(rows, []any{&giver, &receiver, &rate}, func() error {
+		if receiver == nil {
+			rates.R2[giver] = rate
+		} else {
+			rates.R1[*receiver] = rate
+		}
+		return nil
+	}); err != nil {
+		return Rates{}, err
+	}
+	return rates, nil
 }
 
 func (r *agreementRepository) ListHistory(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error) {

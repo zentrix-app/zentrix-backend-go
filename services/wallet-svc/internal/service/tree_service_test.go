@@ -3,12 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/testutil"
 )
 
@@ -188,17 +190,14 @@ func TestGetDownlineEnrichesRebateRates(t *testing.T) {
 
 	repo := testutil.NewMockTenantUserRepository(f0, f1, f2)
 	agRepo := &testutil.MockAgreementRepository{
-		FindCurrentR1Fn: func(_ context.Context, _, _, f1ID uuid.UUID) (*entity.CommissionAgreement, error) {
-			if f1ID == f1.ID {
-				return &entity.CommissionAgreement{Rate: decimal.NewFromInt(70)}, nil
+		RatesInForceFn: func(_ context.Context, _ uuid.UUID, givers []uuid.UUID, _ time.Time) (repository.Rates, error) {
+			if !slices.Equal(givers, []uuid.UUID{f0.ID, f1.ID}) {
+				t.Errorf("rates asked for %v, want the F0 and his F1 at once", givers)
 			}
-			return nil, errors.New("not found")
-		},
-		FindCurrentR2Fn: func(_ context.Context, _, f1ID uuid.UUID) (*entity.CommissionAgreement, error) {
-			if f1ID == f1.ID {
-				return &entity.CommissionAgreement{Rate: decimal.NewFromInt(40)}, nil
-			}
-			return nil, errors.New("not found")
+			return repository.Rates{
+				R1: map[uuid.UUID]decimal.Decimal{f1.ID: decimal.NewFromInt(70)},
+				R2: map[uuid.UUID]decimal.Decimal{f1.ID: decimal.NewFromInt(40)},
+			}, nil
 		},
 	}
 
@@ -223,19 +222,17 @@ func TestGetDownline_UnreadableRateIsNoMissingDeal(t *testing.T) {
 	f0 := &entity.TenantUser{ID: uuid.New(), TenantID: tenant, Role: entity.RoleF0}
 	f1 := &entity.TenantUser{ID: uuid.New(), TenantID: tenant, Role: entity.RoleF1, ParentTenantUserID: &f0.ID}
 	f2 := &entity.TenantUser{ID: uuid.New(), TenantID: tenant, Role: entity.RoleF2, ParentTenantUserID: &f1.ID}
-	r1 := func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (*entity.CommissionAgreement, error) {
-		return nil, down
-	}
-	r2 := func(context.Context, uuid.UUID, uuid.UUID) (*entity.CommissionAgreement, error) { return nil, down }
+	unreadable := &testutil.MockAgreementRepository{RatesInForceFn: func(context.Context, uuid.UUID, []uuid.UUID, time.Time) (repository.Rates, error) {
+		return repository.Rates{}, down
+	}}
 	for name, tc := range map[string]struct {
 		viewer *entity.TenantUser
 		deals  *testutil.MockAgreementRepository
 		want   error
 	}{
-		"no deal":       {f0, &testutil.MockAgreementRepository{}, nil},
-		"R1 for the F0": {f0, &testutil.MockAgreementRepository{FindCurrentR1Fn: r1}, down},
-		"R2 for the F0": {f0, &testutil.MockAgreementRepository{FindCurrentR2Fn: r2}, down},
-		"R2 for the F1": {f1, &testutil.MockAgreementRepository{FindCurrentR2Fn: r2}, down},
+		"no deal": {f0, &testutil.MockAgreementRepository{}, nil},
+		"F0":      {f0, unreadable, down},
+		"F1":      {f1, unreadable, down},
 	} {
 		svc := NewTreeService(nil, testutil.NewMockTenantUserRepository(f0, f1, f2), tc.deals, nil)
 		if _, _, err := svc.GetDownline(context.Background(), tenant, tc.viewer.ID); !errors.Is(err, tc.want) {
