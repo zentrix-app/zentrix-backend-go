@@ -105,6 +105,13 @@ func (m memAccounts) FindOwner(_ context.Context, id uuid.UUID) (*repository.Tra
 	return &repository.TradingAccountOwner{TenantID: exnessID}, nil
 }
 
+func (m memAccounts) BindOwner(context.Context, uuid.UUID, uuid.UUID) error { return nil }
+
+// noReports is a broker that reported nothing about its tree.
+type noReports struct{}
+
+func (noReports) SyncNew(context.Context, uuid.UUID) error { return nil }
+
 type affiliateFixture struct {
 	svc             *affiliateService
 	txs             *memTxs
@@ -134,6 +141,7 @@ func newAffiliateFixture() *affiliateFixture {
 		commRepo:       &memComms{},
 		walletRepo:     wallets,
 		accountRepo:    memAccounts{},
+		tree:           noReports{},
 	}
 	return &affiliateFixture{svc, txs, wallets, minh, lan, hung, unlinked, uuid.New()}
 }

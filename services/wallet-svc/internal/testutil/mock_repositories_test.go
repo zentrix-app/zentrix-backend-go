@@ -43,14 +43,12 @@ func TestMockTenantUserRepository_OverridePrecedence(t *testing.T) {
 	tenantID := uuid.New()
 	userID := uint64(1001)
 	tuID := uuid.New()
-	code := "REF123"
 
 	baseUser := &entity.TenantUser{
 		ID:               tuID,
 		TenantID:         tenantID,
 		UserID:           userID,
 		ExternalUserUUID: "ext-1",
-		ReferralCode:     &code,
 		Role:             entity.RoleF0,
 	}
 
@@ -74,42 +72,11 @@ func TestMockTenantUserRepository_OverridePrecedence(t *testing.T) {
 		t.Fatalf("expected custom error on FindByExternalUUID override, got %v", err)
 	}
 
-	repo.FindByReferralCodeFn = func(_ context.Context, tid uuid.UUID, ref string) (*entity.TenantUser, error) {
-		return overrideUser, nil
-	}
-	got, err = repo.FindByReferralCode(ctx, tenantID, code)
-	if err != nil || got.ID != overrideUser.ID {
-		t.Fatalf("expected override user on FindByReferralCode, got %v (err: %v)", got, err)
-	}
-
 	repo.CreateFn = func(_ context.Context, user *entity.TenantUser) error {
 		return customErr
 	}
 	if err := repo.Create(ctx, &entity.TenantUser{ID: uuid.New()}); !errors.Is(err, customErr) {
 		t.Fatalf("expected custom error on Create override, got %v", err)
-	}
-
-	repo.PlaceFn = func(_ context.Context, user *entity.TenantUser) error {
-		return customErr
-	}
-	if err := repo.Place(ctx, baseUser); !errors.Is(err, customErr) {
-		t.Fatalf("expected custom error on Update override, got %v", err)
-	}
-
-	repo.FindByUserIDFn = func(_ context.Context, tid uuid.UUID, uid uint64) (*entity.TenantUser, error) {
-		return overrideUser, nil
-	}
-	got, err = repo.FindByUserID(ctx, tenantID, userID)
-	if err != nil || got.ID != overrideUser.ID {
-		t.Fatalf("expected override user on FindByUserID, got %v", got)
-	}
-
-	repo.FindF0ByTenantFn = func(_ context.Context, tid uuid.UUID) (*entity.TenantUser, error) {
-		return overrideUser, nil
-	}
-	got, err = repo.FindF0ByTenant(ctx, tenantID)
-	if err != nil || got.ID != overrideUser.ID {
-		t.Fatalf("expected override user on FindF0ByTenant, got %v", got)
 	}
 
 	repo.FindChildrenFn = func(_ context.Context, pid uuid.UUID) ([]*entity.TenantUser, error) {
@@ -125,13 +92,11 @@ func TestMockTenantUserRepository_SliceBackedMutations(t *testing.T) {
 	ctx := context.Background()
 	tenantID := uuid.New()
 	u1ID := uuid.New()
-	code1 := "CODE1"
 	u1 := &entity.TenantUser{
 		ID:               u1ID,
 		TenantID:         tenantID,
 		UserID:           101,
 		ExternalUserUUID: "ext-101",
-		ReferralCode:     &code1,
 		Role:             entity.RoleF0,
 	}
 
@@ -140,11 +105,6 @@ func TestMockTenantUserRepository_SliceBackedMutations(t *testing.T) {
 	found, err := repo.FindByID(ctx, u1ID)
 	if err != nil || found.ID != u1ID {
 		t.Fatalf("FindByID failed: %v", err)
-	}
-
-	foundRef, err := repo.FindByReferralCode(ctx, tenantID, "  code1  ")
-	if err != nil || foundRef.ID != u1ID {
-		t.Fatalf("FindByReferralCode failed case/whitespace match: %v", err)
 	}
 
 	_, err = repo.FindByID(ctx, uuid.New())
@@ -174,22 +134,9 @@ func TestMockTenantUserRepository_SliceBackedMutations(t *testing.T) {
 	if u2Found, err := repo.FindByExternalUUID(ctx, tenantID, "ext-102"); err != nil || u2Found.ID != u2ID {
 		t.Fatalf("newly created user not found by ExternalUUID: %v", err)
 	}
-	if u2Found, err := repo.FindByUserID(ctx, tenantID, 102); err != nil || u2Found.ID != u2ID {
-		t.Fatalf("newly created user not found by UserID: %v", err)
-	}
-
 	children, err := repo.FindChildren(ctx, u1ID)
 	if err != nil || len(children) != 1 || children[0].ID != u2ID {
 		t.Fatalf("expected 1 child u2, got %v (err: %v)", children, err)
-	}
-
-	updatedCode := "UPDATED102"
-	u2.ReferralCode = &updatedCode
-	if err := repo.Place(ctx, u2); err != nil {
-		t.Fatalf("Update failed: %v", err)
-	}
-	if u2Ref, err := repo.FindByReferralCode(ctx, tenantID, "updated102"); err != nil || u2Ref.ID != u2ID {
-		t.Fatalf("updated referral code not reflected in repo: %v", err)
 	}
 }
 

@@ -433,7 +433,7 @@ func TestPG_AccessTokenDiesWithItsSession(t *testing.T) {
 		p.want(want, p.call("GET", "/me", access, nil))
 	}
 
-	// A first login has no referral link yet and must still work.
+	// A first login has no upline yet and must still work.
 	access := login()
 	var linked bool
 	p.scan(&linked, `SELECT linked_at IS NOT NULL OR parent_tenant_user_id IS NOT NULL FROM tenant_users WHERE tenant_id = $1`, id)

@@ -54,7 +54,7 @@ func TestResolveExistingMembershipUsesSubNotEmail(t *testing.T) {
 
 	// The broker now reports a different email: the account is still found by sub.
 	user, membership, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
-		&sso.Identity{Subject: "exn-8f3a21", Email: "new@gmail.com", EmailVerified: true, Name: "Hùng"}, true)
+		&sso.Identity{Subject: "exn-8f3a21", Email: "new@gmail.com", EmailVerified: true, Name: "Hùng"}, loginRetries)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestResolveFirstLoginProvisionsUnlinkedF2(t *testing.T) {
 	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
 	user, membership, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
-		&sso.Identity{Subject: "exn-new", Email: "lan@gmail.com", EmailVerified: true, Name: "Lan"}, true)
+		&sso.Identity{Subject: "exn-new", Email: "lan@gmail.com", EmailVerified: true, Name: "Lan"}, loginRetries)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestResolveLinksVerifiedEmailFromAnotherBroker(t *testing.T) {
 	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
 	user, membership, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
-		&sso.Identity{Subject: "exn-8f3a21", Email: "hung@gmail.com", EmailVerified: true}, true)
+		&sso.Identity{Subject: "exn-8f3a21", Email: "hung@gmail.com", EmailVerified: true}, loginRetries)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestResolveRejectsUnverifiedEmailTakeover(t *testing.T) {
 	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
 	_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
-		&sso.Identity{Subject: "exn-attacker", Email: "victim@gmail.com", EmailVerified: false}, true)
+		&sso.Identity{Subject: "exn-attacker", Email: "victim@gmail.com", EmailVerified: false}, loginRetries)
 	wantErr(t, err, ErrSSOEmailNotVerified)
 	if tenantUserRepo.CreateMembershipCount != 0 || userRepo.CreateCount != 0 {
 		t.Fatal("must not link an unverified email to an existing user")
@@ -166,7 +166,7 @@ func TestResolveRejections(t *testing.T) {
 		}
 		tenantUserRepo := testutil.NewMockTenantUserRepository(tu)
 		svc := newTestService(userRepo, testutil.NewMockTenantRepository(), tenantUserRepo)
-		_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness}, &sso.Identity{Subject: "sub-a"}, true)
+		_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness}, &sso.Identity{Subject: "sub-a"}, loginRetries)
 		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("suspended membership", func(t *testing.T) {
@@ -182,7 +182,7 @@ func TestResolveRejections(t *testing.T) {
 		}
 		tenantUserRepo := testutil.NewMockTenantUserRepository(tu)
 		svc := newTestService(userRepo, testutil.NewMockTenantRepository(), tenantUserRepo)
-		_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness}, &sso.Identity{Subject: "sub-a"}, true)
+		_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness}, &sso.Identity{Subject: "sub-a"}, loginRetries)
 		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("locked user via email", func(t *testing.T) {
@@ -191,17 +191,17 @@ func TestResolveRejections(t *testing.T) {
 		tenantUserRepo := testutil.NewMockTenantUserRepository()
 		svc := newTestService(userRepo, testutil.NewMockTenantRepository(), tenantUserRepo)
 		_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
-			&sso.Identity{Subject: "sub-a", Email: "a@gmail.com", EmailVerified: true}, true)
+			&sso.Identity{Subject: "sub-a", Email: "a@gmail.com", EmailVerified: true}, loginRetries)
 		wantErr(t, err, ErrAccountLocked)
 	})
 	t.Run("first login without email", func(t *testing.T) {
 		svc := newTestService(testutil.NewMockUserRepository(), testutil.NewMockTenantRepository(), testutil.NewMockTenantUserRepository())
-		_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness}, &sso.Identity{Subject: "sub-a"}, true)
+		_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness}, &sso.Identity{Subject: "sub-a"}, loginRetries)
 		wantErr(t, err, ErrSSOEmailRequired)
 	})
 }
 
-func TestResolveConcurrentFirstLoginRetriesOnce(t *testing.T) {
+func TestResolveConcurrentFirstLoginRetries(t *testing.T) {
 	userRepo := testutil.NewMockUserRepository()
 	tenantRepo := testutil.NewMockTenantRepository()
 	tenantUserRepo := testutil.NewMockTenantUserRepository()
@@ -229,7 +229,7 @@ func TestResolveConcurrentFirstLoginRetriesOnce(t *testing.T) {
 	}
 
 	user, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
-		&sso.Identity{Subject: "exn-new", Email: "lan@gmail.com", EmailVerified: true}, true)
+		&sso.Identity{Subject: "exn-new", Email: "lan@gmail.com", EmailVerified: true}, loginRetries)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,9 +252,9 @@ func TestResolveSecondSubForSameUserInTenantConflicts(t *testing.T) {
 	svc := newTestService(userRepo, tenantRepo, tenantUserRepo)
 
 	_, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: exness},
-		&sso.Identity{Subject: "exn-other", Email: "lan@gmail.com", EmailVerified: true}, true)
+		&sso.Identity{Subject: "exn-other", Email: "lan@gmail.com", EmailVerified: true}, loginRetries)
 	wantErr(t, err, ErrSSOConflict)
-	if creates != 2 {
-		t.Fatalf("must retry exactly once, got %d attempts", creates)
+	if creates != 1+loginRetries {
+		t.Fatalf("must stop retrying, got %d attempts", creates)
 	}
 }

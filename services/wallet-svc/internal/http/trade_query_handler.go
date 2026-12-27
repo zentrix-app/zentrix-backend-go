@@ -95,7 +95,7 @@ func (h *TradeQueryHandler) GetTradeDetailByTicket(c echo.Context) error {
 
 // ListTrades handles GET /api/v1/wallet/trades/:tenantId/:tenantUserId
 // @Summary List Trades (Paginated)
-// @Description Returns paginated and optionally filtered trade/clawback history scoped to the viewer. rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
+// @Description Returns paginated and optionally filtered trade/clawback history scoped to the viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). `mine` is his own share and `split` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
 // @Tags Trades
 // @Produce json
 // @Security BearerAuth
@@ -110,7 +110,7 @@ func (h *TradeQueryHandler) GetTradeDetailByTicket(c echo.Context) error {
 // @Param symbol query string false "Filter by trading symbol (e.g. XAUUSD)"
 // @Param search query string false "Search part of the ticket, symbol, account number or trader name"
 // @Param traderId query string false "Tenant User UUID: only trades this member owns"
-// @Param agentId query string false "F1 Tenant User UUID: its own trades and its downline's since they linked"
+// @Param agentId query string false "F1 Tenant User UUID: trades made under this F1; where no F1 was paid, its own and its downline's since they linked"
 // @Param account query string false "Exact trading account number"
 // @Param from query string false "Filter close_time >= from (RFC3339 or YYYY-MM-DD)"
 // @Param to query string false "Filter close_time < to (RFC3339 or YYYY-MM-DD)"
@@ -132,7 +132,7 @@ func (h *TradeQueryHandler) ListTrades(c echo.Context) error {
 
 // ListTradesDefault handles GET /api/v1/wallet/trades (viewer from resolveQueryViewer).
 // @Summary List Own Trades (Paginated)
-// @Description Returns paginated and optionally filtered trade/clawback history for the authenticated viewer. rebateUsd is the gross rebate for F0, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
+// @Description Returns paginated and optionally filtered trade/clawback history for the authenticated viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). `mine` is his own share and `split` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
 // @Tags Trades
 // @Produce json
 // @Security BearerAuth
@@ -145,7 +145,7 @@ func (h *TradeQueryHandler) ListTrades(c echo.Context) error {
 // @Param symbol query string false "Filter by trading symbol (e.g. XAUUSD)"
 // @Param search query string false "Search part of the ticket, symbol, account number or trader name"
 // @Param traderId query string false "Tenant User UUID: only trades this member owns"
-// @Param agentId query string false "F1 Tenant User UUID: its own trades and its downline's since they linked"
+// @Param agentId query string false "F1 Tenant User UUID: trades made under this F1; where no F1 was paid, its own and its downline's since they linked"
 // @Param account query string false "Exact trading account number"
 // @Param from query string false "Filter close_time >= from (RFC3339 or YYYY-MM-DD)"
 // @Param to query string false "Filter close_time < to (RFC3339 or YYYY-MM-DD)"
@@ -261,6 +261,45 @@ func (h *TradeQueryHandler) GetOverviewAnalyticsDefault(c echo.Context) error {
 	}
 
 	return response.Success(c, http.StatusOK, "overview analytics retrieved", overview)
+}
+
+// GetEarningsSummary handles GET /api/v1/wallet/earnings/summary (viewer from resolveQueryViewer).
+// @Summary Earnings Summary
+// @Description Sums the trades that paid the viewer, net of clawbacks, by close time. F0 and F1 get where the rebate went, in total and per group of trades, with `master` only for an F0. An F2 gets only his own amounts and `perLot`.
+// @Tags Trades
+// @Produce json
+// @Security BearerAuth
+// @Param days query int false "Last 7, 30 or 90 days; 0 for all time (default 30)" Enums(0, 7, 30, 90)
+// @Success 200 {object} response.ResponseModel{data=dto.EarningsSummaryResponse} "Earnings summary retrieved"
+// @Failure 400 {object} response.ResponseModel "Unknown period"
+// @Router /earnings/summary [get]
+func (h *TradeQueryHandler) GetEarningsSummary(c echo.Context) error {
+	tenantID, tenantUserID, handled, err := resolveQueryViewer(c)
+	if handled {
+		return err
+	}
+	days := 30
+	switch c.QueryParam("days") {
+	case "", "30":
+	case "0":
+		days = 0
+	case "7":
+		days = 7
+	case "90":
+		days = 90
+	default:
+		return response.BadRequest(c, "days must be 0, 7, 30 or 90")
+	}
+
+	summary, err := h.tradeQuerySvc.GetEarningsSummary(viewerContext(c), tenantID, tenantUserID, days)
+	if err != nil {
+		if handled, rErr := writeViewerError(c, err); handled {
+			return rErr
+		}
+		h.logger.WithContext(c.Request().Context()).Error("failed to get earnings summary", logger.Error(err))
+		return response.InternalError(c, "failed to get earnings summary", err)
+	}
+	return response.Success(c, http.StatusOK, "earnings summary retrieved", summary)
 }
 
 // viewerContext tells the service when an admin is reading through a member's scope.

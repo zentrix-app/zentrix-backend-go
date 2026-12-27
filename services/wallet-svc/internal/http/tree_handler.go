@@ -30,60 +30,10 @@ func NewTreeHandler(log logger.Logger, treeService service.TreeService) *TreeHan
 	}
 }
 
-// CreateF0 godoc
-// @Summary Create Master IB (F0)
-// @Description Super admin only: makes a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.
-// @Tags Tree & Referrals
-// @Accept json
-// @Produce json
-// @Security BearerAuth
-// @Param request body dto.CreateF0Request true "F0 Creation Payload"
-// @Success 201 {object} response.ResponseModel "F0 created"
-// @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 403 {object} response.ResponseModel "Super admin access required"
-// @Router /tree/f0 [post]
-func (h *TreeHandler) CreateF0(ctx echo.Context) error {
-	var body dto.CreateF0Request
-	if err := ctx.Bind(&body); err != nil {
-		return response.BadRequest(ctx, "invalid request body")
-	}
-
-	tID, err := uuid.Parse(body.TenantID)
-	if err != nil {
-		return response.BadRequest(ctx, "invalid tenant_id")
-	}
-	// external_uuid is only needed when the user has never logged in to this broker;
-	// otherwise the membership created at their first SSO login is promoted.
-	if body.UserID == 0 || body.ReferralCode == "" {
-		return response.BadRequest(ctx, "user_id and referral_code are required")
-	}
-
-	if denied, err := denyOutOfScope(ctx, tID); denied {
-		return err
-	}
-
-	var f0 *entity.TenantUser
-	err = withAudit(ctx, func(txCtx context.Context) (adminaccess.Entry, error) {
-		var err error
-		if f0, err = h.treeService.CreateF0(txCtx, tID, body.UserID, body.ExternalUUID, body.ReferralCode, adminaccess.From(ctx).IsSuperAdmin()); err != nil {
-			return adminaccess.Entry{}, err
-		}
-		return memberAudit("tree.create_f0", tID, f0), nil
-	})
-	if errors.Is(err, service.ErrMembershipNotFound) {
-		return response.NotFound(ctx, err.Error())
-	}
-	if err != nil {
-		return memberActionError(ctx, http.StatusBadRequest, err)
-	}
-
-	return response.Success(ctx, http.StatusCreated, "F0 master IB created", f0)
-}
-
 // RegisterTrader godoc
 // @Summary Register Trader in Tenant
 // @Description Registers a trader under a broker tenant.
-// @Tags Tree & Referrals
+// @Tags Tree
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -125,54 +75,10 @@ func (h *TreeHandler) RegisterTrader(ctx echo.Context) error {
 	return response.Success(ctx, http.StatusOK, "trader registered in tenant", memberView(ctx, tu, false))
 }
 
-// LinkReferral godoc
-// @Summary Link User to Referral Code
-// @Description Binds a trader or IB to an upline using a referral code.
-// @Tags Tree & Referrals
-// @Accept json
-// @Produce json
-// @Security BearerAuth
-// @Param request body dto.LinkReferralRequest true "Link Referral Payload"
-// @Success 200 {object} response.ResponseModel "Referral linked"
-// @Failure 400 {object} response.ResponseModel "Bad request"
-// @Router /tree/link [post]
-func (h *TreeHandler) LinkReferral(ctx echo.Context) error {
-	var body dto.LinkReferralRequest
-	if err := ctx.Bind(&body); err != nil {
-		return response.BadRequest(ctx, "invalid request body")
-	}
-
-	tID, err := uuid.Parse(body.TenantID)
-	if err != nil {
-		return response.BadRequest(ctx, "invalid tenant_id")
-	}
-	tuID, err := uuid.Parse(body.TenantUserID)
-	if err != nil {
-		return response.BadRequest(ctx, "invalid tenant_user_id")
-	}
-	if denied, err := denyForeignBody(ctx, tID, tuID); denied {
-		return err
-	}
-
-	var linkedUser *entity.TenantUser
-	err = withAudit(ctx, func(txCtx context.Context) (adminaccess.Entry, error) {
-		var err error
-		if linkedUser, err = h.treeService.LinkReferral(txCtx, tID, tuID, body.ReferralCode); err != nil {
-			return adminaccess.Entry{}, err
-		}
-		return memberAudit("tree.link", tID, linkedUser), nil
-	})
-	if err != nil {
-		return requestError(ctx, http.StatusBadRequest, err)
-	}
-
-	return response.Success(ctx, http.StatusOK, "referral link successful", memberView(ctx, linkedUser, false))
-}
-
 // GetMyNode godoc
 // @Summary Get My Tree Node
-// @Description Returns the caller's own role, referral code and link time in the tenant tree; the upline is never shown. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.
-// @Tags Tree & Referrals
+// @Description Returns the caller's own role and link time in the tenant tree; the upline is never shown. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.
+// @Tags Tree
 // @Produce json
 // @Security BearerAuth
 // @Success 200 {object} response.ResponseModel{data=dto.TreeMeResponse} "Tree node retrieved"
@@ -201,16 +107,12 @@ func (h *TreeHandler) GetMyNode(ctx echo.Context) error {
 	return response.Success(ctx, http.StatusOK, "tree node retrieved", toTreeMeResponse(tu))
 }
 
-// toTreeMeResponse maps a membership to the /tree/me contract; F2 never exposes a referral code.
+// toTreeMeResponse maps a membership to the /tree/me contract.
 func toTreeMeResponse(tu *entity.TenantUser) dto.TreeMeResponse {
 	resp := dto.TreeMeResponse{
 		TenantID:     tu.TenantID.String(),
 		TenantUserID: tu.ID.String(),
 		Role:         tu.Role,
-	}
-	if tu.Role != entity.RoleF2 && tu.ReferralCode != nil {
-		code := *tu.ReferralCode
-		resp.ReferralCode = &code
 	}
 	if tu.LinkedAt != nil {
 		linked := tu.LinkedAt.UTC().Format(time.RFC3339)
@@ -221,8 +123,8 @@ func toTreeMeResponse(tu *entity.TenantUser) dto.TreeMeResponse {
 
 // GetDownline godoc
 // @Summary Get Downline Tree
-// @Description Retrieves downline tree hierarchy (transparent downwards, hiding upline).
-// @Tags Tree & Referrals
+// @Description Retrieves downline tree hierarchy (transparent downwards, hiding upline). On each downline node `flow` is where the rebate of their trades that paid the viewer went. On an F1's own node `rebate_rate` is the R2 he gives and `received_rate` the R1 he gets.
+// @Tags Tree
 // @Produce json
 // @Security BearerAuth
 // @Param tenantId path string true "Tenant UUID"
@@ -246,11 +148,11 @@ func (h *TreeHandler) GetDownline(ctx echo.Context) error {
 	}
 
 	data := echo.Map{
-		"viewer":    memberView(ctx, viewer, false),
+		"viewer":    viewerNode(ctx, viewer),
 		"downlines": memberViews(ctx, downlines),
 	}
 
-	// For F0 IB, also retrieve unlinked traders who have no parent code
+	// For F0 IB, also retrieve the traders without an agent
 	if viewer.Role == entity.RoleF0 {
 		unlinked, err := h.treeService.GetUnlinked(ctx.Request().Context(), viewer)
 		if err != nil {
@@ -269,13 +171,22 @@ func memberView(ctx echo.Context, tu *entity.TenantUser, withParent bool) any {
 	}
 	view := dto.MemberResponse{
 		ID: tu.ID, TenantID: tu.TenantID, UserID: tu.UserID, ExternalUserUUID: tu.ExternalUserUUID, Role: tu.Role,
-		ReferralCode: tu.ReferralCode, LinkedAt: tu.LinkedAt, Status: tu.Status, CreatedAt: tu.CreatedAt, UpdatedAt: tu.UpdatedAt,
-		UserName: tu.UserName, UserEmail: tu.UserEmail, AccountNumber: tu.AccountNumber, RebateRate: tu.RebateRate,
+		LinkedAt: tu.LinkedAt, Status: tu.Status, CreatedAt: tu.CreatedAt, UpdatedAt: tu.UpdatedAt,
+		SignedIn: tu.SignedIn, UserName: tu.UserName, UserEmail: tu.UserEmail, AccountNumber: tu.AccountNumber, RebateRate: tu.RebateRate,
 		TotalLots: tu.TotalLots, TotalCommission: tu.TotalCommission,
-		BranchRebate: tu.BranchRebate, ViewerCommission: tu.ViewerCommission,
+		BranchRebate: tu.BranchRebate, ViewerCommission: tu.ViewerCommission, Flow: tu.Flow,
 	}
 	if withParent {
 		view.ParentTenantUserID = tu.ParentTenantUserID
+	}
+	return view
+}
+
+// viewerNode is the viewer's own node; an F1 also sees the rate he receives.
+func viewerNode(ctx echo.Context, tu *entity.TenantUser) any {
+	view := memberView(ctx, tu, false)
+	if own, ok := view.(dto.MemberResponse); ok && tu.Role == entity.RoleF1 {
+		return dto.AgentNodeResponse{MemberResponse: own, ReceivedRate: tu.ReceivedRate}
 	}
 	return view
 }
@@ -297,7 +208,7 @@ func memberAudit(action string, tenantID uuid.UUID, tu *entity.TenantUser) admin
 		TargetType: "tenant_user",
 		TargetID:   tu.ID.String(),
 		NewValue: map[string]any{
-			"user_id": tu.UserID, "role": tu.Role, "referral_code": tu.ReferralCode, "parent_tenant_user_id": tu.ParentTenantUserID,
+			"user_id": tu.UserID, "role": tu.Role, "parent_tenant_user_id": tu.ParentTenantUserID,
 		},
 	}
 }

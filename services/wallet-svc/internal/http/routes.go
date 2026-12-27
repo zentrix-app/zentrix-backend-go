@@ -52,11 +52,7 @@ func SetupRoutes(
 	wallet.POST("/trades/ingest", h.TradeHandler.IngestTrade, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
 	wallet.POST("/trades/clawback", h.TradeHandler.IngestClawback, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
 
-	wallet.POST("/tree/f0", h.TreeHandler.CreateF0, mw.RequireAdmin(), adminaccess.RequireSuperAdmin())
 	wallet.POST("/tree/register-trader", h.TreeHandler.RegisterTrader, mw.MemberOrSuperAdmin(), mw.ValidateRegisterTrader(tenantUserRepo))
-	wallet.POST("/tree/link", h.TreeHandler.LinkReferral, mw.MemberOrSuperAdmin(), mw.ValidateTenantUserBody(tenantUserRepo, "tenant_user_id"))
-	wallet.POST("/tree/move-branch", h.TreeHandler.MoveBranch, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
-	wallet.POST("/tree/replace-f0", h.TreeHandler.ReplaceF0, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
 	wallet.GET("/tree/me", h.TreeHandler.GetMyNode)
 	wallet.GET("/tree/:tenantId/:tenantUserId", h.TreeHandler.GetDownline, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 
@@ -66,6 +62,7 @@ func SetupRoutes(
 
 	wallet.POST("/agreements/r1", h.AgreementHandler.SetR1, mw.MemberOrSuperAdmin(), mw.ValidateTenantUserBody(tenantUserRepo, "f0_tenant_user_id"))
 	wallet.POST("/agreements/r2", h.AgreementHandler.SetR2, mw.MemberOrSuperAdmin(), mw.ValidateTenantUserBody(tenantUserRepo, "f1_tenant_user_id"))
+	wallet.GET("/agreements/mine", h.AgreementHandler.MyRates, mw.RequireMember())
 	wallet.GET("/agreements/r1/:tenantId/:f0Id/:f1Id", h.AgreementHandler.GetCurrentR1, mw.ValidateAgreementViewer(tenantUserRepo))
 	wallet.GET("/agreements/r2/:tenantId/:f1Id", h.AgreementHandler.GetCurrentR2, mw.ValidateAgreementViewer(tenantUserRepo))
 	wallet.GET("/agreements/history/:tenantId/:parentTenantUserId", h.AgreementHandler.ListHistory, mw.ValidateTenantUserParam(tenantUserRepo, "parentTenantUserId"))
@@ -113,6 +110,7 @@ func SetupRoutes(
 		wallet.GET("/trades/:ticket", h.TradeQueryHandler.GetTradeDetailByTicket)
 		wallet.GET("/trades/:tenantId/:tenantUserId", h.TradeQueryHandler.ListTrades, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 		wallet.GET("/trades/:tenantId/:tenantUserId/:ticket", h.TradeQueryHandler.GetTradeDetail, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
+		wallet.GET("/earnings/summary", h.TradeQueryHandler.GetEarningsSummary)
 		wallet.GET("/analytics/overview", h.TradeQueryHandler.GetOverviewAnalyticsDefault)
 		wallet.GET("/analytics/overview/:tenantId/:tenantUserId", h.TradeQueryHandler.GetOverviewAnalytics, mw.ValidateTenantUserParam(tenantUserRepo, "tenantUserId"))
 

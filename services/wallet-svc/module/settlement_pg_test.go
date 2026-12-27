@@ -651,9 +651,9 @@ type overview struct {
 		AccumulatedCommission string `json:"accumulatedCommissionF0"`
 	}
 	Split struct {
-		Total, SampleTicket string
-		You                 struct{ Amount string }
-		Traders, F1, F2     *struct {
+		Total, SampleTicket, OwnAmount string
+		You                            struct{ Amount string }
+		Traders, F1, F2                *struct {
 			Amount string
 			Count  int
 		}
@@ -683,10 +683,10 @@ func TestPG_NewF1SeesNothingOfTheOldBranch(t *testing.T) {
 	f2.trade("old", "3", time.Now().Add(-time.Hour))
 	code, body := f0.clawback("cb-old", "old", "100", "USD")
 	equal(t, http.StatusOK, code, body)
-	equal(t, http.StatusOK, p.superPost("/tree/move-branch", moveBody(a, b)))
+	f2.becomes("F2", b, time.Now())
 
 	o, raw := b.overview()
-	equal(t, "you 500, traders 0 of 0, total 500", fmt.Sprintf("you %s, traders %s of %d, total %s", o.Split.You.Amount, o.Split.Traders.Amount, o.Split.Traders.Count, o.Split.Total))
+	equal(t, "you 0, traders 0 of 0, total 0, own 500", fmt.Sprintf("you %s, traders %s of %d, total %s, own %s", o.Split.You.Amount, o.Split.Traders.Amount, o.Split.Traders.Count, o.Split.Total, o.Split.OwnAmount))
 	equal(t, "500 500", o.Metrics.AccumulatedCommission+" "+o.Metrics.ActualProfit)
 	equal(t, "0 lots, trader 0, keep 0", fmt.Sprintf("%s lots, trader %s, keep %s", o.TopTraders[0].Lots, o.TopTraders[0].TraderAmount, o.TopTraders[0].KeepAmount))
 	_, list := p.do(b.token(), http.MethodGet, "/trades", "")
@@ -703,26 +703,27 @@ func TestPG_NewF1SeesNothingOfTheOldBranch(t *testing.T) {
 
 	f2.trade("new", "2", time.Now().Add(3*time.Second))
 	o, _ = b.overview()
-	equal(t, "you 950, traders 50 of 1; 2 lots, trader 50, keep 450", fmt.Sprintf("you %s, traders %s of %d; %s lots, trader %s, keep %s",
+	equal(t, "you 450, traders 50 of 1; 2 lots, trader 50, keep 450", fmt.Sprintf("you %s, traders %s of %d; %s lots, trader %s, keep %s",
 		o.Split.You.Amount, o.Split.Traders.Amount, o.Split.Traders.Count, o.TopTraders[0].Lots, o.TopTraders[0].TraderAmount, o.TopTraders[0].KeepAmount))
 	o, _ = a.overview()
-	equal(t, "you 378, traders 0", "you "+o.Split.You.Amount+", traders "+o.Split.Traders.Amount, "A keeps what he earned")
+	equal(t, "you 378, traders 252; 3 lots, trader 252, keep 378", fmt.Sprintf("you %s, traders %s; %s lots, trader %s, keep %s",
+		o.Split.You.Amount, o.Split.Traders.Amount, o.TopTraders[0].Lots, o.TopTraders[0].TraderAmount, o.TopTraders[0].KeepAmount), "A keeps what he earned")
 }
 
 func TestPG_NewF0SplitLeavesOutTheOldF0(t *testing.T) {
 	p := newPgEnv(t)
 	old, _, f2 := p.branch()
-	p.exec(`UPDATE tenant_users SET tree_path = id::text, referral_code = $2 WHERE id = $1`, old.id, "M"+old.id.String()[:8])
+	p.exec(`UPDATE tenant_users SET tree_path = id::text WHERE id = $1`, old.id)
 	next := old.outsider()
 	f2.trade("before", "1", yesterday())
-	equal(t, http.StatusOK, p.superPost("/tree/replace-f0", replaceBody(next, "")))
+	next.becomes("F0", nil, time.Now())
 	show := func() string {
 		o, _ := next.overview()
 		return fmt.Sprintf("you %s, F1 %s, F2 %s, accumulated %s", o.Split.You.Amount, o.Split.F1.Amount, o.Split.F2.Amount, o.Metrics.AccumulatedCommission)
 	}
-	equal(t, "you 0, F1 420, F2 280, accumulated 0", show())
+	equal(t, "you 0, F1 0, F2 0, accumulated 0", show())
 	f2.trade("after", "1", time.Now().Add(3*time.Second))
-	equal(t, "you 300, F1 840, F2 560, accumulated 300", show())
+	equal(t, "you 300, F1 420, F2 280, accumulated 300", show())
 }
 
 // The old F0 is an F2 now but still holds F0 slices: a release and a recall must take the same wallets in the same order.
@@ -730,12 +731,12 @@ func TestPG_ReleaseAndRecallAfterReplacingTheF0DoNotDeadlock(t *testing.T) {
 	p := newPgEnv(t)
 	for i := range 6 {
 		old, f1, f2 := p.branch()
-		p.exec(`UPDATE tenant_users SET tree_path = id::text, referral_code = $2 WHERE id = $1`, old.id, "M"+old.id.String()[:8])
+		p.exec(`UPDATE tenant_users SET tree_path = id::text WHERE id = $1`, old.id)
 		next := old.outsider()
 		f2.trade("paid", "1", yesterday())
 		s := old.settlement()
 		f2.trade("recalled", "1", yesterday())
-		equal(t, http.StatusOK, p.superPost("/tree/replace-f0", replaceBody(next, "")))
+		next.becomes("F0", nil, time.Now())
 
 		// All three wait for their first wallet and then go for the next one together.
 		tx, err := p.db.Begin(context.Background())

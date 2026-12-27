@@ -30,7 +30,7 @@ type Summary struct {
 	AvailableBalance    decimal.Decimal `json:"available_balance"`
 	PendingPayout       decimal.Decimal `json:"pending_payout"`
 	WithdrawnTotal      decimal.Decimal `json:"withdrawn_total"`
-	// HeldBalance is earned commission waiting for the broker's payment; NetCashflow leaves it out.
+	// HeldBalance is earned commission waiting for the broker's payment. NetCashflow leaves it out, the projection does not.
 	HeldBalance         decimal.Decimal  `json:"held_balance"`
 	NetCashflow         decimal.Decimal  `json:"net_cashflow"`
 	DailyRunRateUSD     decimal.Decimal  `json:"daily_run_rate_usd"`
@@ -55,20 +55,22 @@ type PlaybookItem struct {
 }
 
 type BranchNode struct {
-	ID              string           `json:"id"`
-	Name            string           `json:"name"`
-	Code            string           `json:"code"`
-	Role            string           `json:"role"`
-	VolumeLots      decimal.Decimal  `json:"volume_lots"`
-	CommissionUSD   decimal.Decimal  `json:"commission_usd"`
-	ClawbackUSD     decimal.Decimal  `json:"clawback_usd"`
-	SharePercent    decimal.Decimal  `json:"share_percent"`
-	R1Rate          *decimal.Decimal `json:"r1_rate"`
-	R2Rate          *decimal.Decimal `json:"r2_rate"`
-	SpreadMarginPct *decimal.Decimal `json:"spread_margin_pct"`
-	EfficiencyFlag  string           `json:"efficiency_flag"`
-	Health          string           `json:"health"`
-	SubMemberCount  int              `json:"sub_member_count"`
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Role          string          `json:"role"`
+	VolumeLots    decimal.Decimal `json:"volume_lots"`
+	CommissionUSD decimal.Decimal `json:"commission_usd"`
+	ClawbackUSD   decimal.Decimal `json:"clawback_usd"`
+	// SharePercent is the part of what the whole downline received; ViewerSharePercent the part of the viewer's own income.
+	SharePercent        decimal.Decimal  `json:"share_percent"`
+	ViewerCommissionUSD decimal.Decimal  `json:"viewer_commission_usd"`
+	ViewerSharePercent  decimal.Decimal  `json:"viewer_share_percent"`
+	R1Rate              *decimal.Decimal `json:"r1_rate"`
+	R2Rate              *decimal.Decimal `json:"r2_rate"`
+	SpreadMarginPct     *decimal.Decimal `json:"spread_margin_pct"`
+	EfficiencyFlag      string           `json:"efficiency_flag"`
+	Health              string           `json:"health"`
+	SubMemberCount      int              `json:"sub_member_count"`
 }
 
 type Clawback struct {

@@ -17,7 +17,6 @@ type Agent struct {
 	TenantCode        string          `json:"tenant_code"`
 	Name              string          `json:"name"`
 	Email             string          `json:"email"`
-	ReferralCode      *string         `json:"referral_code"`
 	JoinedAt          time.Time       `json:"joined_at"`
 	Traders           int64           `json:"traders"`
 	ActiveTraders     int64           `json:"active_traders"`
@@ -56,7 +55,7 @@ WITH branch_trades AS MATERIALIZED (
   SELECT ` + branchF1 + ` AS f1_id, x.type, x.tenant_user_id, x.lots, x.rebate_usd
   FROM transactions x` + tradeBranch + `
   WHERE x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("x.tenant_id", 4) + `)
-SELECT f1.id, f1.tenant_id, t.code, ` + memberName("f1") + `, ` + memberEmail("f1", "u") + `, f1.referral_code, f1.created_at,
+SELECT f1.id, f1.tenant_id, t.code, ` + memberName("f1") + `, ` + memberEmail("f1", "u") + `, f1.created_at,
        (SELECT COUNT(*) FROM tenant_users c WHERE c.parent_tenant_user_id = f1.id),
        COUNT(DISTINCT x.tenant_user_id) FILTER (WHERE x.type = 'TRADE' AND x.tenant_user_id <> f1.id),
        ` + tradeSums + `,
@@ -80,7 +79,7 @@ JOIN users u ON u.id = f1.user_id
 LEFT JOIN branch_trades x ON x.f1_id = f1.id
 WHERE f1.role = 'F1' AND ` + inScope("f1.tenant_id", 4) + `
 GROUP BY f1.id, t.code, u.email
-ORDER BY 14 DESC, 11 DESC, 4`
+ORDER BY 13 DESC, 10 DESC, 4`
 
 // Commission each F1 earned per day of trade close in [from, to).
 var queryAgentTrend = `
@@ -113,7 +112,7 @@ func (r *Repository) ListAgents(ctx context.Context, scope []uuid.UUID, from, to
 	}
 	agents, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Agent, error) {
 		a := Agent{TopTraders: []AgentTrader{}}
-		err := row.Scan(&a.TenantUserID, &a.TenantID, &a.TenantCode, &a.Name, &a.Email, &a.ReferralCode, &a.JoinedAt,
+		err := row.Scan(&a.TenantUserID, &a.TenantID, &a.TenantCode, &a.Name, &a.Email, &a.JoinedAt,
 			&a.Traders, &a.ActiveTraders, &a.Trades, &a.Lots, &a.RebateUSD, &a.ClawbackUSD,
 			&a.CommissionUSD, &a.PrevCommissionUSD, &a.R1, &a.R2)
 		return a, err

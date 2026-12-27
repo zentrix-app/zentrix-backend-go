@@ -34,7 +34,6 @@ func decodeTreeMe(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 func TestTreeHandler_GetMyNode(t *testing.T) {
 	tenantID, tuID, parentID := uuid.New(), uuid.New(), uuid.New()
 	linkedAt := time.Date(2026, 10, 24, 9, 30, 0, 123, time.FixedZone("ICT", 7*3600))
-	code := "REF-ABCDEF12"
 
 	run := func(caller *security.CallerClaims, svc *mockTreeService) *httptest.ResponseRecorder {
 		h := NewTreeHandler(newTestLogger(), svc)
@@ -93,7 +92,7 @@ func TestTreeHandler_GetMyNode(t *testing.T) {
 		var gotTenant, gotTU uuid.UUID
 		svc := &mockTreeService{getMembershipFn: func(_ context.Context, tID, tuIDArg uuid.UUID) (*entity.TenantUser, error) {
 			gotTenant, gotTU = tID, tuIDArg
-			return &entity.TenantUser{ID: tuID, TenantID: tenantID, Role: entity.RoleF1, ReferralCode: &code, ParentTenantUserID: &parentID, LinkedAt: &linkedAt}, nil
+			return &entity.TenantUser{ID: tuID, TenantID: tenantID, Role: entity.RoleF1, ParentTenantUserID: &parentID, LinkedAt: &linkedAt}, nil
 		}}
 		rec := run(member, svc)
 		if rec.Code != http.StatusOK {
@@ -105,7 +104,7 @@ func TestTreeHandler_GetMyNode(t *testing.T) {
 		data := decodeTreeMe(t, rec)
 		want := map[string]any{
 			"tenant_id": tenantID.String(), "tenant_user_id": tuID.String(), "role": "F1",
-			"referral_code": code, "linked_at": "2026-10-24T02:30:00Z",
+			"linked_at": "2026-10-24T02:30:00Z",
 		}
 		if len(data) != len(want) {
 			t.Fatalf("data keys %v, want %v", data, want)
@@ -117,16 +116,13 @@ func TestTreeHandler_GetMyNode(t *testing.T) {
 		}
 	})
 
-	t.Run("F2 never exposes a referral code and unlinked fields are null", func(t *testing.T) {
+	t.Run("the link time of an unlinked F2 is null", func(t *testing.T) {
 		svc := &mockTreeService{getMembershipFn: func(context.Context, uuid.UUID, uuid.UUID) (*entity.TenantUser, error) {
-			return &entity.TenantUser{ID: tuID, TenantID: tenantID, Role: entity.RoleF2, ReferralCode: &code}, nil
+			return &entity.TenantUser{ID: tuID, TenantID: tenantID, Role: entity.RoleF2}, nil
 		}}
 		data := decodeTreeMe(t, run(member, svc))
-		for _, k := range []string{"referral_code", "linked_at"} {
-			v, ok := data[k]
-			if !ok || v != nil {
-				t.Fatalf("%s must be present and null, got %v (present=%v)", k, v, ok)
-			}
+		if v, ok := data["linked_at"]; !ok || v != nil {
+			t.Fatalf("linked_at must be present and null, got %v (present=%v)", v, ok)
 		}
 		if data["role"] != "F2" {
 			t.Fatalf("role %v", data["role"])

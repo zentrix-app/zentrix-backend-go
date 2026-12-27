@@ -350,6 +350,55 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "/agreements/mine": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "What the calling member may know about his own rates. An F2 gets no rate, only whether he earns and his recent USD per lot.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Agreements"
+                ],
+                "summary": "Get My Rates",
+                "responses": {
+                    "200": {
+                        "description": "My rates",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.MyRatesResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Not a member",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
         "/agreements/r1": {
             "post": {
                 "security": [
@@ -586,6 +635,63 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "/earnings/summary": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Sums the trades that paid the viewer, net of clawbacks, by close time. F0 and F1 get where the rebate went, in total and per group of trades, with ` + "`" + `master` + "`" + ` only for an F0. An F2 gets only his own amounts and ` + "`" + `perLot` + "`" + `.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Trades"
+                ],
+                "summary": "Earnings Summary",
+                "parameters": [
+                    {
+                        "enum": [
+                            0,
+                            7,
+                            30,
+                            90
+                        ],
+                        "type": "integer",
+                        "description": "Last 7, 30 or 90 days; 0 for all time (default 30)",
+                        "name": "days",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Earnings summary retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.EarningsSummaryResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Unknown period",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "description": "Health check and service readiness probe for the wallet service",
@@ -613,6 +719,349 @@ const docTemplatewallet = `{
                                     }
                                 }
                             ]
+                        }
+                    }
+                }
+            }
+        },
+        "/ingest-failures/{id}/ignore": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Ingest Failures"
+                ],
+                "summary": "Ignore Refused Broker Data (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Ingest failure UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Failure ignored",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.IngestFailure"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_reason",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "ingest_failure_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "ingest_failure_not_open",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/ingest-failures/{id}/retry": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Runs an event the commission engine refused again. Lines refused by broker-svc are retried there.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Ingest Failures"
+                ],
+                "summary": "Retry Refused Broker Event (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Ingest failure UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Accepted, the failure is RESOLVED",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.IngestFailure"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "ingest_failure_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "ingest_failure_not_open",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "still_refused with the reason, or ingest_failure_source",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/ledger": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every movement of the member's own wallet, newest first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Wallet"
+                ],
+                "summary": "List My Wallet Ledger",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number (1-indexed, default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Items per page (default 20, max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Ledger retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponsePaginationModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/dto.MemberLedgerRow"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Not a member",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/members/{tenantId}/{tenantUserId}/activate": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Members"
+                ],
+                "summary": "Activate Member (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Member activated",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "The member is already active",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/members/{tenantId}/{tenantUserId}/suspend": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The member cannot sign in or withdraw but still receives commission.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Members"
+                ],
+                "summary": "Suspend Member (Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant User UUID",
+                        "name": "tenantUserId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Member suspended",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Tenant outside the admin's scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "The member is the F0 or already suspended",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
                 }
@@ -666,8 +1115,20 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "422": {
+                        "description": "The address is on a sanctions list",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "429": {
                         "description": "A code was just sent, or the 24-hour limit is reached",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "503": {
+                        "description": "The sanctions list cannot be read right now",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -732,6 +1193,52 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "/payout-wallets/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Disables the caller's own address and any auto-withdraw that pays to it; the newest other verified address becomes the default.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Wallet"
+                ],
+                "summary": "Remove a Payout Wallet",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Payout Wallet UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Payout wallet removed",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Not one of the caller's wallets",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "A withdrawal to it is still running",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
         "/payout-wallets/{tenantId}/{tenantUserId}": {
             "get": {
                 "security": [
@@ -778,6 +1285,264 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "/settlements": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Takes every unsettled transaction of the tenant closed up to the end of cutoff_date (UTC).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Create Broker Settlement (Super Admin)",
+                "parameters": [
+                    {
+                        "description": "Settlement",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.CreateSettlementRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Settlement created",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Settlement"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "cutoff_not_past or nothing_to_settle",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/settlements/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Only an open settlement without payments; its transactions fall into the next one.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Delete Settlement (Super Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Settlement UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Settlement deleted",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "settlement_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "settlement_has_payments or settlement_not_open",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/settlements/{id}/payments": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The payment that completes the expected amount releases the held commission in the same transaction.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Record Broker Payment (Super Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Settlement UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Payment",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.SettlementPaymentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Payment recorded",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Settlement"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_payment",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "settlement_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "duplicate_reference or settlement_not_open",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "payment_above_outstanding",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/settlements/{id}/release": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "For a settlement whose expected amount fell to what was already paid because of clawbacks.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Release Settlement (Super Admin)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Settlement UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Settlement released",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Settlement"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "404": {
+                        "description": "settlement_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "settlement_underpaid or settlement_not_open",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
         "/trades": {
             "get": {
                 "security": [
@@ -785,7 +1550,7 @@ const docTemplatewallet = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer. rebateUsd is the gross rebate for F0, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
+                "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
                 ],
@@ -850,7 +1615,7 @@ const docTemplatewallet = `{
                     },
                     {
                         "type": "string",
-                        "description": "F1 Tenant User UUID: its own trades and its downline's since they linked",
+                        "description": "F1 Tenant User UUID: trades made under this F1; where no F1 was paid, its own and its downline's since they linked",
                         "name": "agentId",
                         "in": "query"
                     },
@@ -1031,7 +1796,7 @@ const docTemplatewallet = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns paginated and optionally filtered trade/clawback history scoped to the viewer. rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
+                "description": "Returns paginated and optionally filtered trade/clawback history scoped to the viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
                 ],
@@ -1110,7 +1875,7 @@ const docTemplatewallet = `{
                     },
                     {
                         "type": "string",
-                        "description": "F1 Tenant User UUID: its own trades and its downline's since they linked",
+                        "description": "F1 Tenant User UUID: trades made under this F1; where no F1 was paid, its own and its downline's since they linked",
                         "name": "agentId",
                         "in": "query"
                     },
@@ -1158,102 +1923,6 @@ const docTemplatewallet = `{
                 }
             }
         },
-        "/tree/f0": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Super admin only: makes a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Tree \u0026 Referrals"
-                ],
-                "summary": "Create Master IB (F0)",
-                "parameters": [
-                    {
-                        "description": "F0 Creation Payload",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/dto.CreateF0Request"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "F0 created",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad request",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "403": {
-                        "description": "Super admin access required",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    }
-                }
-            }
-        },
-        "/tree/link": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "Binds a trader or IB to an upline using a referral code.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Tree \u0026 Referrals"
-                ],
-                "summary": "Link User to Referral Code",
-                "parameters": [
-                    {
-                        "description": "Link Referral Payload",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/dto.LinkReferralRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Referral linked",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad request",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    }
-                }
-            }
-        },
         "/tree/me": {
             "get": {
                 "security": [
@@ -1261,12 +1930,12 @@ const docTemplatewallet = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns the caller's own role, referral code and link time in the tenant tree; the upline is never shown. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.",
+                "description": "Returns the caller's own role and link time in the tenant tree; the upline is never shown. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "Tree \u0026 Referrals"
+                    "Tree"
                 ],
                 "summary": "Get My Tree Node",
                 "responses": {
@@ -1324,7 +1993,7 @@ const docTemplatewallet = `{
                     "application/json"
                 ],
                 "tags": [
-                    "Tree \u0026 Referrals"
+                    "Tree"
                 ],
                 "summary": "Register Trader in Tenant",
                 "parameters": [
@@ -1367,12 +2036,12 @@ const docTemplatewallet = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Retrieves downline tree hierarchy (transparent downwards, hiding upline).",
+                "description": "Retrieves downline tree hierarchy (transparent downwards, hiding upline). On each downline node ` + "`" + `flow` + "`" + ` is where the rebate of their trades that paid the viewer went. On an F1's own node ` + "`" + `rebate_rate` + "`" + ` is the R2 he gives and ` + "`" + `received_rate` + "`" + ` the R1 he gets.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "Tree \u0026 Referrals"
+                    "Tree"
                 ],
                 "summary": "Get Downline Tree",
                 "parameters": [
@@ -1477,7 +2146,7 @@ const docTemplatewallet = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "max_amount is the lower of the wallet setting and what the payout vault accepts right now; approval_threshold 0 means no manual approval. Users also get auto_approve_remaining, what they can still withdraw before the total of the last 24 hours needs an admin (null when approval is off).",
+                "description": "max_amount is the lower of the wallet setting and what the payout vault accepts right now; approval_threshold 0 means no manual approval. Admins also get operator_approval_max. Users also get auto_approve_remaining, what they can still withdraw before the total of the last 24 hours needs an admin (null when approval is off).",
                 "produces": [
                     "application/json"
                 ],
@@ -1544,7 +2213,7 @@ const docTemplatewallet = `{
                         }
                     },
                     "422": {
-                        "description": "Above the maximum, wallet frozen, member suspended, negative balance or withdrawals disabled",
+                        "description": "Above the maximum, wallet frozen, member suspended, negative balance, withdrawals disabled, kyc_required or payout_wallet_cooling_down",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1584,7 +2253,7 @@ const docTemplatewallet = `{
                         }
                     },
                     "403": {
-                        "description": "Tenant outside the admin's scope, or this admin created the withdrawal or its auto-withdraw setting",
+                        "description": "Tenant outside the admin's scope, this admin created the withdrawal or its auto-withdraw setting, or above_operator_limit",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1608,7 +2277,59 @@ const docTemplatewallet = `{
                         }
                     },
                     "422": {
-                        "description": "Above the maximum, wallet frozen, negative balance or withdrawals disabled",
+                        "description": "Above the maximum, wallet frozen, negative balance, withdrawals disabled, kyc_required or payout_wallet_cooling_down",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/withdrawals/{id}/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The member takes back a withdrawal still in PENDING_APPROVAL; it becomes FAILED with failure_reason canceled_by_member and a full refund.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Withdrawals"
+                ],
+                "summary": "Cancel My Withdrawal",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Withdrawal UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Withdrawal canceled and refunded",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not a member",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Not the member's withdrawal",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "No longer waiting for approval",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1890,6 +2611,10 @@ const docTemplatewallet = `{
                     "type": "string",
                     "example": "TX-123456"
                 },
+                "reason": {
+                    "type": "string",
+                    "example": "SCALPING"
+                },
                 "recall_amount": {
                     "type": "string",
                     "example": "15.000000"
@@ -1917,24 +2642,118 @@ const docTemplatewallet = `{
                 }
             }
         },
-        "dto.CreateF0Request": {
+        "dto.CreateSettlementRequest": {
             "type": "object",
             "properties": {
-                "external_uuid": {
+                "cutoff_date": {
                     "type": "string",
-                    "example": "f0-minh"
+                    "example": "2026-10-31"
                 },
-                "referral_code": {
+                "note": {
                     "type": "string",
-                    "example": "MINH888"
+                    "example": "October"
                 },
                 "tenant_id": {
                     "type": "string",
                     "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+                }
+            }
+        },
+        "dto.EarningsGroupDTO": {
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "type": "number"
                 },
-                "user_id": {
-                    "type": "integer",
-                    "example": 1001
+                "branch": {
+                    "type": "number"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "downline",
+                        "agent_own",
+                        "own",
+                        "unsplit"
+                    ]
+                },
+                "lots": {
+                    "type": "number"
+                },
+                "master": {
+                    "description": "Master is the F0's share. It is only ever the viewer's own; nil when he was the F0 of none of these trades.",
+                    "type": "number"
+                },
+                "mine": {
+                    "type": "number"
+                },
+                "total": {
+                    "type": "number"
+                },
+                "trader": {
+                    "type": "number"
+                },
+                "trades": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.EarningsMineDTO": {
+            "type": "object",
+            "properties": {
+                "earned": {
+                    "type": "number"
+                },
+                "held": {
+                    "type": "number"
+                },
+                "net": {
+                    "description": "earned - recalled = held + released",
+                    "type": "number"
+                },
+                "recalled": {
+                    "type": "number"
+                },
+                "released": {
+                    "type": "number"
+                }
+            }
+        },
+        "dto.EarningsSummaryResponse": {
+            "type": "object",
+            "properties": {
+                "days": {
+                    "description": "0 = all time",
+                    "type": "integer"
+                },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.EarningsGroupDTO"
+                    }
+                },
+                "lots": {
+                    "type": "number"
+                },
+                "mine": {
+                    "$ref": "#/definitions/dto.EarningsMineDTO"
+                },
+                "perLot": {
+                    "type": "number"
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "F0",
+                        "F1",
+                        "F2"
+                    ]
+                },
+                "sum": {
+                    "$ref": "#/definitions/entity.TradeFlow"
+                },
+                "trades": {
+                    "type": "integer"
                 }
             }
         },
@@ -1992,20 +2811,102 @@ const docTemplatewallet = `{
                 }
             }
         },
-        "dto.LinkReferralRequest": {
+        "dto.MemberLedgerRow": {
             "type": "object",
             "properties": {
-                "referral_code": {
-                    "type": "string",
-                    "example": "MINH888"
+                "amount": {
+                    "description": "always positive",
+                    "type": "number"
                 },
-                "tenant_id": {
-                    "type": "string",
-                    "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+                "available_after": {
+                    "type": "number"
                 },
-                "tenant_user_id": {
+                "available_before": {
+                    "type": "number"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "held_after": {
+                    "type": "number"
+                },
+                "held_before": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "pending_after": {
+                    "type": "number"
+                },
+                "pending_before": {
+                    "type": "number"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "ref": {
+                    "type": "string"
+                },
+                "reference_type": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.MyRate": {
+            "type": "object",
+            "properties": {
+                "of": {
                     "type": "string",
-                    "example": "c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2"
+                    "enum": [
+                        "total",
+                        "branch"
+                    ],
+                    "example": "total"
+                },
+                "rate": {
+                    "type": "string",
+                    "example": "70"
+                },
+                "since": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.MyRatesResponse": {
+            "type": "object",
+            "properties": {
+                "earns": {
+                    "description": "false when the current deals pay him nothing",
+                    "type": "boolean"
+                },
+                "given": {
+                    "description": "F1: his R2, null without a deal",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.MyRate"
+                        }
+                    ]
+                },
+                "received": {
+                    "description": "F1: his R1, null without a deal",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.MyRate"
+                        }
+                    ]
+                },
+                "recentPerLot": {
+                    "description": "RecentPerLot is an F2's net rebate per lot over the last 30 days, null without trades.",
+                    "type": "string",
+                    "example": "33.6"
+                },
+                "role": {
+                    "type": "string",
+                    "example": "F1"
                 }
             }
         },
@@ -2110,6 +3011,27 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "dto.SettlementPaymentRequest": {
+            "type": "object",
+            "properties": {
+                "amount_usd": {
+                    "type": "string",
+                    "example": "12500.50"
+                },
+                "note": {
+                    "type": "string",
+                    "example": "First half"
+                },
+                "paid_at": {
+                    "type": "string",
+                    "example": "2026-11-03T08:00:00Z"
+                },
+                "reference": {
+                    "type": "string",
+                    "example": "FT26300123456"
+                }
+            }
+        },
         "dto.TradeListItem": {
             "type": "object",
             "properties": {
@@ -2119,8 +3041,18 @@ const docTemplatewallet = `{
                 "lots": {
                     "type": "number"
                 },
+                "mine": {
+                    "$ref": "#/definitions/dto.TradeMineDTO"
+                },
+                "perLot": {
+                    "description": "only for an F2",
+                    "type": "number"
+                },
                 "rebateUsd": {
                     "type": "number"
+                },
+                "split": {
+                    "$ref": "#/definitions/dto.TradeSplitDTO"
                 },
                 "status": {
                     "type": "string"
@@ -2139,6 +3071,77 @@ const docTemplatewallet = `{
                 },
                 "type": {
                     "type": "string"
+                },
+                "viewerRole": {
+                    "type": "string",
+                    "enum": [
+                        "F0",
+                        "F1",
+                        "F2"
+                    ]
+                }
+            }
+        },
+        "dto.TradeMineDTO": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "number"
+                },
+                "net": {
+                    "type": "number"
+                },
+                "recalled": {
+                    "type": "number"
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "held",
+                        "released",
+                        "recalled",
+                        "none"
+                    ]
+                },
+                "zeroReason": {
+                    "type": "string",
+                    "enum": [
+                        "no_deal_r1",
+                        "no_deal_r2",
+                        "zero_rate",
+                        "not_linked",
+                        "earlier_upline",
+                        "no_rebate"
+                    ]
+                }
+            }
+        },
+        "dto.TradeSplitDTO": {
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "type": "number"
+                },
+                "branch": {
+                    "type": "number"
+                },
+                "master": {
+                    "description": "only for the F0",
+                    "type": "number"
+                },
+                "r1": {
+                    "description": "of the total",
+                    "type": "number"
+                },
+                "r2": {
+                    "description": "of the branch",
+                    "type": "number"
+                },
+                "total": {
+                    "type": "number"
+                },
+                "trader": {
+                    "type": "number"
                 }
             }
         },
@@ -2148,10 +3151,6 @@ const docTemplatewallet = `{
                 "linked_at": {
                     "type": "string",
                     "example": "2026-10-24T09:30:00Z"
-                },
-                "referral_code": {
-                    "type": "string",
-                    "example": "REF-C2D3E4F5"
                 },
                 "role": {
                     "type": "string",
@@ -2203,6 +3202,158 @@ const docTemplatewallet = `{
                 "status": {
                     "type": "string",
                     "example": "ready"
+                }
+            }
+        },
+        "entity.IngestFailure": {
+            "type": "object",
+            "properties": {
+                "attempts": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "ref": {
+                    "type": "string"
+                },
+                "resolved_note": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "statement_date": {
+                    "description": "YYYY-MM-DD",
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenant_code": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.Settlement": {
+            "type": "object",
+            "properties": {
+                "carried_usd": {
+                    "description": "credit from earlier settlements the broker overpaid",
+                    "type": "number"
+                },
+                "clawback_count": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "cutoff": {
+                    "type": "string"
+                },
+                "expected_usd": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "outstanding_usd": {
+                    "type": "number"
+                },
+                "paid_usd": {
+                    "type": "number"
+                },
+                "payments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/entity.SettlementPayment"
+                    }
+                },
+                "released_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenant_code": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "trade_count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "entity.SettlementPayment": {
+            "type": "object",
+            "properties": {
+                "amount_usd": {
+                    "type": "number"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "paid_at": {
+                    "type": "string"
+                },
+                "reference": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.TradeFlow": {
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "type": "number"
+                },
+                "branch": {
+                    "type": "number"
+                },
+                "lots": {
+                    "type": "number"
+                },
+                "master": {
+                    "description": "Master is the F0's share. It is only ever the viewer's own; nil when he was the F0 of none of these trades.",
+                    "type": "number"
+                },
+                "mine": {
+                    "type": "number"
+                },
+                "total": {
+                    "type": "number"
+                },
+                "trader": {
+                    "type": "number"
+                },
+                "trades": {
+                    "type": "integer"
                 }
             }
         },

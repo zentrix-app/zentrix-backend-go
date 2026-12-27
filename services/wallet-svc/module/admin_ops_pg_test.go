@@ -189,13 +189,14 @@ type pgMember struct {
 	payout, wallet uuid.UUID
 }
 
-// member seeds a tenant with one F0 whose balance came from a real adjustment, so the ledger adds up.
+// member seeds a tenant with one F0, there for three days, whose balance came from a real adjustment, so the ledger adds up.
 func (p *pgEnv) member(balance string) *pgMember {
 	p.t.Helper()
 	m := &pgMember{p: p, tenant: uuid.New(), id: uuid.New(), payout: uuid.New()}
 	p.exec(`INSERT INTO tenants (id, code, name) VALUES ($1, $2, 'pg')`, m.tenant, m.tenant.String())
 	p.scan(&m.userID, `INSERT INTO users (email, email_verified) VALUES ($1, TRUE) RETURNING id`, m.id.String()+"@pg.test")
-	p.exec(`INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role) VALUES ($1, $2, $3, $4, 'F0')`, m.id, m.tenant, m.userID, m.id.String())
+	p.exec(`INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role, tree_path, created_at) VALUES ($1, $2, $3, $4::text, 'F0', $4::text, NOW() - INTERVAL '3 days')`,
+		m.id, m.tenant, m.userID, m.id.String())
 	p.exec(`INSERT INTO user_wallets (id, tenant_id, tenant_user_id, wallet_address, status, is_default) VALUES ($1, $2, $3, $4, 'ACTIVE', TRUE)`,
 		m.payout, m.tenant, m.id, "0x1111111111111111111111111111111111111111")
 	code, body := m.adjust(balance, "seed")
@@ -656,7 +657,6 @@ func TestPG_TenantScopeAndAudit(t *testing.T) {
 	for _, r := range []struct{ method, path, body string }{
 		{"POST", "/trades/ingest", trade},
 		{"POST", "/trades/clawback", clawback},
-		{"POST", "/tree/f0", fmt.Sprintf(`{"tenant_id":%q,"user_id":1,"referral_code":"X"}`, m.tenant)},
 		{"POST", "/tree/register-trader", fmt.Sprintf(`{"tenant_id":%q,"user_id":1,"external_uuid":"x"}`, m.tenant)},
 		{"POST", "/withdrawals/" + id + "/approve", ""},
 		{"POST", "/withdrawals/" + id + "/reject", `{"reason":"x"}`},

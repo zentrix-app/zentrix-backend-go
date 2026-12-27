@@ -86,21 +86,20 @@
 | Endpoint | Quyền | Quy tắc |
 | :--- | :--- | :--- |
 | `POST /wallet/trades/ingest`, `/wallet/trades/clawback` | S | Cần `Content-Type: application/json` (`415`). `ingest` từ chối (`400`) khi tài khoản giao dịch thuộc sàn khác, hoặc `tenant_user_id` không đúng chủ tài khoản. Tài khoản chưa có chủ thì để trống `tenant_user_id` |
-| `POST /wallet/tree/f0` | S | **(mới)** OPERATOR bị từ chối `403`, vì F0 nhận toàn bộ rebate của tài khoản chưa có chủ. Người chưa đăng nhập SSO vào sàn thì cần `external_uuid` để tạo trước |
 | `POST /wallet/tree/register-trader` | user, S | Chỉ SUPER_ADMIN tạo được thành viên mới; OPERATOR bị từ chối `403` |
 | `POST /wallet/agreements/r1`, `/wallet/agreements/r2` | user, S | OPERATOR bị từ chối `403` |
-| `POST /wallet/tree/link` | user, S | OPERATOR bị từ chối `403`. Chỉ gắn được khi chưa có tuyến trên; nhiều yêu cầu cùng lúc thì chỉ một thành công, còn lại `400` |
 | `POST /wallet/payout-wallets`, `/wallet/payout-wallets/verify-otp` | user | Admin bị từ chối `403`. `429` khi vượt giới hạn OTP (user-spec §5) |
 
 - **Loại tiền** của `ingest` và `clawback`: chỉ `USD` hoặc `USC` (100 USC = 1 USD, không phân biệt hoa thường), khác: `400`. Thu hồi phải cùng loại tiền với lệnh gốc, nếu không `400`.
 - **Gửi lại** cùng mã và cùng nội dung: `200`, không cộng/trừ lần hai, kể cả gửi song song. Mã đã dùng cho giao dịch khác (khác loại, tài khoản, lệnh gốc hoặc số tiền): `409`; sự kiện từ sàn thì ghi log và bỏ qua, không chặn hàng đợi.
-- Người dùng gọi `tree/...` không thấy `tree_path`, và không thấy ID tuyến trên của chính mình (`tree/me`, `tree/link`, node `viewer`). `parent_tenant_user_id` chỉ có ở node tuyến dưới. Admin vẫn thấy đủ.
+- Người dùng gọi `tree/...` không thấy `tree_path`, và không thấy ID tuyến trên của chính mình (`tree/me`, node `viewer`). `parent_tenant_user_id` chỉ có ở node tuyến dưới. Admin vẫn thấy đủ.
 - **(mới)** Chi tiết lệnh: mọi số tiền là USD và `currency` luôn là `USD`, kể cả tài khoản cent.
 - **(mới)** Chi tiết lệnh và phân tích lấy tên sàn (`broker`) từ sàn của chính lệnh hoặc thành viên đó. Không còn trường `brokerUrl` vì hệ thống chưa lưu địa chỉ web của sàn.
 - Chi tiết lệnh: `clawback.amount` là **tổng** mọi lần thu hồi, `reference` và `at` theo lần gần nhất. **(mới)** Không có `reason`: lý do sàn gửi chưa được lưu, nên không hiển thị lý do nào.
 - **(mới)** `GET /wallet/analytics/overview`: số liệu là số thật, không tính được thì **bỏ trường**, không điền số mặc định. Trường có thể vắng: `metrics.totalVolumeChangePercent`, `metrics.actualProfitChangePercent`, `commission.changePct` (kỳ trước không dương), `topAgents[].r1Rate`, `split.r2Rate` (chưa có deal; `0` là deal 0% thật), `split.sampleTicket` (chưa có lệnh), `actions[].keepPct` (chỉ có ở `unlinked`), `actions[].linkedThisMonth` (chỉ có ở `invite`, có cả khi bằng `0`). `metrics.totalVolume` là khối lượng **30 ngày gần nhất**, cùng kỳ với phần trăm thay đổi. **(24/12)** `metrics.actualProfit` là hoa hồng trừ thu hồi trong **30 ngày gần nhất**, gồm cả phần Chờ đối soát, không còn là số dư khả dụng. `linkedThisMonth` đếm theo tháng giờ Việt Nam. Lỗi đọc dữ liệu trả `500`, không trả số `0`.
 - **(26/12)** `GET /wallet/analytics/overview`: khi người xem là F0, có thêm `network` tính trong **30 ngày gần nhất** của cả sàn. `traders` là số F2 đang hoạt động (gồm người chưa liên kết), `activeTraders` là số người trong đó có lệnh đóng trong kỳ, `clawbackAmount` là tổng rebate sàn thu hồi (USD, số dương, tính theo lúc nhận thu hồi). F1 và F2 không nhận trường này.
 - **(mới)** `GET /wallet/tree/:tenantId/:tenantUserId` khi người xem là F0 (hoặc admin được xem sàn, mở theo F0): mỗi F1 trong `downlines` có `branch_rebate` (rebate gộp của nhánh, gồm lệnh của chính F1, từ lúc gắn, đã trừ clawback) và `viewer_commission` (phần F0 đã nhận từ các lệnh đó); mỗi người trong `unlinked` có `viewer_commission`. F1 và F2 không bao giờ nhận hai trường này, kể cả dạng `null`. `splitRates`, `traderRate` bị bỏ trống khi lệnh không chia theo giao kèo.
+- **(26/12)** Không có thao tác admin nào tạo F0, gắn tuyến, chuyển nhánh hay thay F0: cây chỉ đến từ dữ liệu sàn (`tier`, `parent_client_id`, xem `broker-data-contract.md`). Theo dõi ở `GET /admin/tenants/:id/broker-tree` (`admin-read-api.md`). Mỗi node của cây có `signed_in`: `false` khi sàn đã xếp người đó vào cây nhưng họ chưa đăng nhập Zentrix; tiền vẫn được ghi vào ví của họ.
 - Lỗi nội bộ (database, mạng) không bao giờ trả chi tiết: `500` với thông báo chung, hoặc `400` khi giá trị gửi lên không lưu được.
 
 ## 4. Tự động rút (wallet-svc)
@@ -113,7 +112,7 @@
 
 | Endpoint | Quyền | Body / Kết quả |
 | :--- | :--- | :--- |
-| `POST /auth/admin/tenants` | S | `{code, name, sso_issuer?, sso_client_id?, sso_client_secret?}` → sàn mới ở `SUSPENDED` |
+| `POST /auth/admin/tenants` | S | `{code, name, sso_issuer?, sso_client_id?, sso_client_secret?}` → sàn mới ở `SUSPENDED`. Không cần F0: F0 xuất hiện khi sàn báo |
 | `PATCH /auth/admin/tenants/:id` | S | `{name?, status?, sso_issuer?, sso_client_id?, sso_client_secret?}` |
 | `GET /auth/admin/tenants/:id/connection` | T | `{sso: {issuer, client_id, has_secret}, webhook: {url_path, has_secret}, statement: {url, has_token}, enabled, updated_at}` |
 | `PUT /auth/admin/tenants/:id/connection` | S | `{statement_url?, statement_token?, enabled?}` |
@@ -276,8 +275,6 @@ Nghiệp vụ: mục 4.6 của [`user-spec.md`](../business/user-spec.md).
 | Endpoint | Quyền | Ghi chú |
 | :--- | :--- | :--- |
 | `POST /wallet/members/:tenantId/:tenantUserId/suspend`, `/activate` | T | `{reason}`. `409` `member_is_f0`, `member_state_unchanged` |
-| `POST /wallet/tree/move-branch` | S | `{tenant_id, from_f1_id, to_f1_id, reason}` |
-| `POST /wallet/tree/replace-f0` | S | `{tenant_id, new_user_id, external_uuid?, referral_code?, reason}`; bỏ trống mã thì giữ mã của F0 cũ |
 | `GET /wallet/ledger` | M | Sổ cái của mình, kèm lý do điều chỉnh và thu hồi |
 | `POST /wallet/withdrawals/:id/cancel` | M | Chỉ lệnh `PENDING_APPROVAL` của mình |
 | `DELETE /wallet/payout-wallets/:id` | M | `409` `wallet_in_use` khi còn lệnh đang chạy về ví đó |

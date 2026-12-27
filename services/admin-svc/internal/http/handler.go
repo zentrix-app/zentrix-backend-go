@@ -212,6 +212,22 @@ func (h *Handler) GetTenant(c echo.Context) error {
 	return response.Success(c, http.StatusOK, "ok", t)
 }
 
+// BrokerTree handles GET /api/v1/admin/tenants/:id/broker-tree
+func (h *Handler) BrokerTree(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return h.fail(c, badParam("id", c.Param("id")))
+	}
+	if err := inScope(c, id); err != nil {
+		return h.fail(c, err)
+	}
+	b, err := h.repo.BrokerTree(c.Request().Context(), id)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	return response.Success(c, http.StatusOK, "ok", b)
+}
+
 // ListMembers handles GET /api/v1/admin/members
 func (h *Handler) ListMembers(c echo.Context) error {
 	f, page, err := h.filter(c)

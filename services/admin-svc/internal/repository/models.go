@@ -12,7 +12,7 @@ type MemberCounts struct {
 	F1    int `json:"f1"`
 	F2    int `json:"f2"`
 	Total int `json:"total"`
-	// Unlinked counts F2 rows with no parent yet (first SSO login, no referral code).
+	// Unlinked counts F2 rows with no agent: the broker reported none.
 	Unlinked int `json:"unlinked"`
 }
 
@@ -21,9 +21,20 @@ type TenantF0 struct {
 	ClientID     string    `json:"client_id"`
 	Name         string    `json:"name"`
 	Email        string    `json:"email"`
-	ReferralCode *string   `json:"referral_code"`
 	Since        time.Time `json:"since"`
 }
+
+// RoleShares is an amount of commission, net of clawbacks, by the role each beneficiary had in the trade.
+type RoleShares struct {
+	F0USD decimal.Decimal `json:"f0_usd"`
+	F1USD decimal.Decimal `json:"f1_usd"`
+	F2USD decimal.Decimal `json:"f2_usd"`
+}
+
+// roleShares selects the RoleShares columns f0, f1 and f2 from commission_transactions ct.
+const roleShares = `COALESCE(SUM(ct.commission_amount) FILTER (WHERE ct.role = 'F0'), 0) AS f0,
+         COALESCE(SUM(ct.commission_amount) FILTER (WHERE ct.role = 'F1'), 0) AS f1,
+         COALESCE(SUM(ct.commission_amount) FILTER (WHERE ct.role = 'F2'), 0) AS f2`
 
 // TenantWindow sums trade data over the last Days days.
 type TenantWindow struct {
@@ -33,6 +44,8 @@ type TenantWindow struct {
 	RebateUSD     decimal.Decimal `json:"rebate_usd"`
 	ClawbackUSD   decimal.Decimal `json:"clawback_usd"`
 	CommissionUSD decimal.Decimal `json:"commission_usd"`
+	// Shares says who gets CommissionUSD; the parts add up to it.
+	Shares RoleShares `json:"shares"`
 	// MonthCommissionUSD is net commission since the 1st of this month in ReportTimeZone.
 	MonthCommissionUSD decimal.Decimal `json:"month_commission_usd"`
 }
@@ -71,15 +84,18 @@ type Tenant struct {
 
 // Member is one tenant user with its MT accounts, earnings and wallet.
 type Member struct {
-	TenantUserID       uuid.UUID       `json:"tenant_user_id"`
-	TenantID           uuid.UUID       `json:"tenant_id"`
-	TenantCode         string          `json:"tenant_code"`
-	UserID             int64           `json:"user_id"`
+	TenantUserID uuid.UUID `json:"tenant_user_id"`
+	TenantID     uuid.UUID `json:"tenant_id"`
+	TenantCode   string    `json:"tenant_code"`
+	UserID       int64     `json:"user_id"`
+	// ClientID is the broker's own id of the member.
+	ClientID string `json:"client_id"`
+	// SignedIn is false for a client the broker placed in the tree who never opened Zentrix.
+	SignedIn           bool            `json:"signed_in"`
 	Name               string          `json:"name"`
 	Email              string          `json:"email"`
 	Role               string          `json:"role"`
 	Status             string          `json:"status"`
-	ReferralCode       *string         `json:"referral_code"`
 	ParentTenantUserID *uuid.UUID      `json:"parent_tenant_user_id"`
 	ParentName         *string         `json:"parent_name"`
 	LinkedAt           *time.Time      `json:"linked_at"`
@@ -89,11 +105,13 @@ type Member struct {
 	Lots               decimal.Decimal `json:"lots"`
 	MonthLots          decimal.Decimal `json:"month_lots"`
 	RebateUSD          decimal.Decimal `json:"rebate_usd"`
-	CommissionUSD      decimal.Decimal `json:"commission_usd"`
-	AvailableBalance   decimal.Decimal `json:"available_balance"`
-	PendingBalance     decimal.Decimal `json:"pending_balance"`
-	TotalWithdrawn     decimal.Decimal `json:"total_withdrawn"`
-	LastTradeAt        *time.Time      `json:"last_trade_at"`
+	// CommissionUSD is net of CommissionRecalledUSD and includes HeldBalance.
+	CommissionUSD         decimal.Decimal `json:"commission_usd"`
+	CommissionRecalledUSD decimal.Decimal `json:"commission_recalled_usd"`
+	AvailableBalance      decimal.Decimal `json:"available_balance"`
+	PendingBalance        decimal.Decimal `json:"pending_balance"`
+	TotalWithdrawn        decimal.Decimal `json:"total_withdrawn"`
+	LastTradeAt           *time.Time      `json:"last_trade_at"`
 	// WalletStatus is ACTIVE or FROZEN, nil while the member has no wallet yet.
 	WalletStatus *string `json:"wallet_status"`
 	FrozenReason *string `json:"frozen_reason"`

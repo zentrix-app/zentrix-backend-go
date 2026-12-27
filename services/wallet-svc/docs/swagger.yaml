@@ -32,6 +32,9 @@ definitions:
       original_external_transaction_id:
         example: TX-123456
         type: string
+      reason:
+        example: SCALPING
+        type: string
       recall_amount:
         example: "15.000000"
         type: string
@@ -52,19 +55,84 @@ definitions:
         example: 0xabc123...def
         type: string
     type: object
-  dto.CreateF0Request:
+  dto.CreateSettlementRequest:
     properties:
-      external_uuid:
-        example: f0-minh
+      cutoff_date:
+        example: "2026-10-31"
         type: string
-      referral_code:
-        example: MINH888
+      note:
+        example: October
         type: string
       tenant_id:
         example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
         type: string
-      user_id:
-        example: 1001
+    type: object
+  dto.EarningsGroupDTO:
+    properties:
+      agent:
+        type: number
+      branch:
+        type: number
+      kind:
+        enum:
+        - downline
+        - agent_own
+        - own
+        - unsplit
+        type: string
+      lots:
+        type: number
+      master:
+        description: Master is the F0's share. It is only ever the viewer's own; nil
+          when he was the F0 of none of these trades.
+        type: number
+      mine:
+        type: number
+      total:
+        type: number
+      trader:
+        type: number
+      trades:
+        type: integer
+    type: object
+  dto.EarningsMineDTO:
+    properties:
+      earned:
+        type: number
+      held:
+        type: number
+      net:
+        description: earned - recalled = held + released
+        type: number
+      recalled:
+        type: number
+      released:
+        type: number
+    type: object
+  dto.EarningsSummaryResponse:
+    properties:
+      days:
+        description: 0 = all time
+        type: integer
+      groups:
+        items:
+          $ref: '#/definitions/dto.EarningsGroupDTO'
+        type: array
+      lots:
+        type: number
+      mine:
+        $ref: '#/definitions/dto.EarningsMineDTO'
+      perLot:
+        type: number
+      role:
+        enum:
+        - F0
+        - F1
+        - F2
+        type: string
+      sum:
+        $ref: '#/definitions/entity.TradeFlow'
+      trades:
         type: integer
     type: object
   dto.FailWithdrawalRequest:
@@ -107,16 +175,70 @@ definitions:
         example: a1b2c3d4-e5f6-a7b8-c9d0-e1f2a3b4c5d6
         type: string
     type: object
-  dto.LinkReferralRequest:
+  dto.MemberLedgerRow:
     properties:
-      referral_code:
-        example: MINH888
+      amount:
+        description: always positive
+        type: number
+      available_after:
+        type: number
+      available_before:
+        type: number
+      created_at:
         type: string
-      tenant_id:
-        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+      held_after:
+        type: number
+      held_before:
+        type: number
+      id:
         type: string
-      tenant_user_id:
-        example: c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2
+      pending_after:
+        type: number
+      pending_before:
+        type: number
+      reason:
+        type: string
+      ref:
+        type: string
+      reference_type:
+        type: string
+      type:
+        type: string
+    type: object
+  dto.MyRate:
+    properties:
+      of:
+        enum:
+        - total
+        - branch
+        example: total
+        type: string
+      rate:
+        example: "70"
+        type: string
+      since:
+        type: string
+    type: object
+  dto.MyRatesResponse:
+    properties:
+      earns:
+        description: false when the current deals pay him nothing
+        type: boolean
+      given:
+        allOf:
+        - $ref: '#/definitions/dto.MyRate'
+        description: 'F1: his R2, null without a deal'
+      received:
+        allOf:
+        - $ref: '#/definitions/dto.MyRate'
+        description: 'F1: his R1, null without a deal'
+      recentPerLot:
+        description: RecentPerLot is an F2's net rebate per lot over the last 30 days,
+          null without trades.
+        example: "33.6"
+        type: string
+      role:
+        example: F1
         type: string
     type: object
   dto.RegisterPayoutWalletRequest:
@@ -191,14 +313,36 @@ definitions:
         example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
         type: string
     type: object
+  dto.SettlementPaymentRequest:
+    properties:
+      amount_usd:
+        example: "12500.50"
+        type: string
+      note:
+        example: First half
+        type: string
+      paid_at:
+        example: "2026-11-03T08:00:00Z"
+        type: string
+      reference:
+        example: FT26300123456
+        type: string
+    type: object
   dto.TradeListItem:
     properties:
       closeTime:
         type: string
       lots:
         type: number
+      mine:
+        $ref: '#/definitions/dto.TradeMineDTO'
+      perLot:
+        description: only for an F2
+        type: number
       rebateUsd:
         type: number
+      split:
+        $ref: '#/definitions/dto.TradeSplitDTO'
       status:
         type: string
       symbol:
@@ -211,14 +355,62 @@ definitions:
         type: string
       type:
         type: string
+      viewerRole:
+        enum:
+        - F0
+        - F1
+        - F2
+        type: string
+    type: object
+  dto.TradeMineDTO:
+    properties:
+      amount:
+        type: number
+      net:
+        type: number
+      recalled:
+        type: number
+      state:
+        enum:
+        - held
+        - released
+        - recalled
+        - none
+        type: string
+      zeroReason:
+        enum:
+        - no_deal_r1
+        - no_deal_r2
+        - zero_rate
+        - not_linked
+        - earlier_upline
+        - no_rebate
+        type: string
+    type: object
+  dto.TradeSplitDTO:
+    properties:
+      agent:
+        type: number
+      branch:
+        type: number
+      master:
+        description: only for the F0
+        type: number
+      r1:
+        description: of the total
+        type: number
+      r2:
+        description: of the branch
+        type: number
+      total:
+        type: number
+      trader:
+        type: number
     type: object
   dto.TreeMeResponse:
     properties:
       linked_at:
         example: "2026-10-24T09:30:00Z"
-        type: string
-      referral_code:
-        example: REF-C2D3E4F5
         type: string
       role:
         enum:
@@ -257,6 +449,108 @@ definitions:
       status:
         example: ready
         type: string
+    type: object
+  entity.IngestFailure:
+    properties:
+      attempts:
+        type: integer
+      created_at:
+        type: string
+      id:
+        type: string
+      kind:
+        type: string
+      reason:
+        type: string
+      ref:
+        type: string
+      resolved_note:
+        type: string
+      source:
+        type: string
+      statement_date:
+        description: YYYY-MM-DD
+        type: string
+      status:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  entity.Settlement:
+    properties:
+      carried_usd:
+        description: credit from earlier settlements the broker overpaid
+        type: number
+      clawback_count:
+        type: integer
+      created_at:
+        type: string
+      cutoff:
+        type: string
+      expected_usd:
+        type: number
+      id:
+        type: string
+      note:
+        type: string
+      outstanding_usd:
+        type: number
+      paid_usd:
+        type: number
+      payments:
+        items:
+          $ref: '#/definitions/entity.SettlementPayment'
+        type: array
+      released_at:
+        type: string
+      status:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      trade_count:
+        type: integer
+    type: object
+  entity.SettlementPayment:
+    properties:
+      amount_usd:
+        type: number
+      created_at:
+        type: string
+      id:
+        type: string
+      note:
+        type: string
+      paid_at:
+        type: string
+      reference:
+        type: string
+    type: object
+  entity.TradeFlow:
+    properties:
+      agent:
+        type: number
+      branch:
+        type: number
+      lots:
+        type: number
+      master:
+        description: Master is the F0's share. It is only ever the viewer's own; nil
+          when he was the F0 of none of these trades.
+        type: number
+      mine:
+        type: number
+      total:
+        type: number
+      trader:
+        type: number
+      trades:
+        type: integer
     type: object
   response.FieldError:
     properties:
@@ -541,6 +835,35 @@ paths:
       summary: List Agreement Rate History
       tags:
       - Agreements
+  /agreements/mine:
+    get:
+      description: What the calling member may know about his own rates. An F2 gets
+        no rate, only whether he earns and his recent USD per lot.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: My rates
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.MyRatesResponse'
+              type: object
+        "403":
+          description: Not a member
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Get My Rates
+      tags:
+      - Agreements
   /agreements/r1:
     post:
       consumes:
@@ -690,6 +1013,42 @@ paths:
       summary: Get User Wallet Balances
       tags:
       - Wallet
+  /earnings/summary:
+    get:
+      description: Sums the trades that paid the viewer, net of clawbacks, by close
+        time. F0 and F1 get where the rebate went, in total and per group of trades,
+        with `master` only for an F0. An F2 gets only his own amounts and `perLot`.
+      parameters:
+      - description: Last 7, 30 or 90 days; 0 for all time (default 30)
+        enum:
+        - 0
+        - 7
+        - 30
+        - 90
+        in: query
+        name: days
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Earnings summary retrieved
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.EarningsSummaryResponse'
+              type: object
+        "400":
+          description: Unknown period
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Earnings Summary
+      tags:
+      - Trades
   /health:
     get:
       description: Health check and service readiness probe for the wallet service
@@ -708,6 +1067,218 @@ paths:
       summary: Wallet Service Health
       tags:
       - System
+  /ingest-failures/{id}/ignore:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Ingest failure UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Reason
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AdminReasonRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Failure ignored
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.IngestFailure'
+              type: object
+        "400":
+          description: invalid_reason
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Tenant outside the admin's scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: ingest_failure_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: ingest_failure_not_open
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Ignore Refused Broker Data (Admin)
+      tags:
+      - Ingest Failures
+  /ingest-failures/{id}/retry:
+    post:
+      consumes:
+      - application/json
+      description: Runs an event the commission engine refused again. Lines refused
+        by broker-svc are retried there.
+      parameters:
+      - description: Ingest failure UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Accepted, the failure is RESOLVED
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.IngestFailure'
+              type: object
+        "403":
+          description: Tenant outside the admin's scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: ingest_failure_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: ingest_failure_not_open
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: still_refused with the reason, or ingest_failure_source
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Retry Refused Broker Event (Admin)
+      tags:
+      - Ingest Failures
+  /ledger:
+    get:
+      description: Every movement of the member's own wallet, newest first.
+      parameters:
+      - description: Page number (1-indexed, default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Items per page (default 20, max 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Ledger retrieved
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/dto.MemberLedgerRow'
+                  type: array
+              type: object
+        "403":
+          description: Not a member
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List My Wallet Ledger
+      tags:
+      - Wallet
+  /members/{tenantId}/{tenantUserId}/activate:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Tenant User UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      - description: Reason
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AdminReasonRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Member activated
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Tenant outside the admin's scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: The member is already active
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Activate Member (Admin)
+      tags:
+      - Members
+  /members/{tenantId}/{tenantUserId}/suspend:
+    post:
+      consumes:
+      - application/json
+      description: The member cannot sign in or withdraw but still receives commission.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Tenant User UUID
+        in: path
+        name: tenantUserId
+        required: true
+        type: string
+      - description: Reason
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AdminReasonRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Member suspended
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Tenant outside the admin's scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: The member is the F0 or already suspended
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Suspend Member (Admin)
+      tags:
+      - Members
   /payout-wallets:
     post:
       consumes:
@@ -735,13 +1306,51 @@ paths:
           description: Not the member
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: The address is on a sanctions list
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "429":
           description: A code was just sent, or the 24-hour limit is reached
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "503":
+          description: The sanctions list cannot be read right now
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
       summary: Register EVM Payout Wallet (BEP-20)
+      tags:
+      - Wallet
+  /payout-wallets/{id}:
+    delete:
+      description: Disables the caller's own address and any auto-withdraw that pays
+        to it; the newest other verified address becomes the default.
+      parameters:
+      - description: Payout Wallet UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Payout wallet removed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not one of the caller's wallets
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: A withdrawal to it is still running
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Remove a Payout Wallet
       tags:
       - Wallet
   /payout-wallets/{tenantId}/{tenantUserId}:
@@ -809,11 +1418,174 @@ paths:
       summary: Verify Payout Wallet OTP
       tags:
       - Wallet
+  /settlements:
+    post:
+      consumes:
+      - application/json
+      description: Takes every unsettled transaction of the tenant closed up to the
+        end of cutoff_date (UTC).
+      parameters:
+      - description: Settlement
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.CreateSettlementRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Settlement created
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.Settlement'
+              type: object
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: cutoff_not_past or nothing_to_settle
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Create Broker Settlement (Super Admin)
+      tags:
+      - Settlements
+  /settlements/{id}:
+    delete:
+      description: Only an open settlement without payments; its transactions fall
+        into the next one.
+      parameters:
+      - description: Settlement UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Settlement deleted
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: settlement_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: settlement_has_payments or settlement_not_open
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Delete Settlement (Super Admin)
+      tags:
+      - Settlements
+  /settlements/{id}/payments:
+    post:
+      consumes:
+      - application/json
+      description: The payment that completes the expected amount releases the held
+        commission in the same transaction.
+      parameters:
+      - description: Settlement UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Payment
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.SettlementPaymentRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Payment recorded
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.Settlement'
+              type: object
+        "400":
+          description: invalid_payment
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: settlement_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: duplicate_reference or settlement_not_open
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: payment_above_outstanding
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Record Broker Payment (Super Admin)
+      tags:
+      - Settlements
+  /settlements/{id}/release:
+    post:
+      consumes:
+      - application/json
+      description: For a settlement whose expected amount fell to what was already
+        paid because of clawbacks.
+      parameters:
+      - description: Settlement UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Settlement released
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.Settlement'
+              type: object
+        "404":
+          description: settlement_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: settlement_underpaid or settlement_not_open
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Release Settlement (Super Admin)
+      tags:
+      - Settlements
   /trades:
     get:
-      description: Returns paginated and optionally filtered trade/clawback history
-        for the authenticated viewer. rebateUsd is the gross rebate for F0, the branch's
-        share for F1 and the own share for F2 (0 while a trade has no commission).
+      description: 'Returns paginated and optionally filtered trade/clawback history
+        for the authenticated viewer: what paid him, his own, and his branch''s since
+        each member linked (F0: the whole tenant). `mine` is his own share and `split`
+        how the trade was split (never for an F2). rebateUsd is the gross rebate for
+        F0, the branch''s share for F1 and the own share for F2 (0 while a trade has
+        no commission).'
       parameters:
       - description: Page number (1-indexed, default 1)
         in: query
@@ -851,8 +1623,8 @@ paths:
         in: query
         name: traderId
         type: string
-      - description: 'F1 Tenant User UUID: its own trades and its downline''s since
-          they linked'
+      - description: 'F1 Tenant User UUID: trades made under this F1; where no F1
+          was paid, its own and its downline''s since they linked'
         in: query
         name: agentId
         type: string
@@ -889,9 +1661,12 @@ paths:
       - Trades
   /trades/{tenantId}/{tenantUserId}:
     get:
-      description: Returns paginated and optionally filtered trade/clawback history
-        scoped to the viewer. rebateUsd is the gross rebate for F0 and admins, the
-        branch's share for F1 and the own share for F2 (0 while a trade has no commission).
+      description: 'Returns paginated and optionally filtered trade/clawback history
+        scoped to the viewer: what paid him, his own, and his branch''s since each
+        member linked (F0: the whole tenant). `mine` is his own share and `split`
+        how the trade was split (never for an F2). rebateUsd is the gross rebate for
+        F0 and admins, the branch''s share for F1 and the own share for F2 (0 while
+        a trade has no commission).'
       parameters:
       - description: Tenant UUID
         in: path
@@ -939,8 +1714,8 @@ paths:
         in: query
         name: traderId
         type: string
-      - description: 'F1 Tenant User UUID: its own trades and its downline''s since
-          they linked'
+      - description: 'F1 Tenant User UUID: trades made under this F1; where no F1
+          was paid, its own and its downline''s since they linked'
         in: query
         name: agentId
         type: string
@@ -1060,7 +1835,9 @@ paths:
   /tree/{tenantId}/{tenantUserId}:
     get:
       description: Retrieves downline tree hierarchy (transparent downwards, hiding
-        upline).
+        upline). On each downline node `flow` is where the rebate of their trades
+        that paid the viewer went. On an F1's own node `rebate_rate` is the R2 he
+        gives and `received_rate` the R1 he gets.
       parameters:
       - description: Tenant UUID
         in: path
@@ -1087,74 +1864,12 @@ paths:
       - BearerAuth: []
       summary: Get Downline Tree
       tags:
-      - Tree & Referrals
-  /tree/f0:
-    post:
-      consumes:
-      - application/json
-      description: 'Super admin only: makes a user the top-level IB of a tenant. A
-        user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid
-        is then optional.'
-      parameters:
-      - description: F0 Creation Payload
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/dto.CreateF0Request'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: F0 created
-          schema:
-            $ref: '#/definitions/response.ResponseModel'
-        "400":
-          description: Bad request
-          schema:
-            $ref: '#/definitions/response.ResponseModel'
-        "403":
-          description: Super admin access required
-          schema:
-            $ref: '#/definitions/response.ResponseModel'
-      security:
-      - BearerAuth: []
-      summary: Create Master IB (F0)
-      tags:
-      - Tree & Referrals
-  /tree/link:
-    post:
-      consumes:
-      - application/json
-      description: Binds a trader or IB to an upline using a referral code.
-      parameters:
-      - description: Link Referral Payload
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/dto.LinkReferralRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: Referral linked
-          schema:
-            $ref: '#/definitions/response.ResponseModel'
-        "400":
-          description: Bad request
-          schema:
-            $ref: '#/definitions/response.ResponseModel'
-      security:
-      - BearerAuth: []
-      summary: Link User to Referral Code
-      tags:
-      - Tree & Referrals
+      - Tree
   /tree/me:
     get:
-      description: Returns the caller's own role, referral code and link time in the
-        tenant tree; the upline is never shown. Identity comes only from the token
-        (tenant_id, tenant_user_id); tokens without tenant claims are rejected.
+      description: Returns the caller's own role and link time in the tenant tree;
+        the upline is never shown. Identity comes only from the token (tenant_id,
+        tenant_user_id); tokens without tenant claims are rejected.
       produces:
       - application/json
       responses:
@@ -1183,7 +1898,7 @@ paths:
       - BearerAuth: []
       summary: Get My Tree Node
       tags:
-      - Tree & Referrals
+      - Tree
   /tree/register-trader:
     post:
       consumes:
@@ -1216,7 +1931,7 @@ paths:
       - BearerAuth: []
       summary: Register Trader in Tenant
       tags:
-      - Tree & Referrals
+      - Tree
   /withdrawals:
     get:
       description: Returns paginated withdrawal history for the authenticated user
@@ -1275,8 +1990,8 @@ paths:
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "403":
-          description: Tenant outside the admin's scope, or this admin created the
-            withdrawal or its auto-withdraw setting
+          description: Tenant outside the admin's scope, this admin created the withdrawal
+            or its auto-withdraw setting, or above_operator_limit
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "404":
@@ -1292,13 +2007,47 @@ paths:
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "422":
-          description: Above the maximum, wallet frozen, negative balance or withdrawals
-            disabled
+          description: Above the maximum, wallet frozen, negative balance, withdrawals
+            disabled, kyc_required or payout_wallet_cooling_down
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
       - BearerAuth: []
       summary: Approve Withdrawal (Admin)
+      tags:
+      - Withdrawals
+  /withdrawals/{id}/cancel:
+    post:
+      description: The member takes back a withdrawal still in PENDING_APPROVAL; it
+        becomes FAILED with failure_reason canceled_by_member and a full refund.
+      parameters:
+      - description: Withdrawal UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Withdrawal canceled and refunded
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not a member
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not the member's withdrawal
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: No longer waiting for approval
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Cancel My Withdrawal
       tags:
       - Withdrawals
   /withdrawals/{id}/confirm:
@@ -1454,9 +2203,10 @@ paths:
   /withdrawals/limits:
     get:
       description: max_amount is the lower of the wallet setting and what the payout
-        vault accepts right now; approval_threshold 0 means no manual approval. Users
-        also get auto_approve_remaining, what they can still withdraw before the total
-        of the last 24 hours needs an admin (null when approval is off).
+        vault accepts right now; approval_threshold 0 means no manual approval. Admins
+        also get operator_approval_max. Users also get auto_approve_remaining, what
+        they can still withdraw before the total of the last 24 hours needs an admin
+        (null when approval is off).
       produces:
       - application/json
       responses:
@@ -1500,7 +2250,7 @@ paths:
             $ref: '#/definitions/response.ResponseModel'
         "422":
           description: Above the maximum, wallet frozen, member suspended, negative
-            balance or withdrawals disabled
+            balance, withdrawals disabled, kyc_required or payout_wallet_cooling_down
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:

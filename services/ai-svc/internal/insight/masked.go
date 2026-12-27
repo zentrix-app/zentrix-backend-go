@@ -48,13 +48,13 @@ type Mask struct {
 	noun string
 }
 
-type maskEntry struct{ id, name, code, label string }
+type maskEntry struct{ id, name, label string }
 
 // NewMask knows only names the viewer may see; symbols are the instruments in the viewer's own report.
 func NewMask(branches []repository.Branch, symbols []string) *Mask {
 	m := &Mask{parts: map[string]string{}, exact: map[string]string{}, symbols: map[string]bool{}}
 	for i, b := range branches {
-		e := maskEntry{b.ID.String(), strings.TrimSpace(b.Name), b.ReferralCode, "Branch-" + strconv.Itoa(i+1)}
+		e := maskEntry{b.ID.String(), strings.TrimSpace(b.Name), "Branch-" + strconv.Itoa(i+1)}
 		m.labels = append(m.labels, e)
 		for _, part := range wordPattern.FindAllString(norm.NFC.String(e.name), -1) {
 			key, known := foldText(part), m.parts
@@ -98,7 +98,7 @@ func (m *Mask) ForViewer(in Input) *Mask {
 func (m *Mask) Input(in Input) Input {
 	branches := make([]repository.Branch, len(in.Branches))
 	for i, b := range in.Branches {
-		b.Name, b.ReferralCode = m.labels[i].label, m.labels[i].label
+		b.Name = m.labels[i].label
 		branches[i] = b
 	}
 	in.Branches = branches
@@ -116,9 +116,9 @@ func (m *Mask) Text(s string) string {
 	}, norm.NFC.String(s))
 	s = addressPattern.ReplaceAllString(emailPattern.ReplaceAllString(s, "[email]"), "[address]")
 	type swap struct{ from, to string }
-	swaps := make([]swap, 0, 2*len(m.labels))
+	swaps := make([]swap, 0, len(m.labels))
 	for i, e := range m.labels {
-		swaps = append(swaps, swap{e.name, markOf(i)}, swap{e.code, markOf(i)})
+		swaps = append(swaps, swap{e.name, markOf(i)})
 	}
 	// Longer names go first so "Lan Anh" is not split by "Lan".
 	sort.SliceStable(swaps, func(i, j int) bool { return len(swaps[i].from) > len(swaps[j].from) })
@@ -199,45 +199,65 @@ func (m *Mask) Restore(s string) string {
 }
 
 // Facts is the whole data set the model may see: aggregates, without ids, names or accounts.
+// Its keys are in plain words, because the model repeats them.
 type Facts struct {
-	Role         string  `json:"viewer_role"`
-	DownlineUnit string  `json:"downline_unit"`
-	Days         int     `json:"period_days"`
-	HealthScore  int     `json:"health_score"`
-	HealthStatus string  `json:"health_status"`
-	Summary      Summary `json:"summary"`
+	Role       string      `json:"viewer_role"`
+	LabelMeans string      `json:"label_means"`
+	Days       int         `json:"period_days"`
+	Summary    SummaryFact `json:"summary"`
 	// Every number the rule-based text uses must be a field here, because the output check reads nothing else.
-	TrendDays      int             `json:"trend_days"`
-	ProjectionDays int             `json:"projection_days"`
-	AffectedTrades int             `json:"clawed_back_trades"`
-	PerLot         decimal.Decimal `json:"average_per_lot_usd"`
-	Downlines      int             `json:"downline_branches"`
-	IdleBranches   int             `json:"idle_branches"`
-	SignalCount    int             `json:"churn_signal_count"`
-	Branches       []BranchFact    `json:"branches,omitempty"`
-	Clawbacks      []SymbolFact    `json:"clawback_by_symbol,omitempty"`
-	Symbols        []SymbolFact    `json:"top_symbols,omitempty"`
-	Signals        []SignalFact    `json:"churn_signals,omitempty"`
-	MinTrades      int             `json:"min_trades_per_product,omitempty"`
-	Products       []ProductFact   `json:"products,omitempty"`
-	Insights       []InsightFact   `json:"product_insights,omitempty"`
-	Actions        []ActionFacts   `json:"actions,omitempty"`
+	TrendDays    int             `json:"trend_days"`
+	EstimateDays int             `json:"estimate_days"`
+	ClosedTrades int             `json:"closed_trades"`
+	TakenBack    int             `json:"trades_with_money_taken_back"`
+	PerLot       decimal.Decimal `json:"average_per_lot_usd"`
+	Labels       int             `json:"label_count"`
+	IdleLabels   int             `json:"labels_without_trades"`
+	Falling      int             `json:"labels_bringing_less"`
+	// TraderRate is what an F1 gives his traders.
+	TraderRate *decimal.Decimal `json:"split_rate_for_traders_percent_of_branch,omitempty"`
+	// UnlinkedKept is the F0's part of a trade whose trader is in no branch.
+	UnlinkedKept *decimal.Decimal `json:"kept_from_traders_without_agent_percent,omitempty"`
+	Branches     []BranchFact     `json:"labels,omitempty"`
+	Clawbacks    []SymbolFact     `json:"taken_back_by_symbol,omitempty"`
+	Symbols      []SymbolFact     `json:"top_symbols,omitempty"`
+	Signals      []SignalFact     `json:"alerts,omitempty"`
+	MinTrades    int              `json:"min_trades_per_product,omitempty"`
+	Products     []ProductFact    `json:"products,omitempty"`
+	Insights     []InsightFact    `json:"product_insights,omitempty"`
+	Actions      []ActionFacts    `json:"actions,omitempty"`
+}
+
+type SummaryFact struct {
+	Commission decimal.Decimal  `json:"viewer_commission_usd"`
+	Gross      decimal.Decimal  `json:"viewer_commission_before_taken_back_usd"`
+	TakenBack  decimal.Decimal  `json:"taken_back_by_broker_usd"`
+	Change     *decimal.Decimal `json:"change_from_week_before_percent,omitempty"`
+	Estimate   decimal.Decimal  `json:"estimate_30_days_usd"`
+	Lots       decimal.Decimal  `json:"lots"`
+	Available  decimal.Decimal  `json:"available_balance_usd"`
+	Held       decimal.Decimal  `json:"waiting_for_broker_payment_usd"`
+	Pending    decimal.Decimal  `json:"being_withdrawn_usd"`
+	Withdrawn  decimal.Decimal  `json:"withdrawn_so_far_usd"`
+	Active     int              `json:"labels_with_trades"`
+	Unlinked   int              `json:"traders_without_agent"`
 }
 
 type BranchFact struct {
 	Label      string           `json:"label"`
 	Lots       decimal.Decimal  `json:"lots"`
 	Commission decimal.Decimal  `json:"total_commission_usd"`
-	Clawback   decimal.Decimal  `json:"total_clawback_usd"`
+	Clawback   decimal.Decimal  `json:"total_taken_back_by_broker_usd"`
 	Share      decimal.Decimal  `json:"share_percent"`
-	R1         *decimal.Decimal `json:"r1_rate,omitempty"`
-	Health     string           `json:"health"`
+	Own        decimal.Decimal  `json:"viewer_commission_usd"`
+	OwnShare   decimal.Decimal  `json:"viewer_income_share_percent"`
+	R1         *decimal.Decimal `json:"split_rate_percent_of_broker_payment,omitempty"`
 }
 
 type SymbolFact struct {
 	Symbol   string          `json:"symbol"`
 	Net      decimal.Decimal `json:"net_usd"`
-	Clawback decimal.Decimal `json:"clawback_usd"`
+	Clawback decimal.Decimal `json:"taken_back_by_broker_usd"`
 	Trades   int             `json:"trades"`
 }
 
@@ -245,7 +265,7 @@ type SignalFact struct {
 	Label  string           `json:"label"`
 	Type   string           `json:"type"`
 	Drop   *decimal.Decimal `json:"drop_percent,omitempty"`
-	AtRisk decimal.Decimal  `json:"viewer_commission_at_risk_usd"`
+	AtRisk decimal.Decimal  `json:"viewer_commission_drop_usd"`
 }
 
 type ProductFact struct {
@@ -290,15 +310,24 @@ func (r *Report) Facts(focus *BranchNode) Facts {
 		unit = "whole branch: the agent and all their traders"
 	}
 	b := r.Briefing
-	f := Facts{Role: r.Role, DownlineUnit: unit, Days: r.Days, HealthScore: b.HealthScore, HealthStatus: b.HealthStatus, Summary: b.Summary,
-		TrendDays: trendDays, ProjectionDays: int(month.IntPart()), AffectedTrades: b.Clawback.AffectedTradesCount, PerLot: r.perLot(),
-		Downlines: len(r.AllBranches), IdleBranches: len(r.AllBranches) - b.Summary.ActiveBranchesCount, SignalCount: len(b.ChurnSignals)}
+	m := b.Summary
+	f := Facts{Role: r.Role, LabelMeans: unit, Days: r.Days, TrendDays: trendDays, EstimateDays: int(month.IntPart()),
+		Summary: SummaryFact{m.TotalCommission, m.GrossCommission, m.ClawbackLoss, m.MomentumPct, m.Projected30dUSD, m.TotalVolumeLots,
+			m.AvailableBalance, m.HeldBalance, m.PendingPayout, m.WithdrawnTotal, m.ActiveBranchesCount, m.UnlinkedCount},
+		ClosedTrades: r.closedTrades, TakenBack: b.Clawback.AffectedTradesCount, PerLot: r.perLot(),
+		Labels: len(r.AllBranches), IdleLabels: len(r.AllBranches) - m.ActiveBranchesCount, Falling: r.falling()}
+	if r.Role == repository.RoleF1 {
+		f.TraderRate = b.ViewerR2Rate
+	}
+	if m.UnlinkedCount > 0 {
+		f.UnlinkedKept = &hundred
+	}
 	branches := b.Branches
 	if focus != nil {
 		branches = []BranchNode{*focus}
 	}
 	for _, n := range branches {
-		f.Branches = append(f.Branches, BranchFact{n.Name, n.VolumeLots, n.CommissionUSD, n.ClawbackUSD, n.SharePercent, n.R1Rate, n.Health})
+		f.Branches = append(f.Branches, BranchFact{n.Name, n.VolumeLots, n.CommissionUSD, n.ClawbackUSD, n.SharePercent, n.ViewerCommissionUSD, n.ViewerSharePercent, n.R1Rate})
 	}
 	for _, s := range b.Clawback.BySymbol {
 		f.Clawbacks = append(f.Clawbacks, SymbolFact{s.Symbol, s.GrossUSD.Sub(s.ClawbackUSD), s.ClawbackUSD, s.ClawbackCount})

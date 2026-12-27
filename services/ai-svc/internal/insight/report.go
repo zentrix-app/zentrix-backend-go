@@ -101,6 +101,8 @@ type Report struct {
 	Days        int
 	English     bool
 	symbols     []string
+	// closedTrades counts the trades behind the lots.
+	closedTrades int
 }
 
 func Build(in Input) *Report {
@@ -115,6 +117,7 @@ func Build(in Input) *Report {
 	}
 	for _, v := range in.Volumes {
 		r.symbols = append(r.symbols, v.Symbol)
+		r.closedTrades += v.Trades
 	}
 	for _, p := range in.Products {
 		r.symbols = append(r.symbols, p.Symbol)
@@ -183,19 +186,20 @@ func branchNodes(in Input) []BranchNode {
 		totalCommission = totalCommission.Add(decimal.Max(b.Commission, decimal.Zero))
 		totalLots = totalLots.Add(b.Lots)
 	}
+	income := viewerIncome(in)
 	nodes := make([]BranchNode, 0, len(in.Branches))
 	for _, b := range in.Branches {
 		n := BranchNode{
-			ID: b.ID.String(), Name: strings.TrimSpace(b.Name), Code: b.ReferralCode, Role: repository.RoleF2,
+			ID: b.ID.String(), Name: strings.TrimSpace(b.Name), Role: repository.RoleF2,
 			VolumeLots: b.Lots, CommissionUSD: b.Commission, ClawbackUSD: b.Clawback,
-			R2Rate: in.Viewer.R2, SubMemberCount: b.SubMembers, Health: healthy,
+			ViewerCommissionUSD: b.ViewerCommission, R2Rate: in.Viewer.R2, SubMemberCount: b.SubMembers, Health: healthy,
+		}
+		if b.ViewerCommission.IsPositive() {
+			n.ViewerSharePercent = percent(b.ViewerCommission, income)
 		}
 		rate := in.Viewer.R2
 		if isF0 {
 			n.Role, n.R1Rate, n.R2Rate, rate = repository.RoleF1, b.R1, b.R2, b.R1
-		}
-		if n.Code == "" {
-			n.Code = n.ID[:8]
 		}
 		if rate != nil {
 			margin := hundred.Sub(*rate).Round(1)
@@ -216,6 +220,19 @@ func branchNodes(in Input) []BranchNode {
 		nodes = append(nodes, n)
 	}
 	return nodes
+}
+
+// viewerIncome sums the viewer's positive income from every branch and from outside them, such as their own trades.
+func viewerIncome(in Input) decimal.Decimal {
+	outside, sum := decimal.Zero, decimal.Zero
+	for _, f := range in.Flows {
+		outside = outside.Add(f.Gross).Sub(f.Clawback)
+	}
+	for _, b := range in.Branches {
+		outside = outside.Sub(b.ViewerCommission)
+		sum = sum.Add(decimal.Max(b.ViewerCommission, decimal.Zero))
+	}
+	return sum.Add(decimal.Max(outside, decimal.Zero))
 }
 
 func efficiency(isF0 bool, rate *decimal.Decimal, n BranchNode) string {
