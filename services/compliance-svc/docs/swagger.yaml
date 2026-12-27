@@ -852,9 +852,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: category is WITHDRAWAL, COMMISSION, ACCOUNT or OTHER; subject has
-        1 to 150 characters, body 1 to 4000, the optional reference at most 120. A
-        member may have at most 5 OPEN tickets.
+      description: category is WITHDRAWAL, COMMISSION, ACCOUNT, FEEDBACK or OTHER;
+        subject has 1 to 150 characters, body 1 to 4000, the optional reference at
+        most 120. A member may have at most 5 OPEN tickets.
       parameters:
       - description: Ticket
         in: body

@@ -387,6 +387,19 @@ func TestPG_KYCRefusesBadForms(t *testing.T) {
 	}
 }
 
+// The list in the handler and the CHECK in the database have to agree.
+func TestPG_TicketCategories(t *testing.T) {
+	v := newEnv(t)
+	m := v.member(v.tenant())
+	for _, category := range categories {
+		body := obj{"category": category, "subject": "s", "body": "b"}
+		if tk := want[repository.Ticket](v, 201, "", m.token, "POST", "/support/tickets", body); tk.Category != category {
+			t.Errorf("category = %q, want %q", tk.Category, category)
+		}
+	}
+	want[any](v, 422, "invalid_category", m.token, "POST", "/support/tickets", obj{"category": "BUG", "subject": "s", "body": "b"})
+}
+
 func TestPG_TicketOwnershipAndFlow(t *testing.T) {
 	v := newEnv(t)
 	tenant, other := v.tenant(), v.tenant()

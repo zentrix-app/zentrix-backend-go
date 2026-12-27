@@ -17,7 +17,7 @@ const (
 	maxReference = 120
 )
 
-var categories = []string{"WITHDRAWAL", "COMMISSION", "ACCOUNT", "OTHER"}
+var categories = []string{"WITHDRAWAL", "COMMISSION", "ACCOUNT", "FEEDBACK", "OTHER"}
 
 func memberActor(c echo.Context) repository.Actor {
 	return repository.Actor{Member: caller(c).TenantUserID}
@@ -59,7 +59,7 @@ type createTicketBody struct {
 
 // CreateTicket godoc
 // @Summary Open a support ticket
-// @Description category is WITHDRAWAL, COMMISSION, ACCOUNT or OTHER; subject has 1 to 150 characters, body 1 to 4000, the optional reference at most 120. A member may have at most 5 OPEN tickets.
+// @Description category is WITHDRAWAL, COMMISSION, ACCOUNT, FEEDBACK or OTHER; subject has 1 to 150 characters, body 1 to 4000, the optional reference at most 120. A member may have at most 5 OPEN tickets.
 // @Tags Support
 // @Accept json
 // @Produce json
