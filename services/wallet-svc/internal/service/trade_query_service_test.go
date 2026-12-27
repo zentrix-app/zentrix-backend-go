@@ -242,7 +242,9 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 			r.wallet.FindByTenantUserFn = func(context.Context, uuid.UUID, uuid.UUID, string) (*entity.WalletAccount, error) { return nil, down }
 		}},
 		"latest clawback": {"F2", func(r repos) {
-			r.comm.FindLatestRecallFn = func(context.Context, uuid.UUID) (string, decimal.Decimal, error) { return "", decimal.Zero, down }
+			r.comm.FindLatestRecallFn = func(context.Context, uuid.UUID, uuid.UUID) (string, decimal.Decimal, error) {
+				return "", decimal.Zero, down
+			}
 		}},
 		"accumulated commission": {"F2", func(r repos) {
 			r.comm.GetAccumulatedCommissionFn = func(context.Context, uuid.UUID, uuid.UUID) (decimal.Decimal, error) { return sum(true) }

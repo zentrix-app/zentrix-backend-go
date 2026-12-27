@@ -1,0 +1,2 @@
+// decimal.Decimal is a string in JSON; swag matches the short name
+replace decimal.Decimal string

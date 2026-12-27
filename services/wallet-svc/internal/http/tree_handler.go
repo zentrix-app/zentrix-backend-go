@@ -31,16 +31,16 @@ func NewTreeHandler(log logger.Logger, treeService service.TreeService) *TreeHan
 }
 
 // RegisterTrader godoc
-// @Summary Register Trader in Tenant
-// @Description Registers a trader under a broker tenant.
+// @Summary Register Trader in Tenant (member or SUPER_ADMIN)
+// @Description Returns the membership of external_uuid. A member may only name their own; a super admin also creates a missing one, as an unlinked F2. Admins also get parent_tenant_user_id and tree_path.
 // @Tags Tree
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.RegisterTraderRequest true "Register Trader Payload"
-// @Success 200 {object} response.ResponseModel "Trader registered"
+// @Success 200 {object} response.ResponseModel{data=dto.MemberResponse} "Trader registered"
 // @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 404 {object} response.ResponseModel "No membership in this tenant (only a super admin may create one)"
+// @Failure 403 {object} response.ResponseModel "Not the member's own identity, or an operator"
 // @Router /tree/register-trader [post]
 func (h *TreeHandler) RegisterTrader(ctx echo.Context) error {
 	var body dto.RegisterTraderRequest
@@ -123,14 +123,16 @@ func toTreeMeResponse(tu *entity.TenantUser) dto.TreeMeResponse {
 
 // GetDownline godoc
 // @Summary Get Downline Tree
-// @Description Retrieves downline tree hierarchy (transparent downwards, hiding upline). On each downline node `flow` is where the rebate of their trades that paid the viewer went. On an F1's own node `rebate_rate` is the R2 he gives and `received_rate` the R1 he gets.
+// @Description Retrieves downline tree hierarchy (transparent downwards, hiding upline). An F0 gets its F1s and their F2s plus unlinked, the members without an upline; an F1 gets its F2s and no unlinked. On each downline node `flow` is where the rebate of their trades that paid the viewer went. On an F1's own node `rebate_rate` is the R2 he gives and `received_rate` the R1 he gets. Admins also get tree_path on every node.
 // @Tags Tree
 // @Produce json
 // @Security BearerAuth
 // @Param tenantId path string true "Tenant UUID"
 // @Param tenantUserId path string true "Tenant User UUID"
-// @Success 200 {object} response.ResponseModel "Downline retrieved"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 200 {object} response.ResponseModel{data=object{viewer=dto.MemberResponse,downlines=[]dto.MemberResponse,unlinked=[]dto.MemberResponse}} "Downline retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "The viewer is an F2, another member's account, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
 // @Router /tree/{tenantId}/{tenantUserId} [get]
 func (h *TreeHandler) GetDownline(ctx echo.Context) error {
 	tID, err := uuid.Parse(ctx.Param("tenantId"))

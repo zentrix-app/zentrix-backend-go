@@ -17,7 +17,7 @@ GOHAWK          ?= $(shell which gohawk 2>/dev/null || echo $(shell go env GOPAT
 HAWK_FLAGS      ?=
 
 SERVICES     := auth-svc wallet-svc payout-svc notification-svc
-# Library modules have no cmd/ or swagger, so they are tested but not in SERVICES
+# Library modules have no cmd/, so they are tested but not in SERVICES
 LIB_SERVICES := admin-svc ai-svc partner-svc compliance-svc
 TEST_MODULES := pkg/core cmd/server cmd/migrate $(addprefix services/,$(SERVICES) $(LIB_SERVICES))
 ALL_MODULES  := $(TEST_MODULES) migrations
@@ -166,9 +166,10 @@ seed-personas:
 		|| (echo "!! Seeding failed: is Postgres running (make compose-up)?"; exit 1)
 
 swagger:
-	@for svc in $(SERVICES); do \
+	@for svc in $(SERVICES) $(LIB_SERVICES); do \
 		name=$${svc%-svc}; \
-		(cd services/$$svc && swag init --instanceName $$name -g cmd/main.go -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/response && \
+		(cd services/$$svc && if [ -f cmd/main.go ]; then main=cmd/main.go; else main=internal/http/swagger.go; fi && \
+			swag init --instanceName $$name -g $$main --overridesFile ../../.swaggo -o docs --dir ./,../../pkg/core/contracts,../../pkg/core/response && \
 			for f in docs.go swagger.json swagger.yaml; do mv docs/$${name}_$$f docs/$$f || exit 1; done) || exit 1; \
 	done
 	@echo "==> Swagger docs updated!"

@@ -790,7 +790,7 @@ type MockCommissionRepository struct {
 	ListTradersFn                        func(ctx context.Context, tenantID, f1ID uuid.UUID, formerIDs []uuid.UUID) ([]dto.TopTraderDTO, error)
 	GetSampleTicketFn                    func(ctx context.Context, tenantID uuid.UUID, f1ID *uuid.UUID) (string, error)
 	GetCurrentR2Fn                       func(ctx context.Context, tenantID, f1ID uuid.UUID) (*decimal.Decimal, error)
-	FindLatestRecallFn                   func(ctx context.Context, tenantUserID uuid.UUID) (string, decimal.Decimal, error)
+	FindLatestRecallFn                   func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (string, decimal.Decimal, error)
 	FindTradeSlicesFn                    func(ctx context.Context, transactionIDs []uuid.UUID) (map[uuid.UUID]*repository.TradeSlices, error)
 	GetUnlinkedCountFn                   func(ctx context.Context, tenantID uuid.UUID) (int, error)
 	GetAccumulatedCommissionFn           func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (decimal.Decimal, error)
@@ -876,9 +876,9 @@ func (m *MockCommissionRepository) GetCurrentR2(ctx context.Context, tenantID, f
 	return nil, nil
 }
 
-func (m *MockCommissionRepository) FindLatestRecall(ctx context.Context, tenantUserID uuid.UUID) (string, decimal.Decimal, error) {
+func (m *MockCommissionRepository) FindLatestRecall(ctx context.Context, tenantID, tenantUserID uuid.UUID) (string, decimal.Decimal, error) {
 	if m.FindLatestRecallFn != nil {
-		return m.FindLatestRecallFn(ctx, tenantUserID)
+		return m.FindLatestRecallFn(ctx, tenantID, tenantUserID)
 	}
 	return "", decimal.Zero, nil
 }

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="954" height="552" viewBox="0 0 954 552" role="img">
+<title>Luồng email đăng nhập do sàn gửi</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="953" height="551" rx="8"/>
+<text class="t" x="24" y="32">Luồng email đăng nhập do sàn gửi</text>
+<path class="life" d="M80 88V518"/><rect class="head" x="24" y="56" width="112" height="32" rx="6"/><text class="a" x="80" y="77">Người dùng</text>
+<path class="life" d="M257 88V518"/><rect class="head" x="182" y="56" width="149" height="32" rx="6"/><text class="a" x="257" y="77">Máy chủ của sàn</text>
+<path class="life" d="M564 88V518"/><rect class="head" x="493" y="56" width="141" height="32" rx="6"/><text class="a" x="564" y="77">notification-svc</text>
+<path class="life" d="M866 88V518"/><rect class="head" x="802" y="56" width="127" height="32" rx="6"/><text class="a" x="866" y="77">Dịch vụ email</text>
+<text class="m" x="168" y="122">Yêu cầu mã đăng nhập</text><path class="call" marker-end="url(#call)" d="M80 130H255"/>
+<text class="m" x="410" y="162">GET /notifications/service/templates/{key}</text><path class="call" marker-end="url(#call)" d="M257 170H562"/>
+<path class="call" marker-end="url(#call)" d="M564 196h26v18h-24"/><text x="600" y="209">Kiểm tra EMAIL_SERVICE_TOKEN</text>
+<text class="m" x="410" y="242">200 content, from_name, from_email</text><path class="reply" marker-end="url(#reply)" d="M564 250H259"/>
+<rect class="note" x="336" y="272" width="281" height="26" rx="4"/><text class="m" x="477" y="289">content null: sàn dùng nội dung có sẵn</text>
+<text class="m" x="561" y="324">Gửi email LOGIN_CODE</text><path class="call" marker-end="url(#call)" d="M257 332H864"/>
+<text class="m" x="473" y="364">Email chứa mã đăng nhập</text><path class="event" marker-end="url(#event)" d="M866 372H82"/>
+<text class="m" x="410" y="404">POST /notifications/service/logs</text><path class="call" marker-end="url(#call)" d="M257 412H562"/>
+<path class="call" marker-end="url(#call)" d="M564 438h26v18h-24"/><text x="600" y="451">Che mã, lưu lịch sử SENT hoặc FAILED</text>
+<text class="m" x="410" y="484">200</text><path class="reply" marker-end="url(#reply)" d="M564 492H259"/>
+<path class="call" d="M24 532h28"/><text x="58" y="536">gọi trực tiếp</text>
+<path class="event" d="M157 532h28"/><text x="191" y="536">bất đồng bộ</text>
+<path class="reply" d="M289 532h28"/><text x="323" y="536">trả lời</text>
+</svg>

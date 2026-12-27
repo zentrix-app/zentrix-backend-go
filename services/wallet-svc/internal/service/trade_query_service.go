@@ -389,6 +389,7 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	since30 := now.AddDate(0, 0, -30)
 	prevSince30 := now.AddDate(0, 0, -60)
 
+	// Volume and clawbacks only from the viewer's own scope (user-spec §1)
 	totalVol, err := s.scopedVolumeSum(ctx, tenantID, viewer.ID, scope, since30, now)
 	if err != nil {
 		return nil, fmt.Errorf("sum volume: %w", err)
@@ -438,7 +439,7 @@ func (s *tradeQueryService) GetOverviewAnalytics(ctx context.Context, tenantID, 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.addClawbackAction(ctx, viewer.ID, out); err != nil {
+	if err := s.addClawbackAction(ctx, tenantID, viewer.ID, out); err != nil {
 		return nil, err
 	}
 	return out, nil

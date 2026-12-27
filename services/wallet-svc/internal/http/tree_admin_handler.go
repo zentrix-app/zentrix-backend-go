@@ -23,9 +23,12 @@ import (
 // @Param tenantId path string true "Tenant UUID"
 // @Param tenantUserId path string true "Tenant User UUID"
 // @Param request body dto.AdminReasonRequest true "Reason"
-// @Success 200 {object} response.ResponseModel "Member suspended"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
-// @Failure 409 {object} response.ResponseModel "The member is the F0 or already suspended"
+// @Success 200 {object} response.ResponseModel{data=entity.TenantUser} "Member suspended"
+// @Failure 400 {object} response.ResponseModel "Bad request or invalid_reason"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Failure 409 {object} response.ResponseModel "member_is_f0 or member_state_unchanged"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /members/{tenantId}/{tenantUserId}/suspend [post]
 func (h *TreeHandler) SuspendMember(ctx echo.Context) error {
 	return h.setMemberActive(ctx, false)
@@ -40,9 +43,12 @@ func (h *TreeHandler) SuspendMember(ctx echo.Context) error {
 // @Param tenantId path string true "Tenant UUID"
 // @Param tenantUserId path string true "Tenant User UUID"
 // @Param request body dto.AdminReasonRequest true "Reason"
-// @Success 200 {object} response.ResponseModel "Member activated"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
-// @Failure 409 {object} response.ResponseModel "The member is already active"
+// @Success 200 {object} response.ResponseModel{data=entity.TenantUser} "Member activated"
+// @Failure 400 {object} response.ResponseModel "Bad request or invalid_reason"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Failure 409 {object} response.ResponseModel "member_state_unchanged: already active"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /members/{tenantId}/{tenantUserId}/activate [post]
 func (h *TreeHandler) ActivateMember(ctx echo.Context) error {
 	return h.setMemberActive(ctx, true)

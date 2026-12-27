@@ -55,8 +55,8 @@ type CommissionRepository interface {
 	GetSampleTicket(ctx context.Context, tenantID uuid.UUID, f1ID *uuid.UUID) (string, error)
 	// GetCurrentR2 is nil without a deal.
 	GetCurrentR2(ctx context.Context, tenantID, f1ID uuid.UUID) (*decimal.Decimal, error)
-	// FindLatestRecall is the last clawback that took money from the member; "" without one.
-	FindLatestRecall(ctx context.Context, tenantUserID uuid.UUID) (ticket string, amount decimal.Decimal, err error)
+	// FindLatestRecall is the last received clawback that took money from the member; "" without one.
+	FindLatestRecall(ctx context.Context, tenantID, tenantUserID uuid.UUID) (ticket string, amount decimal.Decimal, err error)
 	GetUnlinkedCount(ctx context.Context, tenantID uuid.UUID) (int, error)
 	GetAccumulatedCommission(ctx context.Context, tenantID, tenantUserID uuid.UUID) (decimal.Decimal, error)
 	GetPeriodCommissionSum(ctx context.Context, tenantID, tenantUserID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
@@ -385,13 +385,13 @@ func (r *commissionRepository) GetCurrentR2(ctx context.Context, tenantID, f1ID 
 	return rate, err
 }
 
-func (r *commissionRepository) FindLatestRecall(ctx context.Context, tenantUserID uuid.UUID) (ticket string, amount decimal.Decimal, err error) {
+func (r *commissionRepository) FindLatestRecall(ctx context.Context, tenantID, tenantUserID uuid.UUID) (ticket string, amount decimal.Decimal, err error) {
 	err = database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, `
 		SELECT t.external_transaction_id, ct.commission_amount
-		FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id
-		WHERE ct.beneficiary_tenant_user_id = $1 AND ct.reversal_of_id IS NOT NULL
-		ORDER BY ct.created_at DESC, ct.id LIMIT 1
-	`, tenantUserID).Scan(&ticket, &amount)
+		FROM transactions t JOIN commission_transactions ct ON ct.transaction_id = t.id
+		WHERE t.tenant_id = $1 AND t.type = 'CLAWBACK' AND ct.beneficiary_tenant_user_id = $2
+		ORDER BY t.received_at DESC, t.id DESC LIMIT 1
+	`, tenantID, tenantUserID).Scan(&ticket, &amount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", decimal.Zero, nil
 	}

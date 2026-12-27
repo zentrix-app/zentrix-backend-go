@@ -82,7 +82,7 @@ func (h *PayoutHandler) GetLedger(c echo.Context) error {
 
 // HealthCheck handles GET /health
 // @Summary Payout Service Health
-// @Description Health check and service readiness probe for the payout service
+// @Description Health check and service readiness probe for the payout service. Served at /health, without the /api/v1 prefix.
 // @Tags System
 // @Produce json
 // @Success 200 {object} response.ResponseModel{data=entity.PayoutHealthResponse} "payout service is healthy"
@@ -104,7 +104,7 @@ func (h *PayoutHandler) HealthCheck(c echo.Context) error {
 
 // GetHotWalletBalance handles GET /api/v1/payouts/hot-wallet/balance
 // @Summary Get Hot Wallet Balance
-// @Description Query current native gas (BNB) and USDT liquidity in the BSC hot wallet.
+// @Description The hot wallet's native gas (BNB), the USDT the vault can still pay, and the number of payouts in progress. For admins who see every tenant.
 // @Tags Payouts
 // @Produce json
 // @Security BearerAuth
@@ -135,7 +135,7 @@ func (h *PayoutHandler) GetHotWalletBalance(c echo.Context) error {
 // @Success 200 {object} response.ResponseModel{data=entity.TrackedPayout} "payout transaction status retrieved"
 // @Failure 400 {object} response.ResponseModel "Invalid withdrawal_id"
 // @Failure 401 {object} response.ResponseModel "Authentication required"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
+// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope, or account suspended"
 // @Failure 404 {object} response.ResponseModel "Payout transaction not found"
 // @Failure 500 {object} response.ResponseModel "Internal server error"
 // @Router /payouts/{withdrawal_id} [get]

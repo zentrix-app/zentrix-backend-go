@@ -12,8 +12,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/entity"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/notification-svc/internal/sender"
@@ -67,12 +69,38 @@ type EmailCenter struct {
 	fallback sender.Address
 	log      logger.Logger
 	now      func() time.Time
+	total    *prometheus.CounterVec
 }
 
 // NewEmailCenter sends through s; fallback is the sender configured on the server.
 func NewEmailCenter(store EmailStore, s sender.EmailSender, fallback sender.Address, log logger.Logger) *EmailCenter {
 	return &EmailCenter{store: store, sender: s, fallback: fallback, log: log, now: time.Now}
 }
+
+// WithMetrics counts emails by template and status; without it nothing is counted.
+func (c *EmailCenter) WithMetrics(m *telemetry.Metrics) *EmailCenter {
+	if m == nil {
+		return c
+	}
+	c.total = m.GetOrCreateCounterVec(prometheus.CounterOpts{
+		Name: "zentrix_notification_emails_total",
+		Help: "Emails by template and status (sent, failed, skipped), login codes sent by the broker included, test emails not.",
+	}, []string{"template", "status"})
+	for _, d := range template.Catalog() {
+		for _, st := range []entity.EmailStatus{entity.EmailSent, entity.EmailFailed, entity.EmailSkipped} {
+			c.total.WithLabelValues(string(d.Key), emailStatusLabel(st))
+		}
+	}
+	return c
+}
+
+func (c *EmailCenter) count(l entity.EmailLog) {
+	if c.total != nil && !l.IsTest {
+		c.total.WithLabelValues(l.Template, emailStatusLabel(l.Status)).Inc()
+	}
+}
+
+func emailStatusLabel(s entity.EmailStatus) string { return strings.ToLower(string(s)) }
 
 // Email is one email to send.
 type Email struct {
@@ -167,6 +195,7 @@ func (c *EmailCenter) deliver(ctx context.Context, s entity.EmailSettings, to st
 
 // record outlives the caller's deadline; a lost history row must never fail a delivered email.
 func (c *EmailCenter) record(ctx context.Context, l entity.EmailLog) {
+	c.count(l)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), emailLogTimeout)
 	defer cancel()
 	if err := c.store.InsertLog(ctx, l); err != nil {
@@ -355,10 +384,14 @@ func (c *EmailCenter) RecordBroker(ctx context.Context, l entity.EmailLog) error
 	if !ValidAddress(l.Recipient) || (l.FromEmail != "" && !ValidAddress(l.FromEmail)) || (l.Status != entity.EmailSent && l.Status != entity.EmailFailed) {
 		return ErrEmailInvalid
 	}
-	return c.store.InsertLog(ctx, entity.EmailLog{
+	if err := c.store.InsertLog(ctx, entity.EmailLog{
 		Template: l.Template, Recipient: l.Recipient, FromEmail: l.FromEmail, Status: l.Status, Error: l.Error,
 		Subject: longDigits.ReplaceAllString(l.Subject, "••••••"),
-	})
+	}); err != nil {
+		return err // not counted: the broker may report it again
+	}
+	c.count(l)
+	return nil
 }
 
 // PruneLoop deletes old history once a day until ctx ends.

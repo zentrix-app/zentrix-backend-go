@@ -16,7 +16,6 @@ const (
 	PartnerCommissionSettled   PartnerEventType = "commission.settled"
 	PartnerWithdrawalConfirmed PartnerEventType = "withdrawal.confirmed"
 	PartnerMemberLinked        PartnerEventType = "member.linked"
-	PartnerStatementProcessed  PartnerEventType = "statement.processed"
 )
 
 // PartnerEvent is the body of a partner webhook. ID stays the same across retries, so receivers can drop repeats.

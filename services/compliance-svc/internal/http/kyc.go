@@ -44,13 +44,46 @@ var (
 	errUploadTooLarge = api.Refuse(http.StatusRequestEntityTooLarge, "file_too_large", "each image may have at most 5 MB")
 )
 
-// KYCStatus handles GET /api/v1/kyc
+// KYCStatus godoc
+// @Summary Get my KYC status
+// @Description Status is NONE before the first submission, then PENDING, APPROVED or REJECTED. required tells whether the broker's members need an approved KYC.
+// @Tags KYC
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.ResponseModel{data=repository.KYCStatus}
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Router /kyc [get]
 func (h *Handler) KYCStatus(c echo.Context) error {
 	s, err := h.repo.KYCStatus(c.Request().Context(), caller(c).TenantID, caller(c).TenantUserID)
 	return h.respond(c, http.StatusOK, s, err)
 }
 
-// SubmitKYC handles POST /api/v1/kyc (multipart). Images stay in memory: identity papers never touch the disk unencrypted.
+// SubmitKYC godoc
+// Images stay in memory: identity papers never touch the disk unencrypted.
+// @Summary Submit my KYC profile
+// @Description Allowed for a first submission or after a rejection. Images are JPEG or PNG, at most 5 MB each and 16 MB for the whole form. An unknown or repeated field is refused.
+// @Tags KYC
+// @Accept multipart/form-data
+// @Produce json
+// @Security BearerAuth
+// @Param full_name formData string true "Full name, 2 to 200 characters"
+// @Param birth_date formData string true "YYYY-MM-DD, at least 18 years old"
+// @Param country formData string true "Two-letter country code"
+// @Param id_type formData string true "Document type" Enums(NATIONAL_ID, PASSPORT, DRIVER_LICENSE)
+// @Param id_number formData string true "Document number, 4 to 40 characters"
+// @Param id_front formData file true "Front of the document"
+// @Param id_back formData file false "Back of the document, required unless id_type is PASSPORT"
+// @Param selfie formData file true "Selfie"
+// @Success 201 {object} response.ResponseModel{data=repository.KYCStatus}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 409 {object} response.ResponseModel "kyc_state_changed: already PENDING or APPROVED"
+// @Failure 413 {object} response.ResponseModel "file_too_large"
+// @Failure 422 {object} response.ResponseModel "Invalid or missing field, the code names it"
+// @Failure 503 {object} response.ResponseModel "encryption_not_configured"
+// @Router /kyc [post]
 func (h *Handler) SubmitKYC(c echo.Context) error {
 	ctx := c.Request().Context()
 	select {

@@ -24,16 +24,18 @@ func NewIngestFailureHandler(log logger.Logger, svc *service.IngestFailureServic
 
 // RetryIngestFailure godoc
 // @Summary Retry Refused Broker Event (Admin)
-// @Description Runs an event the commission engine refused again. Lines refused by broker-svc are retried there.
+// @Description Runs an event the commission engine refused again. Lines refused by broker-svc are retried there. No body, but Content-Type must be application/json.
 // @Tags Ingest Failures
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Ingest failure UUID"
 // @Success 200 {object} response.ResponseModel{data=entity.IngestFailure} "Accepted, the failure is RESOLVED"
+// @Failure 400 {object} response.ResponseModel "Invalid id"
 // @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
 // @Failure 404 {object} response.ResponseModel "ingest_failure_not_found"
 // @Failure 409 {object} response.ResponseModel "ingest_failure_not_open"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Failure 422 {object} response.ResponseModel "still_refused with the reason, or ingest_failure_source"
 // @Router /ingest-failures/{id}/retry [post]
 func (h *IngestFailureHandler) RetryIngestFailure(ctx echo.Context) error {
@@ -53,6 +55,7 @@ func (h *IngestFailureHandler) RetryIngestFailure(ctx echo.Context) error {
 
 // IgnoreIngestFailure godoc
 // @Summary Ignore Refused Broker Data (Admin)
+// @Description Closes a failure of any source without processing it.
 // @Tags Ingest Failures
 // @Accept json
 // @Produce json
@@ -60,10 +63,11 @@ func (h *IngestFailureHandler) RetryIngestFailure(ctx echo.Context) error {
 // @Param id path string true "Ingest failure UUID"
 // @Param request body dto.AdminReasonRequest true "Reason"
 // @Success 200 {object} response.ResponseModel{data=entity.IngestFailure} "Failure ignored"
-// @Failure 400 {object} response.ResponseModel "invalid_reason"
+// @Failure 400 {object} response.ResponseModel "Bad request or invalid_reason"
 // @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
 // @Failure 404 {object} response.ResponseModel "ingest_failure_not_found"
 // @Failure 409 {object} response.ResponseModel "ingest_failure_not_open"
+// @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /ingest-failures/{id}/ignore [post]
 func (h *IngestFailureHandler) IgnoreIngestFailure(ctx echo.Context) error {
 	id, adminID, handled, err := h.target(ctx)

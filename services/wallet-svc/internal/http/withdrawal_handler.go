@@ -57,17 +57,18 @@ func NewWithdrawalHandler(log logger.Logger, walletSvc service.WalletService) *W
 }
 
 // RequestWithdrawal godoc
-// @Summary Request USDT Withdrawal (BEP-20)
-// @Description Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee 0.2 USDT). When the user's total of the last 24 hours exceeds the approval threshold it waits in PENDING_APPROVAL.
+// @Summary Request USDT Withdrawal (BEP-20) (member or SUPER_ADMIN)
+// @Description Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee 0.2 USDT). When the user's total of the last 24 hours exceeds the approval threshold it waits in PENDING_APPROVAL. Sending the same idempotency_key again returns the first withdrawal. approved_by, reviewed_by and requested_by_admin are returned to admins only.
 // @Tags Withdrawals
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param request body dto.RequestWithdrawalRequest true "Withdrawal Request Payload"
-// @Success 201 {object} response.ResponseModel "Withdrawal requested"
-// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Success 201 {object} response.ResponseModel{data=entity.Withdrawal} "Withdrawal requested"
+// @Failure 400 {object} response.ResponseModel "Bad request, insufficient balance, payout wallet not verified, or idempotency key used by another request"
 // @Failure 403 {object} response.ResponseModel "Another member, or an operator"
-// @Failure 422 {object} response.ResponseModel "Above the maximum, wallet frozen, member suspended, negative balance, withdrawals disabled, kyc_required or payout_wallet_cooling_down"
+// @Failure 404 {object} response.ResponseModel "Tenant user not found"
+// @Failure 422 {object} response.ResponseModel "above_max_amount, wallet_frozen, member_suspended, negative_balance, withdrawals_disabled, kyc_required or payout_wallet_cooling_down"
 // @Router /withdrawals/request [post]
 func (h *WithdrawalHandler) RequestWithdrawal(ctx echo.Context) error {
 	var body dto.RequestWithdrawalRequest
@@ -133,16 +134,18 @@ func (h *WithdrawalHandler) RequestWithdrawal(ctx echo.Context) error {
 
 // ConfirmWithdrawal godoc
 // @Summary Confirm On-Chain Withdrawal (Admin)
+// @Description Closes a NEEDS_REVIEW withdrawal as CONFIRMED once the chain shows that tx_hash paid it; the block read from the chain replaces block_number. override_chain_check (super admin only) skips a refusal that allows it. Repeating it on a CONFIRMED withdrawal changes nothing.
 // @Tags Withdrawals
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Withdrawal UUID"
 // @Param request body dto.ConfirmWithdrawalRequest true "On-chain Confirmation Details"
-// @Success 200 {object} response.ResponseModel "Withdrawal confirmed"
+// @Success 200 {object} response.ResponseModel{data=entity.Withdrawal} "Withdrawal confirmed"
 // @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope, or override without super admin"
-// @Failure 409 {object} response.ResponseModel "Not in review, or the transaction did not pay this withdrawal"
+// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope, or override_needs_super_admin"
+// @Failure 404 {object} response.ResponseModel "withdrawal_not_found"
+// @Failure 409 {object} response.ResponseModel "Not in review (withdrawal_state_changed), or the transaction did not pay this withdrawal"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Failure 503 {object} response.ResponseModel "The blockchain or the payout record cannot be read"
 // @Router /withdrawals/{id}/confirm [post]
@@ -194,10 +197,11 @@ func (h *WithdrawalHandler) ConfirmWithdrawal(ctx echo.Context) error {
 // @Security BearerAuth
 // @Param id path string true "Withdrawal UUID"
 // @Param request body dto.FailWithdrawalRequest true "Failure Reason"
-// @Success 200 {object} response.ResponseModel "Withdrawal failed and refunded"
-// @Failure 400 {object} response.ResponseModel "Bad request"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope, or override without super admin"
-// @Failure 409 {object} response.ResponseModel "Not in review, or the transfer succeeded or can still land"
+// @Success 200 {object} response.ResponseModel{data=entity.Withdrawal} "Withdrawal failed and refunded"
+// @Failure 400 {object} response.ResponseModel "Bad request or invalid_reason"
+// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope, or override_needs_super_admin"
+// @Failure 404 {object} response.ResponseModel "withdrawal_not_found"
+// @Failure 409 {object} response.ResponseModel "Not in review (withdrawal_state_changed), or the transfer succeeded or can still land"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Failure 503 {object} response.ResponseModel "The blockchain or the payout record cannot be read"
 // @Router /withdrawals/{id}/fail [post]
@@ -239,7 +243,7 @@ func (h *WithdrawalHandler) FailWithdrawal(ctx echo.Context) error {
 // @Tags Withdrawals
 // @Produce json
 // @Security BearerAuth
-// @Success 200 {object} response.ResponseModel "Withdrawal limits retrieved"
+// @Success 200 {object} response.ResponseModel{data=userWithdrawalLimits} "Withdrawal limits retrieved; admins get operator_approval_max instead of auto_approve_remaining"
 // @Router /withdrawals/limits [get]
 func (h *WithdrawalHandler) GetLimits(ctx echo.Context) error {
 	caller, _ := ctx.Get(coremw.LocalsCaller).(*security.CallerClaims)
@@ -262,17 +266,19 @@ func (h *WithdrawalHandler) GetLimits(ctx echo.Context) error {
 
 // ApproveWithdrawal godoc
 // @Summary Approve Withdrawal (Admin)
-// @Description PENDING_APPROVAL to PENDING; only now is it handed to payout.
+// @Description PENDING_APPROVAL to PENDING; only now is it handed to payout. An operator may approve up to operator_approval_max. No body, but Content-Type must be application/json.
 // @Tags Withdrawals
+// @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Withdrawal UUID"
-// @Success 200 {object} response.ResponseModel "Withdrawal approved"
-// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope, this admin created the withdrawal or its auto-withdraw setting, or above_operator_limit"
-// @Failure 404 {object} response.ResponseModel "Withdrawal not found"
-// @Failure 409 {object} response.ResponseModel "Not waiting for approval"
-// @Failure 422 {object} response.ResponseModel "Above the maximum, wallet frozen, negative balance, withdrawals disabled, kyc_required or payout_wallet_cooling_down"
+// @Success 200 {object} response.ResponseModel{data=entity.Withdrawal} "Withdrawal approved"
+// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope, own_withdrawal (this admin created the withdrawal or its auto-withdraw setting) or above_operator_limit"
+// @Failure 404 {object} response.ResponseModel "withdrawal_not_found"
+// @Failure 409 {object} response.ResponseModel "withdrawal_state_changed: not waiting for approval"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
+// @Failure 422 {object} response.ResponseModel "above_max_amount, wallet_frozen, member_suspended, negative_balance, withdrawals_disabled, kyc_required or payout_wallet_cooling_down"
 // @Router /withdrawals/{id}/approve [post]
 func (h *WithdrawalHandler) ApproveWithdrawal(ctx echo.Context) error {
 	wID, err := uuid.Parse(ctx.Param("id"))
@@ -294,16 +300,17 @@ func (h *WithdrawalHandler) ApproveWithdrawal(ctx echo.Context) error {
 }
 
 // CancelWithdrawal godoc
-// @Summary Cancel My Withdrawal
+// @Summary Cancel My Withdrawal (member only)
 // @Description The member takes back a withdrawal still in PENDING_APPROVAL; it becomes FAILED with failure_reason canceled_by_member and a full refund.
 // @Tags Withdrawals
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Withdrawal UUID"
-// @Success 200 {object} response.ResponseModel "Withdrawal canceled and refunded"
+// @Success 200 {object} response.ResponseModel{data=entity.Withdrawal} "Withdrawal canceled and refunded"
+// @Failure 400 {object} response.ResponseModel "Invalid id"
 // @Failure 403 {object} response.ResponseModel "Not a member"
-// @Failure 404 {object} response.ResponseModel "Not the member's withdrawal"
-// @Failure 409 {object} response.ResponseModel "No longer waiting for approval"
+// @Failure 404 {object} response.ResponseModel "withdrawal_not_found: not the member's withdrawal"
+// @Failure 409 {object} response.ResponseModel "withdrawal_state_changed: no longer waiting for approval"
 // @Router /withdrawals/{id}/cancel [post]
 func (h *WithdrawalHandler) CancelWithdrawal(ctx echo.Context) error {
 	wID, err := uuid.Parse(ctx.Param("id"))
@@ -330,11 +337,11 @@ func (h *WithdrawalHandler) CancelWithdrawal(ctx echo.Context) error {
 // @Security BearerAuth
 // @Param id path string true "Withdrawal UUID"
 // @Param request body dto.AdminReasonRequest true "Reason"
-// @Success 200 {object} response.ResponseModel "Withdrawal rejected and refunded"
-// @Failure 400 {object} response.ResponseModel "Reason missing or too long"
+// @Success 200 {object} response.ResponseModel{data=entity.Withdrawal} "Withdrawal rejected and refunded"
+// @Failure 400 {object} response.ResponseModel "Bad request, or invalid_reason: reason missing or too long"
 // @Failure 403 {object} response.ResponseModel "Tenant outside the admin's scope"
-// @Failure 404 {object} response.ResponseModel "Withdrawal not found"
-// @Failure 409 {object} response.ResponseModel "Not waiting for approval"
+// @Failure 404 {object} response.ResponseModel "withdrawal_not_found"
+// @Failure 409 {object} response.ResponseModel "withdrawal_state_changed: not waiting for approval"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /withdrawals/{id}/reject [post]
 func (h *WithdrawalHandler) RejectWithdrawal(ctx echo.Context) error {
@@ -362,18 +369,24 @@ func (h *WithdrawalHandler) RejectWithdrawal(ctx echo.Context) error {
 
 // ListWithdrawals godoc
 // @Summary List User Withdrawals
-// @Description Returns paginated withdrawal history for the authenticated user or specified tenant user.
+// @Description Returns paginated withdrawal history, newest first. Members always get their own. Admins name a member with tenant_id and tenant_user_id, which win over the path; without a member the list is empty. approved_by, reviewed_by and requested_by_admin are returned to admins only.
 // @Tags Withdrawals
 // @Produce json
 // @Security BearerAuth
-// @Param tenantId query string false "Tenant UUID (Admin or own tenant)"
-// @Param tenantUserId query string false "Tenant User UUID (Admin or own tenant user)"
+// @Param tenantId path string true "Tenant UUID"
+// @Param tenantUserId path string true "Tenant User UUID"
+// @Param tenant_id query string false "Tenant UUID (admins only, ignored for members)"
+// @Param tenant_user_id query string false "Tenant User UUID (admins only, ignored for members)"
 // @Param page query int false "Page number (1-indexed, default 1)"
 // @Param page_size query int false "Items per page (default 20, max 100)"
 // @Param limit query int false "Pagination limit (default 20, max 100)"
 // @Param offset query int false "Pagination offset (default 0)"
-// @Success 200 {object} response.ResponsePaginationModel "Withdrawals retrieved"
+// @Success 200 {object} response.ResponsePaginationModel{data=[]entity.Withdrawal} "Withdrawals retrieved"
+// @Failure 400 {object} response.ResponseModel "Invalid UUID"
+// @Failure 403 {object} response.ResponseModel "Another member's account, or a tenant outside the admin's scope"
+// @Failure 404 {object} response.ResponseModel "Tenant user in the path not found"
 // @Router /withdrawals [get]
+// @Router /withdrawals/{tenantId}/{tenantUserId} [get]
 func (h *WithdrawalHandler) ListWithdrawals(ctx echo.Context) error {
 	caller, _ := ctx.Get(coremw.LocalsCaller).(*security.CallerClaims)
 	if caller == nil {

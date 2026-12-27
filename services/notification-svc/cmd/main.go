@@ -2,6 +2,14 @@
 // @version 1.0
 // @description Microservice Gửi OTP Email, Biên lai rút tiền on-chain & Alert cảnh báo cho hệ thống Zentrix Affiliate.
 // @BasePath /api/v1
+// @tag.name Notifications
+// @tag.description Hộp thư trong ứng dụng và tùy chọn nhận email của thành viên, cùng công cụ gửi thử cho admin.<br>![Luồng thông báo](flows/notifications.svg)
+// @tag.name Email Admin
+// @tag.description Super admin sửa nội dung email, người gửi và xem lịch sử gửi.<br>![Luồng quản trị email](flows/email-admin.svg)
+// @tag.name Service
+// @tag.description API cho máy chủ của sàn lấy mẫu email đăng nhập và báo kết quả gửi, dùng EMAIL_SERVICE_TOKEN.<br>![Luồng email của sàn](flows/service.svg)
+// @tag.name System
+// @tag.description Kiểm tra tình trạng dịch vụ.
 // @securityDefinitions.apikey BearerAuth
 // @in header
 // @name Authorization

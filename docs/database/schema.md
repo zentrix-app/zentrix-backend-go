@@ -389,7 +389,7 @@ Từ `CLIENT_UPSERT` và `clients` của sao kê. **(26/12) Nguồn duy nhất c
 | TierPending      | BOOLEAN      | Có thay đổi chưa áp dụng vào cây                | `false`            |
 | TierProblem      | VARCHAR(40)  | Vì sao chưa áp dụng được: `parent_unknown`, `parent_not_f1`, `parent_not_f0`, `no_f0`, `another_f0` | `null` |
 
-Migration `000050`. Thứ tự deploy: migration, server, rồi broker-svc.
+Migration `000054`. Thứ tự deploy: migration, server, rồi broker-svc.
 
 ## 13c. BrokerStatement – Sao kê ngày đã nhận (mới)
 
@@ -423,7 +423,7 @@ Mỗi sàn tối đa một dòng, sửa qua `/auth/admin/tenants/:id/connection`
 
 ## 13d. OutboxMessage – Sự kiện giao dịch tin cậy (Transactional Outbox)
 
-Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) để `OutboxWorker` đọc và xuất bản qua EventBus, bảo đảm zero event loss.
+Bảng lưu trữ sự kiện cùng transaction nghiệp vụ (Atomic commit) để `OutboxWorker` đọc và xuất bản qua EventBus, bảo đảm zero event loss. Dòng `PUBLISHED` tự xóa sau **7 ngày**; dòng `PENDING` không bao giờ bị xóa.
 
 | Field       | Kiểu         | Ý nghĩa                                                   | Ví dụ                  |
 | :---------- | :----------- | :-------------------------------------------------------- | :--------------------- |
@@ -607,9 +607,9 @@ Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn
 | `statement_submissions` | Sao kê do tài khoản của sàn gửi, chờ `SUPER_ADMIN` duyệt |
 | `tree_history` | Vị trí cũ trong cây. Lệnh chia theo vị trí tại giờ đóng lệnh. `changed_by` trống nghĩa là sàn đổi (từ 26/12 mọi thay đổi đều như vậy) |
 | `notification_preferences` | User tắt email; không có dòng nghĩa là nhận hết |
-| `partner_api_keys`, `partner_webhook_endpoints`, `partner_webhook_deliveries` | API và webhook cho đối tác. Khóa API chỉ lưu bản băm SHA-256 |
+| `partner_api_keys`, `partner_webhook_endpoints`, `partner_webhook_deliveries` | API và webhook cho đối tác. Khóa API chỉ lưu bản băm SHA-256. `partner_webhook_deliveries.request_id` là request tạo ra sự kiện, để tra log. Lượt gửi đã xong tự xóa sau **30 ngày** |
 | `kyc_profiles`, `kyc_documents` | Hồ sơ KYC, mã hóa bằng `DATA_ENCRYPTION_KEY` |
-| `support_tickets`, `support_messages` | Yêu cầu hỗ trợ |
+| `support_tickets`, `support_messages` | Yêu cầu hỗ trợ. `category`: `WITHDRAWAL`, `COMMISSION`, `ACCOUNT`, `FEEDBACK` (góp ý, báo lỗi; thêm ở migration `000053`), `OTHER` |
 
 **Cột mới**
 

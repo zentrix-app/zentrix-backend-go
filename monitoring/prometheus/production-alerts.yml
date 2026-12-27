@@ -263,6 +263,44 @@ groups:
           summary: "Broker and vault checks have stopped"
           description: "No business check finished for 20 minutes, so the alerts of this group may show old data."
 
+  - name: zentrix-outside-services
+    interval: 1m
+    rules:
+      # Failed emails are retried, so one bad address alone can reach this after a while; hence not critical.
+      - alert: EmailDeliveryFailing
+        expr: |
+          sum(increase(zentrix_notification_emails_total{status="failed",env!="staging"}[30m])) > 2
+          and
+          sum(increase(zentrix_notification_emails_total{status="failed",env!="staging"}[30m]))
+            > sum(increase(zentrix_notification_emails_total{status="sent",env!="staging"}[30m]))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Most emails are failing"
+          description: "{{ $value | printf \"%.0f\" }} emails failed in 30 minutes, more than were sent. Members may not get their codes, see the email history in the admin UI."
+
+      - alert: PartnerWebhookGivenUp
+        expr: sum(increase(zentrix_partner_webhook_attempts_total{result="given_up",env!="staging"}[1h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A broker webhook was given up after its last retry"
+          description: "The receiver failed for more than 14 hours, so the broker misses events. See the webhook deliveries in the admin UI."
+
+      - alert: AIModelFailing
+        expr: |
+          sum(increase(zentrix_ai_model_calls_total{result=~"error|unusable",env!="staging"}[30m])) > 4
+          and
+          sum(increase(zentrix_ai_model_calls_total{result=~"error|unusable",env!="staging"}[30m]))
+            > sum(increase(zentrix_ai_model_calls_total{result="ok",env!="staging"}[30m]))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Most AI answers fall back to rule-based text"
+          description: "{{ $value | printf \"%.0f\" }} model calls failed or were unusable in 30 minutes. Users still get correct numbers; check the API key, quota and timeout."
+
   - name: zentrix-database-and-storage
     interval: 30s
     rules:

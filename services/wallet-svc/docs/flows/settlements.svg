@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1102" height="772" viewBox="0 0 1102 772" role="img">
+<title>Luồng đối soát với sàn</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="event" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="1101" height="771" rx="8"/>
+<text class="t" x="24" y="32">Luồng đối soát với sàn</text>
+<rect class="frame" x="12" y="312" width="1078" height="276" rx="6"/>
+<rect class="frame" x="12" y="602" width="1078" height="118" rx="6"/>
+<path class="life" d="M90 88V738"/><rect class="head" x="24" y="56" width="132" height="32" rx="6"/><text class="a" x="90" y="77">SUPER_ADMIN</text>
+<path class="life" d="M383 88V738"/><rect class="head" x="328" y="56" width="110" height="32" rx="6"/><text class="a" x="383" y="77">wallet-svc</text>
+<path class="life" d="M714 88V738"/><rect class="head" x="651" y="56" width="125" height="32" rx="6"/><text class="a" x="714" y="77">Ví thành viên</text>
+<path class="life" d="M871 88V738"/><rect class="head" x="800" y="56" width="141" height="32" rx="6"/><text class="a" x="871" y="77">notification-svc</text>
+<path class="life" d="M1022 88V738"/><rect class="head" x="966" y="56" width="112" height="32" rx="6"/><text class="a" x="1022" y="77">partner-svc</text>
+<text class="m" x="236" y="122">POST /wallet/settlements</text><path class="call" marker-end="url(#call)" d="M90 130H381"/>
+<path class="call" marker-end="url(#call)" d="M383 156h26v18h-24"/><text x="419" y="169">Gom giao dịch chưa vào kỳ tới cutoff_date</text>
+<text class="m" x="236" y="202">201 OPEN, outstanding_usd</text><path class="reply" marker-end="url(#reply)" d="M383 210H92"/>
+<text class="m" x="236" y="242">POST /wallet/settlements/{id}/payments</text><path class="call" marker-end="url(#call)" d="M90 250H381"/>
+<path class="call" marker-end="url(#call)" d="M383 276h26v18h-24"/><text x="419" y="289">Kiểm tra reference trùng, ghi khoản trả</text>
+<text class="g" x="24" y="330">Đã trả đủ</text>
+<text class="m" x="548" y="360">Chuyển chờ đối soát sang khả dụng</text><path class="call" marker-end="url(#call)" d="M383 368H712"/>
+<text class="m" x="627" y="400">Thông báo COMMISSION_RELEASED</text><path class="event" marker-end="url(#event)" d="M383 408H869"/>
+<text class="m" x="702" y="440">partner-events: commission.settled</text><path class="event" marker-end="url(#event)" d="M383 448H1020"/>
+<text class="m" x="236" y="480">200 RELEASED</text><path class="reply" marker-end="url(#reply)" d="M383 488H92"/>
+<path class="frame" d="M12 510H1090"/><text class="g" x="24" y="528">Còn thiếu</text>
+<text class="m" x="236" y="558">200 OPEN, chờ khoản trả tiếp theo</text><path class="reply" marker-end="url(#reply)" d="M383 566H92"/>
+<text class="g" x="24" y="620">Thu hồi làm số phải trả không còn thiếu</text>
+<text class="m" x="236" y="650">POST /wallet/settlements/{id}/release</text><path class="call" marker-end="url(#call)" d="M90 658H381"/>
+<text class="m" x="548" y="690">Giải ngân như khi trả đủ</text><path class="call" marker-end="url(#call)" d="M383 698H712"/>
+<path class="call" d="M24 752h28"/><text x="58" y="756">gọi trực tiếp</text>
+<path class="event" d="M157 752h28"/><text x="191" y="756">bất đồng bộ</text>
+<path class="reply" d="M289 752h28"/><text x="323" y="756">trả lời</text>
+</svg>

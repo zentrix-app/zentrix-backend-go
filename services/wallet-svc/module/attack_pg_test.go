@@ -604,6 +604,40 @@ func TestPG_ClawbackReasonIsNeverInvented(t *testing.T) {
 	}
 }
 
+func TestPG_OverviewShowsTheLastReceivedRecall(t *testing.T) {
+	p := newPgEnv(t)
+	linked := time.Now().UTC().AddDate(0, 0, -20)
+	f0 := p.member("1")
+	f1 := f0.child("F1", linked)
+	f2 := f1.child("F2", linked)
+	other := f0.child("F1", linked)
+	p.deal(f0, &f1.id, "70", linked.Add(-time.Hour))
+	p.deal(f1, nil, "40", linked.Add(-time.Hour))
+	f2.trade("older", "1", linked.Add(time.Hour))
+	f2.trade("newer", "1", linked.Add(2*time.Hour))
+	// The recalled trades are far behind the latest ones by close time.
+	p.exec(`INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, symbol, lots, close_time, rebate_amount, rebate_usd, status)
+		SELECT $1, $2, $2, 'bulk-' || i, 'X', 1, $3, 0, 0, 'PROCESSED' FROM generate_series(1, 150) i`, f0.tenant, f2.id, linked.Add(3*time.Hour))
+	overview := func(m *pgMember) string {
+		t.Helper()
+		code, body := p.do(m.token(), http.MethodGet, "/analytics/overview/"+m.path(), "")
+		equal(t, http.StatusOK, code, body)
+		return body
+	}
+	// The second recall is of the older trade, so it is the latest only by the time it was received.
+	for _, trade := range []string{"newer", "older"} {
+		code, body := p.call(p.super, http.MethodPost, "/trades/clawback", fmt.Sprintf(
+			`{"tenant_id":%q,"external_transaction_id":"cb-%s","original_external_transaction_id":%q,"recall_amount":"4","currency":"USD"}`, f2.tenant, trade, trade))
+		equal(t, http.StatusOK, code, body)
+		for _, viewer := range []*pgMember{f0, f1, f2} {
+			contains(t, overview(viewer), `"clawback-cb-`+trade+`"`)
+		}
+	}
+	if body := overview(other); strings.Contains(body, `"clawback-`) {
+		t.Fatalf("another branch sees the recall: %s", body)
+	}
+}
+
 func (p *pgEnv) deal(parent *pgMember, child *uuid.UUID, rate string, from time.Time) {
 	p.t.Helper()
 	p.exec(`INSERT INTO commission_agreements (tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, created_by) VALUES ($1, $2, $3, $4::text::numeric, $5, $2)`,

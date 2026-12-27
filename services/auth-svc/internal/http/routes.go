@@ -4,11 +4,11 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v4"
-	echoSwagger "github.com/swaggo/echo-swagger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/swaggerdocs"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/telemetry"
-	_ "github.com/zentrix-app/zentrix-backend-go/services/auth-svc/docs"
+	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/docs"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/middleware"
 )
@@ -22,10 +22,7 @@ type Handlers struct {
 
 // SetupRoutes registers production API routes under /api/v1 and metrics; userAccess is useraccess.Middleware.
 func SetupRoutes(e *echo.Echo, handlers Handlers, metrics *telemetry.Metrics, jwtManager *security.JWTManager, userAccess echo.MiddlewareFunc) {
-	e.GET("/swagger/auth", func(c echo.Context) error {
-		return c.Redirect(http.StatusMovedPermanently, "/swagger/auth/index.html")
-	})
-	e.GET("/swagger/auth/*", echoSwagger.EchoWrapHandler(echoSwagger.InstanceName("auth")))
+	swaggerdocs.Mount(e, "auth", docs.Flows)
 	e.GET("/health", healthCheck)
 	if metrics != nil {
 		e.GET("/metrics", metrics.Handler)

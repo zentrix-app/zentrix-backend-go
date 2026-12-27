@@ -2,6 +2,10 @@
 // @version 1.0
 // @description Microservice Quản lý Hot Wallet, Ký lệnh rút BEP-20 USDT và Đối soát xác nhận 15 block BNB Smart Chain.
 // @BasePath /api/v1
+// @tag.name Payouts
+// @tag.description Ký, gửi và theo dõi lệnh chi trả USDT trên BNB Smart Chain.<br>![Luồng chi trả](flows/payouts.svg)
+// @tag.name System
+// @tag.description Kiểm tra tình trạng dịch vụ.
 // @securityDefinitions.apikey BearerAuth
 // @in header
 // @name Authorization

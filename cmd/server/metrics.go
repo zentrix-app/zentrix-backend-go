@@ -69,16 +69,17 @@ WHERE status IN ('SIGNING', 'BROADCAST')
 		service: "wallet",
 		help:    "Count of ledger/account balance drifts, held balances that differ from held commission, or unrefunded failed withdrawals",
 		query: `
-WITH latest_ledger AS (
-	SELECT DISTINCT ON (wallet_account_id)
-		wallet_account_id, available_after, pending_after
-	FROM wallet_ledgers
-	ORDER BY wallet_account_id, created_at DESC, id DESC
-),
-account_drift AS (
+-- One index lookup per account (ix_wallet_ledgers_wallet_time), so the cost does not grow with the ledger.
+WITH account_drift AS (
 	SELECT COUNT(*) AS cnt
 	FROM wallet_accounts wa
-	JOIN latest_ledger ll ON ll.wallet_account_id = wa.id
+	CROSS JOIN LATERAL (
+		SELECT available_after, pending_after
+		FROM wallet_ledgers
+		WHERE wallet_account_id = wa.id
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1
+	) ll
 	WHERE wa.available_balance <> ll.available_after
 	   OR wa.pending_balance <> ll.pending_after
 ),

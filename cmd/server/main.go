@@ -70,7 +70,7 @@ func main() {
 		Password:           dbPassword,
 		DBName:             getEnv("DB_NAME", "zentrix"),
 		SSLMode:            getEnv("DB_SSLMODE", "disable"),
-		MaxOpenConns:       getIntEnv("DB_MAX_OPEN_CONNS", 150),
+		MaxOpenConns:       getIntEnv("DB_MAX_OPEN_CONNS", defaultMaxOpenConns),
 		MaxIdleConns:       getIntEnv("DB_MAX_IDLE_CONNS", 20),
 		ConnMaxLifetime:    1 * time.Hour,
 		SlowQueryThreshold: time.Duration(getIntEnv("DB_SLOW_QUERY_MS", 200)) * time.Millisecond,
@@ -142,6 +142,7 @@ func main() {
 	notifMod, err := notifModule.New(
 		notifModule.WithSubscriber(sharedBus),
 		notifModule.WithDatabase(sharedPool),
+		notifModule.WithMetrics(sharedMetrics),
 		notifModule.WithLogger(appLogger),
 	)
 	if err != nil {
@@ -157,7 +158,7 @@ func main() {
 		log.Fatalf("failed to initialize admin module: %v", err)
 	}
 
-	aiMod, err := aiModule.New(aiModule.WithDatabase(sharedPool), aiModule.WithLogger(appLogger))
+	aiMod, err := aiModule.New(aiModule.WithDatabase(sharedPool), aiModule.WithMetrics(sharedMetrics), aiModule.WithLogger(appLogger))
 	if err != nil {
 		log.Fatalf("failed to initialize ai module: %v", err)
 	}
@@ -165,6 +166,7 @@ func main() {
 	partnerMod, err := partnerModule.New(
 		partnerModule.WithDatabase(sharedPool),
 		partnerModule.WithSubscriber(sharedBus),
+		partnerModule.WithMetrics(sharedMetrics),
 		partnerModule.WithLogger(appLogger),
 	)
 	if err != nil {
@@ -224,7 +226,7 @@ func main() {
 
 	if err := app.Run(ctx, cfg,
 		authMod,
-		// Before walletMod: the bus drops an event nobody subscribed to yet, and wallet's outbox workers publish partner events.
+		// Before walletMod: the bus refuses an event nobody subscribed to yet, and wallet's outbox workers publish partner events.
 		partnerMod,
 		walletMod,
 		payoutMod,
@@ -348,6 +350,34 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
                 <div>
                     <h2>Notification Service API</h2>
                     <p>Security Alerts, Transaction Confirmations, In-process Event Handlers.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+            <a class="card" href="/swagger/admin/index.html">
+                <div>
+                    <h2>Admin Service API</h2>
+                    <p>Tenants, Operations, Reconciliation, Billing and Feature Flags for the admin console.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+            <a class="card" href="/swagger/partner/index.html">
+                <div>
+                    <h2>Partner Service API</h2>
+                    <p>Read-only API for brokers, API Keys, Signed Webhooks and Delivery Retries.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+            <a class="card" href="/swagger/compliance/index.html">
+                <div>
+                    <h2>Compliance Service API</h2>
+                    <p>KYC Submission and Review, Support Tickets.</p>
+                </div>
+                <span class="badge">Open Swagger UI &rarr;</span>
+            </a>
+            <a class="card" href="/swagger/ai/index.html">
+                <div>
+                    <h2>AI Service API</h2>
+                    <p>Cashflow Briefing and Chat.</p>
                 </div>
                 <span class="badge">Open Swagger UI &rarr;</span>
             </a>
@@ -491,6 +521,10 @@ func bootstrapTenant(ctx context.Context, pool *pgxpool.Pool, cfg tenantBootstra
 
 // devDBPassword is the local docker-compose password; production must never use it.
 const devDBPassword = "admin123"
+
+// defaultMaxOpenConns lets blue and green run together during a deploy, next to the migration (10) and the exporter,
+// within PostgreSQL's default max_connections of 100.
+const defaultMaxOpenConns = 40
 
 // resolveDBPassword applies the dev default outside production and refuses it in production.
 func resolveDBPassword(env, password string) (string, error) {

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="815" height="720" viewBox="0 0 815 720" role="img">
+<title>Luồng admin thêm và kích hoạt sàn</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="814" height="719" rx="8"/>
+<text class="t" x="24" y="32">Luồng admin thêm và kích hoạt sàn</text>
+<rect class="frame" x="12" y="512" width="791" height="156" rx="6"/>
+<path class="life" d="M85 88V686"/><rect class="head" x="24" y="56" width="121" height="32" rx="6"/><text class="a" x="85" y="77">Super admin</text>
+<path class="life" d="M383 88V686"/><rect class="head" x="328" y="56" width="110" height="32" rx="6"/><text class="a" x="383" y="77">auth-svc</text>
+<path class="life" d="M734 88V686"/><rect class="head" x="677" y="56" width="114" height="32" rx="6"/><text class="a" x="734" y="77">PostgreSQL</text>
+<text class="m" x="234" y="122">POST /auth/admin/login</text><path class="call" marker-end="url(#call)" d="M85 130H381"/>
+<path class="call" marker-end="url(#call)" d="M383 156h26v18h-24"/><text x="419" y="169">Kiểm tra mật khẩu và mã TOTP dùng một lần</text>
+<text class="m" x="234" y="202">200 access_token và refresh_token</text><path class="reply" marker-end="url(#reply)" d="M383 210H87"/>
+<text class="m" x="234" y="242">POST /auth/admin/tenants</text><path class="call" marker-end="url(#call)" d="M85 250H381"/>
+<text class="m" x="558" y="282">Tạo sàn SUSPENDED, ghi nhật ký</text><path class="call" marker-end="url(#call)" d="M383 290H732"/>
+<text class="m" x="234" y="322">201 SUSPENDED</text><path class="reply" marker-end="url(#reply)" d="M383 330H87"/>
+<text class="m" x="234" y="362">PUT /auth/admin/tenants/{id}/connection</text><path class="call" marker-end="url(#call)" d="M85 370H381"/>
+<text class="m" x="558" y="402">Lưu statement_url, mã hóa token</text><path class="call" marker-end="url(#call)" d="M383 410H732"/>
+<text class="m" x="234" y="442">200 kết nối của sàn</text><path class="reply" marker-end="url(#reply)" d="M383 450H87"/>
+<text class="m" x="234" y="482">PATCH /auth/admin/tenants/{id}</text><path class="call" marker-end="url(#call)" d="M85 490H381"/>
+<text class="g" x="24" y="530">Đủ SSO, callback không dùng chung</text>
+<text class="m" x="558" y="560">Chuyển sàn sang ACTIVE, ghi nhật ký</text><path class="call" marker-end="url(#call)" d="M383 568H732"/>
+<path class="frame" d="M12 590H803"/><text class="g" x="24" y="608">Thiếu SSO hoặc trùng callback</text>
+<text class="m" x="234" y="638">422, sàn giữ trạng thái cũ</text><path class="reply" marker-end="url(#reply)" d="M383 646H87"/>
+<path class="call" d="M24 700h28"/><text x="58" y="704">gọi trực tiếp</text>
+<path class="reply" d="M157 700h28"/><text x="191" y="704">trả lời</text>
+</svg>

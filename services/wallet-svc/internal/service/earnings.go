@@ -194,8 +194,8 @@ func splitPart(amount, total decimal.Decimal, count int) dto.SplitPartDTO {
 }
 
 // addClawbackAction points at the latest recall that took money from the viewer, with what he lost himself.
-func (s *tradeQueryService) addClawbackAction(ctx context.Context, viewerID uuid.UUID, out *dto.OverviewAnalyticsResponse) error {
-	ticket, amount, err := s.commRepo.FindLatestRecall(ctx, viewerID)
+func (s *tradeQueryService) addClawbackAction(ctx context.Context, tenantID, viewerID uuid.UUID, out *dto.OverviewAnalyticsResponse) error {
+	ticket, amount, err := s.commRepo.FindLatestRecall(ctx, tenantID, viewerID)
 	if err != nil {
 		return fmt.Errorf("find latest clawback: %w", err)
 	}

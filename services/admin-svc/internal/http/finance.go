@@ -70,7 +70,21 @@ func hideInvoiceInternals(v *repository.Invoice) {
 	}
 }
 
-// ListSettlements handles GET /api/v1/admin/settlements?tenant_id&status
+// ListSettlements godoc
+// @Summary List broker settlements
+// @Description Newest first, with their payments. expected_usd is the live sum of the settlement's transactions.
+// @Tags Finance
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param status query string false "Status, any case" Enums(OPEN, RELEASED)
+// @Param page query int false "Page" default(1) minimum(1)
+// @Param page_size query int false "Rows per page; clamped to the range" default(50) minimum(1) maximum(500)
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Settlement}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/settlements [get]
 func (h *Handler) ListSettlements(c echo.Context) error {
 	f, page, err := h.filter(c)
 	if err == nil {
@@ -83,7 +97,18 @@ func (h *Handler) ListSettlements(c echo.Context) error {
 	return paged(c, list, total, page, f, err, h)
 }
 
-// ListReceivables handles GET /api/v1/admin/receivables
+// ListReceivables godoc
+// @Summary What each broker still has to pay
+// @Description Covers trades in no settlement yet and open settlements, one row per tenant.
+// @Tags Finance
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel{data=[]repository.Receivable}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/receivables [get]
 func (h *Handler) ListReceivables(c echo.Context) error {
 	f, _, err := h.filter(c)
 	if err != nil {
@@ -93,7 +118,19 @@ func (h *Handler) ListReceivables(c echo.Context) error {
 	return respond(c, h, http.StatusOK, list, err)
 }
 
-// Reconciliation handles GET /api/v1/admin/reconciliation?date=YYYY-MM-DD&tenant_id; the date is a UTC day, yesterday by default.
+// Reconciliation godoc
+// @Summary Compare a day's broker statement with recorded transactions
+// @Description One row per tenant. Each difference list holds at most 100 lines, biggest first; counts are complete.
+// @Tags Finance
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param date query string false "UTC day, YYYY-MM-DD; default yesterday" Format(date)
+// @Success 200 {object} response.ResponseModel{data=[]repository.Reconciliation}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/reconciliation [get]
 func (h *Handler) Reconciliation(c echo.Context) error {
 	f, _, err := h.filter(c)
 	if err != nil {
@@ -111,14 +148,39 @@ func (h *Handler) Reconciliation(c echo.Context) error {
 	return respond(c, h, http.StatusOK, list, err)
 }
 
-// Solvency handles GET /api/v1/admin/solvency
+// Solvency godoc
+// @Summary Compare the vault with what members may withdraw (SUPER_ADMIN)
+// @Description payable_usd is the positive available balances plus the pending ones. When the vault cannot be read, vault_usdt is null and covered is false.
+// @Tags Finance
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.ResponseModel{data=repository.Solvency}
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Router /admin/solvency [get]
 func (h *Handler) Solvency(c echo.Context) error {
 	ctx := c.Request().Context()
 	s, err := h.repo.Solvency(ctx, h.vaultBalance(ctx))
 	return respond(c, h, http.StatusOK, s, err)
 }
 
-// ListIngestFailures handles GET /api/v1/admin/ingest-failures?status&source&tenant_id&date
+// ListIngestFailures godoc
+// @Summary List refused broker data
+// @Description Newest first. The refused payload is not returned.
+// @Tags Operations
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param status query string false "Status, any case" Enums(OPEN, RESOLVED, IGNORED)
+// @Param source query string false "Source, any case" Enums(STATEMENT, WEBHOOK, WALLET)
+// @Param date query string false "Statement date, YYYY-MM-DD" Format(date)
+// @Param page query int false "Page" default(1) minimum(1)
+// @Param page_size query int false "Rows per page; clamped to the range" default(50) minimum(1) maximum(500)
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.IngestFailure}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/ingest-failures [get]
 func (h *Handler) ListIngestFailures(c echo.Context) error {
 	f, page, err := h.filter(c)
 	source := strings.ToUpper(c.QueryParam("source"))
@@ -139,7 +201,18 @@ func (h *Handler) ListIngestFailures(c echo.Context) error {
 	return paged(c, list, total, page, f, err, h)
 }
 
-// ListNotices handles GET /api/v1/admin/notices
+// ListNotices godoc
+// @Summary List live warnings
+// @Description Critical ones first; a warning never blocks anything. Vault and statement submission warnings are only for SUPER_ADMIN. Quota and reconciliation warnings may be up to 10 minutes old.
+// @Tags Operations
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel{data=[]repository.Notice}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/notices [get]
 func (h *Handler) ListNotices(c echo.Context) error {
 	f, _, err := h.filter(c)
 	if err != nil {

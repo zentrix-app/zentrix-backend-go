@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="874" height="724" viewBox="0 0 874 724" role="img">
+<title>Luồng AI dòng tiền</title>
+<style>text{font:13px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;fill:#1e293b}
+.t{font-size:16px;font-weight:700}.a{font-weight:600;fill:#fff;text-anchor:middle}.m{text-anchor:middle}
+.g{font-size:12px;font-weight:600;fill:#6d28d9}.life{stroke:#cbd5e1;stroke-dasharray:4 4}
+.call{stroke:#0f172a;fill:none;stroke-width:1.5}.event{stroke:#c2410c;fill:none;stroke-width:1.5;stroke-dasharray:7 4}
+.reply{stroke:#64748b;fill:none;stroke-width:1.5;stroke-dasharray:2 3}.frame{fill:#8b5cf6;fill-opacity:.05;stroke:#a78bfa}
+.note{fill:#fef9c3;stroke:#facc15}.bg{fill:#fff;stroke:#e2e8f0}.head{fill:#0369a1}</style>
+<defs><marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f172a"/></marker><marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="873" height="723" rx="8"/>
+<text class="t" x="24" y="32">Luồng AI dòng tiền</text>
+<rect class="frame" x="12" y="314" width="850" height="276" rx="6"/>
+<path class="life" d="M79 88V690"/><rect class="head" x="24" y="56" width="110" height="32" rx="6"/><text class="a" x="79" y="77">Member</text>
+<path class="life" d="M349 88V690"/><rect class="head" x="294" y="56" width="110" height="32" rx="6"/><text class="a" x="349" y="77">ai-svc</text>
+<path class="life" d="M659 88V690"/><rect class="head" x="602" y="56" width="114" height="32" rx="6"/><text class="a" x="659" y="77">PostgreSQL</text>
+<path class="life" d="M795 88V690"/><rect class="head" x="740" y="56" width="110" height="32" rx="6"/><text class="a" x="795" y="77">Claude</text>
+<text class="m" x="214" y="122">POST /ai/cashflow/briefing hoặc /chat</text><path class="call" marker-end="url(#call)" d="M79 130H347"/>
+<path class="call" marker-end="url(#call)" d="M349 156h26v18h-24"/><text x="385" y="169">Đếm lượt: mặc định 20 request/phút</text>
+<rect class="note" x="295" y="192" width="284" height="26" rx="4"/><text class="m" x="437" y="209">Vượt mức: 429. Cờ ai_cashflow tắt: 403</text>
+<text class="m" x="504" y="244">Đọc số liệu của member và tuyến dưới</text><path class="call" marker-end="url(#call)" d="M349 252H657"/>
+<path class="call" marker-end="url(#call)" d="M349 278h26v18h-24"/><text x="385" y="291">Tính số liệu, soạn câu theo quy tắc</text>
+<text class="g" x="24" y="332">Briefing, số liệu không đổi trong 10 phút</text>
+<path class="call" marker-end="url(#call)" d="M349 356h26v18h-24"/><text x="385" y="369">Dùng lại câu chữ trong cache</text>
+<path class="frame" d="M12 392H862"/><text class="g" x="24" y="410">Chat, hoặc briefing chưa có cache</text>
+<path class="call" marker-end="url(#call)" d="M349 434h26v18h-24"/><text x="385" y="447">Đếm lượt gọi AI: mặc định 30 lần/giờ</text>
+<text class="m" x="572" y="480">Số liệu và bản nháp đã che tên nhánh</text><path class="call" marker-end="url(#call)" d="M349 488H793"/>
+<text class="m" x="572" y="520">Câu chữ diễn giải</text><path class="reply" marker-end="url(#reply)" d="M795 528H351"/>
+<path class="call" marker-end="url(#call)" d="M349 554h26v18h-24"/><text x="385" y="567">Kiểm tra số, briefing lưu cache 10 phút</text>
+<rect class="note" x="290" y="604" width="294" height="26" rx="4"/><text class="m" x="437" y="621">Hết lượt hoặc AI lỗi: giữ câu theo quy tắc</text>
+<text class="m" x="214" y="656">200 số liệu do backend tính</text><path class="reply" marker-end="url(#reply)" d="M349 664H81"/>
+<path class="call" d="M24 704h28"/><text x="58" y="708">gọi trực tiếp</text>
+<path class="reply" d="M157 704h28"/><text x="191" y="708">trả lời</text>
+</svg>
