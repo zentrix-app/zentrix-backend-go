@@ -17,7 +17,7 @@ const (
 	maxReference = 120
 )
 
-var categories = []string{"WITHDRAWAL", "COMMISSION", "ACCOUNT", "OTHER"}
+var categories = []string{"WITHDRAWAL", "COMMISSION", "ACCOUNT", repository.CategoryFeedback, "OTHER"}
 
 func memberActor(c echo.Context) repository.Actor {
 	return repository.Actor{Member: caller(c).TenantUserID}
@@ -59,7 +59,7 @@ type createTicketBody struct {
 
 // CreateTicket godoc
 // @Summary Open a support ticket
-// @Description category is WITHDRAWAL, COMMISSION, ACCOUNT or OTHER; subject has 1 to 150 characters, body 1 to 4000, the optional reference at most 120. A member may have at most 5 OPEN tickets.
+// @Description category is WITHDRAWAL, COMMISSION, ACCOUNT, FEEDBACK or OTHER; subject has 1 to 150 characters, body 1 to 4000, the optional reference at most 120. A member may have at most 5 OPEN tickets. FEEDBACK does not count towards them; its own limit is 20 in 24 hours.
 // @Tags Support
 // @Accept json
 // @Produce json
@@ -71,6 +71,7 @@ type createTicketBody struct {
 // @Failure 403 {object} response.ResponseModel
 // @Failure 409 {object} response.ResponseModel "too_many_open_tickets"
 // @Failure 422 {object} response.ResponseModel "Invalid field, the code names it"
+// @Failure 429 {object} response.ResponseModel "too_much_feedback"
 // @Router /support/tickets [post]
 func (h *Handler) CreateTicket(c echo.Context) error {
 	var b createTicketBody
@@ -187,11 +188,12 @@ func (h *Handler) CloseTicket(c echo.Context) error { return h.close(c, memberAc
 
 // ListTickets godoc
 // @Summary List support tickets
-// @Description OPEN tickets first, the longest wait on top, then the last updated others. Only the admin's tenants; without messages.
+// @Description OPEN tickets first: WITHDRAWAL and COMMISSION, then the other categories, each with the longest wait on top. The rest follows, last updated first. Only the admin's tenants; without messages.
 // @Tags Support
 // @Produce json
 // @Security BearerAuth
 // @Param status query string false "Status" Enums(OPEN, ANSWERED, CLOSED)
+// @Param category query string false "Category" Enums(WITHDRAWAL, COMMISSION, ACCOUNT, FEEDBACK, OTHER)
 // @Param tenant_id query string false "Only this tenant UUID"
 // @Param page query int false "Page (default 1)"
 // @Param page_size query int false "Page size (default 50, max 200)"
@@ -204,6 +206,10 @@ func (h *Handler) ListTickets(c echo.Context) error {
 	f, page, err := adminFilter(c, repository.TicketOpen, repository.TicketAnswered, repository.TicketClosed)
 	if err != nil {
 		return h.fail(c, err)
+	}
+	f.Category = strings.ToUpper(c.QueryParam("category"))
+	if f.Category != "" && !slices.Contains(categories, f.Category) {
+		return h.fail(c, api.BadRequest("category must be one of %s", strings.Join(categories, ", ")))
 	}
 	list, total, err := h.repo.AdminTickets(c.Request().Context(), f)
 	return paged(h, c, page, f.Limit, list, total, err)

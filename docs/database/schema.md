@@ -600,7 +600,7 @@ Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn
 | `notification_preferences` | User tắt email; không có dòng nghĩa là nhận hết |
 | `partner_api_keys`, `partner_webhook_endpoints`, `partner_webhook_deliveries` | API và webhook cho đối tác. Khóa API chỉ lưu bản băm SHA-256. `partner_webhook_deliveries.request_id` là request tạo ra sự kiện, để tra log. Lượt gửi đã xong tự xóa sau **30 ngày** |
 | `kyc_profiles`, `kyc_documents` | Hồ sơ KYC, mã hóa bằng `DATA_ENCRYPTION_KEY` |
-| `support_tickets`, `support_messages` | Yêu cầu hỗ trợ |
+| `support_tickets`, `support_messages` | Yêu cầu hỗ trợ. `category`: `WITHDRAWAL`, `COMMISSION`, `ACCOUNT`, `FEEDBACK` (góp ý, báo lỗi; thêm ở migration `000053`), `OTHER` |
 
 **Cột mới**
 

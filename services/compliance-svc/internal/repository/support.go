@@ -17,8 +17,13 @@ const (
 	TicketAnswered = "ANSWERED"
 	TicketClosed   = "CLOSED"
 
-	// maxOpenTickets is how many tickets of one member may wait for an answer at once.
+	// CategoryFeedback holds ideas and bug reports, which nobody has to answer before the member sends more.
+	CategoryFeedback = "FEEDBACK"
+
+	// maxOpenTickets is how many tickets of one member may wait for an answer at once, feedback aside.
 	maxOpenTickets = 5
+	// maxDailyFeedback stops spam: feedback one member may send in 24 hours, answered or not.
+	maxDailyFeedback = 20
 
 	FromMember = "MEMBER"
 	FromAdmin  = "ADMIN"
@@ -120,11 +125,12 @@ func (r *Repository) MemberTickets(ctx context.Context, member uuid.UUID, limit,
 	return r.tickets(ctx, ` WHERE s.tenant_user_id = $1`, ` ORDER BY s.updated_at DESC, s.id`, []any{member}, limit, offset)
 }
 
-// AdminTickets puts tickets waiting for an answer first, the longest wait on top.
+// AdminTickets puts tickets waiting for an answer first: those about money, then the rest, each with the longest wait on top.
 func (r *Repository) AdminTickets(ctx context.Context, f Filter) ([]Ticket, int64, error) {
-	return r.tickets(ctx, ` WHERE ($1::uuid[] IS NULL OR s.tenant_id = ANY($1::uuid[])) AND ($2 = '' OR s.status = $2)`,
-		` ORDER BY s.status <> 'OPEN', CASE WHEN s.status = 'OPEN' THEN s.updated_at END, s.updated_at DESC, s.id`,
-		[]any{f.Tenants, f.Status}, f.Limit, f.Offset)
+	return r.tickets(ctx, ` WHERE ($1::uuid[] IS NULL OR s.tenant_id = ANY($1::uuid[])) AND ($2 = '' OR s.status = $2) AND ($3 = '' OR s.category = $3)`,
+		` ORDER BY s.status <> 'OPEN', s.status = 'OPEN' AND s.category NOT IN ('WITHDRAWAL', 'COMMISSION'),
+			CASE WHEN s.status = 'OPEN' THEN s.updated_at END, s.updated_at DESC, s.id`,
+		[]any{f.Tenants, f.Status, f.Category}, f.Limit, f.Offset)
 }
 
 // TicketInput is a new ticket.
@@ -142,11 +148,17 @@ func (r *Repository) CreateTicket(ctx context.Context, tenant, member uuid.UUID,
 		if _, err := r.q(ctx).Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('support-ticket:' || $1::text, 0))`, member.String()); err != nil {
 			return err
 		}
-		var open int
-		if err := r.q(ctx).QueryRow(ctx, `SELECT COUNT(*) FROM support_tickets WHERE tenant_user_id = $1 AND status = 'OPEN'`, member).Scan(&open); err != nil {
+		var open, feedback int
+		if err := r.q(ctx).QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE status = 'OPEN' AND category <> $2),
+			COUNT(*) FILTER (WHERE category = $2 AND created_at > NOW() - INTERVAL '24 hours')
+			FROM support_tickets WHERE tenant_user_id = $1`, member, CategoryFeedback).Scan(&open, &feedback); err != nil {
 			return err
 		}
-		if open >= maxOpenTickets {
+		if in.Category == CategoryFeedback {
+			if feedback >= maxDailyFeedback {
+				return errFeedbackCap
+			}
+		} else if open >= maxOpenTickets {
 			return errTooManyOpen
 		}
 		id := uuid.New()
