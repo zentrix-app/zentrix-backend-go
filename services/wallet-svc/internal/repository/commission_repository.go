@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/tradesql"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
@@ -44,13 +45,10 @@ type CommissionRepository interface {
 	FindByTransactionID(ctx context.Context, transactionID uuid.UUID) ([]*entity.CommissionTransaction, error)
 	FindOriginalCommissionTransactions(ctx context.Context, originalTxID uuid.UUID) ([]*entity.CommissionTransaction, error)
 	GetDailyCommissionSums(ctx context.Context, tenantID, tenantUserID uuid.UUID, since time.Time) (map[string]decimal.Decimal, error)
-	// GetTopAgents counts each F1's downline from its link time on, like LoadViewerIncome.
-	GetTopAgents(ctx context.Context, tenantID, f0ID uuid.UUID) ([]dto.TopAgentDTO, error)
-	GetTopTraders(ctx context.Context, tenantID, f1ID uuid.UUID) ([]dto.TopTraderDTO, error)
+	// GetEarnedSinceLink totals what each F2 earned as an F2 since linking; one who earned nothing is absent.
+	GetEarnedSinceLink(ctx context.Context, f2IDs []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error)
 	// GetCommissionSplitF0 leaves out what an earlier F0 of the tenant earned.
 	GetCommissionSplitF0(ctx context.Context, tenantID, viewerID uuid.UUID) (*dto.CommissionSplitDTO, error)
-	// GetCommissionSplitF1 counts the F1's own commission and what their F2s earned since linking to them.
-	GetCommissionSplitF1(ctx context.Context, tenantID, f1ID uuid.UUID) (*dto.CommissionSplitDTO, error)
 	GetUnlinkedCount(ctx context.Context, tenantID uuid.UUID) (int, error)
 	GetAccumulatedCommission(ctx context.Context, tenantID, tenantUserID uuid.UUID) (decimal.Decimal, error)
 	GetPeriodCommissionSum(ctx context.Context, tenantID, tenantUserID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
@@ -198,107 +196,42 @@ func (r *commissionRepository) GetDailyCommissionSums(ctx context.Context, tenan
 	return result, rows.Err()
 }
 
-func (r *commissionRepository) GetTopAgents(ctx context.Context, tenantID, f0ID uuid.UUID) ([]dto.TopAgentDTO, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	query := `
-		SELECT 
-			tu.id,
-			COALESCE(NULLIF(tu.display_name, ''), tu.external_user_uuid),
-			(SELECT rate FROM commission_agreements ca WHERE ca.tenant_id = tu.tenant_id AND ca.parent_tenant_user_id = tu.parent_tenant_user_id AND ca.child_tenant_user_id = tu.id AND ca.effective_from <= NOW() AND (ca.effective_to IS NULL OR ca.effective_to > NOW()) ORDER BY effective_from DESC LIMIT 1) as r1_rate,
-			COALESCE((SELECT SUM(t.lots) FROM tenant_users c JOIN trading_accounts ta ON ta.tenant_user_id = c.id JOIN transactions t ON t.trading_account_id = ta.id WHERE c.parent_tenant_user_id = tu.id AND t.close_time >= date_trunc('second', c.linked_at)), 0) as total_lots,
-			COALESCE((SELECT SUM(ct.commission_amount) FROM tenant_users c JOIN trading_accounts ta ON ta.tenant_user_id = c.id JOIN transactions t ON t.trading_account_id = ta.id JOIN commission_transactions ct ON ct.transaction_id = t.id WHERE c.parent_tenant_user_id = tu.id AND t.close_time >= date_trunc('second', c.linked_at) AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED'), 0) as keep_amount
-		FROM tenant_users tu
-		WHERE tu.tenant_id = $1
-		  AND tu.parent_tenant_user_id = $2
-		  AND tu.role = 'F1'
-		ORDER BY keep_amount DESC;
-	`
-	rows, err := executor.Query(ctx, query, tenantID, f0ID)
+func (r *commissionRepository) GetEarnedSinceLink(ctx context.Context, f2IDs []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) {
+	earned := make(map[uuid.UUID]decimal.Decimal, len(f2IDs))
+	if len(f2IDs) == 0 {
+		return earned, nil
+	}
+	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx, `
+		SELECT o.id, SUM(ct.commission_amount)
+		FROM tenant_users o
+		JOIN commission_transactions ct ON ct.beneficiary_tenant_user_id = o.id AND ct.role = 'F2' AND ct.status = 'POSTED'
+		JOIN transactions t ON t.id = ct.transaction_id AND `+tradesql.SinceLink("t", "o")+`
+		WHERE o.id = ANY($1) AND ct.beneficiary_tenant_user_id = ANY($1)
+		GROUP BY 1
+	`, planForArguments, f2IDs)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var agents []dto.TopAgentDTO
-	i := 0
-	for rows.Next() {
-		var id uuid.UUID
-		var name string
-		var r1Rate *decimal.Decimal
-		var lots, keepAmount decimal.Decimal
-		if err := rows.Scan(&id, &name, &r1Rate, &lots, &keepAmount); err != nil {
-			return nil, err
-		}
-		agents = append(agents, dto.TopAgentDTO{
-			ID:         id.String(),
-			Name:       name,
-			Initials:   dto.Initials(name),
-			Tone:       (i % 5) + 1,
-			R1Rate:     r1Rate,
-			Lots:       lots,
-			KeepAmount: keepAmount,
-		})
-		i++
-	}
-	return agents, rows.Err()
-}
-
-func (r *commissionRepository) GetTopTraders(ctx context.Context, tenantID, f1ID uuid.UUID) ([]dto.TopTraderDTO, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	query := `
-		SELECT 
-			tu.id,
-			COALESCE(NULLIF(tu.display_name, ''), tu.external_user_uuid),
-			COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE COALESCE(t.tenant_user_id, ta.tenant_user_id) = tu.id AND t.close_time >= date_trunc('second', tu.linked_at)), 0) as total_lots,
-			COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED' AND t.close_time >= date_trunc('second', tu.linked_at)), 0) as trader_amount,
-			COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON ct.transaction_id = t.id JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE ct.beneficiary_tenant_user_id = $2 AND ta.tenant_user_id = tu.id AND ct.status = 'POSTED'), 0) as keep_amount,
-			(tu.created_at >= NOW() - INTERVAL '30 days') as is_new
-		FROM tenant_users tu
-		WHERE tu.tenant_id = $1
-		  AND tu.parent_tenant_user_id = $2
-		  AND tu.role = 'F2'
-		ORDER BY total_lots DESC;
-	`
-	rows, err := executor.Query(ctx, query, tenantID, f1ID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var traders []dto.TopTraderDTO
-	i := 0
-	for rows.Next() {
-		var id uuid.UUID
-		var name string
-		var lots, traderAmount, keepAmount decimal.Decimal
-		var isNew bool
-		if err := rows.Scan(&id, &name, &lots, &traderAmount, &keepAmount, &isNew); err != nil {
-			return nil, err
-		}
-		traders = append(traders, dto.TopTraderDTO{
-			ID:           id.String(),
-			Name:         name,
-			Initials:     dto.Initials(name),
-			Tone:         (i % 5) + 1,
-			Lots:         lots,
-			TraderAmount: traderAmount,
-			KeepAmount:   keepAmount,
-			IsNew:        isNew,
-		})
-		i++
-	}
-	return traders, rows.Err()
+	var id uuid.UUID
+	var amount decimal.Decimal
+	_, err = pgx.ForEachRow(rows, []any{&id, &amount}, func() error {
+		earned[id] = amount
+		return nil
+	})
+	return earned, err
 }
 
 func (r *commissionRepository) GetCommissionSplitF0(ctx context.Context, tenantID, viewerID uuid.UUID) (*dto.CommissionSplitDTO, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
+	// Grouped per member first: COUNT(DISTINCT) would sort every commission row of the tenant.
 	query := `
-		SELECT 
-			role,
-			COUNT(DISTINCT beneficiary_tenant_user_id) as member_count,
-			COALESCE(SUM(commission_amount), 0) as total_amount
-		FROM commission_transactions
-		WHERE tenant_id = $1 AND status = 'POSTED' AND (role <> 'F0' OR beneficiary_tenant_user_id = $2)
+		SELECT role, COUNT(*), SUM(amount)
+		FROM (
+			SELECT role, SUM(commission_amount) AS amount
+			FROM commission_transactions
+			WHERE tenant_id = $1 AND status = 'POSTED' AND (role <> 'F0' OR beneficiary_tenant_user_id = $2)
+			GROUP BY role, beneficiary_tenant_user_id
+		) member
 		GROUP BY role;
 	`
 	rows, err := executor.Query(ctx, query, tenantID, viewerID)
@@ -364,71 +297,6 @@ func (r *commissionRepository) GetCommissionSplitF0(ctx context.Context, tenantI
 			Count:  f2Count,
 			Amount: f2Amount,
 			Pct:    f2Pct,
-		},
-	}, nil
-}
-
-func (r *commissionRepository) GetCommissionSplitF1(ctx context.Context, tenantID, f1ID uuid.UUID) (*dto.CommissionSplitDTO, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	var youAmount, tradersAmount decimal.Decimal
-	var tradersCount int
-	if err := executor.QueryRow(ctx, `
-		SELECT (SELECT COALESCE(SUM(commission_amount), 0) FROM commission_transactions
-		        WHERE tenant_id = $1 AND beneficiary_tenant_user_id = $2 AND status = 'POSTED'),
-		       COALESCE(SUM(ct.commission_amount), 0), COUNT(DISTINCT o.id)
-		FROM tenant_users o
-		JOIN commission_transactions ct ON ct.beneficiary_tenant_user_id = o.id AND ct.role = 'F2' AND ct.status = 'POSTED'
-		JOIN transactions t ON t.id = ct.transaction_id AND t.close_time >= date_trunc('second', o.linked_at)
-		WHERE o.tenant_id = $1 AND o.parent_tenant_user_id = $2
-	`, tenantID, f1ID).Scan(&youAmount, &tradersAmount, &tradersCount); err != nil {
-		return nil, err
-	}
-
-	total := youAmount.Add(tradersAmount)
-	youPct := decimal.Zero
-	tradersPct := decimal.Zero
-	if !total.IsZero() {
-		youPct = youAmount.Div(total).Mul(decimal.NewFromInt(100)).Round(1)
-		tradersPct = tradersAmount.Div(total).Mul(decimal.NewFromInt(100)).Round(1)
-	}
-
-	var r2Rate *decimal.Decimal
-	if err := executor.QueryRow(ctx, `
-		SELECT (SELECT rate FROM commission_agreements
-		        WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id IS NULL
-		          AND effective_from <= NOW() AND (effective_to IS NULL OR effective_to > NOW())
-		        ORDER BY effective_from DESC LIMIT 1)
-	`, tenantID, f1ID).Scan(&r2Rate); err != nil {
-		return nil, err
-	}
-
-	// Only a trade the F1 may open: closed since its trader linked.
-	var sampleTicket string
-	err := executor.QueryRow(ctx, `
-		SELECT t.external_transaction_id
-		FROM tenant_users o
-		JOIN trading_accounts ta ON ta.tenant_user_id = o.id
-		JOIN transactions t ON t.trading_account_id = ta.id AND COALESCE(t.tenant_user_id, ta.tenant_user_id) = o.id
-		WHERE t.tenant_id = $1 AND o.parent_tenant_user_id = $2 AND t.type = 'TRADE' AND t.close_time >= date_trunc('second', o.linked_at)
-		ORDER BY t.close_time DESC LIMIT 1
-	`, tenantID, f1ID).Scan(&sampleTicket)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
-	}
-
-	return &dto.CommissionSplitDTO{
-		Total:        total,
-		Currency:     "USD",
-		SampleTicket: sampleTicket,
-		R2Rate:       r2Rate,
-		You: dto.SplitPartDTO{
-			Amount: youAmount,
-			Pct:    youPct,
-		},
-		Traders: &dto.SplitPartDTO{
-			Count:  tradersCount,
-			Amount: tradersAmount,
-			Pct:    tradersPct,
 		},
 	}, nil
 }

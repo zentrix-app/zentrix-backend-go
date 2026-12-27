@@ -40,6 +40,16 @@ const referenceIncome = `
 	SELECT n.id, n.role, COALESCE(SUM(c.rebate_usd), 0), COALESCE(SUM(c.commission), 0)
 	FROM tenant_users n LEFT JOIN counted c ON c.node_id = n.id WHERE n.tenant_id = $1 GROUP BY 1, 2`
 
+// referenceMemberIncome is what the own trades of each member brought member $2 since that member linked.
+const referenceMemberIncome = `
+	SELECT o.id, o.linked_at, COALESCE(SUM(t.lots), 0), COALESCE(SUM(t.rebate_usd), 0),
+	       COALESCE(SUM((SELECT SUM(ct.commission_amount) FROM commission_transactions ct
+	                     WHERE ct.transaction_id = t.id AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED')), 0)
+	FROM tenant_users o
+	LEFT JOIN (transactions t JOIN trading_accounts ta ON ta.id = t.trading_account_id)
+	  ON COALESCE(t.tenant_user_id, ta.tenant_user_id) = o.id AND t.status = 'PROCESSED' AND t.close_time >= date_trunc('second', o.linked_at)
+	WHERE o.tenant_id = $1 GROUP BY 1, 2`
+
 func TestPG_ViewerIncomeMatchesTheReference(t *testing.T) {
 	dsn := os.Getenv("WALLET_PG_TEST_DSN")
 	if dsn == "" {
@@ -96,6 +106,33 @@ func TestPG_ViewerIncomeMatchesTheReference(t *testing.T) {
 			}
 			if !w[1].IsZero() {
 				withCommission++
+			}
+		}
+		var members []*entity.TenantUser
+		income := map[uuid.UUID]TradeIncome{}
+		rows, err = tx.Query(ctx, referenceMemberIncome, tenant, viewer.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			m := &entity.TenantUser{}
+			var in TradeIncome
+			if err := rows.Scan(&m.ID, &m.LinkedAt, &in.Lots, &in.Rebate, &in.Commission); err != nil {
+				t.Fatal(err)
+			}
+			income[m.ID] = in
+			members = append(members, m)
+		}
+		if rows.Err() != nil {
+			t.Fatal(rows.Err())
+		}
+		got, err := repo.IncomeFrom(ctx, viewer, members)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for id, w := range income {
+			if g := got[id]; !g.Lots.Equal(w.Lots) || !g.Rebate.Equal(w.Rebate) || !g.Commission.Equal(w.Commission) {
+				t.Fatalf("seed %d member %s: got %v, want %v", seed, id, g, w)
 			}
 		}
 		if err := repo.LoadViewerIncome(ctx, viewer, nodes...); err != nil {

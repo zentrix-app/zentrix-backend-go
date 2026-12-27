@@ -53,41 +53,43 @@ const (
 		LEFT JOIN counted c ON c.id = o.id
 	`
 
-	// queryOwnerIncome totals, per owner in $3 and from the time in $4 on, the broker's rebate and what member $2 earned from it.
-	// A clawback keeps the close time of its trade, so both count or neither does.
+	// queryOwnerIncome totals, per owner in $3 and from the time in $4 on, the lots, the broker's rebate and what member $2 earned
+	// from it. A clawback keeps the close time of its trade, so all of them count or none does. A member has at most one slice of
+	// a trade, so the join never repeats one.
 	// Trades that name an owner and those that only have an account stay apart, and the time bound is a FILTER: as one source with
 	// a join condition the planner expects few rows and looks commission up trade by trade.
 	// IS NOT DISTINCT FROM keeps the tenant check from pulling in a tenant-wide index.
 	queryOwnerIncome = `
 		WITH owner AS (
 			SELECT * FROM unnest($3::uuid[], $4::timestamptz[]) AS o(id, since)
-		)
-		SELECT id, COALESCE(SUM(rebate), 0), COALESCE(SUM(commission), 0)
-		FROM (
-			SELECT o.id, SUM(t.rebate_usd) FILTER (WHERE t.close_time >= o.since) AS rebate, NULL::numeric AS commission
-			FROM transactions t JOIN owner o ON o.id = t.tenant_user_id
+		), trade AS (
+			SELECT t.tenant_user_id AS owner_id, t.id, t.close_time, t.lots, t.rebate_usd
+			FROM transactions t
 			WHERE t.tenant_user_id = ANY($3) AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.status = 'PROCESSED'
-			GROUP BY 1
 			UNION ALL
-			SELECT o.id, SUM(t.rebate_usd) FILTER (WHERE t.close_time >= o.since), NULL
-			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id JOIN owner o ON o.id = ta.tenant_user_id
+			SELECT ta.tenant_user_id, t.id, t.close_time, t.lots, t.rebate_usd
+			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id
 			WHERE ta.tenant_user_id = ANY($3) AND t.tenant_user_id IS NULL AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.status = 'PROCESSED'
-			GROUP BY 1
-			UNION ALL
-			SELECT o.id, NULL, SUM(ct.commission_amount) FILTER (WHERE t.close_time >= o.since)
-			FROM transactions t JOIN owner o ON o.id = t.tenant_user_id JOIN commission_transactions ct ON ct.transaction_id = t.id
-			WHERE t.tenant_user_id = ANY($3) AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.status = 'PROCESSED' AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED'
-			GROUP BY 1
-			UNION ALL
-			SELECT o.id, NULL, SUM(ct.commission_amount) FILTER (WHERE t.close_time >= o.since)
-			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id JOIN owner o ON o.id = ta.tenant_user_id
-			JOIN commission_transactions ct ON ct.transaction_id = t.id
-			WHERE ta.tenant_user_id = ANY($3) AND t.tenant_user_id IS NULL AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.status = 'PROCESSED' AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED'
-			GROUP BY 1
-		) x
+		), kept AS (
+			SELECT transaction_id, commission_amount FROM commission_transactions
+			WHERE beneficiary_tenant_user_id = $2 AND status = 'POSTED'
+		)
+		SELECT o.id,
+		       COALESCE(SUM(t.lots) FILTER (WHERE t.close_time >= o.since), 0),
+		       COALESCE(SUM(t.rebate_usd) FILTER (WHERE t.close_time >= o.since), 0),
+		       COALESCE(SUM(k.commission_amount) FILTER (WHERE t.close_time >= o.since), 0)
+		FROM trade t JOIN owner o ON o.id = t.owner_id LEFT JOIN kept k ON k.transaction_id = t.id
 		GROUP BY 1
 	`
 )
+
+// TradeIncome is what the trades of one member brought since the member linked.
+type TradeIncome struct {
+	Lots   decimal.Decimal
+	Rebate decimal.Decimal
+	// Commission is the viewer's own part.
+	Commission decimal.Decimal
+}
 
 // planForArguments plans a query for its own arguments every time: how many trades an owner has decides which index pays off,
 // and the generic plan of a cached statement cannot know that.
@@ -236,40 +238,60 @@ func (r *tenantUserRepository) LoadViewerIncome(ctx context.Context, f0 *entity.
 		owners, ownerIDs, since = append(owners, o), append(ownerIDs, o.id), append(since, from)
 	}
 
-	rows, err := db.Query(ctx, queryOwnerIncome, planForArguments, f0.TenantID, f0.ID, ownerIDs, since)
+	byOwner, err := incomeByOwner(ctx, db, f0, ownerIDs, since)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	type income struct{ rebate, commission decimal.Decimal }
-	byOwner := make(map[uuid.UUID]income, len(owners))
-	for rows.Next() {
-		var id uuid.UUID
-		var in income
-		if err := rows.Scan(&id, &in.rebate, &in.commission); err != nil {
-			return err
-		}
-		byOwner[id] = in
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
 
+	type income struct{ rebate, commission decimal.Decimal }
 	below := make(map[uuid.UUID]income)
 	for _, o := range owners {
 		if o.parentID == nil || o.linkedAt == nil || !o.under(*o.parentID) {
 			continue
 		}
 		in, own := below[*o.parentID], byOwner[o.id]
-		below[*o.parentID] = income{in.rebate.Add(own.rebate), in.commission.Add(own.commission)}
+		below[*o.parentID] = income{in.rebate.Add(own.Rebate), in.commission.Add(own.Commission)}
 	}
 	for _, n := range nodes {
 		own, rest := byOwner[n.ID], below[n.ID] // no trades is a real zero
-		commission, rebate := own.commission.Add(rest.commission), own.rebate.Add(rest.rebate)
+		commission, rebate := own.Commission.Add(rest.commission), own.Rebate.Add(rest.rebate)
 		n.ViewerCommission = &commission
 		if n.Role == entity.RoleF1 {
 			n.BranchRebate = &rebate
 		}
 	}
 	return nil
+}
+
+func incomeByOwner(ctx context.Context, db database.DBTX, viewer *entity.TenantUser, ownerIDs []uuid.UUID, since []*time.Time) (map[uuid.UUID]TradeIncome, error) {
+	rows, err := db.Query(ctx, queryOwnerIncome, planForArguments, viewer.TenantID, viewer.ID, ownerIDs, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byOwner := make(map[uuid.UUID]TradeIncome, len(ownerIDs))
+	for rows.Next() {
+		var id uuid.UUID
+		var in TradeIncome
+		if err := rows.Scan(&id, &in.Lots, &in.Rebate, &in.Commission); err != nil {
+			return nil, err
+		}
+		byOwner[id] = in
+	}
+	return byOwner, rows.Err()
+}
+
+func (r *tenantUserRepository) IncomeFrom(ctx context.Context, viewer *entity.TenantUser, members []*entity.TenantUser) (map[uuid.UUID]TradeIncome, error) {
+	if len(members) == 0 {
+		return nil, nil
+	}
+	ids, since := make([]uuid.UUID, len(members)), make([]*time.Time, len(members))
+	for i, m := range members {
+		ids[i] = m.ID
+		if m.LinkedAt != nil {
+			linked := m.LinkedAt.Truncate(time.Second) // tradesql.SinceLink
+			since[i] = &linked
+		}
+	}
+	return incomeByOwner(ctx, database.ResolveExecutor(ctx, r.db, nil), viewer, ids, since)
 }

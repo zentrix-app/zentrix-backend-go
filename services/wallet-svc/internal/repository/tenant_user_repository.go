@@ -103,6 +103,9 @@ type TenantUserRepository interface {
 	LoadTotals(ctx context.Context, users ...*entity.TenantUser) error
 	// LoadViewerIncome fills ViewerCommission, and BranchRebate on F1 nodes, with what the F0 may see of each node.
 	LoadViewerIncome(ctx context.Context, f0 *entity.TenantUser, nodes ...*entity.TenantUser) error
+	// IncomeFrom totals the own trades of each member, and the viewer's commission on them, since that member linked; one without
+	// trades is absent.
+	IncomeFrom(ctx context.Context, viewer *entity.TenantUser, members []*entity.TenantUser) (map[uuid.UUID]TradeIncome, error)
 }
 
 type UserRepository interface {
