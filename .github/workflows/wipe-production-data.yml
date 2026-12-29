@@ -1,0 +1,54 @@
+name: Wipe Production Data
+
+# Runs scripts/wipe-production-data.sh on the production server. Only by hand, only from main.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Leave empty to only count. Type DELETE to delete all member data of every broker, without a backup.'
+        required: false
+        default: ''
+
+# The group of a deployment from main, so the two never run together.
+concurrency:
+  group: deploy-production-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  wipe:
+    name: Count or delete
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Run the script on the server
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          SSH_HOST: ${{ secrets.PROD_VPS_SSH_HOST || secrets.VPS_SSH_HOST }}
+          SSH_PORT: ${{ secrets.PROD_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
+          SSH_USER: ${{ secrets.PROD_VPS_SSH_USER || secrets.VPS_SSH_USER || 'dev' }}
+          SSH_KEY: ${{ secrets.PROD_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          case "$CONFIRM" in
+            '') remote='bash -s' ;;
+            DELETE) remote='bash -s -- --yes' ;;
+            *) echo "::error::Type DELETE to delete, or leave the field empty to count"; exit 1 ;;
+          esac
+          umask 077
+          mkdir -p ~/.ssh
+          trap 'rm -f ~/.ssh/id_wipe' EXIT
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_wipe
+          ssh -i ~/.ssh/id_wipe -p "$SSH_PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
+            -o ServerAliveInterval=15 "$SSH_USER@$SSH_HOST" "$remote" < scripts/wipe-production-data.sh

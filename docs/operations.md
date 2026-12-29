@@ -253,6 +253,7 @@ ssh <server> 'bash -s'          < scripts/wipe-production-data.sh   # chỉ đ�
 ssh <server> 'bash -s -- --yes' < scripts/wipe-production-data.sh   # xoá
 ```
 
+- Không có SSH thì chạy workflow **Wipe Production Data** từ `main`: để trống ô `confirm` là chỉ đếm, gõ `DELETE` là xoá.
 - Script dừng và không xoá gì khi còn lệnh rút hoặc lệnh trả tiền chưa xong, hoặc khi gặp bảng nó chưa biết. Thêm bảng mới thì xếp bảng đó vào một trong hai danh sách trong script.
 - Sau khi xoá, mỗi sàn cần được xếp lại F0 thì lệnh mới có người nhận hoa hồng. Sàn ngoài có thể gửi lại dữ liệu cũ qua webhook hoặc sao kê.
 - Tiền đã chuyển trên blockchain không đổi.
