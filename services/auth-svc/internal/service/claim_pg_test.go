@@ -258,3 +258,31 @@ func TestPG_ParallelClaims(t *testing.T) {
 		}
 	}
 }
+
+// The broker reports an account, and trades on it, before its client first signs in to Zentrix.
+func TestPG_FirstLoginBindsReportedAccounts(t *testing.T) {
+	svc, pool, tenant := pgService(t)
+	_, _, otherTenant := pgService(t)
+	placed := place(t, pool, tenant)
+	for name, sub := range map[string]string{"new member": "exn-" + uuid.NewString(), "placed by the broker": placed.sub} {
+		t.Run(name, func(t *testing.T) {
+			account := func(tenant uuid.UUID, client string) (id uuid.UUID) {
+				placed.scan(&id, `INSERT INTO trading_accounts (tenant_id, external_client_id, account_number) VALUES ($1, $2, $3) RETURNING id`, tenant, client, uuid.NewString())
+				return id
+			}
+			own, second := account(tenant, sub), account(tenant, sub)
+			stranger, elsewhere := account(tenant, "exn-"+uuid.NewString()), account(otherTenant, sub)
+
+			_, membership, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: tenant}, &sso.Identity{Subject: sub, Email: uniqueEmail(), EmailVerified: true, Name: "Lan"}, loginRetries)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := countRows(t, pool, `SELECT COUNT(*) FROM trading_accounts WHERE id = ANY($1) AND tenant_user_id = $2`, []uuid.UUID{own, second}, membership.ID); n != 2 {
+				t.Fatalf("%d of his 2 accounts bound", n)
+			}
+			if n := countRows(t, pool, `SELECT COUNT(*) FROM trading_accounts WHERE id = ANY($1) AND tenant_user_id IS NOT NULL`, []uuid.UUID{stranger, elsewhere}); n != 0 {
+				t.Fatalf("%d accounts of somebody else bound", n)
+			}
+		})
+	}
+}

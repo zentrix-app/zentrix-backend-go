@@ -52,6 +52,13 @@ const (
 		WHERE id = $1
 		RETURNING name, created_at, updated_at
 	`
+	// queryTenantUserBindAccounts gives a member the accounts the broker reported before he had a membership. Without it they
+	// wait for their next trade or statement, and he does not see what he traded so far.
+	queryTenantUserBindAccounts = `
+		UPDATE trading_accounts SET tenant_user_id = $1, updated_at = NOW()
+		WHERE tenant_id = $2 AND external_client_id = $3 AND tenant_user_id IS NULL
+	`
+
 	queryTenantUserClaim = `
 		UPDATE tenant_users
 		SET user_id = $2, display_name = COALESCE(NULLIF($3, ''), display_name), contact_email = NULLIF($4, ''), updated_at = NOW()
@@ -204,7 +211,7 @@ func (r *tenantUserRepository) CreateMembership(ctx context.Context, tenant *ent
 			membership.CreatedAt = now
 		}
 		membership.UpdatedAt = now
-		return tx.QueryRow(txCtx, queryTenantUserCreate,
+		if err := tx.QueryRow(txCtx, queryTenantUserCreate,
 			membership.ID,
 			membership.TenantID,
 			membership.UserID,
@@ -216,7 +223,11 @@ func (r *tenantUserRepository) CreateMembership(ctx context.Context, tenant *ent
 			membership.UpdatedAt,
 			membership.DisplayName,
 			membership.ContactEmail,
-		).Scan(&membership.CreatedAt, &membership.UpdatedAt)
+		).Scan(&membership.CreatedAt, &membership.UpdatedAt); err != nil {
+			return err
+		}
+		_, err := tx.Exec(txCtx, queryTenantUserBindAccounts, membership.ID, membership.TenantID, membership.ExternalUserUUID)
+		return err
 	})
 	if database.IsUniqueViolation(err) {
 		return ErrDuplicate
@@ -251,8 +262,11 @@ func (r *tenantUserRepository) ClaimMembership(ctx context.Context, tenant *enti
 			return err
 		}
 		if owner != placeholder {
-			_, err = tx.Exec(ctx, queryUserDelete, placeholder)
+			if _, err := tx.Exec(ctx, queryUserDelete, placeholder); err != nil {
+				return err
+			}
 		}
+		_, err = tx.Exec(ctx, queryTenantUserBindAccounts, membership.ID, membership.TenantID, membership.ExternalUserUUID)
 		return err
 	})
 	if database.IsUniqueViolation(err) {
