@@ -159,9 +159,7 @@ func (r *commissionRepository) queryCommissions(ctx context.Context, query strin
 }
 
 var queryTradeSlices = `
-	SELECT t.id, ` + tradeOwner + `,
-	       COALESCE((SELECT p.role <> '` + entity.RoleF0 + `' AND p.parent_id IS NOT NULL AND date_trunc('second', p.since) <= t.close_time
-	                 FROM (` + treePositionAt("t.tenant_user_id", "t.close_time") + `) p), FALSE),
+	SELECT t.id, ` + tradeOwner + `, t.f1_tenant_user_id IS NOT NULL,
 	       s.recall, s.beneficiary_tenant_user_id, s.role, s.r1_used, s.r2_used, s.commission_amount, s.held
 	FROM transactions t
 	LEFT JOIN LATERAL (
@@ -244,7 +242,7 @@ func (r *commissionRepository) GetDailyCommissionSums(ctx context.Context, tenan
 }
 
 // queryPaidFlows starts from the viewer's own slices, so it reads only trades that paid him. The F1 of a trade is the one
-// it paid; where it paid none, its owner's current branch counts from the link time on, like branchTrades. Clawbacks
+// it was split under; where there was none, its owner's current branch counts from the link time on, like branchTrades. Clawbacks
 // follow their trade, so a recall too small to reach every share still leaves the parts equal to the total. Master takes
 // only the viewer's own slices: nobody may read another F0's.
 const queryPaidFlows = `
@@ -258,9 +256,8 @@ const queryPaidFlows = `
 		JOIN transactions t ON t.id = mine.transaction_id AND t.type = 'TRADE'
 		LEFT JOIN trading_accounts ta ON ta.id = t.trading_account_id AND t.tenant_user_id IS NULL
 		LEFT JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
-		LEFT JOIN commission_transactions f1 ON f1.transaction_id = t.id AND f1.role = 'F1' AND f1.status = 'POSTED'
 		CROSS JOIN LATERAL (
-			SELECT CASE WHEN f1.id IS NOT NULL THEN f1.beneficiary_tenant_user_id
+			SELECT CASE WHEN t.f1_tenant_user_id IS NOT NULL THEN t.f1_tenant_user_id
 			            WHEN t.close_time < date_trunc('second', o.linked_at) THEN NULL
 			            WHEN o.role = 'F1' THEN o.id
 			            ELSE o.parent_tenant_user_id END AS id
@@ -365,7 +362,7 @@ func (r *commissionRepository) GetSampleTicket(ctx context.Context, tenantID uui
 			JOIN trading_accounts ta ON ta.tenant_user_id = o.id
 			JOIN transactions t ON t.trading_account_id = ta.id AND COALESCE(t.tenant_user_id, ta.tenant_user_id) = o.id
 			WHERE t.tenant_id = $1 AND o.parent_tenant_user_id = $2 AND t.type = 'TRADE' AND t.close_time >= date_trunc('second', o.linked_at)
-			  AND NOT EXISTS (SELECT 1 FROM commission_transactions x WHERE x.transaction_id = t.id AND x.role = 'F1' AND x.beneficiary_tenant_user_id <> $2)
+			  AND (t.f1_tenant_user_id IS NULL OR t.f1_tenant_user_id = $2)
 			ORDER BY t.close_time DESC LIMIT 1
 		`, tenantID, *f1ID).Scan(&ticket)
 	}

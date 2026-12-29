@@ -20,13 +20,13 @@ import (
 const referenceTotals = `
 	SELECT tu.id,
 	       COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE (ta.tenant_user_id = tu.id OR (tu.role = 'F1' AND ta.tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = tu.id))) AND t.type = 'TRADE'), 0),
-	       COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id) WHERE (o.id = tu.id OR (tu.role = 'F1' AND o.parent_tenant_user_id = tu.id)) AND (o.role = 'F1' OR (t.close_time >= date_trunc('second', o.linked_at) AND COALESCE((SELECT bool_and(x.beneficiary_tenant_user_id = o.parent_tenant_user_id) FROM commission_transactions x WHERE x.role = 'F1' AND x.transaction_id = t.id), TRUE))) AND t.type = 'TRADE'), 0),
+	       COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id) WHERE (o.id = tu.id OR (tu.role = 'F1' AND o.parent_tenant_user_id = tu.id)) AND (o.role = 'F1' OR (t.close_time >= date_trunc('second', o.linked_at) AND COALESCE(t.f1_tenant_user_id = o.parent_tenant_user_id, TRUE))) AND t.type = 'TRADE'), 0),
 	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED'), 0),
-	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED' AND (tu.role <> 'F2' OR (t.close_time >= date_trunc('second', tu.linked_at) AND COALESCE((SELECT bool_and(x.beneficiary_tenant_user_id = tu.parent_tenant_user_id) FROM commission_transactions x WHERE x.role = 'F1' AND x.transaction_id = COALESCE(t.original_transaction_id, t.id)), TRUE)))), 0)
+	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED' AND (tu.role <> 'F2' OR (t.close_time >= date_trunc('second', tu.linked_at) AND COALESCE(t.f1_tenant_user_id = tu.parent_tenant_user_id, TRUE)))), 0)
 	FROM tenant_users tu WHERE tu.tenant_id = $1`
 
-// referenceIncome is what member $2 may see of each node: the trades that paid it as the F1, those of its own and of the members
-// below it that paid no F1, and the clawbacks of both.
+// referenceIncome is what member $2 may see of each node: the trades split under it, those of its own and of the members
+// below it that had no F1, and the clawbacks of both.
 const referenceIncome = `
 	WITH line AS (
 		SELECT n.id AS node_id, t.id
@@ -34,8 +34,7 @@ const referenceIncome = `
 		JOIN transactions t ON t.tenant_id = n.tenant_id AND t.type = 'TRADE'
 		JOIN trading_accounts ta ON ta.id = t.trading_account_id
 		LEFT JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
-		LEFT JOIN commission_transactions f1 ON f1.transaction_id = t.id AND f1.role = 'F1' AND f1.status = 'POSTED'
-		WHERE n.tenant_id = $1 AND CASE WHEN f1.id IS NOT NULL THEN f1.beneficiary_tenant_user_id = n.id
+		WHERE n.tenant_id = $1 AND CASE WHEN t.f1_tenant_user_id IS NOT NULL THEN t.f1_tenant_user_id = n.id
 			ELSE t.status = 'PROCESSED' AND (o.id = n.id OR o.parent_tenant_user_id = n.id)
 			     AND (t.close_time >= date_trunc('second', o.linked_at) OR (o.id = n.id AND o.linked_at IS NULL)) END
 	), counted AS (
@@ -278,6 +277,9 @@ func randomTree(t *testing.T, tx pgx.Tx, rnd *rand.Rand) uuid.UUID {
 		if b := pick(); b != nil {
 			scan(&id, `INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, base_amount, commission_amount, status)
 				VALUES ($1, $2, $3, 'F1', 1, $4, $5) RETURNING id`, tenant, paid, *b, decimal.New(int64(rnd.Intn(2_000_000)-500_000), -6), []string{"POSTED", "REVERSED"}[rnd.Intn(2)])
+			if rnd.Intn(4) > 0 {
+				scan(&id, `UPDATE transactions SET f1_tenant_user_id = $2 WHERE id = $1 RETURNING id`, paid, *b)
+			}
 		}
 	}
 	return tenant

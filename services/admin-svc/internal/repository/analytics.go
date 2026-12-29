@@ -108,17 +108,14 @@ type AnalyticsFacts struct {
 
 const (
 	dayOf = `((%s AT TIME ZONE '` + ReportTimeZone + `')::date)::text`
-	// tradeBranch finds who split trade x: the tree may have changed since, and a clawback follows the trade it recalls.
-	// Each role has at most one slice per trade. An F1 whose slice was zero has no row, so the R1 deal on the F0's names him.
-	tradeBranch = `
-LEFT JOIN commission_transactions f1c ON f1c.transaction_id = COALESCE(x.original_transaction_id, x.id) AND f1c.role = 'F1'
-LEFT JOIN commission_transactions f0c ON f0c.transaction_id = COALESCE(x.original_transaction_id, x.id) AND f0c.role = 'F0'
-LEFT JOIN commission_agreements r1 ON r1.id = f0c.r1_agreement_id`
-	// branchF1 is the F1 of a tradeBranch row, NULL when the F0 kept everything.
-	branchF1 = `COALESCE(f1c.beneficiary_tenant_user_id, r1.child_tenant_user_id)`
+	// branchF1 is the F1 trade x was split under, NULL when the F0 kept everything: the tree may have changed since.
+	branchF1 = `x.f1_tenant_user_id`
+	// tradeF0 joins the F0's slice of trade x; each role has at most one.
+	tradeF0 = `
+LEFT JOIN commission_transactions f0c ON f0c.transaction_id = x.id AND f0c.role = 'F0'`
 	// traderTier is the role trader tr held in trade x; without any slice only the current role is known.
 	traderTier = `CASE WHEN tr.id IS NULL THEN '` + TierUnowned + `' WHEN f0c.beneficiary_tenant_user_id = tr.id THEN 'F0'
-  WHEN ` + branchF1 + ` = tr.id THEN 'F1' WHEN f0c.id IS NULL AND f1c.id IS NULL THEN tr.role ELSE 'F2' END`
+  WHEN ` + branchF1 + ` = tr.id THEN 'F1' WHEN f0c.id IS NULL AND ` + branchF1 + ` IS NULL THEN tr.role ELSE 'F2' END`
 	// agentOf is the F1 heading the member's branch, '' for F0 and for F2 hanging off F0 or no one.
 	agentOf = `COALESCE(CASE WHEN %[1]s.role = 'F1' THEN %[1]s.id WHEN %[1]s.role = 'F2' AND %[2]s.role = 'F1' THEN %[2]s.id END::text, '')`
 )
@@ -132,7 +129,6 @@ FROM commission_transactions ct
 JOIN transactions x ON x.id = ct.transaction_id
 JOIN tenants t ON t.id = x.tenant_id
 JOIN trading_accounts ta ON ta.id = x.trading_account_id
-` + tradeBranch + `
 WHERE x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("x.tenant_id", 3) + `
 GROUP BY 1, 2, 3, 4, 5, 6`
 
@@ -142,7 +138,7 @@ SELECT ` + sprintf(dayOf, "x.close_time") + `, t.code, ` + traderTier + `, COALE
 FROM transactions x
 JOIN tenants t ON t.id = x.tenant_id
 JOIN trading_accounts ta ON ta.id = x.trading_account_id
-LEFT JOIN tenant_users tr ON tr.id = x.tenant_user_id` + tradeBranch + `
+LEFT JOIN tenant_users tr ON tr.id = x.tenant_user_id` + tradeF0 + `
 WHERE x.type = 'TRADE' AND x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("x.tenant_id", 3) + `
 GROUP BY 1, 2, 3, 4, 5, 6`
 

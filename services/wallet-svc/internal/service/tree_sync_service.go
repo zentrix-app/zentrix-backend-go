@@ -53,7 +53,7 @@ func (s *TreeSyncService) Sync(ctx context.Context, tenantID uuid.UUID) error {
 			return err
 		}
 		reports, err := s.reports.LockReports(txCtx, tenantID)
-		if err != nil || len(reports) == 0 {
+		if err != nil || !slices.ContainsFunc(reports, func(r entity.TreeReport) bool { return r.Pending }) {
 			return err
 		}
 		members, err := s.loadMembers(txCtx, tenantID, reports)
@@ -154,7 +154,10 @@ func (s *TreeSyncService) leave(ctx context.Context, tenantID uuid.UUID, l leave
 	if err := s.deals.EndAll(ctx, tenantID, ids, at); err != nil {
 		return err
 	}
-	return s.members.MoveMembers(ctx, append(l.agents, l.orphans...))
+	if err := s.members.MoveMembers(ctx, append(l.agents, l.orphans...)); err != nil {
+		return err
+	}
+	return s.members.EndBranches(ctx, tenantID, ids, at)
 }
 
 func (s *TreeSyncService) saveProblems(ctx context.Context, tenantID uuid.UUID, reports []entity.TreeReport, problems map[string]string) error {

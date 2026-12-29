@@ -80,7 +80,7 @@ X-Zentrix-Signature: sha256=<hex(HMAC-SHA256(secret, timestamp + "." + raw body)
 | `client_id` | ✅ | Tối đa 100 ký tự |
 | `is_partner` | ✅ | Chỉ lưu để tham khảo, không ảnh hưởng đến cây |
 | `partner_code` | — | Chỉ lưu để tham khảo |
-| `name` | — | Tên hiển thị, tối đa 200 ký tự, dùng đến khi khách đăng nhập Zentrix |
+| `name` | — | Tên hiển thị, tối đa 200 ký tự, dùng đến khi khách đăng nhập Zentrix. Gửi tên mới thì tên được cập nhật |
 | `tier` | — | `F0` / `F1` / `F2`. **Không gửi = dòng này không nói gì về tuyến**, vị trí đang lưu giữ nguyên |
 | `parent_client_id` | Theo `tier` | `F0`: không được có. `F1`: bắt buộc, là `client_id` của F0. `F2`: `client_id` của F1; bỏ trống = khách không có đại lý |
 | `tier_since` | — | Vị trí có hiệu lực từ lúc nào. **Nên luôn gửi.** Không trước năm 2000, không ở tương lai (cho phép lệch 5 phút) |
@@ -106,7 +106,9 @@ Dòng bị **từ chối** khi: có `parent_client_id` hoặc `tier_since` mà t
 **Đổi vai trò**
 
 - Mỗi sàn có **một F0**. Báo cáo mới hơn chỉ ra F0 khác thì F0 được thay, các F1 và tỷ lệ R1 của họ chuyển sang F0 mới. F0 cũ nhận vị trí sàn báo cho họ, hoặc thành F2 không có đại lý.
+- **Báo nhầm F0:** gửi vị trí đúng của người bị báo nhầm. Nếu họ là F1 dưới F0 cũ, hoặc sàn gửi lại dòng của F0 cũ (giống hệt trước cũng được), F0 cũ nhận lại vị trí từ `tier_since` của dòng sửa. Muốn bỏ hẳn khoảng thời gian nhầm thì gửi `tier_since` bằng mốc đã báo nhầm.
 - F1 bị hạ xuống F2 (hoặc lên F0): R1, R2 của người đó kết thúc. Các F2 còn lại dưới họ không có đại lý cho đến khi sàn báo tuyến mới, hoặc người đó trở lại là F1.
+- **Mốc lùi về quá khứ** áp dụng cho cả những người đã rời đi: lệnh đến muộn, đóng sau mốc đó, chia theo cây đã sửa.
 
 **Khi chưa áp dụng được**: dòng được giữ lại, tự thử lại khi dữ liệu liên quan đến, và Admin thấy trong trang của sàn.
 
