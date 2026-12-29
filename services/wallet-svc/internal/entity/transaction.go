@@ -36,8 +36,10 @@ type Transaction struct {
 	RebateUsd             decimal.Decimal `json:"rebate_usd"` // P
 	Status                string          `json:"status"`
 	SettlementID          *uuid.UUID      `json:"settlement_id,omitempty"`
-	ClawbackReason        *string         `json:"clawback_reason,omitempty"`
-	ReceivedAt            time.Time       `json:"received_at"`
-	CreatedAt             time.Time       `json:"created_at"`
-	UpdatedAt             time.Time       `json:"updated_at"`
+	// F1TenantUserID is the F1 the trade was split under, also when his share was zero; nil when the F0 kept everything.
+	F1TenantUserID *uuid.UUID `json:"-"`
+	ClawbackReason *string    `json:"clawback_reason,omitempty"`
+	ReceivedAt     time.Time  `json:"received_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }

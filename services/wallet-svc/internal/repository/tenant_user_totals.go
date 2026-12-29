@@ -22,8 +22,8 @@ const (
 	// queryOwnerTotals takes owners with the time their trades count from in $1 and $2 and the F1 above them in $5, members to
 	// total commission for in $3, and in $4 the members whose commission is also wanted for their counted trades only.
 	// Lots follow the account's owner, branch lots the trade's owner. A NULL time counts nothing.
-	// A trade that paid another F1 than the owner's stays with that F1, even where the broker reported the move late;
-	// a NULL F1 rules nothing out. A clawback follows its trade.
+	// A trade split under another F1 than the owner's stays with that F1, even where the broker reported the move late;
+	// a NULL F1 rules nothing out.
 	queryOwnerTotals = `
 		WITH owner AS (
 			SELECT * FROM unnest($1::uuid[], $2::timestamptz[], $5::uuid[]) AS o(id, since, agent)
@@ -35,14 +35,14 @@ const (
 		), unowned AS (
 			SELECT o.id, SUM(t.lots) AS lots
 			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id JOIN owner o ON o.id = ta.tenant_user_id
-			LEFT JOIN commission_transactions f1 ON f1.transaction_id = t.id AND f1.role = 'F1' AND f1.beneficiary_tenant_user_id <> o.agent
-			WHERE ta.tenant_user_id = ANY($1) AND t.tenant_user_id IS NULL AND t.type = 'TRADE' AND t.close_time >= o.since AND f1.id IS NULL
+			WHERE ta.tenant_user_id = ANY($1) AND t.tenant_user_id IS NULL AND t.type = 'TRADE' AND t.close_time >= o.since
+			  AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL OR t.f1_tenant_user_id = o.agent)
 			GROUP BY 1
 		), owned AS (
 			SELECT o.id, SUM(t.lots) AS lots
 			FROM transactions t JOIN owner o ON o.id = t.tenant_user_id
-			LEFT JOIN commission_transactions f1 ON f1.transaction_id = t.id AND f1.role = 'F1' AND f1.beneficiary_tenant_user_id <> o.agent
-			WHERE t.tenant_user_id = ANY($1) AND t.type = 'TRADE' AND t.close_time >= o.since AND f1.id IS NULL
+			WHERE t.tenant_user_id = ANY($1) AND t.type = 'TRADE' AND t.close_time >= o.since
+			  AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL OR t.f1_tenant_user_id = o.agent)
 			GROUP BY 1
 		), earned AS (
 			SELECT beneficiary_tenant_user_id AS id, SUM(commission_amount) AS amount
@@ -51,8 +51,8 @@ const (
 		), counted AS (
 			SELECT o.id, SUM(ct.commission_amount) AS amount
 			FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id JOIN owner o ON o.id = ct.beneficiary_tenant_user_id
-			LEFT JOIN commission_transactions f1 ON f1.transaction_id = COALESCE(t.original_transaction_id, t.id) AND f1.role = 'F1' AND f1.beneficiary_tenant_user_id <> o.agent
-			WHERE ct.beneficiary_tenant_user_id = ANY($4) AND ct.status = 'POSTED' AND t.close_time >= o.since AND f1.id IS NULL
+			WHERE ct.beneficiary_tenant_user_id = ANY($4) AND ct.status = 'POSTED' AND t.close_time >= o.since
+			  AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL OR t.f1_tenant_user_id = o.agent)
 			GROUP BY 1
 		)
 		SELECT o.id, COALESCE(a.lots, 0), COALESCE(u.lots, 0) + COALESCE(w.lots, 0), COALESCE(e.amount, 0), COALESCE(c.amount, 0)
@@ -64,7 +64,7 @@ const (
 		LEFT JOIN counted c ON c.id = o.id
 	`
 
-	// queryNodeIncome covers one set of trades per node in $3: those that paid it as the F1 and, where no F1 was paid, those
+	// queryNodeIncome covers one set of trades per node in $3: those split under it and, where there was no F1, those
 	// of the owners in $4, each for the node in $5 and from the time in $6 on. Clawbacks follow their trade.
 	// Trades that name an owner and those that only have an account stay apart, so each part is planned for its own index.
 	// IS NOT DISTINCT FROM keeps the tenant check from pulling in a tenant-wide index.
@@ -72,22 +72,19 @@ const (
 		WITH owner AS (
 			SELECT * FROM unnest($4::uuid[], $5::uuid[], $6::timestamptz[]) AS o(id, node_id, since)
 		), line AS (
-			SELECT f1.beneficiary_tenant_user_id AS node_id, t.id, t.lots, t.rebate_usd
-			FROM commission_transactions f1 JOIN transactions t ON t.id = f1.transaction_id
-			WHERE f1.beneficiary_tenant_user_id = ANY($3) AND f1.role = 'F1' AND f1.status = 'POSTED'
-			  AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE'
+			SELECT t.f1_tenant_user_id AS node_id, t.id, t.lots, t.rebate_usd
+			FROM transactions t
+			WHERE t.f1_tenant_user_id = ANY($3) AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE'
 			UNION ALL
 			SELECT o.node_id, t.id, t.lots, t.rebate_usd
 			FROM transactions t JOIN owner o ON o.id = t.tenant_user_id
-			LEFT JOIN commission_transactions f1 ON f1.transaction_id = t.id AND f1.role = 'F1' AND f1.status = 'POSTED'
 			WHERE t.tenant_user_id = ANY($4) AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE' AND t.status = 'PROCESSED'
-			  AND t.close_time >= o.since AND f1.id IS NULL
+			  AND t.close_time >= o.since AND t.f1_tenant_user_id IS NULL
 			UNION ALL
 			SELECT o.node_id, t.id, t.lots, t.rebate_usd
 			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id JOIN owner o ON o.id = ta.tenant_user_id
-			LEFT JOIN commission_transactions f1 ON f1.transaction_id = t.id AND f1.role = 'F1' AND f1.status = 'POSTED'
 			WHERE ta.tenant_user_id = ANY($4) AND t.tenant_user_id IS NULL AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE'
-			  AND t.status = 'PROCESSED' AND t.close_time >= o.since AND f1.id IS NULL
+			  AND t.status = 'PROCESSED' AND t.close_time >= o.since AND t.f1_tenant_user_id IS NULL
 		), leg AS (
 			SELECT * FROM line
 			UNION ALL

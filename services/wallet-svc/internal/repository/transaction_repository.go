@@ -19,12 +19,12 @@ import (
 const (
 	transactionColumns = `id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
 		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
-		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at, settlement_id, clawback_reason`
+		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at, settlement_id, clawback_reason, f1_tenant_user_id`
 
 	// transactionColumnsT is transactionColumns of the alias t.
 	transactionColumnsT = `t.id, t.tenant_id, t.tenant_user_id, t.trading_account_id, t.external_transaction_id, t.type,
 		       t.original_transaction_id, t.symbol, t.lots, t.open_time, t.close_time, t.rebate_amount,
-		       t.rebate_currency, t.rebate_usd, t.status, t.received_at, t.created_at, t.updated_at, t.settlement_id, t.clawback_reason`
+		       t.rebate_currency, t.rebate_usd, t.status, t.received_at, t.created_at, t.updated_at, t.settlement_id, t.clawback_reason, t.f1_tenant_user_id`
 
 	queryTransactionFindByID = `
 		SELECT ` + transactionColumns + `
@@ -44,7 +44,7 @@ const (
 
 	queryTransactionCreate = `
 		INSERT INTO transactions (` + transactionColumns + `)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 		ON CONFLICT (tenant_id, external_transaction_id) DO NOTHING
 		RETURNING received_at, created_at, updated_at
 	`
@@ -69,7 +69,7 @@ const (
 	`
 
 	// branchTradeScope: the viewer's own trades, plus a downline's trades closed from their link time on
-	// (user-spec section 2, same whole-second rule as calculateTradeSplit) that no other F1 was paid for: the broker may
+	// (user-spec section 2, same whole-second rule as calculateTradeSplit) that were not split under another F1: the broker may
 	// report a move after some of the later trades were split.
 	branchTradeScope = `
 		FROM transactions t
@@ -77,7 +77,7 @@ const (
 		JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
 		WHERE t.tenant_id = $1 AND o.id = ANY($3)
 		  AND (o.id = $2 OR (t.close_time >= date_trunc('second', o.linked_at)
-		       AND NOT EXISTS (SELECT 1 FROM commission_transactions x WHERE x.transaction_id = t.id AND x.role = 'F1' AND x.beneficiary_tenant_user_id <> $2)))
+		       AND (t.f1_tenant_user_id IS NULL OR t.f1_tenant_user_id = $2)))
 	`
 
 	queryTransactionPeriodVolumeSumByUsers = `
@@ -120,7 +120,7 @@ type TransactionListFilter struct {
 	Search string
 	// TraderID keeps the trades one member owns.
 	TraderID *uuid.UUID
-	// AgentID keeps the trades made under one F1: those that paid him as the F1 and, where no F1 was paid, those of branchTrades.
+	// AgentID keeps the trades made under one F1: those split under him and, where there was no F1, those of branchTrades.
 	AgentID *uuid.UUID
 	Account string
 	From    *time.Time
@@ -182,7 +182,7 @@ func transactionDest(tx *entity.Transaction) []any {
 	return []any{
 		&tx.ID, &tx.TenantID, &tx.TenantUserID, &tx.TradingAccountID, &tx.ExternalTransactionID, &tx.Type,
 		&tx.OriginalTransactionID, &tx.Symbol, &tx.Lots, &tx.OpenTime, &tx.CloseTime, &tx.RebateAmount,
-		&tx.RebateCurrency, &tx.RebateUsd, &tx.Status, &tx.ReceivedAt, &tx.CreatedAt, &tx.UpdatedAt, &tx.SettlementID, &tx.ClawbackReason,
+		&tx.RebateCurrency, &tx.RebateUsd, &tx.Status, &tx.ReceivedAt, &tx.CreatedAt, &tx.UpdatedAt, &tx.SettlementID, &tx.ClawbackReason, &tx.F1TenantUserID,
 	}
 }
 
@@ -296,6 +296,7 @@ func (r *transactionRepository) Create(ctx context.Context, tx *entity.Transacti
 		tx.UpdatedAt,
 		tx.SettlementID,
 		tx.ClawbackReason,
+		tx.F1TenantUserID,
 	).Scan(&tx.ReceivedAt, &tx.CreatedAt, &tx.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrTransactionExists
@@ -418,8 +419,7 @@ func branchTrades(member string, beforeLink bool) string {
 	where := "(o.id = " + member + " OR o.parent_tenant_user_id = " + member + ")"
 	if !beforeLink {
 		where += ` AND (o.id = ` + member + ` OR (x.close_time >= date_trunc('second', o.linked_at)
-			AND NOT EXISTS (SELECT 1 FROM commission_transactions f1 WHERE f1.transaction_id = COALESCE(x.original_transaction_id, x.id)
-			                AND f1.role = 'F1' AND f1.beneficiary_tenant_user_id <> ` + member + `)))`
+			AND (x.f1_tenant_user_id IS NULL OR x.f1_tenant_user_id = ` + member + `)))`
 	}
 	return `
 		SELECT x.id FROM tenant_users o JOIN transactions x ON x.tenant_user_id = o.id WHERE ` + where + `
@@ -470,10 +470,8 @@ func buildTransactionFilterWhere(tenantID uuid.UUID, scope TradeScope, filter Tr
 		args = append(args, *filter.AgentID)
 		agent := fmt.Sprintf("$%d", len(args))
 		clauses = append(clauses, `t.id IN (
-			SELECT transaction_id FROM commission_transactions WHERE beneficiary_tenant_user_id = `+agent+` AND role = 'F1'
-			UNION ALL
-			SELECT b.id FROM (`+branchTrades(agent, false)+`) b
-			WHERE NOT EXISTS (SELECT 1 FROM commission_transactions f1 WHERE f1.transaction_id = b.id AND f1.role = 'F1'))`)
+			SELECT id FROM transactions WHERE f1_tenant_user_id = `+agent+`
+			UNION ALL`+branchTrades(agent, false)+`)`)
 	}
 	if filter.Account != "" {
 		args = append(args, filter.Account)

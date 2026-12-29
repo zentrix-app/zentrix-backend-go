@@ -106,6 +106,7 @@ func seed(t *testing.T, pool *pgxpool.Pool, now time.Time) seeded {
 		old, s.tenant, s.f2, s.ownedAcc, now.AddDate(0, 0, -40), now.Add(-time.Hour))
 	mustExec(t, pool, `INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, base_amount, commission_amount, created_at)
 		VALUES ($1, $2, $3, 'F1', 0, 5, $4)`, s.tenant, old, s.f1, now.Add(-time.Hour))
+	mustExec(t, pool, `UPDATE transactions SET f1_tenant_user_id = $2 WHERE tenant_id = $1`, s.tenant, s.f1)
 	// A re-pull supersedes the partial receipt for the same day
 	day := now.Add(-24 * time.Hour).Format(time.DateOnly)
 	mustExec(t, pool, `INSERT INTO broker_statements (tenant_id, statement_date, source, status, lines_total, lines_accepted, lines_rejected, received_at)
@@ -395,28 +396,28 @@ func TestPG_ReportsKeepTheTreeOfEachTrade(t *testing.T) {
 		role   string
 		amount string
 	}
-	record := func(kind string, by uuid.UUID, lots, usd string, original, r1 *uuid.UUID, slices ...slice) uuid.UUID {
+	record := func(kind string, by uuid.UUID, lots, usd string, original, r1, f1 *uuid.UUID, slices ...slice) uuid.UUID {
 		t.Helper()
 		id := uuid.New()
-		mustExec(t, pool, `INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, original_transaction_id, symbol, lots, close_time, rebate_amount, rebate_usd, status)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, 'EURUSD', $8, $9, $10, $10, 'PROCESSED')`, id, tenant, by, account, id.String(), kind, original, lots, now.Add(-time.Hour), usd)
+		mustExec(t, pool, `INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, original_transaction_id, symbol, lots, close_time, rebate_amount, rebate_usd, status, f1_tenant_user_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 'EURUSD', $8, $9, $10, $10, 'PROCESSED', $11)`, id, tenant, by, account, id.String(), kind, original, lots, now.Add(-time.Hour), usd, f1)
 		for _, s := range slices {
 			mustExec(t, pool, `INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, r1_agreement_id, base_amount, commission_amount) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 				tenant, id, s.who, s.role, r1, usd, s.amount)
 		}
 		return id
 	}
-	first := record("TRADE", trader, "1", "100", nil, &deal, slice{oldF0, "F0", "30"}, slice{x, "F1", "42"}, slice{trader, "F2", "28"})
-	// R2 = 100%: the F1 earned nothing, so only the R1 deal shows whose branch it was
-	record("TRADE", trader, "2", "10", nil, &deal, slice{oldF0, "F0", "3"}, slice{trader, "F2", "7"})
+	first := record("TRADE", trader, "1", "100", nil, &deal, &x, slice{oldF0, "F0", "30"}, slice{x, "F1", "42"}, slice{trader, "F2", "28"})
+	// R2 = 100%: the F1 earned nothing and has no slice
+	record("TRADE", trader, "2", "10", nil, &deal, &x, slice{oldF0, "F0", "3"}, slice{trader, "F2", "7"})
 	// A recall so small that only the F0's part survives rounding
-	record("CLAWBACK", trader, "0", "-0.000001", &first, &deal, slice{oldF0, "F0", "-0.000001"})
-	record("TRADE", oldF0, "4", "8", nil, nil, slice{oldF0, "F0", "8"})
+	record("CLAWBACK", trader, "0", "-0.000001", &first, &deal, &x, slice{oldF0, "F0", "-0.000001"})
+	record("TRADE", oldF0, "4", "8", nil, nil, nil, slice{oldF0, "F0", "8"})
 	// Closed before the trader linked
-	record("TRADE", trader, "8", "5", nil, nil, slice{oldF0, "F0", "5"})
+	record("TRADE", trader, "8", "5", nil, nil, nil, slice{oldF0, "F0", "5"})
 
 	mustExec(t, pool, `UPDATE tenant_users SET parent_tenant_user_id = $2 WHERE id = $1`, trader, y)
-	record("TRADE", trader, "16", "50", nil, nil, slice{oldF0, "F0", "20"}, slice{y, "F1", "30"})
+	record("TRADE", trader, "16", "50", nil, nil, &y, slice{oldF0, "F0", "20"}, slice{y, "F1", "30"})
 	mustExec(t, pool, `UPDATE tenant_users SET role = 'F2' WHERE id = $1`, oldF0)
 	newF0 := member(t, pool, tenant, "F0", "New", nil)
 	mustExec(t, pool, `UPDATE tenant_users SET parent_tenant_user_id = $2 WHERE id = ANY($1)`, []uuid.UUID{x, y}, newF0)

@@ -12,21 +12,24 @@ import (
 )
 
 const (
-	// A row with a problem waits for another row to change, which is then new itself. Only a tie of two F0 claims can end
-	// by one of them being repeated later.
+	// A row with a problem waits for another row to change, which is then new itself. Only the question who the F0 is can be
+	// settled by a claim being repeated, which changes no row: a tie of two claims, or the current F0 named something else.
 	queryTreeHasNewReports = `
 		SELECT EXISTS (SELECT 1 FROM broker_clients WHERE tenant_id = $1 AND tier_pending AND tier_problem IS NULL)
 		    OR EXISTS (SELECT 1 FROM broker_clients WHERE tenant_id = $1 AND tier_pending AND tier_problem = '` + contracts.TreeProblemAnotherF0 + `')
+		    OR EXISTS (SELECT 1 FROM tenant_users f0 JOIN broker_clients bc ON bc.tenant_id = f0.tenant_id AND bc.external_client_id = f0.external_user_uuid
+		               WHERE f0.tenant_id = $1 AND f0.role = '` + entity.RoleF0 + `' AND bc.tier_pending AND bc.tier_problem = '` + contracts.TreeProblemNoF0 + `')
 	`
 
-	// The F2s of a pending client are read too: his new tier decides whether they have an agent. Rows are locked in the
+	// The F2s of a pending client are read too: his new tier decides whether they have an agent. So is every F0 claim: one
+	// that was replaced counts again when the broker takes the replacement back. Rows are locked in the
 	// order broker-svc writes them. The OR keeps the planner, which knows nothing of a tenant's first report, from a nested
 	// loop over all its clients.
 	queryTreeLockReports = `
 		SELECT external_client_id, COALESCE(display_name, ''), tier, COALESCE(parent_client_id, ''),
 		       COALESCE(tier_since, tier_reported_at, reported_at), COALESCE(tier_reported_at, reported_at), tier_pending, COALESCE(tier_problem, '')
 		FROM broker_clients
-		WHERE tenant_id = $1 AND tier IS NOT NULL AND (tier_pending OR tier = '` + entity.RoleF2 + `' AND parent_client_id IN (
+		WHERE tenant_id = $1 AND tier IS NOT NULL AND (tier_pending OR tier = '` + entity.RoleF0 + `' OR tier = '` + entity.RoleF2 + `' AND parent_client_id IN (
 			SELECT external_client_id FROM broker_clients WHERE tenant_id = $1 AND tier_pending))
 		ORDER BY external_client_id COLLATE "C"
 		FOR UPDATE

@@ -33,6 +33,8 @@ var (
 	// IngestFailureService.ApplyRecalls runs the recall if the trade still arrives.
 	ErrOriginalTradeNotFound = errors.New("original trade not received")
 
+	// ErrUplineNotF1 is a recorded tree that contradicts itself. No retry can mend it, and it must not hold back the account.
+	ErrUplineNotF1 = errors.New("the trader's upline was no F1 at close time")
 	// Transient errors: the message is retried (e.g. the tenant's F0 may not exist yet).
 	ErrParentNotFound = errors.New("parent tenant user not found in tree")
 	ErrF0NotFound     = errors.New("master F0 not found for tenant")
@@ -48,6 +50,7 @@ func IsPermanent(err error) bool {
 		errors.Is(err, ErrClawbackCurrency) ||
 		errors.Is(err, ErrTradingAccountMismatch) ||
 		errors.Is(err, ErrOriginalTradeNotFound) ||
+		errors.Is(err, ErrUplineNotF1) ||
 		isDataException(err)
 }
 
@@ -314,6 +317,7 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 			RebateUsd:             rebateUsd,
 			Status:                entity.TransactionStatusProcessed,
 			ReceivedAt:            time.Now().UTC(),
+			F1TenantUserID:        split.F1UserID,
 		}
 		err = s.txRepo.Create(txCtx, transaction)
 		if errors.Is(err, repository.ErrTransactionExists) {
@@ -460,7 +464,7 @@ func (s *affiliateService) calculateTradeSplit(
 			return nil, fmt.Errorf("find F1 parent: %w", err)
 		}
 		if f1.Role != entity.RoleF1 || f1.ParentTenantUserID == nil {
-			return nil, fmt.Errorf("upline %s was no F1 at %s", f1ID, closeTime)
+			return nil, fmt.Errorf("%w: %s at %s", ErrUplineNotF1, f1ID, closeTime)
 		}
 	}
 	res := &CommissionSplitResult{F0UserID: *f1.ParentTenantUserID, F1UserID: &f1ID}
@@ -653,6 +657,7 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 			SettlementID:          settlementID,
 			ClawbackReason:        reason,
 			ReceivedAt:            time.Now().UTC(),
+			F1TenantUserID:        origTx.F1TenantUserID,
 		}
 		if err := s.txRepo.Create(txCtx, clawbackTx); err != nil {
 			// The same recall would have waited for the lock above, so this id went to something else.

@@ -53,7 +53,7 @@ const tradeSums = `COUNT(*) FILTER (WHERE x.type = 'TRADE'),
 var queryAgents = `
 WITH branch_trades AS MATERIALIZED (
   SELECT ` + branchF1 + ` AS f1_id, x.type, x.tenant_user_id, x.lots, x.rebate_usd
-  FROM transactions x` + tradeBranch + `
+  FROM transactions x
   WHERE x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("x.tenant_id", 4) + `)
 SELECT f1.id, f1.tenant_id, t.code, ` + memberName("f1") + `, ` + memberEmail("f1", "u") + `, f1.created_at,
        (SELECT COUNT(*) FROM tenant_users c WHERE c.parent_tenant_user_id = f1.id),

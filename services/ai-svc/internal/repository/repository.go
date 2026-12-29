@@ -172,33 +172,31 @@ func (r *Repository) SymbolFlows(ctx context.Context, v *Viewer, w Window) ([]Sy
 }
 
 // tradeBranch finds which direct downline b of the viewer ($2) a trade t belongs to, by wallet-svc's rule. A trade belongs
-// to the F1 it paid: the broker may report a move after later trades were already split for the old F1. Only a trade that
-// paid no F1 follows its trader's current place, from the link time on. A clawback follows its trade. b is empty for
+// to the F1 it was split under: the broker may report a move after later trades were already split for the old F1. Only a trade
+// without an F1 follows its trader's current place, from the link time on. A clawback follows its trade. b is empty for
 // trades outside every branch; for an F1 each trader is a branch.
 const tradeBranch = `
 			JOIN trading_accounts ta ON ta.id = t.trading_account_id
 			LEFT JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
-			LEFT JOIN commission_transactions f1 ON f1.transaction_id = COALESCE(t.original_transaction_id, t.id) AND f1.role = 'F1' AND f1.status = 'POSTED'
 			CROSS JOIN LATERAL (
-				SELECT CASE WHEN f1.id IS NOT NULL THEN f1.beneficiary_tenant_user_id
+				SELECT CASE WHEN t.f1_tenant_user_id IS NOT NULL THEN t.f1_tenant_user_id
 				            WHEN ` + tradeClosed + ` < date_trunc('second', o.linked_at) THEN NULL
 				            WHEN o.role = 'F1' THEN o.id
 				            ELSE o.parent_tenant_user_id END AS id
 			) agent
 			LEFT JOIN tenant_users b ON b.id = CASE WHEN agent.id = $2 THEN o.id ELSE agent.id END AND b.parent_tenant_user_id = $2`
 
-// SymbolVolumes counts closed trades: the whole tenant for F0, self for F2. For F1 their own, those that paid them as the
-// F1, and their current traders' since they linked where no F1 was paid.
+// SymbolVolumes counts closed trades: the whole tenant for F0, self for F2. For F1 their own, those split under them,
+// and their current traders' since they linked where there was no F1.
 func (r *Repository) SymbolVolumes(ctx context.Context, v *Viewer, w Window) ([]SymbolVolume, error) {
 	rows, err := r.queryPeriod(ctx, `
 		SELECT UPPER(t.symbol), SUM(t.lots), COUNT(*)
 		FROM transactions t
 		JOIN trading_accounts ta ON ta.id = t.trading_account_id
 		LEFT JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
-		LEFT JOIN commission_transactions f1 ON f1.transaction_id = t.id AND f1.role = 'F1' AND f1.status = 'POSTED'
 		WHERE t.tenant_id = $1 AND t.type = 'TRADE' AND t.close_time >= $4 AND t.close_time < $5
-		  AND ($3 = 'F0' OR o.id = $2 OR ($3 = 'F1' AND (f1.beneficiary_tenant_user_id = $2
-		       OR (f1.id IS NULL AND o.parent_tenant_user_id = $2 AND t.close_time >= date_trunc('second', o.linked_at)))))
+		  AND ($3 = 'F0' OR o.id = $2 OR ($3 = 'F1' AND (t.f1_tenant_user_id = $2
+		       OR (t.f1_tenant_user_id IS NULL AND o.parent_tenant_user_id = $2 AND t.close_time >= date_trunc('second', o.linked_at)))))
 		GROUP BY 1 ORDER BY 1`, v.TenantID, v.ID, v.Role, w.From, w.To)
 	if err != nil {
 		return nil, fmt.Errorf("read volume by symbol: %w", err)

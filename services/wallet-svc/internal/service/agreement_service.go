@@ -111,6 +111,10 @@ func (s *agreementService) SetR1(
 			return err
 		}
 		if active != nil {
+			// The deals a new F0 took over start with him, which the broker's clock may put a little ahead. A deal must last.
+			if !active.EffectiveFrom.Before(now) {
+				now = active.EffectiveFrom.Add(time.Microsecond)
+			}
 			if err := s.agreementRepo.CloseAgreement(txCtx, active.ID, now); err != nil {
 				return err
 			}

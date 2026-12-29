@@ -54,13 +54,13 @@ func (n *treeNode) place(role string, parent *treeNode, at time.Time) entity.Tre
 }
 
 // startsAt is when a reported position begins: never before the current one began nor before the upline had his.
-// Brokers report whole seconds. A move starts on one, so that each trade belongs to exactly one side of it.
+// Brokers report whole seconds. Every position starts on one, so that each trade belongs to exactly one side of it; a first
+// position includes the second it was reported for.
 func (n *treeNode) startsAt(since time.Time, upline *time.Time) time.Time {
-	at := latest(since, n.Start, upline)
 	if n.Start == nil {
-		return at
+		since = since.Truncate(time.Second)
 	}
-	return wholeSecond(at)
+	return wholeSecond(latest(since, n.Start, upline))
 }
 
 func latest(at time.Time, others ...*time.Time) time.Time {
@@ -125,7 +125,37 @@ func planTree(reports []entity.TreeReport, members []entity.TreeMember, f0Since 
 	return p.plan
 }
 
-// nextF0 returns the client whose F0 report is the newest, or the current F0 when nobody's is. Claims of the same age are
+// f0Correction is the pending report that says the current F0 is something else, nil without one.
+func (p *treePlanner) f0Correction() *entity.TreeReport {
+	if p.f0 == nil {
+		return nil
+	}
+	if own := p.report[p.f0.ClientID]; own != nil && own.Tier != entity.RoleF0 {
+		return own
+	}
+	return nil
+}
+
+// f0Claim is when the broker last named the client of an F0 report as the F0. It is nil for a claim that counts no more: it
+// was applied, and another client took the place since. Such a claim counts again once the broker takes that client's place
+// back and names this one, as his upline or by repeating the report.
+func (p *treePlanner) f0Claim(r *entity.TreeReport) *time.Time {
+	at := r.ReportedAt
+	if own := p.f0Correction(); own != nil {
+		if own.ParentClientID == r.ClientID && own.ReportedAt.After(at) {
+			at = own.ReportedAt
+		}
+		if !at.Before(own.ReportedAt) {
+			return &at
+		}
+	}
+	if r.Pending {
+		return &at
+	}
+	return nil
+}
+
+// nextF0 returns the client whose F0 claim is the newest, or the current F0 when nobody's is. Claims of the same age are
 // never decided here: a wrong F0 would be paid with everybody's money.
 func (p *treePlanner) nextF0() *treeNode {
 	next := p.f0
@@ -137,13 +167,15 @@ func (p *treePlanner) nextF0() *treeNode {
 	for i := range p.reports {
 		r := &p.reports[i]
 		n := p.client[r.ClientID]
-		if r.Tier != entity.RoleF0 || !r.Pending || n == p.f0 {
+		if r.Tier != entity.RoleF0 || n == p.f0 {
 			continue
 		}
+		claim := p.f0Claim(r)
 		switch {
-		case newest == nil || r.ReportedAt.After(*newest):
-			next, newest, tie = n, &r.ReportedAt, false
-		case r.ReportedAt.Equal(*newest):
+		case claim == nil:
+		case newest == nil || claim.After(*newest):
+			next, newest, tie = n, claim, false
+		case claim.Equal(*newest):
 			tie = true
 		}
 	}
@@ -158,7 +190,7 @@ func (p *treePlanner) nextF0() *treeNode {
 		n := p.client[r.ClientID]
 		problem := ""
 		// An outdated claim of someone without a place, like a former F0's, changes nothing and needs nobody's attention.
-		if r.Pending && n != next && n != p.f0 && (n.hasPlace() || tie && r.ReportedAt.Equal(*newest)) {
+		if r.Pending && n != next && n != p.f0 && (n.hasPlace() || tie && p.f0Claim(r).Equal(*newest)) {
 			problem = contracts.TreeProblemAnotherF0
 		}
 		p.plan.problems[r.ClientID] = problem
@@ -220,7 +252,11 @@ func (p *treePlanner) staysF1(n *treeNode) bool {
 func (p *treePlanner) moveUplines(old, next *treeNode) {
 	var change *f0Change
 	if next != old {
-		since := p.report[next.ClientID].Since
+		r := p.report[next.ClientID]
+		since := r.Since
+		if !r.Pending { // he had the place before; the correction tells from when the other one is something else
+			since = p.report[old.ClientID].Since
+		}
 		change = &f0Change{old: old, new: next, at: next.startsAt(since, nil)}
 		if old != nil {
 			change.at = wholeSecond(latest(change.at, old.Start))
@@ -236,6 +272,9 @@ func (p *treePlanner) moveUplines(old, next *treeNode) {
 	leave := func(to *leavers, f1 *treeNode, at time.Time) {
 		to.agents = append(to.agents, f1.place(entity.RoleF2, nil, at))
 		for _, f2 := range below[f1] {
+			if f2.parent != f1 { // he became the F0 meanwhile
+				continue
+			}
 			start := latest(at, f2.Start) // he may have joined after the date the broker reports now
 			to.orphans = append(to.orphans, f2.place(entity.RoleF2, nil, at))
 			f2.Start = &start

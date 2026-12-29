@@ -84,9 +84,13 @@ func (f *fixture) member(t *testing.T, role, name string, parent *uuid.UUID) uui
 func (f *fixture) trade(t *testing.T, kind, symbol, lots string, sign int64, s split, f0, f1, f2, account uuid.UUID, original *uuid.UUID, at time.Time) uuid.UUID {
 	t.Helper()
 	id, k := uuid.New(), decimal.NewFromInt(sign)
+	var agent *uuid.UUID
+	if !s.f1.IsZero() {
+		agent = &f1
+	}
 	f.exec(t, `INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, original_transaction_id,
-		symbol, lots, close_time, rebate_amount, rebate_usd, status, received_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, 'PROCESSED', $10)`,
-		id, f.tenant, f2, account, id.String(), kind, original, symbol, lots, at, s.base.Mul(k))
+		symbol, lots, close_time, rebate_amount, rebate_usd, status, received_at, f1_tenant_user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, 'PROCESSED', $10, $12)`,
+		id, f.tenant, f2, account, id.String(), kind, original, symbol, lots, at, s.base.Mul(k), agent)
 	for _, slice := range []struct {
 		who    uuid.UUID
 		role   string

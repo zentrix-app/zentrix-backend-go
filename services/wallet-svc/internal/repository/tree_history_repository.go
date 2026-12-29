@@ -65,6 +65,23 @@ const (
 		       OR tu.parent_tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = $2::uuid))
 	`
 
+	// queryTreeReassignHistory puts everyone who was below a member of $2 at or after his time in $3 under $4 from then on. The
+	// broker dates changes back, so the past below him may be recorded already.
+	queryTreeReassignHistory = `
+		WITH cut AS (
+			SELECT h.id, v.at FROM unnest($2::uuid[], $3::timestamptz[]) v(upline, at)
+			JOIN tree_history h ON h.tenant_id = $1 AND h.parent_tenant_user_id = v.upline AND h.effective_to > v.at
+		), later AS (
+			INSERT INTO tree_history (tenant_id, tenant_user_id, role, parent_tenant_user_id, effective_from, effective_to, reason, changed_by)
+			SELECT h.tenant_id, h.tenant_user_id, h.role, $4::uuid, cut.at, h.effective_to, h.reason, h.changed_by
+			FROM cut JOIN tree_history h USING (id) WHERE h.effective_from < cut.at
+		)
+		UPDATE tree_history h
+		SET parent_tenant_user_id = CASE WHEN h.effective_from < cut.at THEN h.parent_tenant_user_id ELSE $4::uuid END,
+		    effective_to = CASE WHEN h.effective_from < cut.at THEN cut.at ELSE h.effective_to END
+		FROM cut WHERE h.id = cut.id
+	`
+
 	queryTreeSetStatus = `
 		UPDATE tenant_users
 		SET status = $2, status_reason = $3, status_changed_at = $4, status_changed_by = $5, updated_at = $4
@@ -72,25 +89,22 @@ const (
 	`
 )
 
-// treePositionAt selects role, parent_id and since of one member at one time; both arguments are SQL expressions.
+// queryTreePositionAt selects role, parent_id and since of one member at one time.
 // One statement, so a move that commits meanwhile is seen in both halves or in neither.
 // A row covers a trade from the whole second it started in, like the linked_at rule; where two rows meet, the older one wins.
-func treePositionAt(member, at string) string {
-	return `
+const queryTreePositionAt = `
 		SELECT COALESCE(h.role, tu.role) AS role,
 		       CASE WHEN h.id IS NULL THEN tu.parent_tenant_user_id ELSE h.parent_tenant_user_id END AS parent_id,
 		       CASE WHEN h.id IS NULL THEN tu.linked_at ELSE h.effective_from END AS since
 		FROM tenant_users tu
 		LEFT JOIN LATERAL (
 			SELECT id, role, parent_tenant_user_id, effective_from FROM tree_history
-			WHERE tenant_user_id = tu.id AND effective_to > ` + at + ` AND date_trunc('second', effective_from) <= ` + at + `
+			WHERE tenant_user_id = tu.id AND effective_to > $2 AND date_trunc('second', effective_from) <= $2
 			ORDER BY effective_to
 			LIMIT 1
 		) h ON TRUE
-		WHERE tu.id = ` + member
-}
-
-var queryTreePositionAt = treePositionAt("$1", "$2")
+		WHERE tu.id = $1
+`
 
 // TreeHistoryRepository reads the tree as it was and rewrites it; every write needs LockTree first.
 type TreeHistoryRepository interface {
@@ -106,8 +120,11 @@ type TreeHistoryRepository interface {
 	// MoveMembers ends each member's current position at the time of his move and starts the new one. One call cannot
 	// depend on another of its own moves: parents first.
 	MoveMembers(ctx context.Context, moves []entity.TreeMove) error
-	// AdoptBranches puts the F1s of one F0 under another and rewrites the path of everyone below.
+	// AdoptBranches puts the F1s of one F0 under another, also those who were his F1s later than that but are none now, and
+	// rewrites the path of everyone below.
 	AdoptBranches(ctx context.Context, tenantID, fromF0, toF0 uuid.UUID, at time.Time) error
+	// EndBranches leaves everyone who was below an F1 after the time he stopped being one without an agent for that time.
+	EndBranches(ctx context.Context, tenantID uuid.UUID, f1s []uuid.UUID, at []time.Time) error
 	SetStatus(ctx context.Context, id uuid.UUID, status, reason string, adminID uuid.UUID, at time.Time) error
 }
 
@@ -162,7 +179,14 @@ func (r *tenantUserRepository) AdoptBranches(ctx context.Context, tenantID, from
 	if err := r.exec(ctx, queryTreeCloseBranches, fromF0, at); err != nil {
 		return err
 	}
-	return r.exec(ctx, queryTreeAdoptBranches, tenantID, fromF0, toF0)
+	if err := r.exec(ctx, queryTreeAdoptBranches, tenantID, fromF0, toF0); err != nil {
+		return err
+	}
+	return r.exec(ctx, queryTreeReassignHistory, tenantID, []uuid.UUID{fromF0}, []time.Time{at}, toF0)
+}
+
+func (r *tenantUserRepository) EndBranches(ctx context.Context, tenantID uuid.UUID, f1s []uuid.UUID, at []time.Time) error {
+	return r.exec(ctx, queryTreeReassignHistory, tenantID, f1s, at, nil)
 }
 
 func (r *tenantUserRepository) SetStatus(ctx context.Context, id uuid.UUID, status, reason string, adminID uuid.UUID, at time.Time) error {
