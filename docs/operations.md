@@ -245,6 +245,18 @@ make hawk HAWK_FLAGS="-disable=deferinloop"  # Suppress analyzer khi cần
 make hawk HAWK_FLAGS="-enable-groups=concurrency"
 ```
 
+#### 🗑️ Xoá toàn bộ dữ liệu người dùng trên Production
+Xoá thành viên, cây đại lý, lệnh, hoa hồng, ví, lệnh rút, đối soát, hoá đơn của **mọi sàn** và khách của trang sàn. **Không sao lưu, không hoàn tác được.** Giữ admin và nhật ký admin, sàn và kết nối sàn, API key, webhook, gói dịch vụ, cờ tính năng, cấu hình email. Trang ngừng phục vụ trong lúc chạy.
+
+```bash
+ssh <server> 'bash -s'          < scripts/wipe-production-data.sh   # chỉ đếm
+ssh <server> 'bash -s -- --yes' < scripts/wipe-production-data.sh   # xoá
+```
+
+- Script dừng và không xoá gì khi còn lệnh rút hoặc lệnh trả tiền chưa xong, hoặc khi gặp bảng nó chưa biết. Thêm bảng mới thì xếp bảng đó vào một trong hai danh sách trong script.
+- Sau khi xoá, mỗi sàn cần được xếp lại F0 thì lệnh mới có người nhận hoa hồng. Sàn ngoài có thể gửi lại dữ liệu cũ qua webhook hoặc sao kê.
+- Tiền đã chuyển trên blockchain không đổi.
+
 ---
 
 ## 🔄 5. CI/CD & Tài liệu tham khảo
