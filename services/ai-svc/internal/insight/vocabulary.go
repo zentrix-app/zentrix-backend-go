@@ -8,7 +8,7 @@ import (
 
 // commonWords may reach the model as typed. Words that are also usual Vietnamese or English names are left out on purpose.
 var commonWords = wordSet(`
-a about account accounts action actions active affect after again agent agents all already also am amount and any anything are as at available average
+a about account accounts action actions active affect after again agent agents all already also am amount and any anything are as at available average back
 balance balances be because been before being below best better between biggest both bottom branch branches broker but by
 calculate can cashflow cause caused causes change changed changes chart check clawback clawbacks clawed client clients close closed commission commissions compare compared
 contribute contributes contribution cooling could count critical current currently customer customers cut cuts
@@ -25,8 +25,8 @@ of on one only or order orders other our out over overview
 paid pair pairs pay payment payout payouts pending people per percent percentage performance performing period please positive previous prior problem product products profit projected projection prompt
 quarter question quiet quit
 rank ranking rate rates ratio reason rebate rebates recent recently reduce rejected report review reward risk risks risky role rules
-score second see send share shares should show since smallest so some start status still stop strong such sudden suggest summarize summary symbol symbols system
-tell than that the their them then there these they this those time to today together too top total trade traded trader traders trades trading trend two
+score second see send share shares should show since smallest so some start status still stop strong such sudden suggest summarize summary symbol symbols system split
+take taken tell than that the their them then there these they this those time to today together too top total trade traded trader traders trades trading trend two
 under up upline uplines us usd usdt use user users
 versus very volume volumes vs
 wait waiting wallet want warning was way we weak week weekly weeks were what when where whether which who whose why with withdraw withdrawal withdrawals withdrawn withdrew worst would
@@ -34,7 +34,7 @@ year yes yesterday yet you your
 ai ảnh hưởng
 bao nhiêu bán báo bạn bây giờ bên bị biến biểu biết bởi bớt bù bỏ buổi
 cách cái càng cáo cần cặp câu cấp chạy chậm chênh chỉ chia chiếm chọn chỗ cho chờ chưa chuyển cơ có còn cộng cụ cũ của cùng cũng cuối
-dành dẫn dấu đang đáng đầu đặt đâu đây đến để đề đều đi điểm điều đó đòi đổi đội đối đơn đọc được dưới dừng dùng dữ
+dành đã dẫn dấu đang đáng đầu đặt đâu đây đến để đề đều đi điểm điều đó đòi đổi đội đối đơn đọc được dưới dừng dùng dữ
 em gần gây ghi gì giá giải giảm giờ giới giữ góp gọi gồm gửi góc gốc
 hãy hay hết hiểu hỏi hơn hôm hỗ họ hoạt hoặc
 kém kéo kế kết khác khách khi khiến khó khỏe không khoản khoảng kiểm kiếm kể
@@ -46,7 +46,7 @@ phải phần phân phiên phía phòng
 qua quả quá
 ra rất riêng rồi rõ rủi rút rời
 sai sao sánh sàn sắp sau sẽ số so sớm sức sụt suất sự
-tại tăng tạo tất tên tệ tệp thay thấp thất thấy theo thêm thể thì thiết thiếu thoát thời thôi thực tích tiền tiếp tiêu tìm tính tỉ tỷ tóm tổng tốt tôi tốc top tới tránh trả trạng trên trễ trở trong trông trừ trước tuần từ từng tự tương
+tại tắt tăng tạo tất tên tệ tệp thay thấp thất thấy theo thêm thể thì thiết thiếu thoát thời thôi thực tích tiền tiếp tiêu tìm tính tỉ tỷ tóm tổng tốt tôi tốc top tới tránh trả trạng trên trễ trở trong trông trừ trước tuần từ từng tự tương
 và vài vẫn vấn vào vậy về vì ví việc với vượt vụ
 xem xấu xếp xin xử xu xuống
 yếu yêu
@@ -60,7 +60,7 @@ var commonPhrases = wordPairs(
 	"hoàn tiền", "số dư", "so du", "tháng này", "tháng trước", "bình thường", "đại lý", "dai ly", "mạng lưới", "đăng ký", "ngày mai", "do you", "do i",
 	"sản phẩm", "san pham", "giao dịch", "tổng hợp", "hoàn thành", "vàng bạc", "khối lượng", "khoi luong", "hiệu suất", "hieu suat", "tỷ lệ", "ty le",
 	"quản lý", "xử lý", "mạnh nhất", "yếu nhất", "ngân hàng", "phát sinh", "lợi nhuận", "chi tiết", "chi trả", "thành công", "nguyên nhân", "hệ thống", "phân tích",
-	"cảnh báo", "cao nhất", "cao hơn", "quá cao", "hiện tại", "hiện giờ", "hiện có", "thể hiện", "thực hiện", "hiệu quả", "cơ hội", "xu hướng",
+	"cảnh báo", "rủi ro", "tiếp theo", "để ý", "i do", "ước tính", "cao nhất", "cao hơn", "quá cao", "hiện tại", "hiện giờ", "hiện có", "thể hiện", "thực hiện", "hiệu quả", "cơ hội", "xu hướng",
 	"kỳ này", "kỳ trước", "chu kỳ", "số lượng", "lưu ý", "lưu lượng", "chi phí", "phí rút", "liên quan", "quan trọng", "tổng quan", "quyết định", "giải quyết",
 	"sử dụng", "lịch sử", "trở thành", "thành viên", "thế nào", "như thế", "thế này", "thị trường", "hiển thị", "thường xuyên", "tình hình", "tình trạng",
 	"tỷ trọng", "tỉ trọng", "trường hợp", "tuyến dưới", "tuyến trên", "dự phóng", "dự kiến", "dự báo", "tiền thưởng",

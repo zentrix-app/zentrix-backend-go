@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,14 +21,9 @@ import (
 type overviewFixture struct {
 	tenantID              uuid.UUID
 	f0, f1, f2a, f2b, f1x *entity.TenantUser
-	foreignClawback       *entity.Transaction
-	ownClawback           *entity.Transaction
-	branchClawback        *entity.Transaction
-	txRepo                *testutil.MockTransactionRepository
 	svc                   TradeQueryService
-	tenantListCalls       int
+	listCalls             int
 	tenantVolumeCalls     int
-	listUserIDs           []uuid.UUID
 	volumeUserIDs         []uuid.UUID
 }
 
@@ -47,53 +43,11 @@ func newOverviewFixture(t *testing.T) *overviewFixture {
 	f.f2b = mk(entity.RoleF2, f.f1)
 	f.f1x = mk(entity.RoleF1, f.f0)
 
-	clawback := func(owner *entity.TenantUser, ticket string, usd int64) *entity.Transaction {
-		return &entity.Transaction{
-			ID: uuid.New(), TenantID: f.tenantID, TenantUserID: &owner.ID, ExternalTransactionID: ticket,
-			Type: entity.TransactionTypeClawback, RebateUsd: decimal.NewFromInt(-usd),
-		}
-	}
-	f.foreignClawback = clawback(f.f1x, "CB-FOREIGN", 1000)
-	f.ownClawback = clawback(f.f2a, "CB-OWN", 100)
-	f.branchClawback = clawback(f.f2b, "CB-BRANCH", 100)
-
-	tenantWide := []*entity.Transaction{f.foreignClawback, f.ownClawback, f.branchClawback}
-	f.txRepo = &testutil.MockTransactionRepository{
-		GetLatestClawbackFn: func(context.Context, uuid.UUID) (*entity.Transaction, error) {
-			f.tenantListCalls++
-			return tenantWide[0], nil
-		},
-		GetLatestClawbackByUsersFn: func(_ context.Context, _, _ uuid.UUID, ids []uuid.UUID) (*entity.Transaction, error) {
-			f.listUserIDs = ids
-			for _, tx := range tenantWide {
-				for _, id := range ids {
-					if *tx.TenantUserID == id {
-						return tx, nil
-					}
-				}
-			}
-			return nil, repository.ErrTransactionNotFound
-		},
-		ListTradesFilteredFn: func(_ context.Context, _ uuid.UUID, scopeIDs []uuid.UUID, allTenant bool, _ repository.TransactionListFilter, _, _ int) ([]*repository.TransactionWithAccount, int64, error) {
-			if allTenant {
-				f.tenantListCalls++
-				out := make([]*repository.TransactionWithAccount, 0, len(tenantWide))
-				for _, tx := range tenantWide {
-					out = append(out, &repository.TransactionWithAccount{Transaction: tx, TradingAccountNumber: "MT5-001"})
-				}
-				return out, int64(len(out)), nil
-			}
-			f.listUserIDs = scopeIDs
-			var out []*repository.TransactionWithAccount
-			for _, tx := range tenantWide {
-				for _, id := range scopeIDs {
-					if tx.TenantUserID != nil && *tx.TenantUserID == id {
-						out = append(out, &repository.TransactionWithAccount{Transaction: tx, TradingAccountNumber: "MT5-001"})
-						break
-					}
-				}
-			}
-			return out, int64(len(out)), nil
+	txRepo := &testutil.MockTransactionRepository{
+		ListTradesFilteredFn: func(_ context.Context, _ uuid.UUID, scope repository.TradeScope, _ repository.TransactionListFilter, _, _ int) ([]*repository.TransactionWithAccount, int64, error) {
+			f.listCalls++
+			tx := &entity.Transaction{ID: uuid.New(), TenantUserID: scope.Viewer, Type: entity.TransactionTypeTrade}
+			return []*repository.TransactionWithAccount{{Transaction: tx, TradingAccountNumber: "MT5-001"}}, 1, nil
 		},
 		GetPeriodVolumeSumFn: func(_ context.Context, _ uuid.UUID, _, _ time.Time) (decimal.Decimal, error) {
 			f.tenantVolumeCalls++
@@ -104,124 +58,30 @@ func newOverviewFixture(t *testing.T) *overviewFixture {
 			return decimal.NewFromInt(5), nil
 		},
 	}
-
-	// Clawback slices: F0 70, F1 18, F2 12 for a 100 USD recall.
-	slices := func(tx *entity.Transaction, f2 *entity.TenantUser) []*entity.CommissionTransaction {
-		return []*entity.CommissionTransaction{
-			{TransactionID: tx.ID, BeneficiaryTenantUserID: f.f0.ID, Role: entity.RoleF0, CommissionAmount: decimal.NewFromInt(-70)},
-			{TransactionID: tx.ID, BeneficiaryTenantUserID: f.f1.ID, Role: entity.RoleF1, CommissionAmount: decimal.NewFromInt(-18)},
-			{TransactionID: tx.ID, BeneficiaryTenantUserID: f2.ID, Role: entity.RoleF2, CommissionAmount: decimal.NewFromInt(-12)},
-		}
-	}
-	commRepo := &testutil.MockCommissionRepository{
-		FindByTransactionIDFn: func(_ context.Context, txID uuid.UUID) ([]*entity.CommissionTransaction, error) {
-			switch txID {
-			case f.ownClawback.ID:
-				return slices(f.ownClawback, f.f2a), nil
-			case f.branchClawback.ID:
-				return slices(f.branchClawback, f.f2b), nil
-			}
-			return nil, nil
-		},
-	}
-
-	tuRepo := testutil.NewMockTenantUserRepository(f.f0, f.f1, f.f2a, f.f2b, f.f1x)
-	f.svc = NewTradeQueryService(f.txRepo, commRepo, tuRepo, &testutil.MockWalletRepository{})
+	f.svc = NewTradeQueryService(txRepo, &testutil.MockCommissionRepository{}, testutil.NewMockTenantUserRepository(f.f0, f.f1, f.f2a, f.f2b, f.f1x), &testutil.MockWalletRepository{})
 	return f
 }
 
-func clawbackActions(t *testing.T, actions []string, tickets ...string) {
-	t.Helper()
-	if len(actions) != len(tickets) {
-		t.Fatalf("clawback actions %v, want %v", actions, tickets)
+func TestGetOverviewAnalytics_ScopesVolumePerRole(t *testing.T) {
+	f := newOverviewFixture(t)
+	for name, tc := range map[string]struct {
+		viewer *entity.TenantUser
+		want   []uuid.UUID // nil reads the whole tenant
+		f2s    int
+	}{
+		"F0": {f.f0, nil, 2},
+		"F1": {f.f1, []uuid.UUID{f.f1.ID, f.f2a.ID, f.f2b.ID}, 2},
+		"F2": {f.f2a, []uuid.UUID{f.f2a.ID}, 0},
+	} {
+		f.tenantVolumeCalls, f.volumeUserIDs = 0, nil
+		out, err := f.svc.GetOverviewAnalytics(context.Background(), f.tenantID, tc.viewer.ID)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if !slices.Equal(f.volumeUserIDs, tc.want) || (f.tenantVolumeCalls > 0) != (tc.want == nil) || out.Metrics.F2MembersCount != tc.f2s {
+			t.Errorf("%s: volume of %v, %d tenant-wide reads, %d F2s", name, f.volumeUserIDs, f.tenantVolumeCalls, out.Metrics.F2MembersCount)
+		}
 	}
-	for i := range tickets {
-		if actions[i] != tickets[i] {
-			t.Fatalf("clawback actions %v, want %v", actions, tickets)
-		}
-	}
-}
-
-func TestGetOverviewAnalytics_ScopesPerRole(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("F2 sees only own trades and own clawback share", func(t *testing.T) {
-		f := newOverviewFixture(t)
-		out, err := f.svc.GetOverviewAnalytics(ctx, f.tenantID, f.f2a.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if f.tenantListCalls != 0 || f.tenantVolumeCalls != 0 {
-			t.Fatal("F2 overview must not read tenant-wide data")
-		}
-		if len(f.listUserIDs) != 1 || f.listUserIDs[0] != f.f2a.ID {
-			t.Fatalf("listed trades of %v, want only the F2", f.listUserIDs)
-		}
-		if len(f.volumeUserIDs) != 1 || f.volumeUserIDs[0] != f.f2a.ID {
-			t.Fatalf("volume of %v, want only the F2", f.volumeUserIDs)
-		}
-		var tickets []string
-		for _, a := range out.Actions {
-			if a.Kind == "clawback" {
-				tickets = append(tickets, a.Ticket)
-				if a.Amount == nil || !a.Amount.Equal(decimal.NewFromInt(-12)) {
-					t.Fatalf("F2 clawback amount %v, want its own slice -12", a.Amount)
-				}
-			}
-		}
-		clawbackActions(t, tickets, "CB-OWN")
-	})
-
-	t.Run("F1 sees self plus own F2s and the branch share", func(t *testing.T) {
-		f := newOverviewFixture(t)
-		out, err := f.svc.GetOverviewAnalytics(ctx, f.tenantID, f.f1.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if f.tenantListCalls != 0 || f.tenantVolumeCalls != 0 {
-			t.Fatal("F1 overview must not read tenant-wide data")
-		}
-		want := map[uuid.UUID]bool{f.f1.ID: true, f.f2a.ID: true, f.f2b.ID: true}
-		for name, ids := range map[string][]uuid.UUID{"list": f.listUserIDs, "volume": f.volumeUserIDs} {
-			if len(ids) != len(want) {
-				t.Fatalf("%s scope %v, want F1 + its F2s", name, ids)
-			}
-			for _, id := range ids {
-				if !want[id] {
-					t.Fatalf("%s scope has foreign user %s", name, id)
-				}
-			}
-		}
-		if out.Metrics.F2MembersCount != 2 {
-			t.Fatalf("F2 count %d, want 2", out.Metrics.F2MembersCount)
-		}
-		for _, a := range out.Actions {
-			if a.Kind == "clawback" {
-				if a.Ticket == "CB-FOREIGN" {
-					t.Fatal("F1 must not see another branch's clawback")
-				}
-				if a.Amount == nil || !a.Amount.Equal(decimal.NewFromInt(-30)) {
-					t.Fatalf("F1 clawback amount %v, want branch share -30", a.Amount)
-				}
-			}
-		}
-	})
-
-	t.Run("F0 sees the whole tenant", func(t *testing.T) {
-		f := newOverviewFixture(t)
-		out, err := f.svc.GetOverviewAnalytics(ctx, f.tenantID, f.f0.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if f.tenantListCalls != 1 || f.tenantVolumeCalls != 2 || f.volumeUserIDs != nil {
-			t.Fatal("F0 overview must use tenant-wide data")
-		}
-		for _, a := range out.Actions {
-			if a.Kind == "clawback" && (a.Ticket != "CB-FOREIGN" || !a.Amount.Equal(decimal.NewFromInt(-1000))) {
-				t.Fatalf("F0 clawback action %+v, want gross CB-FOREIGN", a)
-			}
-		}
-	})
 }
 
 func TestTradeQueries_RejectViewerFromAnotherTenant(t *testing.T) {
@@ -238,7 +98,10 @@ func TestTradeQueries_RejectViewerFromAnotherTenant(t *testing.T) {
 	if _, _, err := f.svc.ListTrades(ctx, otherTenant, f.f0.ID, dto.TradeListQuery{Limit: 10}); !errors.Is(err, ErrTradeAccessDenied) {
 		t.Fatalf("list trades: got %v, want ErrTradeAccessDenied", err)
 	}
-	if f.tenantListCalls != 0 {
+	if _, err := f.svc.GetEarningsSummary(ctx, otherTenant, f.f0.ID, 30); !errors.Is(err, ErrTradeAccessDenied) {
+		t.Fatalf("earnings: got %v, want ErrTradeAccessDenied", err)
+	}
+	if f.listCalls != 0 {
 		t.Fatal("no trade data may be read for a foreign-tenant viewer")
 	}
 	if _, err := f.svc.GetOverviewAnalytics(ctx, f.tenantID, uuid.New()); !errors.Is(err, ErrViewerNotFound) {
@@ -289,9 +152,9 @@ func TestTrades_NeverRevealUplineIncome(t *testing.T) {
 		}
 		return out
 	}
-	slices := map[uuid.UUID][]*entity.CommissionTransaction{paid.ID: split(paid, 300, 420, 280), recalled.ID: split(recalled, -150, -210, -140)}
+	shares := map[uuid.UUID][]*entity.CommissionTransaction{paid.ID: split(paid, 300, 420, 280), recalled.ID: split(recalled, -150, -210, -140)}
 	txRepo := &testutil.MockTransactionRepository{
-		ListTradesFilteredFn: func(context.Context, uuid.UUID, []uuid.UUID, bool, repository.TransactionListFilter, int, int) (rows []*repository.TransactionWithAccount, n int64, err error) {
+		ListTradesFilteredFn: func(context.Context, uuid.UUID, repository.TradeScope, repository.TransactionListFilter, int, int) (rows []*repository.TransactionWithAccount, n int64, err error) {
 			for _, tx := range []*entity.Transaction{paid, recalled, pending, failed} {
 				rows = append(rows, &repository.TransactionWithAccount{Transaction: tx})
 			}
@@ -299,7 +162,7 @@ func TestTrades_NeverRevealUplineIncome(t *testing.T) {
 		},
 		FindByExternalIDFn: func(context.Context, uuid.UUID, string) (*entity.Transaction, error) { return paid, nil },
 	}
-	commRepo := &testutil.MockCommissionRepository{FindByTransactionIDFn: func(_ context.Context, id uuid.UUID) ([]*entity.CommissionTransaction, error) { return slices[id], nil }}
+	commRepo := &testutil.MockCommissionRepository{FindByTransactionIDFn: func(_ context.Context, id uuid.UUID) ([]*entity.CommissionTransaction, error) { return shares[id], nil }}
 	members := testutil.NewMockTenantUserRepository(f0, f1, f2)
 	svc := NewTradeQueryService(txRepo, commRepo, members, testutil.NewMockWalletRepository())
 	ctx := context.Background()
@@ -361,6 +224,9 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 		}
 		return decimal.Zero, nil
 	}
+	noFlows := func(context.Context, uuid.UUID, uuid.UUID, *time.Time, bool) ([]entity.PaidFlow, error) {
+		return nil, down
+	}
 	older := func(from time.Time) bool { return time.Since(from) > 40*24*time.Hour }
 	type repos struct {
 		tx     *testutil.MockTransactionRepository
@@ -375,12 +241,9 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 		"wallet": {"F2", func(r repos) {
 			r.wallet.FindByTenantUserFn = func(context.Context, uuid.UUID, uuid.UUID, string) (*entity.WalletAccount, error) { return nil, down }
 		}},
-		"latest clawback": {"F0", func(r repos) {
-			r.tx.GetLatestClawbackFn = func(context.Context, uuid.UUID) (*entity.Transaction, error) { return nil, down }
-		}},
-		"latest branch clawback": {"F1", func(r repos) {
-			r.tx.GetLatestClawbackByUsersFn = func(context.Context, uuid.UUID, uuid.UUID, []uuid.UUID) (*entity.Transaction, error) {
-				return nil, down
+		"latest clawback": {"F2", func(r repos) {
+			r.comm.FindLatestRecallFn = func(context.Context, uuid.UUID, uuid.UUID) (string, decimal.Decimal, error) {
+				return "", decimal.Zero, down
 			}
 		}},
 		"accumulated commission": {"F2", func(r repos) {
@@ -411,17 +274,19 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 				return nil, down
 			}
 		}},
-		"top agents": {"F0", func(r repos) {
-			r.comm.GetTopAgentsFn = func(context.Context, uuid.UUID, uuid.UUID) ([]dto.TopAgentDTO, error) { return nil, down }
+		"agents": {"F0", func(r repos) {
+			r.comm.ListAgentsFn = func(context.Context, uuid.UUID, uuid.UUID) ([]dto.TopAgentDTO, error) { return nil, down }
 		}},
-		"top traders": {"F1", func(r repos) {
-			r.comm.GetTopTradersFn = func(context.Context, uuid.UUID, uuid.UUID) ([]dto.TopTraderDTO, error) { return nil, down }
+		"traders": {"F1", func(r repos) {
+			r.comm.ListTradersFn = func(context.Context, uuid.UUID, uuid.UUID, []uuid.UUID) ([]dto.TopTraderDTO, error) { return nil, down }
 		}},
-		"F0 split": {"F0", func(r repos) {
-			r.comm.GetCommissionSplitF0Fn = func(context.Context, uuid.UUID, uuid.UUID) (*dto.CommissionSplitDTO, error) { return nil, down }
+		"F0 split": {"F0", func(r repos) { r.comm.ListPaidFlowsFn = noFlows }},
+		"F1 split": {"F1", func(r repos) { r.comm.ListPaidFlowsFn = noFlows }},
+		"sample trade": {"F0", func(r repos) {
+			r.comm.GetSampleTicketFn = func(context.Context, uuid.UUID, *uuid.UUID) (string, error) { return "", down }
 		}},
-		"F1 split": {"F1", func(r repos) {
-			r.comm.GetCommissionSplitF1Fn = func(context.Context, uuid.UUID, uuid.UUID) (*dto.CommissionSplitDTO, error) { return nil, down }
+		"R2": {"F1", func(r repos) {
+			r.comm.GetCurrentR2Fn = func(context.Context, uuid.UUID, uuid.UUID) (*decimal.Decimal, error) { return nil, down }
 		}},
 		"network report": {"F0", func(r repos) {
 			r.tx.GetNetworkReportFn = func(context.Context, uuid.UUID, time.Time, time.Time) (*dto.NetworkReportDTO, error) {
@@ -527,26 +392,5 @@ func TestCommissionSummary_ComparesEveryDayAcrossAShortMonth(t *testing.T) {
 	}
 	if out.ChangePct == nil || !out.ChangePct.Equal(decimal.NewFromInt(100)) {
 		t.Fatalf("change %v, want 100", out.ChangePct)
-	}
-}
-
-func TestLinkedInMonth_UsesVietnamTime(t *testing.T) {
-	at := func(s string) time.Time {
-		v, err := time.Parse(time.RFC3339, s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
-	var members []*entity.TenantUser
-	for _, s := range []string{"2026-11-30T16:59:59Z", "2026-11-30T17:00:00Z", "2026-12-31T16:59:59Z", "2026-12-31T17:00:00Z", "2025-12-10T00:00:00Z"} {
-		linked := at(s)
-		members = append(members, &entity.TenantUser{LinkedAt: &linked})
-	}
-	members = append(members, &entity.TenantUser{})
-	for now, want := range map[string]int{"2026-12-15T00:00:00Z": 2, "2026-11-30T17:00:00Z": 2, "2026-11-30T16:00:00Z": 1, "2026-10-01T00:00:00Z": 0} {
-		if got := linkedInMonth(members, at(now)); got != want {
-			t.Errorf("at %s: %d, want %d", now, got, want)
-		}
 	}
 }

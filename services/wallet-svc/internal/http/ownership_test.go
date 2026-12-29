@@ -34,7 +34,6 @@ func bodyRoutes() []bodyRoute {
 		{"RegisterPayoutWallet", "tenant_user_id", `,"wallet_address":"0x1111111111111111111111111111111111111111"`, func(h Handlers, c echo.Context) error { return h.WalletHandler.RegisterPayoutWallet(c) }},
 		{"VerifyPayoutWalletOtp", "tenant_user_id", `,"user_wallet_id":"` + uuid.NewString() + `","otp_code":"123456"`, func(h Handlers, c echo.Context) error { return h.WalletHandler.VerifyPayoutWalletOtp(c) }},
 		{"RequestWithdrawal", "tenant_user_id", `,"user_wallet_id":"` + uuid.NewString() + `","amount":"20","idempotency_key":"k1"`, func(h Handlers, c echo.Context) error { return h.WithdrawalHandler.RequestWithdrawal(c) }},
-		{"LinkReferral", "tenant_user_id", `,"referral_code":"REF1"`, func(h Handlers, c echo.Context) error { return h.TreeHandler.LinkReferral(c) }},
 	}
 }
 
@@ -66,12 +65,6 @@ func spyHandlers(acted *uuid.UUID) Handlers {
 			requestWithdrawalFn: func(_ context.Context, cmd service.RequestWithdrawalCommand) (*entity.Withdrawal, error) {
 				*acted = cmd.TenantUserID
 				return &entity.Withdrawal{}, nil
-			},
-		}),
-		TreeHandler: NewTreeHandler(log, &mockTreeService{
-			linkReferralFn: func(_ context.Context, _ uuid.UUID, tu uuid.UUID, _ string) (*entity.TenantUser, error) {
-				*acted = tu
-				return &entity.TenantUser{}, nil
 			},
 		}),
 	}
@@ -140,7 +133,6 @@ func TestRoutes_BodyOwnershipRejectsCaseVariantKeys(t *testing.T) {
 		"RegisterPayoutWallet":  "/api/v1/wallet/payout-wallets",
 		"VerifyPayoutWalletOtp": "/api/v1/wallet/payout-wallets/verify-otp",
 		"RequestWithdrawal":     "/api/v1/wallet/withdrawals/request",
-		"LinkReferral":          "/api/v1/wallet/tree/link",
 	}
 	upper := map[string]string{"tenant_user_id": "TENANT_USER_ID", "f0_tenant_user_id": "F0_TENANT_USER_ID", "f1_tenant_user_id": "F1_Tenant_User_Id"}
 

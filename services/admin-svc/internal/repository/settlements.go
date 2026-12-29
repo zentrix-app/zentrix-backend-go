@@ -28,6 +28,15 @@ type Settlement struct {
 	Status     string    `json:"status"`
 	// ExpectedUSD is the live sum of the settlement's transactions, so a clawback before payment lowers it.
 	ExpectedUSD decimal.Decimal `json:"expected_usd"`
+	// Shares says who gets ExpectedUSD; the parts add up to it.
+	Shares RoleShares `json:"shares"`
+	// ReleaseUSD moves from held to available when the settlement is released, or did so. It is
+	// ExpectedUSD - AlreadyAvailableUSD + RecalledReleasedUSD.
+	ReleaseUSD decimal.Decimal `json:"release_usd"`
+	// AlreadyAvailableUSD is commission from before the holding step, which members could withdraw from the start.
+	AlreadyAvailableUSD decimal.Decimal `json:"already_available_usd"`
+	// RecalledReleasedUSD was recalled from an earlier settlement's released money, so members already lost it.
+	RecalledReleasedUSD decimal.Decimal `json:"recalled_released_usd"`
 	// CarriedUSD is credit from earlier overpaid settlements that pays part of this one.
 	CarriedUSD     decimal.Decimal     `json:"carried_usd"`
 	PaidUSD        decimal.Decimal     `json:"paid_usd"`
@@ -53,17 +62,30 @@ func (r *Repository) ListSettlements(ctx context.Context, f Filter) ([]Settlemen
 	}
 	list, err := collect(ctx, r, `
 		WITH page AS (SELECT s.* FROM broker_settlements s `+w.sql()+` ORDER BY s.created_at DESC, s.id `+w.page(f)+`)
-		SELECT p.id, p.tenant_id, t.code, p.cutoff, p.status, x.expected, p.carried_usd, x.trades, x.clawbacks, p.note, p.created_at, p.released_at
+		SELECT p.id, p.tenant_id, t.code, p.cutoff, p.status, x.expected, p.carried_usd, x.trades, x.clawbacks, p.note, p.created_at, p.released_at,
+		       c.f0, c.f1, c.f2, c.recalled,
+		       c.held + (SELECT COALESCE(SUM(l.amount), 0) FROM wallet_ledgers l
+		                 WHERE l.reference_type = 'SETTLEMENT' AND l.reference_id = p.id AND l.type = 'COMMISSION_RELEASE')
 		FROM page p
 		JOIN tenants t ON t.id = p.tenant_id
 		CROSS JOIN LATERAL (
 		  SELECT COALESCE(SUM(rebate_usd), 0) AS expected, COUNT(*) FILTER (WHERE type = 'TRADE') AS trades,
 		         COUNT(*) FILTER (WHERE type = 'CLAWBACK') AS clawbacks
 		  FROM transactions WHERE settlement_id = p.id) x
+		CROSS JOIN LATERAL (
+		  SELECT `+roleShares+`, COALESCE(SUM(ct.commission_amount) FILTER (WHERE ct.held), 0) AS held,
+		         -- A recall of held money stays in its trade's settlement
+		         COALESCE(SUM(-ct.commission_amount) FILTER (WHERE o.id IS NOT NULL AND o.settlement_id IS DISTINCT FROM cx.settlement_id), 0) AS recalled
+		  FROM transactions cx
+		  JOIN commission_transactions ct ON ct.transaction_id = cx.id
+		  LEFT JOIN transactions o ON o.id = cx.original_transaction_id
+		  WHERE cx.settlement_id = p.id) c
 		ORDER BY p.created_at DESC, p.id`, w.args, func(row pgx.CollectableRow) (Settlement, error) {
 		s := Settlement{Payments: []SettlementPayment{}}
-		return s, row.Scan(&s.ID, &s.TenantID, &s.TenantCode, &s.Cutoff, &s.Status, &s.ExpectedUSD, &s.CarriedUSD, &s.TradeCount, &s.ClawbackCount,
-			&s.Note, &s.CreatedAt, &s.ReleasedAt)
+		err := row.Scan(&s.ID, &s.TenantID, &s.TenantCode, &s.Cutoff, &s.Status, &s.ExpectedUSD, &s.CarriedUSD, &s.TradeCount, &s.ClawbackCount,
+			&s.Note, &s.CreatedAt, &s.ReleasedAt, &s.Shares.F0USD, &s.Shares.F1USD, &s.Shares.F2USD, &s.RecalledReleasedUSD, &s.ReleaseUSD)
+		s.AlreadyAvailableUSD = s.ExpectedUSD.Sub(s.ReleaseUSD).Add(s.RecalledReleasedUSD)
+		return s, err
 	})
 	if err != nil || len(list) == 0 {
 		return list, total, err

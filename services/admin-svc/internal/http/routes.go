@@ -17,6 +17,7 @@ func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager, db d
 	g := e.Group("/api/v1/admin", middleware.RequireAdminToken(jwtManager), adminaccess.Middleware(db))
 	g.GET("/tenants", h.ListTenants)
 	g.GET("/tenants/:id", h.GetTenant)
+	g.GET("/tenants/:id/broker-tree", h.BrokerTree)
 	g.GET("/members", h.ListMembers)
 	g.GET("/trading-accounts/unowned", h.ListUnownedAccounts)
 	g.GET("/trades", h.ListTrades)

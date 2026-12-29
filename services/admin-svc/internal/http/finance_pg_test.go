@@ -129,6 +129,70 @@ func TestPG_ReceivablesFollowSettlementsAndClawbacks(t *testing.T) {
 	v.want(400, v.super, "GET", "/settlements?status=PAID", nil)
 }
 
+// Trades are split as wallet-svc does: each cut is truncated to 6 places and the role above keeps the rest.
+func TestPG_SettlementSaysWhoGetsTheMoney(t *testing.T) {
+	v := newEnv(t)
+	n := v.tenant()
+	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	dec := decimal.RequireFromString
+	add := func(settlement *uuid.UUID, original *uuid.UUID, usd, r1, r2 string, held bool) *uuid.UUID {
+		t.Helper()
+		id, p, kind := uuid.New(), dec(usd), "TRADE"
+		if original != nil {
+			kind = "CLAWBACK"
+		}
+		v.exec(`INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, original_transaction_id, symbol, lots, close_time,
+			rebate_amount, rebate_usd, status, settlement_id) VALUES ($1, $2, $3, $4, $5, $6, $7, 'EURUSD', 1, $8, $9, $9, 'PROCESSED', $10)`,
+			id, n.id, n.member, n.account, id.String(), kind, original, day.AddDate(0, 0, -1), usd, settlement)
+		branch := p.Mul(dec(r1)).Shift(-2).Truncate(6)
+		trader := branch.Mul(dec(r2)).Shift(-2).Truncate(6)
+		for role, amount := range map[string]decimal.Decimal{"F0": p.Sub(branch), "F1": branch.Sub(trader), "F2": trader} {
+			if !amount.IsZero() {
+				v.exec(`INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, base_amount, commission_amount, held)
+					VALUES ($1, $2, $3, $4, $5, $6, $7)`, n.id, id, n.member, role, usd, amount, held)
+			}
+		}
+		return &id
+	}
+	check := func(id *uuid.UUID, want map[string]string) {
+		t.Helper()
+		s := find(v.want(200, v.super, "GET", "/settlements?tenant_id="+n.id.String(), nil).data, "id", id.String())
+		shares, sum := s["shares"].(obj), decimal.Zero
+		for _, role := range []string{"f0_usd", "f1_usd", "f2_usd"} {
+			v.money(role, shares[role], want[role])
+			sum = sum.Add(dec(shares[role].(string)))
+		}
+		v.money("the three parts", s["expected_usd"], sum.String())
+		for _, key := range []string{"expected_usd", "release_usd", "already_available_usd", "recalled_released_usd"} {
+			v.money(key, s[key], want[key])
+		}
+	}
+
+	open := v.settlement(n, day, "OPEN")
+	split := add(open, nil, "100", "70", "40", true)
+	add(open, nil, "0.333333", "70", "40", true) // 0.1 + 0.14 + 0.093333
+	add(open, nil, "50", "0", "0", true)         // nobody above the trader but the F0
+	add(open, split, "-20", "70", "40", true)
+	check(open, map[string]string{"f0_usd": "74.1", "f1_usd": "33.74", "f2_usd": "22.493333", "expected_usd": "130.333333",
+		"release_usd": "130.333333", "already_available_usd": "0", "recalled_released_usd": "0"})
+
+	// The next settlement nets a recall of money the released one had paid out, and takes a trade from before the holding step
+	done := v.settlement(n, day.AddDate(0, 0, 1), "RELEASED", "100")
+	paid := add(done, nil, "100", "70", "40", false)
+	wallet := uuid.New()
+	v.exec(`INSERT INTO wallet_accounts (id, tenant_id, tenant_user_id, available_balance) VALUES ($1, $2, $3, 100)`, wallet, n.id, n.member)
+	v.exec(`INSERT INTO wallet_ledgers (tenant_id, wallet_account_id, type, amount, available_before, available_after, pending_before, pending_after, held_before, held_after, reference_type, reference_id)
+		VALUES ($1, $2, 'COMMISSION_RELEASE', 100, 0, 100, 0, 0, 100, 0, 'SETTLEMENT', $3)`, n.id, wallet, done)
+	next := v.settlement(n, day.AddDate(0, 0, 2), "OPEN")
+	add(next, paid, "-20", "70", "40", false)
+	add(next, nil, "100", "70", "40", true)
+	add(next, nil, "10", "70", "40", false)
+	check(done, map[string]string{"f0_usd": "30", "f1_usd": "42", "f2_usd": "28", "expected_usd": "100",
+		"release_usd": "100", "already_available_usd": "0", "recalled_released_usd": "0"})
+	check(next, map[string]string{"f0_usd": "27", "f1_usd": "37.8", "f2_usd": "25.2", "expected_usd": "90",
+		"release_usd": "100", "already_available_usd": "10", "recalled_released_usd": "20"})
+}
+
 func TestPG_CarriedCreditPaysLaterSettlements(t *testing.T) {
 	v := newEnv(t)
 	n := v.tenant()
@@ -349,7 +413,7 @@ func TestPG_TenantAccountSeesOnlyItsBroker(t *testing.T) {
 	const base = "/api/v1/admin"
 	lists := []string{"/tenants", "/members", "/trading-accounts/unowned", "/trades", "/withdrawals", "/statements", "/analytics", "/agents", "/subscriptions",
 		"/usage", "/invoices", "/settlements", "/receivables", "/reconciliation", "/ingest-failures", "/notices"}
-	allowed := map[string]bool{"/tenants/:id": true, "/invoices/:id": true, "/withdrawals/summary": true, "/activity": true, "/plans": true}
+	allowed := map[string]bool{"/tenants/:id": true, "/tenants/:id/broker-tree": true, "/invoices/:id": true, "/withdrawals/summary": true, "/activity": true, "/plans": true}
 	hidden := []string{other.id.String(), other.code, other.member.String(), v.someAdmin().String(), "internal note", "payload"}
 	for _, path := range lists {
 		allowed[path] = true

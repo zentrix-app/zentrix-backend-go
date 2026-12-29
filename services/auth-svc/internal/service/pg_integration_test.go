@@ -69,7 +69,7 @@ func TestPG_ConcurrentFirstLoginCreatesOneAccount(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			user, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: tenantID}, identity, true)
+			user, _, err := svc.resolveSSOUser(context.Background(), &entity.Tenant{ID: tenantID}, identity, loginRetries)
 			errs[i] = err
 			if err == nil {
 				ids[i] = user.ID
@@ -98,7 +98,7 @@ func TestPG_CreateMembershipRollsBackNewUser(t *testing.T) {
 	svc, pool, tenantID := pgService(t)
 	ctx := context.Background()
 	sub := "sub-" + uuid.NewString()
-	if _, _, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: sub, Email: uniqueEmail(), EmailVerified: true}, true); err != nil {
+	if _, _, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: sub, Email: uniqueEmail(), EmailVerified: true}, loginRetries); err != nil {
 		t.Fatal(err)
 	}
 
@@ -120,10 +120,10 @@ func TestPG_SecondSubForSameUserConflicts(t *testing.T) {
 	svc, pool, tenantID := pgService(t)
 	ctx := context.Background()
 	email := uniqueEmail()
-	if _, _, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: "sub-a-" + email, Email: email, EmailVerified: true}, true); err != nil {
+	if _, _, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: "sub-a-" + email, Email: email, EmailVerified: true}, loginRetries); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: "sub-b-" + email, Email: email, EmailVerified: true}, true)
+	_, _, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: "sub-b-" + email, Email: email, EmailVerified: true}, loginRetries)
 	if !errors.Is(err, ErrSSOConflict) {
 		t.Fatalf("want ErrSSOConflict, got %v", err)
 	}
@@ -135,7 +135,7 @@ func TestPG_SecondSubForSameUserConflicts(t *testing.T) {
 func TestPG_Lookups(t *testing.T) {
 	svc, _, tenantID := pgService(t)
 	ctx := context.Background()
-	user, membership, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: "sub-" + uuid.NewString(), Email: uniqueEmail(), EmailVerified: true}, true)
+	user, membership, err := svc.resolveSSOUser(ctx, &entity.Tenant{ID: tenantID}, &sso.Identity{Subject: "sub-" + uuid.NewString(), Email: uniqueEmail(), EmailVerified: true}, loginRetries)
 	if err != nil {
 		t.Fatal(err)
 	}

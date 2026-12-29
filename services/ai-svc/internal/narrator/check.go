@@ -16,9 +16,9 @@ import (
 const (
 	currencyWords = `usdt?|dollars?|bucks?|eur|euros?|gbp|pounds?|vnd|vnđ|yen|cents?|đô`
 	numberWords   = `one|two|three|four|five|six|seven|eight|nine|ten|half|một|hai|ba|bốn|tư|năm|lăm|sáu|bảy|bẩy|tám|chín|mười|rưỡi|nửa`
-	countWords    = `days?|weeks?|months?|hours?|branch|branches|trades?|traders?|clients?|customers?|members?|agents?|symbols?|pairs?|accounts?|orders?|withdrawals?|clawbacks?|signals?|alerts?|steps?|actions?|` +
+	countWords    = `days?|weeks?|months?|hours?|branch|branches|trades?|traders?|clients?|customers?|members?|agents?|symbols?|pairs?|accounts?|orders?|withdrawals?|signals?|alerts?|steps?|actions?|` +
 		`ngày|tuần|tháng|giờ|nhánh|lệnh|giao dịch|khách|thành viên|đại lý|cặp|mã|tài khoản|tuyến|lần|kỳ|bước|việc|mục|cảnh báo|tín hiệu`
-	adjectives = `active|idle|direct|downline|affected|recent|different|main|top|largest|cooling|churn|unlinked|commission|trading|x`
+	adjectives = `active|idle|direct|affected|recent|different|main|top|largest|cooling|churn|unlinked|commission|trading|x`
 	wordEnd    = `(?:$|[^\p{L}])`
 	wordStart  = `(?:^|[^\p{L}])`
 )
@@ -32,7 +32,9 @@ var (
 	ambiguousSpace = regexp.MustCompile(`\d[ \x{00a0}\x{202f}]\d{3}(?:\D|$)`)
 	linkPattern    = regexp.MustCompile(`(?i)https?:|www\.|\]\(`)
 	labelPattern   = regexp.MustCompile(`(?i)Branch-\d+`)
-	termPattern    = regexp.MustCompile(`(?i)\b(?:[rf][0-2]|mt[45])\b`)
+	// The screens avoid these words, so an answer that uses one is replaced by the rule-based draft.
+	jargonPattern = regexp.MustCompile(`(?i)` + wordStart + `(?:clawbacks?|clawed|downlines?|volumes?|deals?|r[12]|rò rỉ|thất thoát|tuyến dưới)(?:$|[^\p{L}\p{N}])`)
+	termPattern   = regexp.MustCompile(`(?i)\b(?:f[0-2]|mt[45])\b`)
 
 	// These read the text right before a number; "7-30" has no sign.
 	minusBefore    = regexp.MustCompile(`(?:^|[^\p{L}\p{N}])[-−–]\s?[$€£¥₫]?$`)
@@ -116,7 +118,7 @@ func readFacts(facts any) (*known, error) {
 // canonical drops trailing zeros, so 12.50 equals 12.5.
 func canonical(d decimal.Decimal) string { return decimal.RequireFromString(d.String()).String() }
 
-// check rejects empty or oversized text, links, placeholders, unknown labels, and any number the facts do not contain.
+// check rejects empty or oversized text, links, placeholders, jargon, unknown labels, and any number the facts do not contain.
 func check(texts []string, facts any) error {
 	k, err := readFacts(facts)
 	if err != nil {
@@ -129,7 +131,11 @@ func check(texts []string, facts any) error {
 		if linkPattern.MatchString(text) || strings.Contains(text, "[") {
 			return fmt.Errorf("%w: contains a link or a placeholder", ErrUnusable)
 		}
-		if !k.accepts(norm.NFC.String(text)) {
+		text = norm.NFC.String(text)
+		if jargonPattern.MatchString(text) {
+			return fmt.Errorf("%w: uses a word the screens avoid", ErrUnusable)
+		}
+		if !k.accepts(text) {
 			return fmt.Errorf("%w: contains a number or label the backend did not compute", ErrUnusable)
 		}
 	}
@@ -142,7 +148,7 @@ func (k *known) accepts(text string) bool {
 			return false
 		}
 	}
-	// Labels, symbols such as US30 and terms such as R1 carry digits that are not amounts.
+	// Labels, symbols such as US30 and terms such as F1 carry digits that are not amounts.
 	text = labelPattern.ReplaceAllString(text, "x")
 	for _, symbol := range k.symbols {
 		// Twice, because neighbours share the separator between them.

@@ -49,7 +49,7 @@ func (m *pgMember) balance() string {
 func (p *pgEnv) tradeWorker() *worker.TradeIngestionWorker {
 	affiliate := service.NewAffiliateService(repository.NewTransactionManager(p.db), repository.NewTenantUserRepository(p.db),
 		repository.NewAgreementRepository(p.db), repository.NewTransactionRepository(p.db), repository.NewCommissionRepository(p.db),
-		repository.NewWalletRepository(p.db), repository.NewTradingAccountRepository(p.db))
+		repository.NewWalletRepository(p.db), repository.NewTradingAccountRepository(p.db), p.tree())
 	return worker.NewTradeIngestionWorker(nil, affiliate,
 		service.NewIngestFailureService(repository.NewTransactionManager(p.db), repository.NewIngestFailureRepository(p.db), affiliate, nil), nil)
 }
@@ -172,38 +172,12 @@ func TestPG_OnlyBrokerCurrencies(t *testing.T) {
 	equal(t, "0", f0.held())
 }
 
-func TestPG_ParallelLinksKeepTheFirstUpline(t *testing.T) {
-	p := newPgEnv(t)
-	f0, f1, _ := p.branch()
-	other := f0.child("F1", time.Now().Add(-time.Hour))
-	p.exec(`UPDATE tenant_users SET referral_code = 'FIRST' WHERE id = $1`, f1.id)
-	p.exec(`UPDATE tenant_users SET referral_code = 'OTHER' WHERE id = $1`, other.id)
-	for range 10 {
-		m := f0.unlinked()
-		link := func(code string) func() int {
-			return func() int { status, _ := m.link(code); return status }
-		}
-		codes := parallel(link("FIRST"), link("OTHER"), link("FIRST"), link("OTHER"))
-		equal(t, 1, tally(codes, http.StatusOK), codes)
-		equal(t, 3, tally(codes, http.StatusBadRequest), codes)
-	}
-
-	// Nobody can pull a member of another tenant into a tree, and an operator links no one at all.
-	victim := p.member("1")
-	victim.role("F2")
-	for admin, want := range map[uuid.UUID]int{p.super: http.StatusNotFound, p.admin("OPERATOR", f0.tenant): http.StatusForbidden} {
-		code, body := p.call(admin, http.MethodPost, "/tree/link", fmt.Sprintf(`{"tenant_id":%q,"tenant_user_id":%q,"referral_code":"FIRST"}`, f0.tenant, victim.id))
-		equal(t, want, code, body)
-	}
-	equal(t, 1, p.count(`SELECT COUNT(*) FROM tenant_users WHERE id = $1 AND parent_tenant_user_id IS NULL`, victim.id))
-}
-
 func (m *pgMember) role(role string) {
 	m.p.t.Helper()
 	m.p.exec(`UPDATE tenant_users SET role = $2 WHERE id = $1`, m.id, role)
 }
 
-// unlinked adds a member who signed in but entered no referral code.
+// unlinked adds a member who signed in but was never placed by the broker.
 func (m *pgMember) unlinked() *pgMember {
 	m.p.t.Helper()
 	c := &pgMember{p: m.p, tenant: m.tenant, id: uuid.New()}
@@ -212,28 +186,18 @@ func (m *pgMember) unlinked() *pgMember {
 	return c
 }
 
-func (m *pgMember) link(code string) (int, string) {
-	return m.p.do(m.token(), http.MethodPost, "/tree/link", fmt.Sprintf(`{"tenant_id":%q,"tenant_user_id":%q,"referral_code":%q}`, m.tenant, m.id, code))
-}
-
 func TestPG_MembersNeverSeeTheirUpline(t *testing.T) {
 	p := newPgEnv(t)
 	f0, f1, f2 := p.branch()
-	p.exec(`UPDATE tenant_users SET referral_code = 'JOIN' WHERE id = $1`, f1.id)
-	joined := f0.unlinked()
-	code, linked := joined.link("JOIN")
-	equal(t, http.StatusOK, code, linked)
 	_, me := p.do(f2.token(), http.MethodGet, "/tree/me", "")
 	_, tree := p.do(f1.token(), http.MethodGet, "/tree/"+f1.path(), "")
-	for name, body := range map[string]string{"link": linked, "me": me, "tree": tree} {
+	for name, body := range map[string]string{"me": me, "tree": tree} {
 		if strings.Contains(body, "tree_path") || strings.Contains(body, f0.id.String()) {
 			t.Fatal(name, "shows the upline:", body)
 		}
 	}
-	for name, body := range map[string]string{"link": linked, "me": me} {
-		if strings.Contains(body, f1.id.String()) {
-			t.Fatal(name, "shows the upline:", body)
-		}
+	if strings.Contains(me, f1.id.String()) {
+		t.Fatal("me shows the upline:", me)
 	}
 	contains(t, tree, `"parent_tenant_user_id":"`+f1.id.String())
 	contains(t, tree, f2.id.String())
@@ -306,7 +270,6 @@ func TestPG_ErrorsNeverShowTheDatabase(t *testing.T) {
 		"rebate":          func() (int, string) { return f2.ingest("big", "1"+strings.Repeat("0", 30), "USD") },
 		"clawback id":     func() (int, string) { return f0.clawback(long, "t", "1", "USD") },
 		"unknown trade":   func() (int, string) { return f0.clawback("cb", "nope", "1", "USD") },
-		"referral code":   func() (int, string) { return f2.link(long) },
 		"nul byte": func() (int, string) {
 			return p.do(f0.unlinked().token(), http.MethodGet, "/trades/%00", "")
 		},

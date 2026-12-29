@@ -22,8 +22,8 @@ func f0Input() Input {
 		Now:   time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC),
 		Flows: []repository.SymbolFlow{{Symbol: "XAUUSD", Gross: d("100"), Clawback: d("20"), Clawbacks: 2, Recent7d: d("10"), Prior7d: d("40")}},
 		Branches: []repository.Branch{
-			{ID: uuid.New(), Name: "Lan Anh", R1: ptr("50"), Lots: d("60"), Commission: d("90"), ViewerRecent7d: d("10"), ViewerPrior7d: d("40")},
-			{ID: uuid.New(), Name: "Lan", R1: ptr("70"), Lots: d("1"), Commission: d("10"), ViewerRecent7d: d("5")},
+			{ID: uuid.New(), Name: "Lan Anh", R1: ptr("50"), Lots: d("60"), Commission: d("90"), ViewerCommission: d("72"), ViewerRecent7d: d("10"), ViewerPrior7d: d("40")},
+			{ID: uuid.New(), Name: "Lan", R1: ptr("70"), Lots: d("1"), Commission: d("10"), ViewerCommission: d("8"), ViewerRecent7d: d("5")},
 			{ID: uuid.New(), Name: "Quiet"},
 		},
 	}
@@ -47,6 +47,32 @@ func TestBuildScoresAndFlags(t *testing.T) {
 	}
 	if len(b.Playbook) != maxPlaybook || b.Playbook[0].Severity != severityCritical {
 		t.Errorf("playbook = %+v", b.Playbook)
+	}
+}
+
+// A at R1 = 95 and B at 40, 100 USD each: the downline of A gets more, but the F0 lives on B.
+func TestConcentrationIsTheViewersOwnIncome(t *testing.T) {
+	in := f0Input()
+	in.Flows = []repository.SymbolFlow{{Symbol: "XAUUSD", Gross: d("65")}}
+	in.Branches = []repository.Branch{
+		{ID: uuid.New(), Name: "A", Lots: d("1"), Commission: d("95"), ViewerCommission: d("5")},
+		{ID: uuid.New(), Name: "B", Lots: d("1"), Commission: d("40"), ViewerCommission: d("60")},
+	}
+	concentration := func() *PlaybookItem {
+		for _, p := range Build(in).Briefing.Playbook {
+			if p.ID == "branch-concentration" {
+				return &p
+			}
+		}
+		return nil
+	}
+	if p := concentration(); p == nil || p.BranchName != "B" || p.MetricValue != "92.3%" {
+		t.Errorf("concentration = %+v", p)
+	}
+	// Income from outside every branch counts too: 60 of 125
+	in.Flows[0].Gross = d("125")
+	if p := concentration(); p != nil {
+		t.Errorf("48%% of the income is called a concentration: %+v", p)
 	}
 }
 
@@ -266,5 +292,89 @@ func TestRestoreNamesABranchForF0(t *testing.T) {
 	in.Viewer = &repository.Viewer{Role: repository.RoleF1}
 	if got := NewMask(in.Branches, nil).ForViewer(in).Restore("Branch-1 leads"); got != "Lan Anh leads" {
 		t.Errorf("restored = %q", got)
+	}
+}
+
+var jargon = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:clawbacks?|clawed|downlines?|volumes?|deals?|r[12]|rò rỉ|thất thoát|tuyến dưới)(?:$|[^\p{L}\p{N}])`)
+
+func TestTextsUsePlainWordsAndSayAFigureOnce(t *testing.T) {
+	amount := regexp.MustCompile(`[\d,]+\.\d\d USD`)
+	for _, role := range []string{repository.RoleF0, repository.RoleF1, repository.RoleF2} {
+		for _, english := range []bool{true, false} {
+			for _, available := range []string{"-5", "50"} {
+				in := f0Input()
+				in.English, in.Viewer.Role, in.Viewer.R2 = english, role, ptr("40")
+				in.Volumes = []repository.SymbolVolume{{Symbol: "XAUUSD", Lots: d("61"), Trades: 45}}
+				in.Balance = repository.Balance{Available: d(available), Pending: d("60"), Held: d("7")}
+				in.Products = []repository.ProductFlow{
+					flow(&in.Branches[0].ID, "XAUUSD", 20, "50", "500", 40, "100", "1000"), flow(&in.Branches[1].ID, "EURUSD", 25, "50", "900", 40, "50", "500")}
+				in.Products[1].Clawback = d("200")
+				in.Unlinked = 2
+				first := in.Now.AddDate(0, 0, -60)
+				in.FirstCommission = &first
+				if role == repository.RoleF2 {
+					in.Branches, in.Products, in.Unlinked = nil, nil, 0
+				}
+				r := Build(in)
+				b := r.Briefing
+				texts := []string{b.Headline}
+				if amount.MatchString(b.Headline) || strings.Count(b.Headline, ".") > 2 {
+					t.Errorf("%s: headline = %q", role, b.Headline)
+				}
+				for _, p := range b.Playbook {
+					texts = append(texts, p.Title, p.Summary, p.MetricValue)
+					for _, figure := range amount.FindAllString(p.Title, -1) {
+						if strings.Contains(p.Summary, figure) {
+							t.Errorf("%s: %q repeats %q", role, p.Summary, p.Title)
+						}
+					}
+				}
+				if b.Products != nil {
+					for _, i := range b.Products.Insights {
+						texts = append(texts, i.Title, i.Summary, i.Recommendation)
+					}
+				}
+				replies := []ChatReply{}
+				for _, q := range []string{"clawback", "R2", "top", "risk", "withdraw", "product", "hello"} {
+					replies = append(replies, r.Reply(q, nil, in.Now))
+				}
+				for i := range r.AllBranches {
+					replies = append(replies, r.Reply("", &r.AllBranches[i], in.Now))
+				}
+				for _, reply := range replies {
+					raw, _ := json.Marshal(reply)
+					texts = append(texts, reply.Content, strings.ReplaceAll(string(raw), reply.ID, ""))
+				}
+				for _, p := range b.SuggestedPrompts {
+					texts = append(texts, p.Label, p.Prompt)
+				}
+				for _, text := range texts {
+					if jargon.MatchString(text) || strings.Contains(text, "%!") {
+						t.Errorf("%s: %q", role, text)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Every suggested question must reach its own answer, and the model as it is written.
+func TestSuggestedQuestionsAreUnderstood(t *testing.T) {
+	want := map[string]intent{"clawback-audit": intentClawback, "product-analysis": intentProduct, "top-branches": intentTop,
+		"risk-anomalies": intentRisk, "liquidity-check": intentLiquidity, "personal-summary": intentSummary}
+	for _, english := range []bool{true, false} {
+		for _, p := range append(suggestedPrompts(repository.RoleF0, english), suggestedPrompts(repository.RoleF2, english)...) {
+			if got := detect(p.Prompt); got != want[p.ID] {
+				t.Errorf("%q leads to answer %d, want %d", p.Prompt, got, want[p.ID])
+			}
+			if got := NewMask(nil, nil).Text(p.Prompt); got != p.Prompt {
+				t.Errorf("%q reaches the model as %q", p.Prompt, got)
+			}
+		}
+	}
+	for text, want := range map[string]intent{"clawback của tôi": intentClawback, "R2 là gì": intentEfficiency, "my volume": intentEfficiency, "deal của tôi": intentEfficiency} {
+		if got := detect(text); got != want {
+			t.Errorf("%q leads to answer %d, want %d", text, got, want)
+		}
 	}
 }

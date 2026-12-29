@@ -54,14 +54,14 @@ func TestTrendNamesTheCauseAndTheBranch(t *testing.T) {
 	if !i.VolumeEffectUSD.Add(*i.PerLotEffectUSD).Equal(i.ImpactUSD.Neg()) {
 		t.Errorf("effects %s and %s do not add up to the change", i.VolumeEffectUSD, i.PerLotEffectUSD)
 	}
-	if !strings.Contains(i.Summary, "volume fell from 120.00 to 68.00 lots") || !strings.Contains(i.Recommendation, "Lan Anh's branch") {
+	if !strings.Contains(i.Summary, "trading fell from 120.00 to 68.00 lots") || !strings.Contains(i.Recommendation, "Lan Anh's branch") {
 		t.Errorf("text = %q / %q", i.Summary, i.Recommendation)
 	}
 
 	// Same volume, less kept per lot: asking about lower trading would be wrong advice.
 	in = productInput(flow(&lanID, "XAUUSD", 40, "100", "400", 40, "100", "1000"))
 	i = find(Build(in).Briefing.Products, "product-down")
-	if i == nil || i.Cause != causePerLot || !strings.Contains(i.Summary, "kept 4.00 USD, compared with 10.00 USD") || !strings.Contains(i.Recommendation, "clawbacks") {
+	if i == nil || i.Cause != causePerLot || !strings.Contains(i.Summary, "kept 4.00 USD, compared with 10.00 USD") || !strings.Contains(i.Recommendation, "took back") {
 		t.Errorf("insight = %+v", i)
 	}
 

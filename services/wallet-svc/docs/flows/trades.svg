@@ -20,7 +20,7 @@
 <text class="m" x="357" y="160">broker.rebate-events: TRADE</text><path class="event" marker-end="url(#event)" d="M235 168H478"/>
 <path class="frame" d="M12 190H1059"/><text class="g" x="24" y="208">Nhập tay</text>
 <text class="m" x="285" y="238">POST /wallet/trades/ingest</text><path class="call" marker-end="url(#call)" d="M90 246H478"/>
-<path class="call" marker-end="url(#call)" d="M480 286h26v18h-24"/><text x="516" y="299">Tìm vị trí trong cây lúc đóng lệnh</text>
+<path class="call" marker-end="url(#call)" d="M480 286h26v18h-24"/><text x="516" y="299">Cập nhật cây từ sàn, tìm vị trí lúc đóng lệnh</text>
 <path class="call" marker-end="url(#call)" d="M480 326h26v18h-24"/><text x="516" y="339">F1 = R1 × rebate, F2 = R2 × phần F1</text>
 <rect class="note" x="382" y="362" width="307" height="26" rx="4"/><text class="m" x="535" y="379">F0 giữ phần còn lại; chưa gắn tuyến: 100%</text>
 <text class="m" x="633" y="414">Cộng vào số dư chờ đối soát</text><path class="call" marker-end="url(#call)" d="M480 422H785"/>

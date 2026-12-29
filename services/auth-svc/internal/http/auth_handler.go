@@ -131,7 +131,7 @@ func (h *AuthHandler) SSOAuthorize(ctx echo.Context) error {
 
 // SSOLogin godoc
 // @Summary Complete Broker SSO / OIDC Login
-// @Description Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only. A first login creates an unlinked F2 member.
+// @Description Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only. A first login takes over the membership the broker already reported, with its balance and history; without one it creates an unlinked F2 member.
 // @Tags Auth
 // @Accept json
 // @Produce json

@@ -1155,7 +1155,7 @@ const docTemplateauth = `{
         },
         "/auth/sso/callback": {
             "post": {
-                "description": "Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only. A first login creates an unlinked F2 member.",
+                "description": "Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only. A first login takes over the membership the broker already reported, with its balance and history; without one it creates an unlinked F2 member.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1551,12 +1551,6 @@ const docTemplateauth = `{
                     "type": "string"
                 },
                 "name": {
-                    "type": "string"
-                },
-                "parent_referral_code": {
-                    "type": "string"
-                },
-                "referral_code": {
                     "type": "string"
                 },
                 "role": {

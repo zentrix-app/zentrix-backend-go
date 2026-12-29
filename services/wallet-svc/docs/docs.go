@@ -497,6 +497,55 @@ const docTemplatewallet = `{
                 ]
             }
         },
+        "/agreements/mine": {
+            "get": {
+                "description": "What the calling member may know about his own rates. An F2 gets no rate, only whether he earns and his recent USD per lot.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Agreements"
+                ],
+                "summary": "Get My Rates",
+                "responses": {
+                    "200": {
+                        "description": "My rates",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.MyRatesResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "403": {
+                        "description": "Not a member",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/agreements/r1": {
             "post": {
                 "description": "F0 sets custom commission percentage for an assigned F1 partner: 0 to 100, at most 2 decimals. It replaces the current rate from now on; trades closed earlier keep the old one.",
@@ -1123,6 +1172,63 @@ const docTemplatewallet = `{
                     },
                     "404": {
                         "description": "Tenant user not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/earnings/summary": {
+            "get": {
+                "description": "Sums the trades that paid the viewer, net of clawbacks, by close time. F0 and F1 get where the rebate went, in total and per group of trades, with ` + "`" + `master` + "`" + ` only for an F0. An F2 gets only his own amounts and ` + "`" + `perLot` + "`" + `.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Trades"
+                ],
+                "summary": "Earnings Summary",
+                "parameters": [
+                    {
+                        "enum": [
+                            0,
+                            7,
+                            30,
+                            90
+                        ],
+                        "type": "integer",
+                        "description": "Last 7, 30 or 90 days; 0 for all time (default 30)",
+                        "name": "days",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Earnings summary retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.EarningsSummaryResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Unknown period",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -2223,7 +2329,7 @@ const docTemplatewallet = `{
         },
         "/trades": {
             "get": {
-                "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer; an admin names the member to view as. rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
+                "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer (an admin names the member to view as): what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
                 ],
@@ -2300,7 +2406,7 @@ const docTemplatewallet = `{
                     },
                     {
                         "type": "string",
-                        "description": "F1 Tenant User UUID: its own trades and its downline's since they linked",
+                        "description": "F1 Tenant User UUID: trades made under this F1; where no F1 was paid, its own and its downline's since they linked",
                         "name": "agentId",
                         "in": "query"
                     },
@@ -2545,7 +2651,7 @@ const docTemplatewallet = `{
         },
         "/trades/{tenantId}/{tenantUserId}": {
             "get": {
-                "description": "Returns paginated and optionally filtered trade/clawback history scoped to the viewer. rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
+                "description": "Returns paginated and optionally filtered trade/clawback history scoped to the viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
                 ],
@@ -2624,7 +2730,7 @@ const docTemplatewallet = `{
                     },
                     {
                         "type": "string",
-                        "description": "F1 Tenant User UUID: its own trades and its downline's since they linked",
+                        "description": "F1 Tenant User UUID: trades made under this F1; where no F1 was paid, its own and its downline's since they linked",
                         "name": "agentId",
                         "in": "query"
                     },
@@ -2849,152 +2955,14 @@ const docTemplatewallet = `{
                 ]
             }
         },
-        "/tree/f0": {
-            "post": {
-                "description": "Makes a user the top-level IB of a tenant. A user who already logged in via SSO (unlinked, no downline) is promoted; external_uuid is then optional.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Tree \u0026 Referrals"
-                ],
-                "summary": "Create Master IB (F0) (SUPER_ADMIN)",
-                "parameters": [
-                    {
-                        "description": "F0 Creation Payload",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/dto.CreateF0Request"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "F0 created",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/response.ResponseModel"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/entity.TenantUser"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "Bad request, the tenant already has an F0, the user is linked in the tree, or the code is taken",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "403": {
-                        "description": "Super admin access required",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "422": {
-                        "description": "member_suspended",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
-            }
-        },
-        "/tree/link": {
-            "post": {
-                "description": "Binds a trader or IB to an upline using a referral code, once: an F0's code makes them F1 with a code of their own, an F1's code makes them F2. Admins also get parent_tenant_user_id and tree_path.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Tree \u0026 Referrals"
-                ],
-                "summary": "Link User to Referral Code (member or SUPER_ADMIN)",
-                "parameters": [
-                    {
-                        "description": "Link Referral Payload",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/dto.LinkReferralRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Referral linked",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/response.ResponseModel"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/dto.MemberResponse"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "Bad request, unknown code, or the user already has an upline",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "403": {
-                        "description": "Another member's account, or an operator",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "404": {
-                        "description": "Tenant user not found",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
-            }
-        },
         "/tree/me": {
             "get": {
-                "description": "Returns the caller's own role, referral code and link time in the tenant tree; the upline is never shown. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.",
+                "description": "Returns the caller's own role and link time in the tenant tree; the upline is never shown. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "Tree \u0026 Referrals"
+                    "Tree"
                 ],
                 "summary": "Get My Tree Node",
                 "responses": {
@@ -3042,81 +3010,6 @@ const docTemplatewallet = `{
                 ]
             }
         },
-        "/tree/move-branch": {
-            "post": {
-                "description": "Puts every F2 of one F1 under another. Trades closed before the move keep paying the old F1 at the old rates.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Tree \u0026 Referrals"
-                ],
-                "summary": "Move a Branch (SUPER_ADMIN)",
-                "parameters": [
-                    {
-                        "description": "Branch to move",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/dto.MoveBranchRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Branch moved",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/response.ResponseModel"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/dto.MoveBranchResponse"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "Bad request or invalid_reason",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "403": {
-                        "description": "Super admin access required",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "415": {
-                        "description": "Content-Type is not application/json",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "422": {
-                        "description": "invalid_branch: not two different F1s of the tenant",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
-            }
-        },
         "/tree/register-trader": {
             "post": {
                 "description": "Returns the membership of external_uuid. A member may only name their own; a super admin also creates a missing one, as an unlinked F2. Admins also get parent_tenant_user_id and tree_path.",
@@ -3127,7 +3020,7 @@ const docTemplatewallet = `{
                     "application/json"
                 ],
                 "tags": [
-                    "Tree \u0026 Referrals"
+                    "Tree"
                 ],
                 "summary": "Register Trader in Tenant (member or SUPER_ADMIN)",
                 "parameters": [
@@ -3180,89 +3073,14 @@ const docTemplatewallet = `{
                 ]
             }
         },
-        "/tree/replace-f0": {
-            "post": {
-                "description": "Hands the tree, its R1 deals and, without a new code, the referral code to another member. The old F0 becomes an unlinked F2 and keeps his balance; trades closed before the change still pay him.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Tree \u0026 Referrals"
-                ],
-                "summary": "Replace the Master IB (SUPER_ADMIN)",
-                "parameters": [
-                    {
-                        "description": "New F0",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/dto.ReplaceF0Request"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "New F0",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/response.ResponseModel"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/entity.TenantUser"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "Bad request, invalid_reason, or the user cannot become F0",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "403": {
-                        "description": "Super admin access required",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "415": {
-                        "description": "Content-Type is not application/json",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    },
-                    "422": {
-                        "description": "tenant_has_no_f0 or member_suspended",
-                        "schema": {
-                            "$ref": "#/definitions/response.ResponseModel"
-                        }
-                    }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
-            }
-        },
         "/tree/{tenantId}/{tenantUserId}": {
             "get": {
-                "description": "Retrieves downline tree hierarchy (transparent downwards, hiding upline). An F0 gets its F1s and their F2s plus unlinked, the members without an upline; an F1 gets its F2s and no unlinked. Admins also get tree_path on every node.",
+                "description": "Retrieves downline tree hierarchy (transparent downwards, hiding upline). An F0 gets its F1s and their F2s plus unlinked, the members without an upline; an F1 gets its F2s and no unlinked. On each downline node ` + "`" + `flow` + "`" + ` is where the rebate of their trades that paid the viewer went. On an F1's own node ` + "`" + `rebate_rate` + "`" + ` is the R2 he gives and ` + "`" + `received_rate` + "`" + ` the R1 he gets. Admins also get tree_path on every node.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "Tree \u0026 Referrals"
+                    "Tree"
                 ],
                 "summary": "Get Downline Tree",
                 "parameters": [
@@ -4103,9 +3921,6 @@ const docTemplatewallet = `{
                 "asset": {
                     "type": "string"
                 },
-                "code": {
-                    "type": "string"
-                },
                 "confirmations": {
                     "type": "integer"
                 },
@@ -4123,9 +3938,6 @@ const docTemplatewallet = `{
                 },
                 "kind": {
                     "type": "string"
-                },
-                "linkedThisMonth": {
-                    "type": "integer"
                 },
                 "requiredConfirmations": {
                     "type": "integer"
@@ -4229,6 +4041,9 @@ const docTemplatewallet = `{
                 "f2": {
                     "$ref": "#/definitions/dto.SplitPartDTO"
                 },
+                "ownAmount": {
+                    "type": "string"
+                },
                 "r2Rate": {
                     "description": "omitted without a deal",
                     "type": "string"
@@ -4293,27 +4108,6 @@ const docTemplatewallet = `{
                 }
             }
         },
-        "dto.CreateF0Request": {
-            "type": "object",
-            "properties": {
-                "external_uuid": {
-                    "type": "string",
-                    "example": "f0-minh"
-                },
-                "referral_code": {
-                    "type": "string",
-                    "example": "MINH888"
-                },
-                "tenant_id": {
-                    "type": "string",
-                    "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
-                },
-                "user_id": {
-                    "type": "integer",
-                    "example": 1001
-                }
-            }
-        },
         "dto.CreateSettlementRequest": {
             "type": "object",
             "properties": {
@@ -4328,6 +4122,104 @@ const docTemplatewallet = `{
                 "tenant_id": {
                     "type": "string",
                     "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+                }
+            }
+        },
+        "dto.EarningsGroupDTO": {
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "type": "string"
+                },
+                "branch": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "downline",
+                        "agent_own",
+                        "own",
+                        "unsplit"
+                    ]
+                },
+                "lots": {
+                    "type": "string"
+                },
+                "master": {
+                    "description": "Master is the F0's share. It is only ever the viewer's own; nil when he was the F0 of none of these trades.",
+                    "type": "string"
+                },
+                "mine": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "string"
+                },
+                "trader": {
+                    "type": "string"
+                },
+                "trades": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.EarningsMineDTO": {
+            "type": "object",
+            "properties": {
+                "earned": {
+                    "type": "string"
+                },
+                "held": {
+                    "type": "string"
+                },
+                "net": {
+                    "description": "earned - recalled = held + released",
+                    "type": "string"
+                },
+                "recalled": {
+                    "type": "string"
+                },
+                "released": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.EarningsSummaryResponse": {
+            "type": "object",
+            "properties": {
+                "days": {
+                    "description": "0 = all time",
+                    "type": "integer"
+                },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.EarningsGroupDTO"
+                    }
+                },
+                "lots": {
+                    "type": "string"
+                },
+                "mine": {
+                    "$ref": "#/definitions/dto.EarningsMineDTO"
+                },
+                "perLot": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "F0",
+                        "F1",
+                        "F2"
+                    ]
+                },
+                "sum": {
+                    "$ref": "#/definitions/entity.TradeFlow"
+                },
+                "trades": {
+                    "type": "integer"
                 }
             }
         },
@@ -4405,23 +4297,6 @@ const docTemplatewallet = `{
                 }
             }
         },
-        "dto.LinkReferralRequest": {
-            "type": "object",
-            "properties": {
-                "referral_code": {
-                    "type": "string",
-                    "example": "MINH888"
-                },
-                "tenant_id": {
-                    "type": "string",
-                    "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
-                },
-                "tenant_user_id": {
-                    "type": "string",
-                    "example": "c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2"
-                }
-            }
-        },
         "dto.MemberLedgerRow": {
             "type": "object",
             "properties": {
@@ -4483,6 +4358,14 @@ const docTemplatewallet = `{
                 "external_user_uuid": {
                     "type": "string"
                 },
+                "flow": {
+                    "description": "Flow is set only on downline nodes: where the rebate of their trades that paid the viewer went.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/entity.TradeFlow"
+                        }
+                    ]
+                },
                 "id": {
                     "type": "string"
                 },
@@ -4495,11 +4378,12 @@ const docTemplatewallet = `{
                 "rebate_rate": {
                     "type": "string"
                 },
-                "referral_code": {
-                    "type": "string"
-                },
                 "role": {
                     "type": "string"
+                },
+                "signed_in": {
+                    "description": "SignedIn is false for a client the broker placed who never signed in to Zentrix.",
+                    "type": "boolean"
                 },
                 "status": {
                     "type": "string"
@@ -4530,33 +4414,57 @@ const docTemplatewallet = `{
                 }
             }
         },
-        "dto.MoveBranchRequest": {
+        "dto.MyRate": {
             "type": "object",
             "properties": {
-                "from_f1_id": {
+                "of": {
                     "type": "string",
-                    "example": "c2d3e4f5-a1b2-c3d4-e5f6-a7b8c9d0e1f2"
+                    "enum": [
+                        "total",
+                        "branch"
+                    ],
+                    "example": "total"
                 },
-                "reason": {
+                "rate": {
                     "type": "string",
-                    "example": "F1 stopped working with us"
+                    "example": "70"
                 },
-                "tenant_id": {
-                    "type": "string",
-                    "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
-                },
-                "to_f1_id": {
-                    "type": "string",
-                    "example": "d3e4f5a1-b2c3-d4e5-f6a7-b8c9d0e1f2a3"
+                "since": {
+                    "type": "string"
                 }
             }
         },
-        "dto.MoveBranchResponse": {
+        "dto.MyRatesResponse": {
             "type": "object",
             "properties": {
-                "moved": {
-                    "type": "integer",
-                    "example": 12
+                "earns": {
+                    "description": "false when the current deals pay him nothing",
+                    "type": "boolean"
+                },
+                "given": {
+                    "description": "F1: his R2, null without a deal",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.MyRate"
+                        }
+                    ]
+                },
+                "received": {
+                    "description": "F1: his R1, null without a deal",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.MyRate"
+                        }
+                    ]
+                },
+                "recentPerLot": {
+                    "description": "RecentPerLot is an F2's net rebate per lot over the last 30 days, null without trades.",
+                    "type": "string",
+                    "example": "33.6"
+                },
+                "role": {
+                    "type": "string",
+                    "example": "F1"
                 }
             }
         },
@@ -4684,31 +4592,6 @@ const docTemplatewallet = `{
                 "user_id": {
                     "type": "integer",
                     "example": 1002
-                }
-            }
-        },
-        "dto.ReplaceF0Request": {
-            "type": "object",
-            "properties": {
-                "external_uuid": {
-                    "type": "string",
-                    "example": "f0-lan"
-                },
-                "new_user_id": {
-                    "type": "integer",
-                    "example": 1002
-                },
-                "reason": {
-                    "type": "string",
-                    "example": "Contract with the old master IB ended"
-                },
-                "referral_code": {
-                    "type": "string",
-                    "example": "LAN888"
-                },
-                "tenant_id": {
-                    "type": "string",
-                    "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
                 }
             }
         },
@@ -4888,6 +4771,7 @@ const docTemplatewallet = `{
                     "type": "string"
                 },
                 "at": {
+                    "description": "when Zentrix recorded it",
                     "type": "string"
                 },
                 "ratePercent": {
@@ -4899,6 +4783,44 @@ const docTemplatewallet = `{
                 },
                 "reference": {
                     "type": "string"
+                }
+            }
+        },
+        "dto.TradeDetailMineDTO": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "net": {
+                    "type": "string"
+                },
+                "recalled": {
+                    "type": "string"
+                },
+                "releasedAt": {
+                    "description": "null while held",
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "held",
+                        "released",
+                        "recalled",
+                        "none"
+                    ]
+                },
+                "zeroReason": {
+                    "type": "string",
+                    "enum": [
+                        "no_deal_r1",
+                        "no_deal_r2",
+                        "zero_rate",
+                        "not_linked",
+                        "earlier_upline",
+                        "no_rebate"
+                    ]
                 }
             }
         },
@@ -4926,7 +4848,14 @@ const docTemplatewallet = `{
                 "currency": {
                     "type": "string"
                 },
+                "mine": {
+                    "$ref": "#/definitions/dto.TradeDetailMineDTO"
+                },
                 "mt5Account": {
+                    "type": "string"
+                },
+                "perLot": {
+                    "description": "only for an F2",
                     "type": "string"
                 },
                 "rebate": {
@@ -4945,10 +4874,14 @@ const docTemplatewallet = `{
                     "description": "\"exchange\", \"branch\", \"own\"",
                     "type": "string"
                 },
+                "split": {
+                    "$ref": "#/definitions/dto.TradeSplitDTO"
+                },
                 "splitRates": {
                     "$ref": "#/definitions/dto.SplitRatesDTO"
                 },
                 "statementAt": {
+                    "description": "when Zentrix recorded the trade",
                     "type": "string"
                 },
                 "status": {
@@ -4964,6 +4897,14 @@ const docTemplatewallet = `{
                 "traderRate": {
                     "type": "string"
                 },
+                "viewerRole": {
+                    "type": "string",
+                    "enum": [
+                        "F0",
+                        "F1",
+                        "F2"
+                    ]
+                },
                 "volume": {
                     "type": "string"
                 }
@@ -4978,8 +4919,18 @@ const docTemplatewallet = `{
                 "lots": {
                     "type": "string"
                 },
+                "mine": {
+                    "$ref": "#/definitions/dto.TradeMineDTO"
+                },
+                "perLot": {
+                    "description": "only for an F2",
+                    "type": "string"
+                },
                 "rebateUsd": {
                     "type": "string"
+                },
+                "split": {
+                    "$ref": "#/definitions/dto.TradeSplitDTO"
                 },
                 "status": {
                     "type": "string"
@@ -4998,6 +4949,48 @@ const docTemplatewallet = `{
                 },
                 "type": {
                     "type": "string"
+                },
+                "viewerRole": {
+                    "type": "string",
+                    "enum": [
+                        "F0",
+                        "F1",
+                        "F2"
+                    ]
+                }
+            }
+        },
+        "dto.TradeMineDTO": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "net": {
+                    "type": "string"
+                },
+                "recalled": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "held",
+                        "released",
+                        "recalled",
+                        "none"
+                    ]
+                },
+                "zeroReason": {
+                    "type": "string",
+                    "enum": [
+                        "no_deal_r1",
+                        "no_deal_r2",
+                        "zero_rate",
+                        "not_linked",
+                        "earlier_upline",
+                        "no_rebate"
+                    ]
                 }
             }
         },
@@ -5037,16 +5030,41 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "dto.TradeSplitDTO": {
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "type": "string"
+                },
+                "branch": {
+                    "type": "string"
+                },
+                "master": {
+                    "description": "only for the F0",
+                    "type": "string"
+                },
+                "r1": {
+                    "description": "of the total",
+                    "type": "string"
+                },
+                "r2": {
+                    "description": "of the branch",
+                    "type": "string"
+                },
+                "total": {
+                    "type": "string"
+                },
+                "trader": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.TreeMeResponse": {
             "type": "object",
             "properties": {
                 "linked_at": {
                     "type": "string",
                     "example": "2026-10-24T09:30:00Z"
-                },
-                "referral_code": {
-                    "type": "string",
-                    "example": "REF-C2D3E4F5"
                 },
                 "role": {
                     "type": "string",
@@ -5408,7 +5426,7 @@ const docTemplatewallet = `{
                     "type": "string"
                 },
                 "branch_rebate": {
-                    "description": "BranchRebate and ViewerCommission are set only on nodes shown to their F0.",
+                    "description": "BranchRebate and ViewerCommission are set only on nodes shown to their F0. On an F1 node they, TotalLots and\nTotalCommission then all cover the trades made under that F1.",
                     "type": "string"
                 },
                 "created_at": {
@@ -5416,6 +5434,14 @@ const docTemplatewallet = `{
                 },
                 "external_user_uuid": {
                     "type": "string"
+                },
+                "flow": {
+                    "description": "Flow covers the trades of a downline node that paid the viewer: an F2's own, or an F1's and his traders'.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/entity.TradeFlow"
+                        }
+                    ]
                 },
                 "id": {
                     "type": "string"
@@ -5429,11 +5455,16 @@ const docTemplatewallet = `{
                 "rebate_rate": {
                     "type": "string"
                 },
-                "referral_code": {
+                "received_rate": {
+                    "description": "ReceivedRate is the R1 an F1 gets from his F0, set only when he views his own tree.",
                     "type": "string"
                 },
                 "role": {
                     "type": "string"
+                },
+                "signed_in": {
+                    "description": "Enriched display fields\nSignedIn is false for a client the broker placed who never signed in to Zentrix.",
+                    "type": "boolean"
                 },
                 "status": {
                     "type": "string"
@@ -5460,11 +5491,40 @@ const docTemplatewallet = `{
                     "type": "integer"
                 },
                 "user_name": {
-                    "description": "Enriched display fields",
                     "type": "string"
                 },
                 "viewer_commission": {
                     "type": "string"
+                }
+            }
+        },
+        "entity.TradeFlow": {
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "type": "string"
+                },
+                "branch": {
+                    "type": "string"
+                },
+                "lots": {
+                    "type": "string"
+                },
+                "master": {
+                    "description": "Master is the F0's share. It is only ever the viewer's own; nil when he was the F0 of none of these trades.",
+                    "type": "string"
+                },
+                "mine": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "string"
+                },
+                "trader": {
+                    "type": "string"
+                },
+                "trades": {
+                    "type": "integer"
                 }
             }
         },
@@ -5905,8 +5965,8 @@ const docTemplatewallet = `{
             "name": "Wallet Admin"
         },
         {
-            "description": "Cây F0, F1, F2: tạo F0, nhập mã giới thiệu, chuyển nhánh và thay F0.\u003cbr\u003e![Luồng xây cây giới thiệu](flows/tree-referrals.svg)",
-            "name": "Tree \u0026 Referrals"
+            "description": "Cây F0, F1, F2 do dữ liệu của sàn quyết định: xem vị trí của mình và tuyến dưới.\u003cbr\u003e![Luồng cập nhật cây từ dữ liệu sàn](flows/tree.svg)",
+            "name": "Tree"
         },
         {
             "description": "Tỷ lệ hoa hồng R1 (F0 trả F1) và R2 (F1 trả F2), có lịch sử theo thời gian hiệu lực.\u003cbr\u003e![Luồng đặt tỷ lệ hoa hồng](flows/agreements.svg)",

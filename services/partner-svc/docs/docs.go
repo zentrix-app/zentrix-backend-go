@@ -1452,9 +1452,6 @@ const docTemplatepartner = `{
                 "parent_member_id": {
                     "type": "string"
                 },
-                "referral_code": {
-                    "type": "string"
-                },
                 "role": {
                     "type": "string"
                 },

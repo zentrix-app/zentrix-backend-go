@@ -97,7 +97,7 @@ func TestPG_BrokerEventsKeepWorkingAndMismatchesAreDropped(t *testing.T) {
 	deliver("owned", &f1.id, f1.id)
 	deliver("wrong-tenant", &f1.id, p.account(victim.tenant, &victim.id))
 	deliver("wrong-member", &f1.id, p.account(f0.tenant, &f0.id))
-	// The owner logged in after the broker built the event: the F0 keeps 100%, as when the event was built.
+	// The owner was found after the broker built the event: the trade is his by now.
 	p.exec(`UPDATE trading_accounts SET tenant_user_id = $2 WHERE id = $1`, unowned, f1.id)
 	deliver("claimed-later", nil, unowned)
 	deliver("after-claim", &f1.id, unowned)
@@ -117,31 +117,19 @@ func TestPG_OperatorCannotPlantMembers(t *testing.T) {
 	op := p.admin("OPERATOR", tenant)
 	const noSuchUser = 2000000000
 
-	for _, path := range []string{"/tree/f0", "/tree/register-trader"} {
-		var bodies []string
-		for _, user := range []uint{victim.userID, noSuchUser} {
-			code, body := p.call(op, http.MethodPost, path, fmt.Sprintf(`{"tenant_id":%q,"user_id":%d,"external_uuid":"made-up","referral_code":"EVIL"}`, tenant, user))
-			equal(t, http.StatusForbidden, code, body)
-			bodies = append(bodies, body)
-		}
-		equal(t, bodies[0], bodies[1], "the answer must not reveal whether a user id exists")
+	var bodies []string
+	for _, user := range []uint{victim.userID, noSuchUser} {
+		code, body := p.call(op, http.MethodPost, "/tree/register-trader", fmt.Sprintf(`{"tenant_id":%q,"user_id":%d,"external_uuid":"made-up"}`, tenant, user))
+		equal(t, http.StatusForbidden, code, body)
+		bodies = append(bodies, body)
 	}
+	equal(t, bodies[0], bodies[1], "the answer must not reveal whether a user id exists")
 	equal(t, 0, p.count(`SELECT COUNT(*) FROM tenant_users WHERE tenant_id = $1`, tenant))
-
-	// The admin form promotes a member who signed in through the broker; no external_uuid is sent.
-	p.exec(`INSERT INTO tenant_users (tenant_id, user_id, external_user_uuid, role) VALUES ($1, $2, 'sso-sub', 'F2')`, tenant, victim.userID)
-	// The F0 receives every unowned rebate, so an operator may not choose it even among real members.
-	promote := fmt.Sprintf(`{"tenant_id":%q,"user_id":%d,"referral_code":"GOOD"}`, tenant, victim.userID)
-	code, body := p.call(op, http.MethodPost, "/tree/f0", promote)
-	equal(t, http.StatusForbidden, code, body)
-	equal(t, 0, p.count(`SELECT COUNT(*) FROM tenant_users WHERE tenant_id = $1 AND role = 'F0'`, tenant))
-	code, body = p.call(p.super, http.MethodPost, "/tree/f0", promote)
-	equal(t, http.StatusCreated, code, body)
 
 	// Only a super admin may create a membership in advance, and it is audited.
 	var newcomer uint
 	p.scan(&newcomer, `INSERT INTO users (email) VALUES ($1) RETURNING id`, uuid.NewString()+"@pg.test")
-	code, body = p.call(p.super, http.MethodPost, "/tree/register-trader", fmt.Sprintf(`{"tenant_id":%q,"user_id":%d,"external_uuid":"pre"}`, tenant, newcomer))
+	code, body := p.call(p.super, http.MethodPost, "/tree/register-trader", fmt.Sprintf(`{"tenant_id":%q,"user_id":%d,"external_uuid":"pre"}`, tenant, newcomer))
 	equal(t, http.StatusOK, code, body)
 	equal(t, 1, p.count(`SELECT COUNT(*) FROM admin_audit_logs WHERE admin_id = $1 AND tenant_id = $2 AND action = 'tree.register_trader'`, p.super, tenant))
 }
@@ -327,7 +315,7 @@ func TestPG_F1SeesNoTradesFromBeforeTheLink(t *testing.T) {
 		admin  bool
 		want   view
 	}{
-		"F0":           {f0, false, view{6, http.StatusOK, "15 11"}},
+		"F0":           {f0, false, view{6, http.StatusOK, "3 11"}},
 		"F1":           {f1, false, view{4, http.StatusForbidden, "7 3"}},
 		"admin, as F1": {f1, true, view{6, http.StatusOK, "15 11"}},
 		"trader":       {f2, false, view{5, http.StatusOK, ""}},
@@ -372,7 +360,6 @@ func TestPG_OperatorsDoNotActForMembers(t *testing.T) {
 	op := p.admin("OPERATOR", m.tenant)
 	member := fmt.Sprintf(`"tenant_id":%q,"tenant_user_id":%q`, m.tenant, m.id)
 	for _, r := range []struct{ method, path, body string }{
-		{http.MethodPost, "/tree/link", fmt.Sprintf(`{%s,"referral_code":"X"}`, member)},
 		{http.MethodPost, "/tree/register-trader", fmt.Sprintf(`{"tenant_id":%q,"user_id":%d,"external_uuid":"x"}`, m.tenant, m.userID)},
 		{http.MethodPost, "/agreements/r1", fmt.Sprintf(`{%s,"rate":"10"}`, member)},
 		{http.MethodPost, "/agreements/r2", fmt.Sprintf(`{%s,"rate":"10"}`, member)},
@@ -613,7 +600,7 @@ func TestPG_ClawbackReasonIsNeverInvented(t *testing.T) {
 		contains(t, detail, `"reference":"cb"`)
 		contains(t, detail, `"reason":""`)
 		_, overview := p.do(viewer.token(), http.MethodGet, "/analytics/overview/"+viewer.path(), "")
-		contains(t, overview, `"clawback-cb"`)
+		equal(t, viewer == f0, strings.Contains(overview, `"clawback-cb"`), "only the F0 was paid, so only he lost")
 	}
 }
 
@@ -624,6 +611,8 @@ func TestPG_OverviewShowsTheLastReceivedRecall(t *testing.T) {
 	f1 := f0.child("F1", linked)
 	f2 := f1.child("F2", linked)
 	other := f0.child("F1", linked)
+	p.deal(f0, &f1.id, "70", linked.Add(-time.Hour))
+	p.deal(f1, nil, "40", linked.Add(-time.Hour))
 	f2.trade("older", "1", linked.Add(time.Hour))
 	f2.trade("newer", "1", linked.Add(2*time.Hour))
 	// The recalled trades are far behind the latest ones by close time.
@@ -709,14 +698,6 @@ func TestPG_OverviewShowsOnlyRealFigures(t *testing.T) {
 		want string
 	}{"F0": {f0, "215"}, "F1": {f1, "151"}, "F2": {f2, "215"}} {
 		equal(t, tc.want, fmt.Sprint(overview(tc.m).Metrics["totalVolume"]), name)
-	}
-
-	p.exec(`UPDATE tenant_users SET linked_at = $2 WHERE id = $1`, f2.id, now.AddDate(0, -2, 0))
-	f1.child("F2", now)
-	for _, action := range overview(f1).Actions {
-		if action.Kind == "invite" && (action.LinkedThisMonth == nil || *action.LinkedThisMonth != 1) {
-			t.Fatal("linked this month", action.LinkedThisMonth)
-		}
 	}
 }
 

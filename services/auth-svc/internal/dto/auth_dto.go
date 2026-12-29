@@ -93,18 +93,16 @@ type LoginResponse struct {
 }
 
 type GetProfileResponse struct {
-	ID                 uint64     `json:"id"`
-	Email              string     `json:"email"`
-	Name               string     `json:"name"`
-	EmailVerified      bool       `json:"email_verified"`
-	Status             string     `json:"status"`
-	Role               string     `json:"role,omitempty"`
-	TenantID           *uuid.UUID `json:"tenant_id,omitempty"`
-	TenantUserID       *uuid.UUID `json:"tenant_user_id,omitempty"`
-	ReferralCode       string     `json:"referral_code,omitempty"`
-	ParentReferralCode string     `json:"parent_referral_code,omitempty"`
-	LinkedAt           *time.Time `json:"linked_at,omitempty"`
-	IsLinked           bool       `json:"is_linked"`
+	ID            uint64     `json:"id"`
+	Email         string     `json:"email"`
+	Name          string     `json:"name"`
+	EmailVerified bool       `json:"email_verified"`
+	Status        string     `json:"status"`
+	Role          string     `json:"role,omitempty"`
+	TenantID      *uuid.UUID `json:"tenant_id,omitempty"`
+	TenantUserID  *uuid.UUID `json:"tenant_user_id,omitempty"`
+	LinkedAt      *time.Time `json:"linked_at,omitempty"`
+	IsLinked      bool       `json:"is_linked"`
 }
 
 // AuthHealthResponse represents health check status of the auth service.

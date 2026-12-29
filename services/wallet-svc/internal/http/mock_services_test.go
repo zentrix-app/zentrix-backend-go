@@ -176,6 +176,8 @@ func (m *mockAffiliateService) ProcessClawback(ctx context.Context, cmd service.
 }
 
 type mockAgreementService struct {
+	service.AgreementService // unset methods panic
+
 	setR1Fn                func(ctx context.Context, tenantID uuid.UUID, f0TenantUserID, f1TenantUserID uuid.UUID, rate decimal.Decimal) (*entity.CommissionAgreement, error)
 	setR2Fn                func(ctx context.Context, tenantID uuid.UUID, f1TenantUserID uuid.UUID, rate decimal.Decimal) (*entity.CommissionAgreement, error)
 	getCurrentR1Fn         func(ctx context.Context, tenantID, f0TenantUserID, f1TenantUserID uuid.UUID) (*entity.CommissionAgreement, error)
@@ -221,8 +223,6 @@ func (m *mockAgreementService) ListAgreementHistory(ctx context.Context, tenantI
 type mockTreeService struct {
 	service.TreeAdminService // unset methods panic
 
-	createF0Fn       func(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string) (*entity.TenantUser, error)
-	linkReferralFn   func(ctx context.Context, tenantID uuid.UUID, tenantUserID uuid.UUID, referralCode string) (*entity.TenantUser, error)
 	getDownlineFn    func(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error)
 	getUnlinkedFn    func(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
 	registerTraderFn func(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string) (*entity.TenantUser, error)
@@ -234,20 +234,6 @@ func (m *mockTreeService) GetMembership(ctx context.Context, tenantID, tenantUse
 		return m.getMembershipFn(ctx, tenantID, tenantUserID)
 	}
 	return &entity.TenantUser{ID: tenantUserID, TenantID: tenantID, Role: entity.RoleF2}, nil
-}
-
-func (m *mockTreeService) CreateF0(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, referralCode string, _ bool) (*entity.TenantUser, error) {
-	if m.createF0Fn != nil {
-		return m.createF0Fn(ctx, tenantID, userID, externalUUID, referralCode)
-	}
-	return &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, UserID: userID, ReferralCode: &referralCode, Role: entity.RoleF0}, nil
-}
-
-func (m *mockTreeService) LinkReferral(ctx context.Context, tenantID uuid.UUID, tenantUserID uuid.UUID, referralCode string) (*entity.TenantUser, error) {
-	if m.linkReferralFn != nil {
-		return m.linkReferralFn(ctx, tenantID, tenantUserID, referralCode)
-	}
-	return &entity.TenantUser{ID: tenantUserID, TenantID: tenantID}, nil
 }
 
 func (m *mockTreeService) GetDownline(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error) {

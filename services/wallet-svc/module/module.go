@@ -54,6 +54,7 @@ type Module struct {
 	partnerWorker      *database.OutboxWorker
 	brokerOutboxWorker *database.OutboxWorker
 	tradeWorker        *worker.TradeIngestionWorker
+	treeWorker         *worker.TreeSyncWorker
 	withdrawalWorker   *worker.WithdrawalStatusWorker
 	autoWithdrawWorker *worker.AutoWithdrawWorker
 }
@@ -253,7 +254,8 @@ func wire(
 	outboxRepo := database.NewOutboxRepository(db)
 
 	notifier := service.NewNotifier(outboxRepo)
-	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, repository.NewTradingAccountRepository(db),
+	treeSyncSvc := service.NewTreeSyncService(txManager, tenantUserRepo, repository.NewBrokerTreeRepository(db), agreementRepo, notifier)
+	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, repository.NewTradingAccountRepository(db), treeSyncSvc,
 		service.WithAffiliateMetrics(metrics), service.WithAffiliateNotifier(notifier))
 	flags := func(ctx context.Context, key string, tenantID uuid.UUID) (bool, error) {
 		return featureflag.Enabled(ctx, db, key, tenantID)
@@ -291,6 +293,7 @@ func wire(
 	// Dispatch rebate events persisted by standalone broker-svc onto this process's bus.
 	m.brokerOutboxWorker = database.NewOutboxWorker(contracts.ServiceBroker, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, ingestFailureSvc, appLogger)
+	m.treeWorker = worker.NewTreeSyncWorker(sub, treeSyncSvc, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
 	m.autoWithdrawWorker = worker.NewAutoWithdrawWorker(
 		service.NewAutoWithdrawRunner(txManager, autoWithdrawRepo, userWalletRepo, walletRepo, withdrawalRepo, walletSvc, flags, appLogger),
@@ -328,10 +331,13 @@ func (m *Module) Start(ctx context.Context) error {
 	if err := m.tradeWorker.Start(ctx); err != nil {
 		return fmt.Errorf("start trade worker: %w", err)
 	}
+	if err := m.treeWorker.Start(ctx); err != nil {
+		return fmt.Errorf("start tree worker: %w", err)
+	}
 	if err := m.withdrawalWorker.Start(ctx); err != nil {
 		return fmt.Errorf("start withdrawal worker: %w", err)
 	}
-	// Start after tradeWorker subscribes so synchronous MemoryBus dispatch never misses the first batch.
+	// Start after tradeWorker and treeWorker subscribe so synchronous MemoryBus dispatch never misses the first batch.
 	m.brokerOutboxWorker.Start(ctx)
 	m.autoWithdrawWorker.Start(ctx)
 	return nil
@@ -362,6 +368,9 @@ func (m *Module) Stop(context.Context) error {
 	}
 	if m.tradeWorker != nil {
 		m.tradeWorker.Stop()
+	}
+	if m.treeWorker != nil {
+		m.treeWorker.Stop()
 	}
 	var errs []error
 	if m.busOwned {

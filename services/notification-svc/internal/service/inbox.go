@@ -72,7 +72,7 @@ func noticeText(data map[string]any, name string) string {
 	return strings.TrimSpace(strings.ReplaceAll(v, "\x00", ""))
 }
 
-// acceptMemberNotice stores the notice in the member's inbox and returns the email to send, or nil when none is wanted.
+// acceptMemberNotice stores the notice in the member's inbox and returns the email to send, or nil when none is wanted or possible.
 // It runs before the duplicate check: the inbox row is idempotent by itself and must survive a crash or a failed email.
 func (s *notificationService) acceptMemberNotice(ctx context.Context, event *contracts.NotificationEvent) (*Email, error) {
 	if s.repo == nil {
@@ -111,6 +111,9 @@ func (s *notificationService) acceptMemberNotice(ctx context.Context, event *con
 		to = strings.TrimSpace(contact.Email)
 	}
 
+	if contracts.Undeliverable(to) {
+		return nil, nil
+	}
 	security := contracts.NoticeKind(kind).Security()
 	if !contact.EmailEnabled && !security {
 		return nil, nil

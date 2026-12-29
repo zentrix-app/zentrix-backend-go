@@ -3,11 +3,9 @@
 -- 
 -- 1. F0: vanthang23032001 (Affiliate Leader / Master IB)
 --    - TenantUser ID: 10000000-0000-0000-0000-000000000001
---    - Referral Code: MINH888
 --    - External UUID: sim-minh
 -- 2. F1: lqdat57   (Direct Sub-Affiliate / Branch IB)
 --    - TenantUser ID: 10000000-0000-0000-0000-000000000002
---    - Referral Code: LAN2025
 --    - External UUID: sim-lan
 --    - Parent: F0 Minh (R1 = 70%)
 -- 3. F2: tramon110101    (Downline Trader / Sub-IB)
@@ -15,6 +13,9 @@
 --    - External UUID: sim-hung
 --    - Parent: F1 Lan (R2 = 40%)
 --    - Trading Account: MT5-882190
+--
+-- Every wallet equals its commission rows less its withdrawals, and the ledger is built from both. Section 14 stops the
+-- script when a change breaks that, so change the trades of section 10 together with the balances of section 8.
 -- =============================================================================
 
 BEGIN;
@@ -90,38 +91,45 @@ SELECT setval('users_id_seq', 3, true);
 -- -----------------------------------------------------------------------------
 -- 3. SEED TENANT USERS (HIERARCHY TREE: F0 -> F1 -> F2)
 -- -----------------------------------------------------------------------------
-INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, display_name, role, referral_code, parent_tenant_user_id, tree_path, linked_at, status)
+INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, display_name, role, parent_tenant_user_id, tree_path, linked_at, status)
 VALUES
     -- F0: Leader Minh
-    ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', 1, 'sim-minh', 'vanthang23032001', 'F0', 'MINH888', NULL, '10000000-0000-0000-0000-000000000001', NOW() - INTERVAL '60 days', 'ACTIVE'),
+    ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', 1, 'sim-minh', 'vanthang23032001', 'F0', NULL, '10000000-0000-0000-0000-000000000001', NOW() - INTERVAL '60 days', 'ACTIVE'),
     -- F1: Lan (Child of Minh)
-    ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', 2, 'sim-lan', 'lqdat57', 'F1', 'LAN2025', '10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002', NOW() - INTERVAL '45 days', 'ACTIVE'),
+    ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', 2, 'sim-lan', 'lqdat57', 'F1', '10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002', NOW() - INTERVAL '45 days', 'ACTIVE'),
     -- F2: Hùng (Child of Lan)
-    ('10000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000005101', 3, 'sim-hung', 'tramon110101', 'F2', NULL, '10000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002/10000000-0000-0000-0000-000000000003', NOW() - INTERVAL '30 days', 'ACTIVE')
+    ('10000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000005101', 3, 'sim-hung', 'tramon110101', 'F2', '10000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001/10000000-0000-0000-0000-000000000002/10000000-0000-0000-0000-000000000003', NOW() - INTERVAL '31 days', 'ACTIVE')
 ON CONFLICT (id) DO UPDATE SET
     tenant_id = EXCLUDED.tenant_id,
     user_id = EXCLUDED.user_id,
     external_user_uuid = EXCLUDED.external_user_uuid,
     display_name = EXCLUDED.display_name,
     role = EXCLUDED.role,
-    referral_code = EXCLUDED.referral_code,
     parent_tenant_user_id = EXCLUDED.parent_tenant_user_id,
     tree_path = EXCLUDED.tree_path,
     linked_at = EXCLUDED.linked_at,
     status = 'ACTIVE';
 
 -- -----------------------------------------------------------------------------
--- 4. BROKER CLIENTS
+-- 4. BROKER CLIENTS (WHAT THE BROKER REPORTED: THE TREE OF SECTION 3, ALREADY APPLIED)
 -- -----------------------------------------------------------------------------
-INSERT INTO broker_clients (tenant_id, external_client_id, is_partner, partner_code, reported_at)
-VALUES
-    ('00000000-0000-0000-0000-000000005101', 'sim-minh', true, 'P-MINH', NOW() - INTERVAL '60 days'),
-    ('00000000-0000-0000-0000-000000005101', 'sim-lan', false, NULL, NOW() - INTERVAL '45 days'),
-    ('00000000-0000-0000-0000-000000005101', 'sim-hung', false, NULL, NOW() - INTERVAL '30 days')
+INSERT INTO broker_clients (tenant_id, external_client_id, is_partner, partner_code, reported_at, display_name, tier, parent_client_id, tier_since, tier_reported_at)
+SELECT tu.tenant_id, tu.external_user_uuid, tu.role = 'F0', CASE WHEN tu.role = 'F0' THEN 'P-MINH' END, tu.linked_at,
+       tu.display_name, tu.role, p.external_user_uuid, tu.linked_at, tu.linked_at
+FROM tenant_users tu
+LEFT JOIN tenant_users p ON p.id = tu.parent_tenant_user_id
+WHERE tu.tenant_id = '00000000-0000-0000-0000-000000005101'
 ON CONFLICT (tenant_id, external_client_id) DO UPDATE SET
     is_partner = EXCLUDED.is_partner,
     partner_code = EXCLUDED.partner_code,
-    reported_at = EXCLUDED.reported_at;
+    reported_at = EXCLUDED.reported_at,
+    display_name = EXCLUDED.display_name,
+    tier = EXCLUDED.tier,
+    parent_client_id = EXCLUDED.parent_client_id,
+    tier_since = EXCLUDED.tier_since,
+    tier_reported_at = EXCLUDED.tier_reported_at,
+    tier_pending = FALSE,
+    tier_problem = NULL;
 
 -- -----------------------------------------------------------------------------
 -- 5. COMMISSION AGREEMENTS (R1: 70%, R2: 40%)
@@ -132,7 +140,7 @@ INSERT INTO commission_agreements (
     -- R1 Deal: F0 Minh -> F1 Lan (70%)
     ('50000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 70.00, NOW() - INTERVAL '45 days', NULL, '10000000-0000-0000-0000-000000000001', NOW() - INTERVAL '45 days'),
     -- R2 Deal: F1 Lan -> All F2s (40%)
-    ('50000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002', NULL, 40.00, NOW() - INTERVAL '30 days', NULL, '10000000-0000-0000-0000-000000000002', NOW() - INTERVAL '30 days')
+    ('50000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002', NULL, 40.00, NOW() - INTERVAL '31 days', NULL, '10000000-0000-0000-0000-000000000002', NOW() - INTERVAL '31 days')
 ON CONFLICT (id) DO UPDATE SET
     rate = EXCLUDED.rate,
     effective_from = EXCLUDED.effective_from,
@@ -145,7 +153,7 @@ INSERT INTO trading_accounts (
     id, tenant_id, tenant_user_id, external_client_id, account_number, platform, account_type, currency, status, created_at
 ) VALUES
     -- F2 Trader Hùng: Primary trading account
-    ('60000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003', 'sim-hung', 'MT5-882190', 'MT5', 'STANDARD', 'USD', 'ACTIVE', NOW() - INTERVAL '30 days'),
+    ('60000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003', 'sim-hung', 'MT5-882190', 'MT5', 'STANDARD', 'USD', 'ACTIVE', NOW() - INTERVAL '31 days'),
     -- F2 Trader Hùng: Secondary trading account
     ('60000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003', 'sim-hung', '51200003', 'MT5', 'STANDARD', 'USD', 'ACTIVE', NOW() - INTERVAL '25 days'),
     -- F1 Lan: Account
@@ -191,13 +199,13 @@ INSERT INTO withdrawals (
     requested_at, completed_at
 ) VALUES
     -- F0 Minh: Withdrawal 1 ($5,000)
-    ('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 5000.000000, 0.200000, 4999.800000, 'BEP20', '0x71c8f69c6b1512afef75583b28a3baf8a9d68971', 'CONFIRMED', '0xe8a95d40df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88902', 'seed-wd-001', NOW() - INTERVAL '15 days', NOW() - INTERVAL '15 days'),
+    ('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 5000.000000, 0.200000, 4999.800000, 'BEP20', '0x71c8f69c6b1512afef75583b28a3baf8a9d68971', 'CONFIRMED', '0xe8a95d40df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88902', 'seed-wd-001', NOW() - INTERVAL '15 days', NOW() - INTERVAL '15 days' + INTERVAL '2 minutes'),
     -- F0 Minh: Withdrawal 2 ($3,500)
-    ('40000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 3500.000000, 0.200000, 3499.800000, 'BEP20', '0x71c8f69c6b1512afef75583b28a3baf8a9d68971', 'CONFIRMED', '0x7a3d92ecf6b7c93848b57a1b3294318c4cbe8495029a1b183fbc3cf72ef13ea0', 'seed-wd-002', NOW() - INTERVAL '30 days', NOW() - INTERVAL '30 days'),
+    ('40000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 3500.000000, 0.200000, 3499.800000, 'BEP20', '0x71c8f69c6b1512afef75583b28a3baf8a9d68971', 'CONFIRMED', '0x7a3d92ecf6b7c93848b57a1b3294318c4cbe8495029a1b183fbc3cf72ef13ea0', 'seed-wd-002', NOW() - INTERVAL '30 days', NOW() - INTERVAL '30 days' + INTERVAL '2 minutes'),
     -- F1 Lan: Withdrawal 1 ($2,100)
-    ('40000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', 2100.000000, 0.200000, 2099.800000, 'BEP20', '0x8ba1f109551bd432803012645ac136ddd64dba72', 'CONFIRMED', '0x3b1c8340df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88903', 'seed-wd-003', NOW() - INTERVAL '10 days', NOW() - INTERVAL '10 days'),
-    -- F2 Hùng: Withdrawal 1 ($500)
-    ('40000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003', '30000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000003', 500.000000, 0.200000, 499.800000, 'BEP20', '0xdd870fa1b7c4700f2bd7f44238821c26f7392148', 'CONFIRMED', '0x9c4e8340df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88904', 'seed-wd-004', NOW() - INTERVAL '5 days', NOW() - INTERVAL '5 days')
+    ('40000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', 2100.000000, 0.200000, 2099.800000, 'BEP20', '0x8ba1f109551bd432803012645ac136ddd64dba72', 'CONFIRMED', '0x3b1c8340df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88903', 'seed-wd-003', NOW() - INTERVAL '10 days', NOW() - INTERVAL '10 days' + INTERVAL '2 minutes'),
+    -- F2 Hùng: Withdrawal 1 ($500), after the commission of that day arrived
+    ('40000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003', '30000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000003', 500.000000, 0.200000, 499.800000, 'BEP20', '0xdd870fa1b7c4700f2bd7f44238821c26f7392148', 'CONFIRMED', '0x9c4e8340df35c7f8c057193ab4d5cf33a59bd2d9e05f013d56b4618e4ff88904', 'seed-wd-004', NOW() - INTERVAL '5 days' + INTERVAL '1 hour', NOW() - INTERVAL '5 days' + INTERVAL '62 minutes')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO payout_transactions (
@@ -218,13 +226,35 @@ INSERT INTO transactions (
     original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
     rebate_currency, rebate_usd, status, received_at
 ) VALUES
+    -- Older than 30 days: what the withdrawals and most of today's balances come from
+    -- F0 Minh trades himself and keeps 100%
+    ('70000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-000000000004', '88810001', 'TRADE',
+     NULL, 'XAUUSD', 1125.00, NOW() - INTERVAL '48 days' - INTERVAL '30 minutes', NOW() - INTERVAL '48 days', 9000.000000,
+     'USD', 9000.000000, 'PROCESSED', NOW() - INTERVAL '48 days'),
+    ('70000000-0000-0000-0000-00000000000c', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-000000000004', '88810002', 'TRADE',
+     NULL, 'EURUSD', 812.50, NOW() - INTERVAL '43 days' - INTERVAL '30 minutes', NOW() - INTERVAL '43 days', 6500.000000,
+     'USD', 6500.000000, 'PROCESSED', NOW() - INTERVAL '43 days'),
+    ('70000000-0000-0000-0000-00000000000d', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-000000000004', '88810003', 'TRADE',
+     NULL, 'XAUUSD', 565.60, NOW() - INTERVAL '36 days' - INTERVAL '30 minutes', NOW() - INTERVAL '36 days', 4524.785714,
+     'USD', 4524.785714, 'PROCESSED', NOW() - INTERVAL '36 days'),
+    -- F1 Lan trades herself: 30% F0, 70% F1
+    ('70000000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002', '60000000-0000-0000-0000-000000000003', '88810004', 'TRADE',
+     NULL, 'XAUUSD', 500.00, NOW() - INTERVAL '39 days' - INTERVAL '30 minutes', NOW() - INTERVAL '39 days', 4000.000000,
+     'USD', 4000.000000, 'PROCESSED', NOW() - INTERVAL '39 days'),
+    ('70000000-0000-0000-0000-00000000000f', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000002', '60000000-0000-0000-0000-000000000003', '88810005', 'TRADE',
+     NULL, 'GBPUSD', 266.96, NOW() - INTERVAL '33 days' - INTERVAL '30 minutes', NOW() - INTERVAL '33 days', 2135.714286,
+     'USD', 2135.714286, 'PROCESSED', NOW() - INTERVAL '33 days'),
+    -- F2 Hùng's first trade
+    ('70000000-0000-0000-0000-000000000010', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003', '60000000-0000-0000-0000-000000000001', '88810006', 'TRADE',
+     NULL, 'EURUSD', 58.75, NOW() - INTERVAL '30 days' - INTERVAL '3 hours', NOW() - INTERVAL '30 days' - INTERVAL '2 hours', 470.000000,
+     'USD', 470.000000, 'PROCESSED', NOW() - INTERVAL '30 days' - INTERVAL '2 hours'),
     -- Day -7
     ('70000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003', '60000000-0000-0000-0000-000000000001', '88812345', 'TRADE',
      NULL, 'XAUUSD', 125.00, NOW() - INTERVAL '7 days' - INTERVAL '30 minutes', NOW() - INTERVAL '7 days', 1000.000000,
      'USD', 1000.000000, 'PROCESSED', NOW() - INTERVAL '7 days'),
-    -- Day -6 Clawback
+    -- Day -6 Clawback; like wallet-svc it keeps the close time of its trade and carries no lots
     ('70000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003', '60000000-0000-0000-0000-000000000001', 'CB-2026-11-07-88812345', 'CLAWBACK',
-     '70000000-0000-0000-0000-000000000001', 'XAUUSD', 25.00, NULL, NOW() - INTERVAL '6 days' - INTERVAL '6 hours', -200.000000,
+     '70000000-0000-0000-0000-000000000001', 'XAUUSD', 0.00, NULL, NOW() - INTERVAL '7 days', -200.000000,
      'USD', -200.000000, 'PROCESSED', NOW() - INTERVAL '6 days' - INTERVAL '6 hours'),
     -- Day -6 Trade
     ('70000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003', '60000000-0000-0000-0000-000000000001', '88812346', 'TRADE',
@@ -263,13 +293,39 @@ ON CONFLICT (id) DO UPDATE SET
     rebate_usd = EXCLUDED.rebate_usd;
 
 -- -----------------------------------------------------------------------------
--- 11. COMMISSION TRANSACTIONS (F0: 30%, F1: 42%, F2: 28%)
+-- 11. COMMISSION TRANSACTIONS (F2 trades: F0 30%, F1 42%, F2 28%)
 -- -----------------------------------------------------------------------------
 INSERT INTO commission_transactions (
     id, tenant_id, transaction_id, beneficiary_tenant_user_id, role,
     r1_agreement_id, r2_agreement_id, r1_used, r2_used, base_amount, commission_amount,
     currency, status, created_at
 ) VALUES
+    -- F0's own trades
+    ('80000000-0000-0000-0000-00000000001f', '00000000-0000-0000-0000-000000005101', '70000000-0000-0000-0000-00000000000b', '10000000-0000-0000-0000-000000000001', 'F0',
+     NULL, NULL, NULL, NULL, 9000.000000, 9000.000000, 'USD', 'POSTED', NOW() - INTERVAL '48 days'),
+    ('80000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000005101', '70000000-0000-0000-0000-00000000000c', '10000000-0000-0000-0000-000000000001', 'F0',
+     NULL, NULL, NULL, NULL, 6500.000000, 6500.000000, 'USD', 'POSTED', NOW() - INTERVAL '43 days'),
+    ('80000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-000000005101', '70000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-000000000001', 'F0',
+     NULL, NULL, NULL, NULL, 4524.785714, 4524.785714, 'USD', 'POSTED', NOW() - INTERVAL '36 days'),
+
+    -- F1's own trades
+    ('80000000-0000-0000-0000-000000000022', '00000000-0000-0000-0000-000000005101', '70000000-0000-0000-0000-00000000000e', '10000000-0000-0000-0000-000000000001', 'F0',
+     '50000000-0000-0000-0000-000000000001', NULL, 70.00, NULL, 4000.000000, 1200.000000, 'USD', 'POSTED', NOW() - INTERVAL '39 days'),
+    ('80000000-0000-0000-0000-000000000023', '00000000-0000-0000-0000-000000005101', '70000000-0000-0000-0000-00000000000e', '10000000-0000-0000-0000-000000000002', 'F1',
+     '50000000-0000-0000-0000-000000000001', NULL, 70.00, NULL, 4000.000000, 2800.000000, 'USD', 'POSTED', NOW() - INTERVAL '39 days'),
+    ('80000000-0000-0000-0000-000000000024', '00000000-0000-0000-0000-000000005101', '70000000-0000-0000-0000-00000000000f', '10000000-0000-0000-0000-000000000001', 'F0',
+     '50000000-0000-0000-0000-000000000001', NULL, 70.00, NULL, 2135.714286, 640.714286, 'USD', 'POSTED', NOW() - INTERVAL '33 days'),
+    ('80000000-0000-0000-0000-000000000025', '00000000-0000-0000-0000-000000005101', '70000000-0000-0000-0000-00000000000f', '10000000-0000-0000-0000-000000000002', 'F1',
+     '50000000-0000-0000-0000-000000000001', NULL, 70.00, NULL, 2135.714286, 1495.000000, 'USD', 'POSTED', NOW() - INTERVAL '33 days'),
+
+    -- F2's first trade ($470 rebate)
+    ('80000000-0000-0000-0000-000000000026', '00000000-0000-0000-0000-000000005101', '70000000-0000-0000-0000-000000000010', '10000000-0000-0000-0000-000000000001', 'F0',
+     '50000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000002', 70.00, 40.00, 470.000000, 141.000000, 'USD', 'POSTED', NOW() - INTERVAL '30 days' - INTERVAL '2 hours'),
+    ('80000000-0000-0000-0000-000000000027', '00000000-0000-0000-0000-000000005101', '70000000-0000-0000-0000-000000000010', '10000000-0000-0000-0000-000000000002', 'F1',
+     '50000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000002', 70.00, 40.00, 470.000000, 197.400000, 'USD', 'POSTED', NOW() - INTERVAL '30 days' - INTERVAL '2 hours'),
+    ('80000000-0000-0000-0000-000000000028', '00000000-0000-0000-0000-000000005101', '70000000-0000-0000-0000-000000000010', '10000000-0000-0000-0000-000000000003', 'F2',
+     '50000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000002', 70.00, 40.00, 470.000000, 131.600000, 'USD', 'POSTED', NOW() - INTERVAL '30 days' - INTERVAL '2 hours'),
+
     -- Day -7 Trade 88812345 ($1,000 rebate)
     ('80000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000005101', '70000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'F0',
      '50000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000002', 70.00, 40.00, 1000.000000, 300.000000, 'USD', 'POSTED', NOW() - INTERVAL '7 days'),
@@ -354,34 +410,29 @@ ON CONFLICT (id) DO UPDATE SET
     commission_amount = EXCLUDED.commission_amount;
 
 -- -----------------------------------------------------------------------------
--- 12. WALLET LEDGERS (AUDIT TRAIL MATCHING TRANSACTIONS & WITHDRAWALS)
+-- 12. WALLET LEDGERS (BUILT FROM EVERY COMMISSION ROW AND WITHDRAWAL, IN TIME ORDER)
 -- -----------------------------------------------------------------------------
 INSERT INTO wallet_ledgers (
-    id, tenant_id, wallet_account_id, type, amount,
+    tenant_id, wallet_account_id, type, amount,
     available_before, available_after, pending_before, pending_after,
     reference_type, reference_id, created_at
-) VALUES
-    -- F0 Commissions
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000001', 'COMMISSION', 300.000000, 14000.000000, 14300.000000, 0, 0, 'COMMISSION_TRANSACTION', '80000000-0000-0000-0000-000000000001', NOW() - INTERVAL '7 days'),
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000001', 'CLAWBACK', 60.000000, 14300.000000, 14240.000000, 0, 0, 'COMMISSION_TRANSACTION', '80000000-0000-0000-0000-000000000004', NOW() - INTERVAL '6 days' - INTERVAL '6 hours'),
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000001', 'COMMISSION', 180.000000, 15060.500000, 15240.500000, 0, 0, 'COMMISSION_TRANSACTION', '80000000-0000-0000-0000-000000000019', NOW() - INTERVAL '2 hours'),
-    -- F0 Withdrawals
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000001', 'WITHDRAW_SUCCESS', 5000.000000, 19240.500000, 14240.500000, 0, 0, 'WITHDRAWAL', '40000000-0000-0000-0000-000000000001', NOW() - INTERVAL '15 days'),
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000001', 'WITHDRAW_SUCCESS', 3500.000000, 22740.500000, 19240.500000, 0, 0, 'WITHDRAWAL', '40000000-0000-0000-0000-000000000002', NOW() - INTERVAL '30 days'),
-
-    -- F1 Commissions
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000002', 'COMMISSION', 420.000000, 3000.000000, 3420.000000, 0, 0, 'COMMISSION_TRANSACTION', '80000000-0000-0000-0000-000000000002', NOW() - INTERVAL '7 days'),
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000002', 'CLAWBACK', 84.000000, 3420.000000, 3336.000000, 0, 0, 'COMMISSION_TRANSACTION', '80000000-0000-0000-0000-000000000005', NOW() - INTERVAL '6 days' - INTERVAL '6 hours'),
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000002', 'COMMISSION', 252.000000, 4568.000000, 4820.000000, 0, 0, 'COMMISSION_TRANSACTION', '80000000-0000-0000-0000-00000000001a', NOW() - INTERVAL '2 hours'),
-    -- F1 Withdrawal
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000002', 'WITHDRAW_SUCCESS', 2100.000000, 6920.000000, 4820.000000, 0, 0, 'WITHDRAWAL', '40000000-0000-0000-0000-000000000003', NOW() - INTERVAL '10 days'),
-
-    -- F2 Commissions
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000003', 'COMMISSION', 280.000000, 1000.000000, 1280.000000, 0, 0, 'COMMISSION_TRANSACTION', '80000000-0000-0000-0000-000000000003', NOW() - INTERVAL '7 days'),
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000003', 'CLAWBACK', 56.000000, 1280.000000, 1224.000000, 0, 0, 'COMMISSION_TRANSACTION', '80000000-0000-0000-0000-000000000006', NOW() - INTERVAL '6 days' - INTERVAL '6 hours'),
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000003', 'COMMISSION', 168.000000, 1082.000000, 1250.000000, 0, 0, 'COMMISSION_TRANSACTION', '80000000-0000-0000-0000-00000000001b', NOW() - INTERVAL '2 hours'),
-    -- F2 Withdrawal
-    (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '30000000-0000-0000-0000-000000000003', 'WITHDRAW_SUCCESS', 500.000000, 1750.000000, 1250.000000, 0, 0, 'WITHDRAWAL', '40000000-0000-0000-0000-000000000004', NOW() - INTERVAL '5 days');
+)
+WITH moves AS (
+    SELECT ct.tenant_id, wa.id AS wallet_id, CASE WHEN ct.commission_amount < 0 THEN 'CLAWBACK' ELSE 'COMMISSION' END AS type,
+           ct.commission_amount AS available, 0::numeric AS pending, 'COMMISSION_TRANSACTION' AS reference_type, ct.id AS reference_id, ct.created_at
+    FROM commission_transactions ct JOIN wallet_accounts wa ON wa.tenant_user_id = ct.beneficiary_tenant_user_id
+    UNION ALL
+    SELECT tenant_id, wallet_account_id, 'WITHDRAW_HOLD', -amount, amount, 'WITHDRAWAL', id, requested_at FROM withdrawals
+    UNION ALL
+    SELECT tenant_id, wallet_account_id, 'WITHDRAW_SUCCESS', 0, -amount, 'WITHDRAWAL', id, completed_at FROM withdrawals
+), running AS (
+    SELECT *, SUM(available) OVER w AS available_after, SUM(pending) OVER w AS pending_after
+    FROM moves WINDOW w AS (PARTITION BY wallet_id ORDER BY created_at ROWS UNBOUNDED PRECEDING)
+)
+SELECT tenant_id, wallet_id, type, GREATEST(ABS(available), ABS(pending)),
+       available_after - available, available_after, pending_after - pending, pending_after,
+       reference_type, reference_id, created_at
+FROM running;
 
 -- -----------------------------------------------------------------------------
 -- 13. USER NOTIFICATIONS INBOX
@@ -417,5 +468,31 @@ VALUES
      'broker.rebate-events', 'Hoàn phí giao dịch (Cashback) đã ghi nhận', 'Bạn đã nhận được hoàn phí $168.00 từ lệnh giao dịch XAUUSD hôm nay.', 'IN_APP', '{"kind": "commission", "amount": "168.00"}', 'UNREAD', NOW() - INTERVAL '2 hours', NULL),
     (gen_random_uuid(), '00000000-0000-0000-0000-000000005101', '10000000-0000-0000-0000-000000000003',
      'withdrawals-status-updated', 'Rút tiền 499.80 USDT hoàn tất', 'Khoản tiền 499.80 USDT đã được chuyển thành công vào địa chỉ ví BEP-20 của bạn.', 'IN_APP', '{"kind": "withdrawal", "status": "CONFIRMED"}', 'READ', NOW() - INTERVAL '5 days', NOW() - INTERVAL '5 days');
+
+-- -----------------------------------------------------------------------------
+-- 14. CHECK: SHARES ADD UP TO EACH REBATE, AND LEDGER, COMMISSION AND BALANCES AGREE
+-- -----------------------------------------------------------------------------
+DO $$
+DECLARE broken TEXT;
+BEGIN
+    SELECT STRING_AGG(t.external_transaction_id, ', ') INTO broken
+    FROM transactions t
+    WHERE t.rebate_usd <> (SELECT COALESCE(SUM(commission_amount), 0) FROM commission_transactions WHERE transaction_id = t.id);
+    IF broken IS NOT NULL THEN
+        RAISE EXCEPTION 'shares do not add up to the rebate of %', broken;
+    END IF;
+
+    SELECT STRING_AGG(tu.display_name, ', ') INTO broken
+    FROM wallet_accounts wa
+    JOIN tenant_users tu ON tu.id = wa.tenant_user_id
+    CROSS JOIN LATERAL (
+        SELECT available_after, pending_after FROM wallet_ledgers WHERE wallet_account_id = wa.id ORDER BY created_at DESC LIMIT 1) last
+    WHERE (wa.available_balance, wa.pending_balance) IS DISTINCT FROM (last.available_after, last.pending_after)
+       OR wa.total_withdrawn <> (SELECT COALESCE(SUM(amount), 0) FROM withdrawals WHERE wallet_account_id = wa.id AND status = 'CONFIRMED')
+       OR EXISTS (SELECT 1 FROM wallet_ledgers WHERE wallet_account_id = wa.id AND available_after < 0);
+    IF broken IS NOT NULL THEN
+        RAISE EXCEPTION 'the wallet does not equal its ledger: %', broken;
+    END IF;
+END $$;
 
 COMMIT;

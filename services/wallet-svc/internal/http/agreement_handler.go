@@ -199,6 +199,28 @@ func (h *AgreementHandler) GetCurrentR2(ctx echo.Context) error {
 	return response.Success(ctx, http.StatusOK, "current R2 agreement", ag)
 }
 
+// MyRates godoc
+// @Summary Get My Rates
+// @Description What the calling member may know about his own rates. An F2 gets no rate, only whether he earns and his recent USD per lot.
+// @Tags Agreements
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.ResponseModel{data=dto.MyRatesResponse} "My rates"
+// @Failure 403 {object} response.ResponseModel "Not a member"
+// @Failure 404 {object} response.ResponseModel "Not found"
+// @Router /agreements/mine [get]
+func (h *AgreementHandler) MyRates(ctx echo.Context) error {
+	tenantID, tenantUserID, ok := memberIDs(ctx)
+	if !ok {
+		return response.Forbidden(ctx, "only a member has rates")
+	}
+	rates, err := h.agreementSvc.MyRates(ctx.Request().Context(), tenantID, tenantUserID)
+	if err != nil {
+		return requestError(ctx, http.StatusNotFound, err)
+	}
+	return response.Success(ctx, http.StatusOK, "my rates", rates)
+}
+
 // ListHistory godoc
 // @Summary List Agreement Rate History
 // @Description Every rate the parent has set (R1 for an F0, R2 for an F1), newest first.

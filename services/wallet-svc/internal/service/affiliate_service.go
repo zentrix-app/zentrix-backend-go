@@ -88,7 +88,7 @@ type IngestTradeCommand struct {
 	TenantID uuid.UUID
 	// TenantUserID is nil when the account has no Zentrix member yet.
 	TenantUserID *uuid.UUID
-	// AllowLateClaim accepts a nil member on an owned account: a broker event may predate the owner's first login.
+	// AllowLateClaim gives a trade without a member to the account's owner: a broker event may predate his first login.
 	AllowLateClaim        bool
 	TradingAccountID      uuid.UUID
 	ExternalTransactionID string
@@ -161,6 +161,11 @@ func WithAffiliateNotifier(n *Notifier) AffiliateOption {
 	return func(s *affiliateService) { s.notifier = n }
 }
 
+// TreeSyncer applies what the broker reported about its tree (TreeSyncService).
+type TreeSyncer interface {
+	SyncNew(ctx context.Context, tenantID uuid.UUID) error
+}
+
 type affiliateService struct {
 	txManager      repository.TransactionManager
 	tenantUserRepo repository.TenantUserRepository
@@ -169,6 +174,7 @@ type affiliateService struct {
 	commRepo       repository.CommissionRepository
 	walletRepo     repository.WalletRepository
 	accountRepo    repository.TradingAccountRepository
+	tree           TreeSyncer
 	notifier       *Notifier
 
 	tradesTotal        *prometheus.CounterVec
@@ -184,6 +190,7 @@ func NewAffiliateService(
 	commRepo repository.CommissionRepository,
 	walletRepo repository.WalletRepository,
 	accountRepo repository.TradingAccountRepository,
+	tree TreeSyncer,
 	opts ...AffiliateOption,
 ) AffiliateService {
 	s := &affiliateService{
@@ -194,6 +201,7 @@ func NewAffiliateService(
 		commRepo:       commRepo,
 		walletRepo:     walletRepo,
 		accountRepo:    accountRepo,
+		tree:           tree,
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -244,6 +252,11 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 		return nil, nil, err
 	}
 
+	// No trade may be split before the tree the broker reported ahead of it is in place.
+	if err := s.tree.SyncNew(ctx, cmd.TenantID); err != nil {
+		return nil, nil, err
+	}
+
 	var transaction *entity.Transaction
 	var commTxs []*entity.CommissionTransaction
 	same := func(t *entity.Transaction) bool {
@@ -256,13 +269,18 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 			return err
 		}
 
-		if err := s.checkAccountOwner(txCtx, cmd); err != nil {
+		// The broker may date a change back, so positions and rates read one after the other must not change in between.
+		if err := s.tenantUserRepo.LockTreeShared(txCtx, cmd.TenantID); err != nil {
+			return err
+		}
+		ownerID, err := s.accountOwner(txCtx, cmd)
+		if err != nil {
 			return err
 		}
 
 		var trader *entity.TenantUser
-		if cmd.TenantUserID != nil {
-			trader, err = s.tenantUserRepo.FindByID(txCtx, *cmd.TenantUserID)
+		if ownerID != nil {
+			trader, err = s.tenantUserRepo.FindByID(txCtx, *ownerID)
 			if err != nil {
 				return err
 			}
@@ -283,7 +301,7 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 		transaction = &entity.Transaction{
 			ID:                    uuid.New(),
 			TenantID:              cmd.TenantID,
-			TenantUserID:          cmd.TenantUserID,
+			TenantUserID:          ownerID,
 			TradingAccountID:      cmd.TradingAccountID,
 			ExternalTransactionID: cmd.ExternalTransactionID,
 			Type:                  entity.TransactionTypeTrade,
@@ -381,24 +399,31 @@ func (s *affiliateService) findProcessed(
 	return existing, comms, err
 }
 
-// checkAccountOwner refuses a trade whose account belongs to another tenant or to a member other than the one named.
-func (s *affiliateService) checkAccountOwner(ctx context.Context, cmd IngestTradeCommand) error {
+// accountOwner is the member a trade belongs to, nil when the broker never named one. An account without an owner is given
+// to the member with its client id. A trade is refused when its account belongs to another tenant or to a member other
+// than the one named.
+func (s *affiliateService) accountOwner(ctx context.Context, cmd IngestTradeCommand) (*uuid.UUID, error) {
 	owner, err := s.accountRepo.FindOwner(ctx, cmd.TradingAccountID)
 	if err != nil && !errors.Is(err, repository.ErrTradingAccountNotFound) {
-		return err
+		return nil, err
 	}
 	ok := err == nil && owner.TenantID == cmd.TenantID
 	switch {
 	case !ok:
 	case cmd.TenantUserID == nil:
 		ok = owner.TenantUserID == nil || cmd.AllowLateClaim
+	case owner.TenantUserID == nil:
+		ok = owner.ClientMemberID != nil && *owner.ClientMemberID == *cmd.TenantUserID
 	default:
-		ok = owner.TenantUserID != nil && *owner.TenantUserID == *cmd.TenantUserID
+		ok = *owner.TenantUserID == *cmd.TenantUserID
 	}
 	if !ok {
-		return fmt.Errorf("%w: account %s, ticket %s", ErrTradingAccountMismatch, cmd.TradingAccountID, cmd.ExternalTransactionID)
+		return nil, fmt.Errorf("%w: account %s, ticket %s", ErrTradingAccountMismatch, cmd.TradingAccountID, cmd.ExternalTransactionID)
 	}
-	return nil
+	if owner.TenantUserID == nil && owner.ClientMemberID != nil {
+		return owner.ClientMemberID, s.accountRepo.BindOwner(ctx, cmd.TradingAccountID, *owner.ClientMemberID)
+	}
+	return owner.TenantUserID, nil
 }
 
 func (s *affiliateService) calculateTradeSplit(
@@ -434,8 +459,8 @@ func (s *affiliateService) calculateTradeSplit(
 		if f1, err = s.tenantUserRepo.PositionAt(ctx, f1ID, closeTime); err != nil {
 			return nil, fmt.Errorf("find F1 parent: %w", err)
 		}
-		if f1.ParentTenantUserID == nil {
-			return nil, fmt.Errorf("F1 %s has no F0 parent", f1ID)
+		if f1.Role != entity.RoleF1 || f1.ParentTenantUserID == nil {
+			return nil, fmt.Errorf("upline %s was no F1 at %s", f1ID, closeTime)
 		}
 	}
 	res := &CommissionSplitResult{F0UserID: *f1.ParentTenantUserID, F1UserID: &f1ID}

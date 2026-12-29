@@ -52,11 +52,12 @@ func TestPG_ListTradesFilters(t *testing.T) {
 	member := func(tenant uuid.UUID, name, email, role string, parent *uuid.UUID) uuid.UUID {
 		t.Helper()
 		var user int64
-		if err := tx.QueryRow(ctx, `INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id`, name, email+strings.Map(noDigits, uuid.NewString())+"@pg.test").Scan(&user); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id`, "Global "+email, email+strings.Map(noDigits, uuid.NewString())+"@pg.test").Scan(&user); err != nil {
 			t.Fatal(err)
 		}
-		return insert(`INSERT INTO tenant_users (tenant_id, user_id, external_user_uuid, role, parent_tenant_user_id, linked_at)
-			VALUES ($1, $2, $3, $4, $5, $6)`, tenant, user, uuid.NewString(), role, parent, linked)
+		// The global profile name differs from the one this broker sent, which is the only one the portal shows.
+		return insert(`INSERT INTO tenant_users (tenant_id, user_id, external_user_uuid, display_name, role, parent_tenant_user_id, linked_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`, tenant, user, "ext-"+email, name, role, parent, linked)
 	}
 	account := func(tenant uuid.UUID, owner *uuid.UUID, number string) uuid.UUID {
 		return insert(`INSERT INTO trading_accounts (tenant_id, tenant_user_id, account_number) VALUES ($1, $2, $3)`, tenant, owner, number)
@@ -88,10 +89,9 @@ func TestPG_ListTradesFilters(t *testing.T) {
 
 	repo := NewTransactionRepository(tx)
 	all := []string{"T-hoa", "T-hoa-before-link", "T-hoa-by-account", "T-lan", "T-loose", "T-nameless"}
-	lanBranch := []uuid.UUID{lan, hoa}
 	cases := []struct {
 		name   string
-		scope  []uuid.UUID // nil views the whole tenant
+		viewer *uuid.UUID // nil views the whole tenant
 		filter TransactionListFilter
 		want   []string
 	}{
@@ -106,21 +106,22 @@ func TestPG_ListTradesFilters(t *testing.T) {
 		{"search symbol", nil, TransactionListFilter{Search: "eur"}, []string{"T-hoa", "T-nameless"}},
 		{"search account", nil, TransactionListFilter{Search: "900"}, []string{"T-loose"}},
 		{"search name", nil, TransactionListFilter{Search: "lan p"}, []string{"T-lan"}},
-		{"search email of a member shown by email", nil, TransactionListFilter{Search: "noname"}, []string{"T-nameless"}},
+		{"search broker id of a member shown without a name", nil, TransactionListFilter{Search: "ext-noname"}, []string{"T-nameless"}},
+		{"search does not reveal the name of another broker", nil, TransactionListFilter{Search: "global"}, nil},
 		{"search does not reveal a hidden email", nil, TransactionListFilter{Search: "secret"}, nil},
 		{"search wildcards are literal", nil, TransactionListFilter{Search: "%"}, nil},
 		{"search underscore is literal", nil, TransactionListFilter{Search: "a_n"}, []string{"T-hoa", "T-hoa-before-link", "T-hoa-by-account"}},
 		{"search with another filter", nil, TransactionListFilter{Search: "xau", TraderID: &lan}, []string{"T-lan"}},
-		{"F1 cannot reach another branch by trader", lanBranch, TransactionListFilter{BranchViewer: &lan, TraderID: &nameless}, nil},
-		{"F1 cannot reach another branch by agent", lanBranch, TransactionListFilter{BranchViewer: &lan, AgentID: &minh}, nil},
-		{"F1 cannot reach another branch by account", lanBranch, TransactionListFilter{BranchViewer: &lan, Account: "8001"}, nil},
-		{"F1 cannot reach another branch by search", lanBranch, TransactionListFilter{BranchViewer: &lan, Search: "noname"}, nil},
-		{"F1 filters inside its branch", lanBranch, TransactionListFilter{BranchViewer: &lan, TraderID: &hoa}, []string{"T-hoa", "T-hoa-by-account"}},
-		{"F2 cannot reach its agent", []uuid.UUID{hoa}, TransactionListFilter{TraderID: &lan}, nil},
+		{"F1 cannot reach another branch by trader", &lan, TransactionListFilter{TraderID: &nameless}, nil},
+		{"F1 cannot reach another branch by agent", &lan, TransactionListFilter{AgentID: &minh}, nil},
+		{"F1 cannot reach another branch by account", &lan, TransactionListFilter{Account: "8001"}, nil},
+		{"F1 cannot reach another branch by search", &lan, TransactionListFilter{Search: "noname"}, nil},
+		{"F1 filters inside its branch", &lan, TransactionListFilter{TraderID: &hoa}, []string{"T-hoa", "T-hoa-by-account"}},
+		{"F2 cannot reach its agent", &hoa, TransactionListFilter{TraderID: &lan}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rows, total, err := repo.ListTradesFiltered(ctx, tenant, tc.scope, tc.scope == nil, tc.filter, 50, 0)
+			rows, total, err := repo.ListTradesFiltered(ctx, tenant, TradeScope{Viewer: tc.viewer}, tc.filter, 50, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

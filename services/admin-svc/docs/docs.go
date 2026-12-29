@@ -1368,7 +1368,7 @@ const docTemplateadmin = `{
                     },
                     {
                         "type": "string",
-                        "description": "Part of the name, email, referral code or account number",
+                        "description": "Part of the name, email or account number",
                         "name": "search",
                         "in": "query"
                     },
@@ -2547,6 +2547,77 @@ const docTemplateadmin = `{
                 ]
             }
         },
+        "/admin/tenants/{id}/broker-tree": {
+            "get": {
+                "description": "What the broker's own F0/F1/F2 data says about the tenant: counts and the clients that could not be placed (at most 100, newest report first). last_reported_at is null while the broker does not send the tree.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Tenants \u0026 Members"
+                ],
+                "summary": "Broker tree status",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/repository.BrokerTree"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an admin, or the tenant is outside your scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Tenant not found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/admin/trades": {
             "get": {
                 "description": "Newest close first. rebate_usd of a clawback is negative.",
@@ -3177,9 +3248,6 @@ const docTemplateadmin = `{
                 "rebate_usd": {
                     "type": "string"
                 },
-                "referral_code": {
-                    "type": "string"
-                },
                 "tenant_code": {
                     "type": "string"
                 },
@@ -3367,6 +3435,32 @@ const docTemplateadmin = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/repository.MRRSegment"
+                    }
+                }
+            }
+        },
+        "repository.BrokerTree": {
+            "type": "object",
+            "properties": {
+                "clients_total": {
+                    "description": "ClientsTotal counts clients reported with a tier; InTree those already applied, NotSignedIn the ones among them who never signed in.",
+                    "type": "integer"
+                },
+                "in_tree": {
+                    "type": "integer"
+                },
+                "last_reported_at": {
+                    "description": "LastReportedAt is nil while the broker has never sent a tier.",
+                    "type": "string"
+                },
+                "not_signed_in": {
+                    "type": "integer"
+                },
+                "problems": {
+                    "description": "Problems lists the newest reports that cannot be applied yet.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/repository.TreeProblem"
                     }
                 }
             }
@@ -3728,7 +3822,15 @@ const docTemplateadmin = `{
                 "available_balance": {
                     "type": "string"
                 },
+                "client_id": {
+                    "description": "ClientID is the broker's own id of the member.",
+                    "type": "string"
+                },
+                "commission_recalled_usd": {
+                    "type": "string"
+                },
                 "commission_usd": {
+                    "description": "CommissionUSD is net of CommissionRecalledUSD and includes HeldBalance.",
                     "type": "string"
                 },
                 "created_at": {
@@ -3771,11 +3873,12 @@ const docTemplateadmin = `{
                 "rebate_usd": {
                     "type": "string"
                 },
-                "referral_code": {
-                    "type": "string"
-                },
                 "role": {
                     "type": "string"
+                },
+                "signed_in": {
+                    "description": "SignedIn is false for a client the broker placed in the tree who never opened Zentrix.",
+                    "type": "boolean"
                 },
                 "status": {
                     "type": "string"
@@ -3823,7 +3926,7 @@ const docTemplateadmin = `{
                     "type": "integer"
                 },
                 "unlinked": {
-                    "description": "Unlinked counts F2 rows with no parent yet (first SSO login, no referral code).",
+                    "description": "Unlinked counts F2 rows with no agent: the broker reported none.",
                     "type": "integer"
                 }
             }
@@ -4154,6 +4257,20 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "repository.RoleShares": {
+            "type": "object",
+            "properties": {
+                "f0_usd": {
+                    "type": "string"
+                },
+                "f1_usd": {
+                    "type": "string"
+                },
+                "f2_usd": {
+                    "type": "string"
+                }
+            }
+        },
         "repository.SentInvoice": {
             "type": "object",
             "properties": {
@@ -4230,6 +4347,10 @@ const docTemplateadmin = `{
         "repository.Settlement": {
             "type": "object",
             "properties": {
+                "already_available_usd": {
+                    "description": "AlreadyAvailableUSD is commission from before the holding step, which members could withdraw from the start.",
+                    "type": "string"
+                },
                 "carried_usd": {
                     "description": "CarriedUSD is credit from earlier overpaid settlements that pays part of this one.",
                     "type": "string"
@@ -4265,8 +4386,24 @@ const docTemplateadmin = `{
                         "$ref": "#/definitions/repository.SettlementPayment"
                     }
                 },
+                "recalled_released_usd": {
+                    "description": "RecalledReleasedUSD was recalled from an earlier settlement's released money, so members already lost it.",
+                    "type": "string"
+                },
+                "release_usd": {
+                    "description": "ReleaseUSD moves from held to available when the settlement is released, or did so. It is\nExpectedUSD - AlreadyAvailableUSD + RecalledReleasedUSD.",
+                    "type": "string"
+                },
                 "released_at": {
                     "type": "string"
+                },
+                "shares": {
+                    "description": "Shares says who gets ExpectedUSD; the parts add up to it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/repository.RoleShares"
+                        }
+                    ]
                 },
                 "status": {
                     "type": "string"
@@ -4546,9 +4683,6 @@ const docTemplateadmin = `{
                 "name": {
                     "type": "string"
                 },
-                "referral_code": {
-                    "type": "string"
-                },
                 "since": {
                     "type": "string"
                 },
@@ -4578,6 +4712,14 @@ const docTemplateadmin = `{
                 },
                 "rebate_usd": {
                     "type": "string"
+                },
+                "shares": {
+                    "description": "Shares says who gets CommissionUSD; the parts add up to it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/repository.RoleShares"
+                        }
+                    ]
                 },
                 "trades": {
                     "type": "integer"
@@ -4675,6 +4817,29 @@ const docTemplateadmin = `{
                 },
                 "trades": {
                     "type": "integer"
+                }
+            }
+        },
+        "repository.TreeProblem": {
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parent_client_id": {
+                    "type": "string"
+                },
+                "problem": {
+                    "type": "string"
+                },
+                "reported_at": {
+                    "type": "string"
+                },
+                "tier": {
+                    "type": "string"
                 }
             }
         },

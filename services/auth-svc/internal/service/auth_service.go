@@ -272,14 +272,8 @@ func (s *authService) GetProfile(ctx context.Context, userID uint, tenantUserID 
 			res.Name = profile.DisplayName
 			res.TenantID = &profile.TenantID
 			res.TenantUserID = &profile.ID
-			if profile.ReferralCode != nil {
-				res.ReferralCode = *profile.ReferralCode
-			}
-			if profile.ParentReferralCode != nil {
-				res.ParentReferralCode = *profile.ParentReferralCode
-			}
 			res.LinkedAt = profile.LinkedAt
-			res.IsLinked = profile.Role == entity.RoleF0 || profile.ParentTenantUserID != nil || profile.LinkedAt != nil
+			res.IsLinked = profile.Role == entity.RoleF0 || profile.ParentTenantUserID != nil
 		}
 	}
 

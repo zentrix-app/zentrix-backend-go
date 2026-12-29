@@ -19,6 +19,9 @@ import (
 // maxDisplayName is the length of tenant_users.display_name and users.name.
 const maxDisplayName = 200
 
+// loginRetries covers every row a parallel login or tree sync can take first: the membership, the email and the placeholder.
+const loginRetries = 3
+
 // SSOAuthorize returns the broker login URL for a tenant plus the encrypted login ticket.
 func (s *authService) SSOAuthorize(ctx context.Context, req *dto.SSOAuthorizeRequest) (*dto.SSOAuthorizeResponse, error) {
 	tenant, ssoTenant, err := s.loadSSOTenant(ctx, req.TenantCode)
@@ -56,7 +59,7 @@ func (s *authService) SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*
 		return nil, s.mapSSOError(ctx, err, tenant)
 	}
 
-	user, membership, err := s.resolveSSOUser(ctx, tenant, identity, true)
+	user, membership, err := s.resolveSSOUser(ctx, tenant, identity, loginRetries)
 	if err != nil {
 		s.incLogin("user", "failed")
 		return nil, err
@@ -164,37 +167,59 @@ func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.T
 	}, nil
 }
 
-// resolveSSOUser finds the user behind (tenant, sub), or provisions the user and
-// an unlinked F2 membership on first login in this tenant.
-func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant, identity *sso.Identity, retry bool) (*entity.User, *entity.TenantUser, error) {
+// resolveSSOUser finds the user behind (tenant, sub). On the first login in this tenant it
+// claims the membership the broker's tree created, or provisions an unlinked F2.
+func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant, identity *sso.Identity, retries int) (*entity.User, *entity.TenantUser, error) {
 	now := time.Now().UTC()
 	displayName := clipName(identity.Name)
+	email := identity.Email
+	if contracts.Undeliverable(email) {
+		email = "" // Placeholder addresses live there: accepting one would link somebody to an unclaimed client.
+	}
 
 	membership, err := s.tenantUserRepo.FindByExternalUUID(ctx, tenant.ID, identity.Subject)
 	switch {
 	case err == nil:
-		user, err := s.returningMember(ctx, tenant, membership, identity, displayName, now)
-		if err != nil {
-			return nil, nil, err
+		user, err := s.userRepo.FindByIDAnyStatus(ctx, membership.UserID)
+		if errors.Is(err, repository.ErrUserNotFound) && retries > 0 {
+			// A concurrent login just claimed the membership and removed the placeholder.
+			return s.resolveSSOUser(ctx, tenant, identity, retries-1)
 		}
-		return user, membership, nil
+		if err != nil {
+			s.logger.WithContext(ctx).Error("find user of tenant membership failed", logger.Error(err))
+			return nil, nil, ErrDBError
+		}
+		if user.Status != entity.UserStatusActive || membership.Status != entity.TenantUserStatusActive {
+			return nil, nil, ErrAccountLocked
+		}
+		if !contracts.IsUnclaimedEmail(user.Email) {
+			s.refreshMember(ctx, tenant, user, membership, email, identity.EmailVerified, displayName, now)
+			return user, membership, nil
+		}
 
-	case !errors.Is(err, repository.ErrTenantUserNotFound):
+	case errors.Is(err, repository.ErrTenantUserNotFound):
+		membership = nil
+
+	default:
 		s.logger.WithContext(ctx).Error("find tenant membership failed", logger.Error(err))
 		return nil, nil, ErrDBError
 	}
 
 	// First login in this tenant.
-	if identity.Email == "" {
+	if email == "" {
 		return nil, nil, ErrSSOEmailRequired
 	}
 
-	user, err := s.userRepo.FindByEmailAnyStatus(ctx, identity.Email)
+	user, err := s.userRepo.FindByEmailAnyStatus(ctx, email)
 	switch {
 	case err == nil:
 		// Same person already known from another broker. Only link when this
 		// broker vouches for the email, otherwise anyone could claim it.
 		if !identity.EmailVerified {
+			if retries > 0 {
+				// A concurrent first login of this same identity may have just created that user.
+				return s.resolveSSOUser(ctx, tenant, identity, retries-1)
+			}
 			return nil, nil, ErrSSOEmailNotVerified
 		}
 		if user.Status != entity.UserStatusActive {
@@ -203,7 +228,7 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant,
 	case errors.Is(err, repository.ErrUserNotFound):
 		user = &entity.User{
 			Name:          displayName,
-			Email:         identity.Email,
+			Email:         email,
 			EmailVerified: identity.EmailVerified,
 			Status:        entity.UserStatusActive,
 			LastLoginAt:   &now,
@@ -213,37 +238,41 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant,
 		return nil, nil, ErrDBError
 	}
 
-	id := uuid.New()
-	membership = &entity.TenantUser{
-		ID:               id,
-		TenantID:         tenant.ID,
-		ExternalUserUUID: identity.Subject,
-		Role:             entity.RoleF2, // unlinked until a referral code is entered
-		TreePath:         id.String(),
-		DisplayName:      displayName,
-		Status:           entity.TenantUserStatusActive,
-		CreatedAt:        now,
-		UpdatedAt:        now,
+	save := s.tenantUserRepo.ClaimMembership
+	if membership == nil {
+		id := uuid.New()
+		membership = &entity.TenantUser{
+			ID:               id,
+			TenantID:         tenant.ID,
+			ExternalUserUUID: identity.Subject,
+			Role:             entity.RoleF2, // unlinked until the broker places them
+			TreePath:         id.String(),
+			Status:           entity.TenantUserStatusActive,
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		}
+		save = s.tenantUserRepo.CreateMembership
 	}
+	membership.DisplayName = displayName
 	if identity.EmailVerified {
-		membership.ContactEmail = identity.Email
+		membership.ContactEmail = email
 	}
 	isNewUser := user.ID == 0
-	err = s.tenantUserRepo.CreateMembership(ctx, tenant, user, membership)
+	err = save(ctx, tenant, user, membership)
 	if errors.Is(err, repository.ErrTenantChanged) {
 		return nil, nil, ErrSSOFailed
 	}
 	if errors.Is(err, repository.ErrDuplicate) {
 		// Either a concurrent first login won the race (retry finds its rows), or
 		// this user already has a different sub in this tenant (retry fails again).
-		if retry {
-			return s.resolveSSOUser(ctx, tenant, identity, false)
+		if retries > 0 {
+			return s.resolveSSOUser(ctx, tenant, identity, retries-1)
 		}
 		s.logger.WithContext(ctx).Warn("sso membership conflict", logger.String("tenant", tenant.ID.String()))
 		return nil, nil, ErrSSOConflict
 	}
 	if err != nil {
-		s.logger.WithContext(ctx).Error("create sso membership failed", logger.Error(err))
+		s.logger.WithContext(ctx).Error("save sso membership failed", logger.Error(err))
 		return nil, nil, ErrDBError
 	}
 	if !isNewUser {
@@ -254,18 +283,10 @@ func (s *authService) resolveSSOUser(ctx context.Context, tenant *entity.Tenant,
 	return user, membership, nil
 }
 
-// returningMember finds the user behind a known membership and takes over the name and email the provider reports now.
-func (s *authService) returningMember(ctx context.Context, tenant *entity.Tenant, membership *entity.TenantUser, identity *sso.Identity, displayName string, now time.Time) (*entity.User, error) {
-	user, err := s.userRepo.FindByIDAnyStatus(ctx, membership.UserID)
-	if err != nil {
-		s.logger.WithContext(ctx).Error("find user of tenant membership failed", logger.Error(err))
-		return nil, ErrDBError
-	}
-	if user.Status != entity.UserStatusActive || membership.Status != entity.TenantUserStatusActive {
-		return nil, ErrAccountLocked
-	}
+// refreshMember records a returning member's login and takes over the name and email the provider reports now.
+func (s *authService) refreshMember(ctx context.Context, tenant *entity.Tenant, user *entity.User, membership *entity.TenantUser, email string, verified bool, displayName string, now time.Time) {
 	// users is shared by every broker of this person, so only this membership takes the provider's name.
-	if err := s.userRepo.RecordLogin(ctx, user.ID, now, identity.EmailVerified && strings.EqualFold(identity.Email, user.Email)); err != nil {
+	if err := s.userRepo.RecordLogin(ctx, user.ID, now, verified && strings.EqualFold(email, user.Email)); err != nil {
 		s.logger.WithContext(ctx).Warn("record sso login failed", logger.Error(err))
 	}
 	if displayName != "" && displayName != membership.DisplayName {
@@ -273,14 +294,13 @@ func (s *authService) returningMember(ctx context.Context, tenant *entity.Tenant
 			s.logger.WithContext(ctx).Warn("update member display name failed", logger.Error(err))
 		}
 	}
-	if identity.EmailVerified && identity.Email != "" && !strings.EqualFold(identity.Email, membership.ContactEmail) {
-		if err := s.tenantUserRepo.SetContactEmail(ctx, tenant, membership.ID, identity.Email, func(previous string) contracts.MemberNotice {
-			return contactEmailNotice(membership, previous, identity.Email)
+	if verified && email != "" && !strings.EqualFold(email, membership.ContactEmail) {
+		if err := s.tenantUserRepo.SetContactEmail(ctx, tenant, membership.ID, email, func(previous string) contracts.MemberNotice {
+			return contactEmailNotice(membership, previous, email)
 		}); err != nil {
 			s.logger.WithContext(ctx).Warn("update member contact email failed", logger.Error(err))
 		}
 	}
-	return user, nil
 }
 
 // contactEmailNotice goes to the previous address, whose reader may be someone else, so the new one is masked.

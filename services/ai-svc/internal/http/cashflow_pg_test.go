@@ -194,9 +194,7 @@ func save(t *testing.T, name, body string) {
 var (
 	numberToken = regexp.MustCompile(`\d[\d,]*(?:\.\d+)?`)
 	// Random ids and timestamps contain digits that are not amounts.
-	noise = regexp.MustCompile(`[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|"code":"[^"]*"|\d{4}-\d\d-\d\dT[\d:.]+Z`)
-	// The branch answer prints the short id as the branch code.
-	shortID = regexp.MustCompile(`\([0-9a-f]{8}\)`)
+	noise = regexp.MustCompile(`[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{4}-\d\d-\d\dT[\d:.]+Z`)
 )
 
 // assertHidden fails when a name, id or amount (exact or rounded) appears anywhere in the payload.
@@ -208,7 +206,7 @@ func assertHidden(t *testing.T, body string, texts []string, amounts []decimal.D
 		}
 	}
 	seen := map[string]bool{}
-	for _, m := range numberToken.FindAllString(shortID.ReplaceAllString(noise.ReplaceAllString(body, ""), ""), -1) {
+	for _, m := range numberToken.FindAllString(noise.ReplaceAllString(body, ""), -1) {
 		if n, err := decimal.NewFromString(strings.ReplaceAll(m, ",", "")); err == nil {
 			seen[n.StringFixed(6)] = true
 		}
@@ -306,7 +304,7 @@ func TestPG_F1SeesOnlyOwnBranch(t *testing.T) {
 		t.Errorf("another agent's branch: status %d %s", code, body)
 	}
 	code, body = post(e, "chat", token, map[string]any{"message": "how is it going", "branch_id": f.an, "locale": "en"})
-	if r := ok[insight.ChatReply](t, code, body); !strings.Contains(r.Content, "Trader An Vo (") {
+	if r := ok[insight.ChatReply](t, code, body); !strings.Contains(r.Content, "Trader An Vo earned") {
 		t.Errorf("branch answer = %q", r.Content)
 	}
 }
@@ -330,13 +328,15 @@ func TestPG_F0SeesTenantTree(t *testing.T) {
 	equal(t, "Hoa branch", hoa.CommissionUSD, f.binhTrade.f1.Add(f.binhTrade.f2))
 	equal(t, "Lan branch", lan.CommissionUSD, f.anTrade.f1.Add(f.anTrade.f2).Sub(f.anClawback.f1).Sub(f.anClawback.f2))
 	equal(t, "Lan clawback", lan.ClawbackUSD, f.anClawback.f1.Add(f.anClawback.f2))
+	equal(t, "own part from Hoa", hoa.ViewerCommissionUSD, f.binhTrade.f0)
+	equal(t, "own part from Lan", lan.ViewerCommissionUSD, f.anTrade.f0.Sub(f.anClawback.f0))
 	everything(t, e, "f0", token)
 
 	// The amount belongs to the agent and the trader together, so it is never told as Hoa's own.
 	total := insight.Amount(f.binhTrade.f1.Add(f.binhTrade.f2))
 	for locale, want := range map[string]string{
-		"vi": "Nhánh Hoa Nguyen (" + hoa.Code + ") được ghi nhận " + total + " USD hoa hồng cho đại lý và trader",
-		"en": "Hoa Nguyen's branch (" + hoa.Code + ") earned " + total + " USD commission for the agent and traders together",
+		"vi": "Nhánh Hoa Nguyen được ghi nhận " + total + " USD hoa hồng cho đại lý và trader",
+		"en": "Hoa Nguyen's branch earned " + total + " USD commission for the agent and traders together",
 	} {
 		code, body := post(e, "chat", token, map[string]any{"message": "tóm tắt", "branch_id": f.hoa, "locale": locale})
 		if r := ok[insight.ChatReply](t, code, body); !strings.Contains(r.Content, want) {
@@ -457,6 +457,59 @@ func TestPG_TradesBeforeLinkingStayOutOfTheBranch(t *testing.T) {
 		if o.ID == f.lan.String() {
 			equal(t, "Lan branch clawback", o.ClawbackUSD, f.anClawback.f0)
 		}
+	}
+}
+
+// The broker reports on day 0 that An moved from Lan to Hoa ten days ago: what was split for Lan meanwhile stays hers.
+func TestPG_LateReportedMoveKeepsTradesWithTheF1TheyPaid(t *testing.T) {
+	f := newFixture(t)
+	e := f.server(nil, 1000, 0)
+	f.exec(t, `UPDATE tenant_users SET parent_tenant_user_id = $2, linked_at = $3 WHERE id = $1`, f.an, f.hoa, f.now.AddDate(0, 0, -10))
+	moved := splitOf("61.3", "53", "47")
+	f.trade(t, "TRADE", "XAUUSD", "1.13", 1, moved, f.minh, f.hoa, f.an, f.anAcc, nil, f.now.Add(-time.Hour))
+	// Paid no F1, closed after the move took effect: only the link time can tell.
+	f.trade(t, "TRADE", "XAUUSD", "0.07", 1, f0Only("2"), f.minh, f.hoa, f.an, f.anAcc, nil, f.now.Add(-2*time.Hour))
+
+	brief := func(member uuid.UUID, role string) (insight.Briefing, map[string]insight.BranchNode, string) {
+		t.Helper()
+		code, body := post(e, "briefing", f.token(t, f.tenant, member, role), map[string]any{"period": "7d", "locale": "en"})
+		b := ok[insight.Briefing](t, code, body)
+		nodes := map[string]insight.BranchNode{}
+		for _, n := range b.Branches {
+			nodes[n.ID] = n
+		}
+		return b, nodes, body
+	}
+
+	hoa, nodes, body := brief(f.hoa, "F1")
+	equal(t, "new F1 lots", hoa.Summary.TotalVolumeLots, dec("3.37"))
+	an := nodes[f.an.String()]
+	equal(t, "new F1's trader lots", an.VolumeLots, dec("1.2"))
+	equal(t, "new F1's trader commission", an.CommissionUSD, moved.f2)
+	equal(t, "new F1's trader clawback", an.ClawbackUSD, decimal.Zero)
+	equal(t, "new F1's own part", an.ViewerCommissionUSD, moved.f1)
+	assertHidden(t, body, nil, []decimal.Decimal{dec("5.31"), f.anTrade.f1, f.anTrade.f2, f.anClawback.f2})
+
+	lan, nodes, body := brief(f.lan, "F1")
+	equal(t, "old F1 lots", lan.Summary.TotalVolumeLots, dec("5.31"))
+	equal(t, "old F1 commission", lan.Summary.TotalCommission, f.anTrade.f1.Sub(f.anClawback.f1))
+	if len(nodes) != 0 {
+		t.Errorf("a trader who left is still a branch: %+v", nodes)
+	}
+	assertHidden(t, body, []string{"Hoa Nguyen", f.hoa.String()}, []decimal.Decimal{dec("1.13"), moved.f1, moved.f2})
+
+	minh, nodes, _ := brief(f.minh, "F0")
+	equal(t, "F0 lots", minh.Summary.TotalVolumeLots, dec("8.68"))
+	equal(t, "old branch lots", nodes[f.lan.String()].VolumeLots, dec("5.31"))
+	equal(t, "old branch own part", nodes[f.lan.String()].ViewerCommissionUSD, f.anTrade.f0.Sub(f.anClawback.f0))
+	equal(t, "old branch clawback", nodes[f.lan.String()].ClawbackUSD, f.anClawback.f1.Add(f.anClawback.f2))
+	equal(t, "new branch lots", nodes[f.hoa.String()].VolumeLots, dec("3.37"))
+	equal(t, "new branch own part", nodes[f.hoa.String()].ViewerCommissionUSD, f.binhTrade.f0.Add(moved.f0).Add(dec("2")))
+	if n := nodes[f.lan.String()].SubMemberCount; n != 0 {
+		t.Errorf("old branch still counts %d members", n)
+	}
+	if n := nodes[f.hoa.String()].SubMemberCount; n != 2 {
+		t.Errorf("new branch counts %d members, want 2", n)
 	}
 }
 
@@ -822,7 +875,7 @@ func TestPG_HeldCommissionIsNotCash(t *testing.T) {
 	b := ok[insight.Briefing](t, code, body)
 	equal(t, "held", b.Summary.HeldBalance, dec("1000.5"))
 	equal(t, "net cashflow", b.Summary.NetCashflow, dec("0"))
-	if !strings.Contains(b.Headline, "đang chờ đối soát") || strings.Contains(b.Headline, "bạn nhận") {
+	if !strings.Contains(b.Headline, "đang chờ sàn thanh toán, chưa rút được") {
 		t.Errorf("headline = %q", b.Headline)
 	}
 	code, body = post(e, "chat", token, map[string]any{"period": "30d", "locale": "en", "message": "How much can I withdraw?"})

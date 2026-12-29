@@ -71,12 +71,15 @@ WHERE tenant_id = '00000000-0000-0000-0000-000000005101';
 DELETE FROM outbox_messages
 WHERE convert_from(payload, 'UTF8') LIKE '%00000000-0000-0000-0000-000000005101%';
 
--- 4. Memberships & orphaned broker-sim users
+-- 4. Memberships & orphaned broker-sim users, including clients who never signed in
+DELETE FROM tree_history
+WHERE tenant_id = '00000000-0000-0000-0000-000000005101';
+
 DELETE FROM tenant_users
 WHERE tenant_id = '00000000-0000-0000-0000-000000005101';
 
 DELETE FROM users u
-WHERE (u.email LIKE '%@sim.local' OR LOWER(u.email) IN (
+WHERE (u.email LIKE '%@sim.local' OR u.email LIKE '%@unclaimed.invalid' OR LOWER(u.email) IN (
       'vanthang23032001@gmail.com', 'lqdat57@gmail.com',
       'tramon110101@gmail.com', 'vanthang231101@gmail.com'
   ))
