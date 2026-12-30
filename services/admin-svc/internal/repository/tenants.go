@@ -88,7 +88,8 @@ CROSS JOIN LATERAL (
   SELECT COALESCE(SUM(ct.commission_amount), 0) AS total, ` + roleShares + `
   FROM transactions cx JOIN commission_transactions ct ON ct.transaction_id = cx.id
   WHERE cx.tenant_id = t.id AND cx.close_time >= $1) c
-LEFT JOIN tenant_users f0 ON f0.tenant_id = t.id AND f0.role = 'F0'
+LEFT JOIN LATERAL ( -- the oldest of them; m.f0 counts all
+  SELECT * FROM tenant_users WHERE tenant_id = t.id AND role = 'F0' ORDER BY created_at, id LIMIT 1) f0 ON TRUE
 LEFT JOIN users f0u ON f0u.id = f0.user_id
 LEFT JOIN LATERAL (
   SELECT statement_date, status, source, received_at FROM broker_statements bs

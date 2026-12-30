@@ -32,6 +32,9 @@ import (
 // autoWithdrawInterval is how often users due for an automatic withdrawal are looked up.
 const autoWithdrawInterval = time.Minute
 
+// waitingTradesInterval is how often trades that waited for a place in the tree are looked up without a change of the tree.
+const waitingTradesInterval = time.Minute
+
 // Module is the wallet bounded context: ledger, affiliate tree, agreements and withdrawals.
 type Module struct {
 	cfg        *config.Config
@@ -56,6 +59,7 @@ type Module struct {
 	tradeWorker        *worker.TradeIngestionWorker
 	treeWorker         *worker.TreeSyncWorker
 	withdrawalWorker   *worker.WithdrawalStatusWorker
+	waitingWorker      *worker.WaitingTradesWorker
 	autoWithdrawWorker *worker.AutoWithdrawWorker
 }
 
@@ -293,7 +297,8 @@ func wire(
 	// Dispatch rebate events persisted by standalone broker-svc onto this process's bus.
 	m.brokerOutboxWorker = database.NewOutboxWorker(contracts.ServiceBroker, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, ingestFailureSvc, appLogger)
-	m.treeWorker = worker.NewTreeSyncWorker(sub, treeSyncSvc, appLogger)
+	m.waitingWorker = worker.NewWaitingTradesWorker(service.NewWaitingTradeService(txRepo, affiliateSvc, ingestFailureSvc), waitingTradesInterval, appLogger)
+	m.treeWorker = worker.NewTreeSyncWorker(sub, treeSyncSvc, m.waitingWorker.Wake, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
 	m.autoWithdrawWorker = worker.NewAutoWithdrawWorker(
 		service.NewAutoWithdrawRunner(txManager, autoWithdrawRepo, userWalletRepo, walletRepo, withdrawalRepo, walletSvc, flags, appLogger),
@@ -339,12 +344,16 @@ func (m *Module) Start(ctx context.Context) error {
 	}
 	// Start after tradeWorker and treeWorker subscribe so synchronous MemoryBus dispatch never misses the first batch.
 	m.brokerOutboxWorker.Start(ctx)
+	m.waitingWorker.Start(ctx)
 	m.autoWithdrawWorker.Start(ctx)
 	return nil
 }
 
 // Stop drains the outbox before closing the bus it publishes to.
 func (m *Module) Stop(context.Context) error {
+	if m.waitingWorker != nil {
+		m.waitingWorker.Stop()
+	}
 	if m.autoWithdrawWorker != nil {
 		m.autoWithdrawWorker.Stop()
 	}

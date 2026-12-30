@@ -46,7 +46,7 @@ func newOverviewFixture(t *testing.T) *overviewFixture {
 	txRepo := &testutil.MockTransactionRepository{
 		ListTradesFilteredFn: func(_ context.Context, _ uuid.UUID, scope repository.TradeScope, _ repository.TransactionListFilter, _, _ int) ([]*repository.TransactionWithAccount, int64, error) {
 			f.listCalls++
-			tx := &entity.Transaction{ID: uuid.New(), TenantUserID: scope.Viewer, Type: entity.TransactionTypeTrade}
+			tx := &entity.Transaction{ID: uuid.New(), TenantUserID: &scope.Viewer, Type: entity.TransactionTypeTrade}
 			return []*repository.TransactionWithAccount{{Transaction: tx, TradingAccountNumber: "MT5-001"}}, 1, nil
 		},
 		GetPeriodVolumeSumFn: func(_ context.Context, _ uuid.UUID, _, _ time.Time) (decimal.Decimal, error) {
@@ -283,7 +283,7 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 		"F0 split": {"F0", func(r repos) { r.comm.ListPaidFlowsFn = noFlows }},
 		"F1 split": {"F1", func(r repos) { r.comm.ListPaidFlowsFn = noFlows }},
 		"sample trade": {"F0", func(r repos) {
-			r.comm.GetSampleTicketFn = func(context.Context, uuid.UUID, *uuid.UUID) (string, error) { return "", down }
+			r.comm.GetSampleTicketFn = func(context.Context, *entity.TenantUser) (string, error) { return "", down }
 		}},
 		"R2": {"F1", func(r repos) {
 			r.comm.GetCurrentR2Fn = func(context.Context, uuid.UUID, uuid.UUID) (*decimal.Decimal, error) { return nil, down }
@@ -294,7 +294,7 @@ func TestGetOverviewAnalytics_FailsInsteadOfShowingZeros(t *testing.T) {
 			}
 		}},
 		"unlinked count": {"F0", func(r repos) {
-			r.comm.GetUnlinkedCountFn = func(context.Context, uuid.UUID) (int, error) { return 0, down }
+			r.comm.GetDirectTraderCountFn = func(context.Context, uuid.UUID) (int, error) { return 0, down }
 		}},
 		"nothing": {"F0", nil},
 	} {
@@ -316,9 +316,9 @@ func TestGetOverviewAnalytics_NetworkReportIsForF0Only(t *testing.T) {
 	report := &dto.NetworkReportDTO{Traders: 9, ActiveTraders: 4, ClawbackAmount: decimal.NewFromInt(12)}
 	for role, want := range map[string]*dto.NetworkReportDTO{entity.RoleF0: report, entity.RoleF1: nil, entity.RoleF2: nil} {
 		viewer := &entity.TenantUser{ID: uuid.New(), TenantID: uuid.New(), Role: role}
-		tx := &testutil.MockTransactionRepository{GetNetworkReportFn: func(_ context.Context, tenantID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error) {
-			if tenantID != viewer.TenantID || !from.Equal(to.AddDate(0, 0, -30)) {
-				t.Errorf("tenant %s from %s to %s", tenantID, from, to)
+		tx := &testutil.MockTransactionRepository{GetNetworkReportFn: func(_ context.Context, f0ID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error) {
+			if f0ID != viewer.ID || !from.Equal(to.AddDate(0, 0, -30)) {
+				t.Errorf("tenant %s from %s to %s", f0ID, from, to)
 			}
 			return report, nil
 		}}

@@ -50,8 +50,8 @@ const (
 		ORDER BY tu.created_at ASC
 	`
 
-	queryTenantUserFindUnlinked = queryTenantUserSelect + `
-		WHERE tu.tenant_id = $1 AND tu.parent_tenant_user_id IS NULL AND tu.role = '` + entity.RoleF2 + `'
+	queryTenantUserFindDirectTraders = queryTenantUserSelect + `
+		WHERE tu.parent_tenant_user_id = $1 AND tu.role = '` + entity.RoleF2 + `'
 		ORDER BY tu.created_at ASC
 	`
 
@@ -72,7 +72,8 @@ type TenantUserRepository interface {
 	Create(ctx context.Context, user *entity.TenantUser) error
 	FindChildren(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
 	FindChildrenByParentIDs(ctx context.Context, parentIDs []uuid.UUID) ([]*entity.TenantUser, error)
-	FindUnlinkedByTenant(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
+	// FindDirectTraders lists the F2s of an F0 who have no F1.
+	FindDirectTraders(ctx context.Context, f0ID uuid.UUID) ([]*entity.TenantUser, error)
 	// LoadTotals fills TotalLots, TotalCommission and their branch views, which every other lookup leaves at zero.
 	LoadTotals(ctx context.Context, users ...*entity.TenantUser) error
 	// LoadViewerIncome fills ViewerCommission with what the F0 got from each node. On F1 nodes it also fills BranchRebate and
@@ -163,9 +164,9 @@ func (r *tenantUserRepository) FindChildrenByParentIDs(ctx context.Context, pare
 	return scanTenantUserRows(rows)
 }
 
-func (r *tenantUserRepository) FindUnlinkedByTenant(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error) {
+func (r *tenantUserRepository) FindDirectTraders(ctx context.Context, f0ID uuid.UUID) ([]*entity.TenantUser, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	rows, err := executor.Query(ctx, queryTenantUserFindUnlinked, tenantID)
+	rows, err := executor.Query(ctx, queryTenantUserFindDirectTraders, f0ID)
 	if err != nil {
 		return nil, err
 	}

@@ -8,42 +8,38 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
-// treePlan is what a set of broker reports changes, in the order the changes must be made.
+// treePlan is what a set of broker reports changes. The moves are carried out in the order of the fields: uplines before
+// those who stand under them.
 type treePlan struct {
-	// before and after hold the F1s who stop being one before the F0 changes and after it.
-	before, after leavers
-	f0            *f0Change
-	agents        []entity.TreeMove
-	traders       []entity.TreeMove
+	// ended are the members who stop being an F1, with the time: their deals end.
+	ended []entity.TreeMove
+	// movedAgents are the F1s who go to another F0: only the deal with the old one ends.
+	movedAgents []entity.TreeMove
+	masters     []entity.TreeMove
+	agents      []entity.TreeMove
+	// leavers become F2s; orphans are the F2s they leave behind, who have no upline until the broker names one.
+	leavers, orphans []entity.TreeMove
+	traders          []entity.TreeMove
 	// problems has an entry per report, empty for an applied one.
 	problems map[string]string
 	nodes    []*treeNode
-}
-
-type leavers struct {
-	agents []entity.TreeMove
-	// orphans are their F2s, who have no agent until the broker names one.
-	orphans []entity.TreeMove
-}
-
-type f0Change struct {
-	old *treeNode // nil for the tenant's first F0
-	new *treeNode
-	at  time.Time
 }
 
 // treeNode is a member while the plan moves him.
 type treeNode struct {
 	entity.TreeMember
 	parent *treeNode
+	// agentSince is when he became an F1, also under another F0 than now.
+	agentSince *time.Time
 	// was is where he stood before the sync.
 	wasRole   string
 	wasParent *uuid.UUID
 }
 
-func (n *treeNode) hasPlace() bool { return n.Role != entity.RoleF2 || n.parent != nil }
-
 func (n *treeNode) place(role string, parent *treeNode, at time.Time) entity.TreeMove {
+	if role == entity.RoleF1 && n.Role != entity.RoleF1 {
+		n.agentSince = &at
+	}
 	n.Role, n.parent, n.ParentID, n.LinkedAt, n.Start = role, parent, nil, &at, &at
 	if parent != nil {
 		n.ParentID = &parent.ID
@@ -84,31 +80,31 @@ type treePlanner struct {
 	report  map[string]*entity.TreeReport
 	client  map[string]*treeNode
 	nodes   []*treeNode
-	f0      *treeNode
-	// f0Since is when the F0 took over from another one, nil for a first F0, who counts from the beginning.
-	f0Since *time.Time
-	plan    *treePlan
+	below   map[*treeNode][]*treeNode
+	// stays holds the F0s and F1s whose report to become something else cannot be applied.
+	stays map[*treeNode]bool
+	plan  *treePlan
 }
 
-// planTree decides what the reports change. Every reported client is among the members, as are the F0, all F1s, and the
-// F2s of the F1s who are reported as something else.
-func planTree(reports []entity.TreeReport, members []entity.TreeMember, f0Since *time.Time) *treePlan {
+// planTree decides what the reports change. A tenant has any number of F0s, each with a tree of his own. Every reported
+// client is among the members, as are all F0s and F1s, and the F2s of those who are reported as something else.
+func planTree(reports []entity.TreeReport, members []entity.TreeMember) *treePlan {
 	p := &treePlanner{
 		reports: reports, report: make(map[string]*entity.TreeReport, len(reports)),
 		client: make(map[string]*treeNode, len(members)), nodes: make([]*treeNode, len(members)),
-		f0Since: f0Since, plan: &treePlan{problems: make(map[string]string, len(reports))},
+		below: map[*treeNode][]*treeNode{}, stays: map[*treeNode]bool{},
+		plan: &treePlan{problems: make(map[string]string, len(reports))},
 	}
 	byID := make(map[uuid.UUID]*treeNode, len(members))
 	for i, m := range members {
-		n := &treeNode{TreeMember: m, wasRole: m.Role, wasParent: m.ParentID}
+		n := &treeNode{TreeMember: m, agentSince: m.LinkedAt, wasRole: m.Role, wasParent: m.ParentID}
 		p.nodes[i], p.client[m.ClientID], byID[m.ID] = n, n, n
-		if m.Role == entity.RoleF0 {
-			p.f0 = n
-		}
 	}
 	for _, n := range p.nodes {
 		if n.ParentID != nil {
-			n.parent = byID[*n.ParentID]
+			if n.parent = byID[*n.ParentID]; n.parent != nil {
+				p.below[n.parent] = append(p.below[n.parent], n)
+			}
 		}
 	}
 	for i := range reports {
@@ -116,237 +112,198 @@ func planTree(reports []entity.TreeReport, members []entity.TreeMember, f0Since 
 	}
 	p.plan.nodes = p.nodes
 
-	current := p.f0
-	next := p.nextF0()
-	p.f0 = next
-	p.check()
-	p.moveUplines(current, next)
-	p.placeReported()
+	p.settle()
+	p.placeMasters()
+	p.placeAgents()
+	p.placeTraders()
 	return p.plan
 }
 
-// f0Correction is the pending report that says the current F0 is something else, nil without one.
-func (p *treePlanner) f0Correction() *entity.TreeReport {
-	if p.f0 == nil {
-		return nil
-	}
-	if own := p.report[p.f0.ClientID]; own != nil && own.Tier != entity.RoleF0 {
-		return own
-	}
-	return nil
-}
-
-// f0Claim is when the broker last named the client of an F0 report as the F0. It is nil for a claim that counts no more: it
-// was applied, and another client took the place since. Such a claim counts again once the broker takes that client's place
-// back and names this one, as his upline or by repeating the report.
-func (p *treePlanner) f0Claim(r *entity.TreeReport) *time.Time {
-	at := r.ReportedAt
-	if own := p.f0Correction(); own != nil {
-		if own.ParentClientID == r.ClientID && own.ReportedAt.After(at) {
-			at = own.ReportedAt
-		}
-		if !at.Before(own.ReportedAt) {
-			return &at
-		}
-	}
-	if r.Pending {
-		return &at
-	}
-	return nil
-}
-
-// nextF0 returns the client whose F0 claim is the newest, or the current F0 when nobody's is. Claims of the same age are
-// never decided here: a wrong F0 would be paid with everybody's money.
-func (p *treePlanner) nextF0() *treeNode {
-	next := p.f0
-	var newest *time.Time
-	if next != nil && next.Tier != nil && *next.Tier == entity.RoleF0 {
-		newest = next.ReportedAt
-	}
-	tie := false
-	for i := range p.reports {
-		r := &p.reports[i]
-		n := p.client[r.ClientID]
-		if r.Tier != entity.RoleF0 || n == p.f0 {
-			continue
-		}
-		claim := p.f0Claim(r)
-		switch {
-		case claim == nil:
-		case newest == nil || claim.After(*newest):
-			next, newest, tie = n, claim, false
-		case claim.Equal(*newest):
-			tie = true
-		}
-	}
-	if tie {
-		next = p.f0
-	}
-	for i := range p.reports {
-		r := &p.reports[i]
-		if r.Tier != entity.RoleF0 {
-			continue
-		}
-		n := p.client[r.ClientID]
-		problem := ""
-		// An outdated claim of someone without a place, like a former F0's, changes nothing and needs nobody's attention.
-		if r.Pending && n != next && n != p.f0 && (n.hasPlace() || tie && p.f0Claim(r).Equal(*newest)) {
-			problem = contracts.TreeProblemAnotherF0
-		}
-		p.plan.problems[r.ClientID] = problem
-	}
-	return next
-}
-
-// check finds the reports that cannot be applied with p.f0 as the F0.
-func (p *treePlanner) check() {
-	for _, tier := range []string{entity.RoleF1, entity.RoleF2} { // an F2 depends on what his F1's report became
+// settle finds the reports that cannot be applied. An upline who has to stay what he is can only add to the uplines, so the
+// loop ends.
+func (p *treePlanner) settle() {
+	for changed := true; changed; {
+		changed = false
 		for i := range p.reports {
-			if r := &p.reports[i]; r.Tier == tier {
-				p.plan.problems[r.ClientID] = p.problem(r)
+			r := &p.reports[i]
+			n := p.client[r.ClientID]
+			if p.stays[n] {
+				continue
+			}
+			problem := p.problem(r, n)
+			p.plan.problems[r.ClientID] = problem
+			if problem != "" && n.Role != entity.RoleF2 && n.Role != r.Tier {
+				p.stays[n], changed = true, true
 			}
 		}
 	}
 }
 
-func (p *treePlanner) problem(r *entity.TreeReport) string {
-	if p.f0 != nil && p.f0.ClientID == r.ClientID {
-		return contracts.TreeProblemNoF0 // he stays until the broker names the next one
-	}
-	if r.ParentClientID == "" {
+func (p *treePlanner) problem(r *entity.TreeReport, n *treeNode) string {
+	if r.Tier == entity.RoleF0 {
 		return ""
 	}
-	if p.f0 == nil {
-		return contracts.TreeProblemNoF0
+	if n.Role == entity.RoleF0 && p.keepsAgents(n) {
+		return contracts.TreeProblemHasAgents
 	}
-	if r.ParentClientID == p.f0.ClientID { // an F2 right below the F0 has no agent
+	if r.Tier == entity.RoleF2 && r.ParentClientID == "" {
 		return ""
 	}
 	parent := p.client[r.ParentClientID]
-	if r.Tier == entity.RoleF2 && p.staysF1(parent) {
+	role := ""
+	if parent != nil {
+		role = p.becomes(parent)
+	}
+	switch {
+	case role == entity.RoleF0 || role == entity.RoleF1 && r.Tier == entity.RoleF2:
 		return ""
-	}
-	if parent == nil || parent.Role == entity.RoleF2 && parent.Tier == nil {
+	case parent == nil || parent.Role == entity.RoleF2 && parent.Tier == nil:
 		return contracts.TreeProblemParentUnknown
-	}
-	if r.Tier == entity.RoleF1 {
+	case r.Tier == entity.RoleF1:
 		return contracts.TreeProblemParentNotF0
 	}
 	return contracts.TreeProblemParentNotF1
 }
 
-// staysF1 reports whether the member is an F1 once the plan is carried out.
-func (p *treePlanner) staysF1(n *treeNode) bool {
-	if n == nil || n == p.f0 {
-		return false
-	}
+// becomes is the role a member has once the plan is carried out.
+func (p *treePlanner) becomes(n *treeNode) string {
 	r := p.report[n.ClientID]
-	if r == nil || r.Tier == entity.RoleF0 {
-		return n.Role == entity.RoleF1
+	if r == nil || p.stays[n] {
+		return n.Role
 	}
-	return r.Tier == entity.RoleF1 && (n.Role == entity.RoleF1 || p.plan.problems[n.ClientID] == "")
+	if r.Tier == entity.RoleF1 && n.Role == entity.RoleF2 && !p.becomesF0(r.ParentClientID) {
+		return n.Role // a new F1 counts only when his own F0 is one
+	}
+	return r.Tier
 }
 
-// moveUplines ends the F1s who are none any more and changes the F0, in order of time: a demoted F1 belonged to whoever
-// was F0 until then.
-func (p *treePlanner) moveUplines(old, next *treeNode) {
-	var change *f0Change
-	if next != old {
-		r := p.report[next.ClientID]
-		since := r.Since
-		if !r.Pending { // he had the place before; the correction tells from when the other one is something else
-			since = p.report[old.ClientID].Since
+// keepsAgents reports whether an F0 still has an F1 after the plan. His F1s need another F0 first: nobody else may get the
+// F0's part of their trades by guess.
+func (p *treePlanner) keepsAgents(f0 *treeNode) bool {
+	for _, f1 := range p.below[f0] {
+		if f1.Role != entity.RoleF1 {
+			continue
 		}
-		change = &f0Change{old: old, new: next, at: next.startsAt(since, nil)}
-		if old != nil {
-			change.at = wholeSecond(latest(change.at, old.Start))
+		r := p.report[f1.ClientID]
+		if r == nil || p.stays[f1] || r.Tier == entity.RoleF1 && (r.ParentClientID == f0.ClientID || !p.becomesF0(r.ParentClientID)) {
+			return true
 		}
 	}
+	return false
+}
 
-	below := map[*treeNode][]*treeNode{}
-	for _, n := range p.nodes {
-		if n.Role == entity.RoleF2 && n.parent != nil {
-			below[n.parent] = append(below[n.parent], n)
+func (p *treePlanner) becomesF0(clientID string) bool {
+	n := p.client[clientID]
+	if n == nil {
+		return false
+	}
+	if r := p.report[clientID]; r != nil && !p.stays[n] {
+		return r.Tier == entity.RoleF0
+	}
+	return n.Role == entity.RoleF0
+}
+
+// applied calls fn for every report of a tier that can be carried out.
+func (p *treePlanner) applied(tier string, fn func(r *entity.TreeReport, n *treeNode)) {
+	for i := range p.reports {
+		if r := &p.reports[i]; r.Tier == tier && p.plan.problems[r.ClientID] == "" {
+			fn(r, p.client[r.ClientID])
 		}
 	}
-	leave := func(to *leavers, f1 *treeNode, at time.Time) {
-		to.agents = append(to.agents, f1.place(entity.RoleF2, nil, at))
-		for _, f2 := range below[f1] {
-			if f2.parent != f1 { // he became the F0 meanwhile
+}
+
+func (p *treePlanner) placeMasters() {
+	p.applied(entity.RoleF0, func(r *entity.TreeReport, n *treeNode) {
+		if n.Role == entity.RoleF0 {
+			return
+		}
+		wasF1 := n.Role == entity.RoleF1
+		move := n.place(entity.RoleF0, nil, n.startsAt(r.Since, nil))
+		p.plan.masters = append(p.plan.masters, move)
+		if wasF1 { // the F2s below him stay: they trade directly under the F0 now
+			p.plan.ended = append(p.plan.ended, move)
+		}
+	})
+}
+
+func (p *treePlanner) placeAgents() {
+	place := func(r *entity.TreeReport, n *treeNode) {
+		f0 := p.client[r.ParentClientID]
+		if n.Role == entity.RoleF1 && n.parent == f0 {
+			return
+		}
+		moved := n.Role == entity.RoleF1
+		since := r.Since
+		if n.Role == entity.RoleF0 {
+			since = p.lastAgentLeft(n, since)
+		}
+		move := n.place(entity.RoleF1, f0, n.startsAt(since, f0.Start))
+		p.plan.agents = append(p.plan.agents, move)
+		if moved {
+			p.plan.movedAgents = append(p.plan.movedAgents, move)
+		}
+	}
+	// F1s first: an F0 who steps down does it after the last of them left.
+	p.applied(entity.RoleF1, func(r *entity.TreeReport, n *treeNode) {
+		if n.Role != entity.RoleF0 {
+			place(r, n)
+		}
+	})
+	p.applied(entity.RoleF1, func(r *entity.TreeReport, n *treeNode) {
+		if n.Role == entity.RoleF0 && n.wasRole == entity.RoleF0 {
+			place(r, n)
+		}
+	})
+}
+
+// lastAgentLeft is the earliest time from since on at which an F0 has no F1 any more.
+func (p *treePlanner) lastAgentLeft(f0 *treeNode, since time.Time) time.Time {
+	since = latest(since, f0.LastAgentLeft)
+	for _, n := range p.below[f0] {
+		if n.wasRole == entity.RoleF1 {
+			since = latest(since, n.Start)
+		}
+	}
+	return since
+}
+
+func (p *treePlanner) placeTraders() {
+	// Uplines who become F2s leave their F2s behind, before anyone of them gets his next place. F1s go first: an F0 who
+	// steps down does it after the last of them left.
+	leave := func(r *entity.TreeReport, n *treeNode) {
+		since := r.Since
+		if n.Role == entity.RoleF0 {
+			since = p.lastAgentLeft(n, since)
+		}
+		move := n.place(entity.RoleF2, nil, n.startsAt(since, nil))
+		p.plan.leavers, p.plan.ended = append(p.plan.leavers, move), append(p.plan.ended, move)
+		for _, f2 := range p.below[n] {
+			if f2.parent != n || f2.Role != entity.RoleF2 { // he became an upline himself meanwhile
 				continue
 			}
-			start := latest(at, f2.Start) // he may have joined after the date the broker reports now
-			to.orphans = append(to.orphans, f2.place(entity.RoleF2, nil, at))
+			start := latest(move.At, f2.Start) // he may have joined after the date the broker reports now
+			p.plan.orphans = append(p.plan.orphans, f2.place(entity.RoleF2, nil, move.At))
 			f2.Start = &start
 		}
 	}
-	type leaving struct {
-		f1 *treeNode
-		at time.Time
+	for _, role := range []string{entity.RoleF1, entity.RoleF0} {
+		p.applied(entity.RoleF2, func(r *entity.TreeReport, n *treeNode) {
+			if n.Role == role && n.wasRole == role {
+				leave(r, n)
+			}
+		})
 	}
-	var later []leaving
-	for i := range p.reports {
-		r := &p.reports[i]
-		f1 := p.client[r.ClientID]
-		if r.Tier != entity.RoleF2 || f1.Role != entity.RoleF1 || p.plan.problems[r.ClientID] != "" {
-			continue
-		}
-		if at := f1.startsAt(r.Since, nil); change != nil && at.After(change.at) {
-			later = append(later, leaving{f1, at})
-		} else {
-			leave(&p.plan.before, f1, at)
-		}
-	}
-	if change != nil {
-		if next.Role == entity.RoleF1 {
-			leave(&p.plan.before, next, change.at)
-		}
-		p.changeF0(change)
-	}
-	for _, l := range later {
-		leave(&p.plan.after, l.f1, l.at)
-	}
-}
-
-func (p *treePlanner) changeF0(c *f0Change) {
-	p.plan.f0 = c
-	if c.old != nil {
-		c.old.place(entity.RoleF2, nil, c.at)
-		p.f0Since = &c.at
-		for _, n := range p.nodes {
-			if n.Role == entity.RoleF1 && n.parent == c.old { // adopted; he became an F1 when he did
-				start := latest(c.at, n.Start)
-				n.parent, n.ParentID, n.Start = c.new, &c.new.ID, &start
+	p.applied(entity.RoleF2, func(r *entity.TreeReport, n *treeNode) {
+		var upline *treeNode
+		var uplineSince *time.Time
+		if r.ParentClientID != "" {
+			upline = p.client[r.ParentClientID]
+			if uplineSince = upline.Start; upline.Role == entity.RoleF1 {
+				uplineSince = upline.agentSince
 			}
 		}
-	}
-	c.new.place(entity.RoleF0, nil, c.at)
-}
-
-// placeReported gives everyone else the position the broker reported.
-func (p *treePlanner) placeReported() {
-	for _, tier := range []string{entity.RoleF1, entity.RoleF2} {
-		for i := range p.reports {
-			r := &p.reports[i]
-			if r.Tier != tier || p.plan.problems[r.ClientID] != "" {
-				continue
-			}
-			n := p.client[r.ClientID]
-			if tier == entity.RoleF1 {
-				if n.Role != entity.RoleF1 {
-					p.plan.agents = append(p.plan.agents, n.place(entity.RoleF1, p.f0, n.startsAt(r.Since, p.f0Since)))
-				}
-				continue
-			}
-			var agent *treeNode
-			var agentSince *time.Time
-			if r.ParentClientID != "" && r.ParentClientID != p.f0.ClientID {
-				agent = p.client[r.ParentClientID]
-				agentSince = agent.LinkedAt
-			}
-			if n.parent != agent {
-				p.plan.traders = append(p.plan.traders, n.place(entity.RoleF2, agent, n.startsAt(r.Since, agentSince)))
-			}
+		if n.parent != upline {
+			p.plan.traders = append(p.plan.traders, n.place(entity.RoleF2, upline, n.startsAt(r.Since, uplineSince)))
 		}
-	}
+	})
 }

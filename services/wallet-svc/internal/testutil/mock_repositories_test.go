@@ -541,12 +541,12 @@ func TestMockTransactionRepository(t *testing.T) {
 		t.Fatalf("expected zero sum, got %v", sum)
 	}
 
-	// Default Create and UpdateStatus
+	// Default Create and MarkSplit
 	if err := repo.Create(ctx, &entity.Transaction{ID: txID}); err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
-	if err := repo.UpdateStatus(ctx, txID, "COMPLETED"); err != nil {
-		t.Fatalf("UpdateStatus failed: %v", err)
+	if err := repo.MarkSplit(ctx, &entity.Transaction{ID: txID}); err != nil {
+		t.Fatalf("MarkSplit failed: %v", err)
 	}
 }
 

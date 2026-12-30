@@ -24,6 +24,7 @@ const (
 	ZeroRate          = "zero_rate"
 	ZeroNotLinked     = "not_linked"
 	ZeroEarlierUpline = "earlier_upline"
+	ZeroWaiting       = "waiting"   // the broker has not given the trader a place in the tree yet
 	ZeroNoRebate      = "no_rebate" // all an F2 is told about rates; also a trade the broker paid nothing for
 )
 
@@ -33,7 +34,7 @@ type TradeMineDTO struct {
 	Recalled   decimal.Decimal `json:"recalled"`
 	Net        decimal.Decimal `json:"net"`
 	State      string          `json:"state" enums:"held,released,recalled,none"`
-	ZeroReason *string         `json:"zeroReason" enums:"no_deal_r1,no_deal_r2,zero_rate,not_linked,earlier_upline,no_rebate"`
+	ZeroReason *string         `json:"zeroReason" enums:"no_deal_r1,no_deal_r2,zero_rate,not_linked,earlier_upline,waiting,no_rebate"`
 }
 
 type TradeDetailMineDTO struct {

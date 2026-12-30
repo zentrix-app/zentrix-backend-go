@@ -1,12 +1,12 @@
 # Hợp đồng dữ liệu Sàn → Zentrix (v1)
 
-> Bổ sung ngày 28/10/2026. Cập nhật 26/12/2026: tuyến đại lý F0/F1/F2 lấy từ dữ liệu của sàn (quyết định 1, mục 1, 4.1, 5, 8). Đi kèm [`user-spec.md`](./user-spec.md) và [`../database/schema.md`](../database/schema.md).
+> Bổ sung ngày 28/10/2026. Cập nhật 26/12/2026: tuyến đại lý F0/F1/F2 lấy từ dữ liệu của sàn (quyết định 1, mục 1, 4.1, 5, 8). Cập nhật 30/12/2026: một sàn có nhiều F0 (quyết định 2, mục 4.1). Đi kèm [`user-spec.md`](./user-spec.md) và [`../database/schema.md`](../database/schema.md).
 > Đây là định dạng chuẩn phía Zentrix. Sàn nào có API riêng thì viết một adapter chuyển về định dạng này.
 
 **Quyết định đã chốt**
 
 1. *(đổi ngày 26/12/2026)* **Sàn là nguồn duy nhất của cây F0/F1/F2.** Sàn gửi cấp và người tuyến trên của từng khách; Zentrix tự áp dụng cho các lệnh đóng từ thời điểm đó, lệnh cũ không chia lại. Người dùng và Admin không tự đặt hay đổi tuyến trên Zentrix.
-2. Lệnh của tài khoản **chưa xác định được chủ** trên Zentrix: **F0 của sàn giữ 100%** (giống F2 chưa liên kết).
+2. *(đổi ngày 30/12/2026)* **Một sàn có nhiều F0**, mỗi F0 một cây riêng. Lệnh của khách **chưa thuộc F0 nào** (kể cả tài khoản chưa xác định được chủ) **chờ**, chưa ghi tiền cho ai, và được chia khi sàn báo tuyến của khách.
 3. Thu hồi hoa hồng (clawback) đi theo **sao kê hằng ngày**, **từng dòng một lệnh**.
 4. Nhận dữ liệu theo **2 hướng**: sàn đẩy (webhook / upload sao kê) và Zentrix kéo (gọi API sao kê của sàn mỗi ngày).
 
@@ -82,7 +82,7 @@ X-Zentrix-Signature: sha256=<hex(HMAC-SHA256(secret, timestamp + "." + raw body)
 | `partner_code` | — | Chỉ lưu để tham khảo |
 | `name` | — | Tên hiển thị, tối đa 200 ký tự, dùng đến khi khách đăng nhập Zentrix. Gửi tên mới thì tên được cập nhật |
 | `tier` | — | `F0` / `F1` / `F2`. **Không gửi = dòng này không nói gì về tuyến**, vị trí đang lưu giữ nguyên |
-| `parent_client_id` | Theo `tier` | `F0`: không được có. `F1`: bắt buộc, là `client_id` của F0. `F2`: `client_id` của F1; bỏ trống = khách không có đại lý |
+| `parent_client_id` | Theo `tier` | `F0`: không được có. `F1`: bắt buộc, là `client_id` của F0. `F2`: `client_id` của F1, hoặc của F0 nếu khách không có đại lý; bỏ trống = khách chưa thuộc ai |
 | `tier_since` | — | Vị trí có hiệu lực từ lúc nào. **Nên luôn gửi.** Không trước năm 2000, không ở tương lai (cho phép lệch 5 phút) |
 
 Dòng bị **từ chối** khi: có `parent_client_id` hoặc `tier_since` mà thiếu `tier`; khách là tuyến trên của chính mình; `F0` có tuyến trên; `F1` thiếu tuyến trên.
@@ -90,10 +90,10 @@ Dòng bị **từ chối** khi: có `parent_client_id` hoặc `tier_since` mà t
 **Cách tính tiền theo tuyến**
 
 - Lệnh được chia theo tuyến **tại `close_time`**. Thay đổi áp dụng từ `tier_since`, kể cả khi lệnh đóng sau mốc đó đến muộn. Lệnh **đã chia** thì không chia lại.
-- Khách đổi tuyến: mốc hiệu lực được làm tròn lên giây kế tiếp, và không sớm hơn lúc vị trí hiện tại của khách bắt đầu, cũng không sớm hơn lúc người tuyến trên trở thành F1.
-- F2 không có đại lý (không gửi `parent_client_id`, hoặc tuyến trên là chính F0): **F0 giữ 100%**.
+- Khách đổi tuyến: mốc hiệu lực được làm tròn lên giây kế tiếp, và không sớm hơn lúc vị trí hiện tại của khách bắt đầu, cũng không sớm hơn lúc người tuyến trên trở thành F1 (hoặc F0).
+- F2 không có đại lý (tuyến trên là một F0): **F0 đó giữ 100%**.
+- Khách chưa thuộc ai (F2 không gửi `parent_client_id`, hoặc sàn chưa gửi `tier`): lệnh **chờ**. Khi sàn báo tuyến, lệnh được chia theo tuyến và tỷ lệ **tại mốc tuyến đó bắt đầu**. Lệnh chờ chưa tính vào công nợ của sàn.
 - Chưa có R1 thì F0 giữ 100%; chưa có R2 thì F1 giữ toàn bộ phần của nhánh.
-- Sàn chưa báo F0 nào: lệnh **chờ** và được chia ngay khi có F0, không bị mất.
 
 **Mốc mặc định của `tier_since`**: `occurred_at` với webhook, 00:00 UTC của `statement_date` với sao kê, không muộn hơn lúc nhận. Dòng lặp lại đúng `tier` và `parent_client_id` cũ mà không có `tier_since` thì giữ mốc cũ.
 
@@ -105,9 +105,12 @@ Dòng bị **từ chối** khi: có `parent_client_id` hoặc `tier_since` mà t
 
 **Đổi vai trò**
 
-- Mỗi sàn có **một F0**. Báo cáo mới hơn chỉ ra F0 khác thì F0 được thay, các F1 và tỷ lệ R1 của họ chuyển sang F0 mới. F0 cũ nhận vị trí sàn báo cho họ, hoặc thành F2 không có đại lý.
-- **Báo nhầm F0:** gửi vị trí đúng của người bị báo nhầm. Nếu họ là F1 dưới F0 cũ, hoặc sàn gửi lại dòng của F0 cũ (giống hệt trước cũng được), F0 cũ nhận lại vị trí từ `tier_since` của dòng sửa. Muốn bỏ hẳn khoảng thời gian nhầm thì gửi `tier_since` bằng mốc đã báo nhầm.
-- F1 bị hạ xuống F2 (hoặc lên F0): R1, R2 của người đó kết thúc. Các F2 còn lại dưới họ không có đại lý cho đến khi sàn báo tuyến mới, hoặc người đó trở lại là F1.
+- Mỗi sàn có **nhiều F0**. Báo thêm một F0 không ảnh hưởng đến các F0 khác.
+- F1 chuyển sang F0 khác: gửi F1 đó với `parent_client_id` mới. Các F2 đi theo. R1 với F0 cũ kết thúc, F0 mới tự đặt R1; chưa đặt thì F0 mới giữ 100%.
+- F0 thôi làm F0: chỉ áp dụng khi không còn F1 nào dưới họ, và không sớm hơn lúc F1 cuối cùng rời đi. Hãy chuyển các F1 trước, hoặc trong cùng một lần gửi.
+- **Báo nhầm:** gửi vị trí đúng của người bị báo nhầm, với `tier_since` bằng mốc đã báo nhầm.
+- F1 bị hạ xuống F2: R1, R2 của người đó kết thúc. Các F2 còn lại dưới họ chưa thuộc ai, lệnh của họ chờ, cho đến khi sàn báo tuyến mới hoặc người đó trở lại là F1.
+- F1 lên F0: R1, R2 kết thúc. Các F2 dưới họ thành khách trực tiếp của F0 mới.
 - **Mốc lùi về quá khứ** áp dụng cho cả những người đã rời đi: lệnh đến muộn, đóng sau mốc đó, chia theo cây đã sửa.
 
 **Khi chưa áp dụng được**: dòng được giữ lại, tự thử lại khi dữ liệu liên quan đến, và Admin thấy trong trang của sàn.
@@ -115,12 +118,11 @@ Dòng bị **từ chối** khi: có `parent_client_id` hoặc `tier_since` mà t
 | Lý do | Ý nghĩa |
 | :---- | :------ |
 | `parent_unknown` | Sàn chưa báo vị trí của người tuyến trên |
-| `parent_not_f1` | Tuyến trên của F2 không phải F1 |
-| `parent_not_f0` | Tuyến trên của F1 không phải F0 hiện tại |
-| `no_f0` | Sàn chưa báo F0, hoặc F0 duy nhất bị hạ cấp mà chưa có người thay |
-| `another_f0` | Sàn báo nhiều F0 mà không rõ ai mới hơn; F0 hiện tại được giữ |
+| `parent_not_f1` | Tuyến trên của F2 không phải F1 hay F0 |
+| `parent_not_f0` | Tuyến trên của F1 không phải F0 |
+| `has_agents` | F0 bị đổi vai trò khi vẫn còn F1 bên dưới |
 
-Trong lúc chờ, lệnh của khách đó vẫn chia theo **vị trí đang lưu** (khách mới: F0 giữ 100%) và không chia lại sau này. Vì vậy hãy gửi **đại lý trước hoặc cùng lúc với khách của họ**; trong một webhook hay sao kê thì thứ tự dòng không quan trọng.
+Trong lúc chờ, lệnh của khách đó vẫn chia theo **vị trí đang lưu** và không chia lại sau này; khách chưa có vị trí thì lệnh chờ. Vì vậy hãy gửi **đại lý trước hoặc cùng lúc với khách của họ**; trong một webhook hay sao kê thì thứ tự dòng không quan trọng.
 
 ### 4.2. `ACCOUNT_UPSERT`: tài khoản MT thuộc khách nào
 
@@ -152,7 +154,7 @@ Trong lúc chờ, lệnh của khách đó vẫn chia theo **vị trí đang lư
 | Field | Bắt buộc | Quy tắc |
 | :---- | :------- | :------ |
 | `ticket` | ✅ | Duy nhất trong sàn |
-| `account_number` | ✅ | Chưa từng thấy thì Zentrix tạo tài khoản chưa có chủ. **F0 giữ 100%**, nên hãy gửi `ACCOUNT_UPSERT` trước lệnh |
+| `account_number` | ✅ | Chưa từng thấy thì Zentrix tạo tài khoản chưa có chủ và lệnh **chờ**, nên hãy gửi `ACCOUNT_UPSERT` trước lệnh |
 | `symbol` | ✅ | |
 | `lots` | ✅ | Lớn hơn 0, tối đa 2 chữ số thập phân |
 | `open_time` | — | Chỉ để tham khảo |
@@ -227,4 +229,4 @@ BROKER_STATEMENT_PULL_HOUR_UTC=2
 - Sàn đã có API sao kê chưa, theo định dạng nào? Nếu định dạng khác thì viết adapter.
 - Sàn lấy được `tier`, `parent_client_id` và `tier_since` từ đâu (hệ thống IB, CRM), và cập nhật sau bao lâu khi khách đổi đại lý? Báo muộn thì các lệnh đã chia trong lúc chờ không được chia lại.
 - Tuyến của sàn có nhiều hơn 3 cấp không? Nếu có, sàn cần quy về F0 / F1 / F2 trước khi gửi.
-- Sàn có đúng một F0 không?
+- Mỗi khách của sàn có luôn thuộc về một F0 không? Khách không thuộc F0 nào thì lệnh của họ chờ mãi.

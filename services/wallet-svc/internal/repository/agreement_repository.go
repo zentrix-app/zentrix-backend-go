@@ -61,29 +61,19 @@ const (
 		LIMIT 1
 	`
 
-	// Every deal that covers a time from $4 on is copied, ended ones too: a trade closed then may still arrive. A deal must
-	// last, so one made after $4 keeps its first microsecond.
-	queryAgreementTransferR1 = `
-		WITH taken AS (
-			SELECT id, child_tenant_user_id, rate, effective_from, effective_to
-			FROM commission_agreements
-			WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND child_tenant_user_id IS NOT NULL AND (effective_to IS NULL OR effective_to > $4)
-		), closed AS (
-			UPDATE commission_agreements a
-			SET effective_to = GREATEST($4, a.effective_from + INTERVAL '1 microsecond')
-			FROM taken WHERE a.id = taken.id
-		)
-		INSERT INTO commission_agreements (tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by)
-		SELECT $1, $3::uuid, child_tenant_user_id, rate, GREATEST(effective_from, $4), effective_to, $3::uuid
-		FROM taken
-	`
-
 	queryAgreementEndAll = `
 		UPDATE commission_agreements a
 		SET effective_to = GREATEST(v.at, a.effective_from + INTERVAL '1 microsecond')
 		FROM unnest($2::uuid[], $3::timestamptz[]) v(member_id, at)
 		WHERE a.tenant_id = $1 AND (a.parent_tenant_user_id = v.member_id OR a.child_tenant_user_id = v.member_id)
 		  AND (a.effective_to IS NULL OR a.effective_to > v.at)
+	`
+
+	queryAgreementEndReceived = `
+		UPDATE commission_agreements a
+		SET effective_to = GREATEST(v.at, a.effective_from + INTERVAL '1 microsecond')
+		FROM unnest($2::uuid[], $3::timestamptz[]) v(member_id, at)
+		WHERE a.tenant_id = $1 AND a.child_tenant_user_id = v.member_id AND (a.effective_to IS NULL OR a.effective_to > v.at)
 	`
 
 	queryAgreementTraderRates = `
@@ -127,8 +117,8 @@ type AgreementRepository interface {
 	FindCurrentR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
 	FindCurrentR2(ctx context.Context, tenantID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
 	ListHistory(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error)
-	// TransferR1 ends every R1 of one F0 at the given time and gives another F0 the same deals from then on.
-	TransferR1(ctx context.Context, tenantID, fromF0, toF0 uuid.UUID, at time.Time) error
+	// EndReceived ends the R1 of F1s who leave their F0, each at his own time. What they give their traders goes on.
+	EndReceived(ctx context.Context, tenantID uuid.UUID, f1s []uuid.UUID, at []time.Time) error
 	// EndAll ends every deal of the members, given and received, each at his own time.
 	EndAll(ctx context.Context, tenantID uuid.UUID, members []uuid.UUID, at []time.Time) error
 	// TraderRates is what the F2s of each F1 get now of 100 paid by the broker; an F1 without both deals is missing (0).
@@ -220,8 +210,8 @@ func (r *agreementRepository) CloseAgreement(ctx context.Context, id uuid.UUID, 
 	return err
 }
 
-func (r *agreementRepository) TransferR1(ctx context.Context, tenantID, fromF0, toF0 uuid.UUID, at time.Time) error {
-	_, err := database.ResolveExecutor(ctx, r.db, nil).Exec(ctx, queryAgreementTransferR1, tenantID, fromF0, toF0, at)
+func (r *agreementRepository) EndReceived(ctx context.Context, tenantID uuid.UUID, f1s []uuid.UUID, at []time.Time) error {
+	_, err := database.ResolveExecutor(ctx, r.db, nil).Exec(ctx, queryAgreementEndReceived, tenantID, f1s, at)
 	return err
 }
 

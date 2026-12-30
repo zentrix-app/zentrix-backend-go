@@ -70,7 +70,8 @@ func TestPG_OperatorCannotInventTrades(t *testing.T) {
 	code, body = p.call(p.super, http.MethodPost, "/trades/ingest", ingestBody(m.tenant, "", unowned, "real-unowned"))
 	equal(t, http.StatusOK, code, body)
 	m.requireBalances("150", "0")
-	equal(t, "2000", m.held())
+	equal(t, "1000", m.held())
+	p.requireWaiting(m.tenant, "real-unowned")
 }
 
 func TestPG_BrokerEventsKeepWorkingAndMismatchesAreDropped(t *testing.T) {
@@ -104,6 +105,8 @@ func TestPG_BrokerEventsKeepWorkingAndMismatchesAreDropped(t *testing.T) {
 	equal(t, "after-claim,claimed-later,owned,unowned", p.text(
 		`SELECT string_agg(external_transaction_id, ',' ORDER BY external_transaction_id) FROM transactions WHERE tenant_id = $1`, f0.tenant))
 	f0.requireBalances("1", "0")
+	equal(t, "300", f0.held())
+	p.splitWaiting() // the first trade has an owner by now
 	equal(t, "400", f0.held())
 	equal(t, "wrong-member,wrong-tenant", p.text(
 		`SELECT string_agg(ref, ',' ORDER BY ref) FROM ingest_failures WHERE tenant_id = $1 AND source = 'WALLET' AND status = 'OPEN'`, f0.tenant))
@@ -289,7 +292,8 @@ func TestPG_RefundAfterReviewAsksTheChain(t *testing.T) {
 	}
 }
 
-func TestPG_F1SeesNoTradesFromBeforeTheLink(t *testing.T) {
+// Trades that waited for their trader's place are the F1's he got: he is paid for them, so he sees them.
+func TestPG_F1SeesTradesThatWaitedForTheLink(t *testing.T) {
 	p := newPgEnv(t)
 	f0 := p.member("1")
 	linked := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second).Add(500 * time.Millisecond)
@@ -315,8 +319,8 @@ func TestPG_F1SeesNoTradesFromBeforeTheLink(t *testing.T) {
 		admin  bool
 		want   view
 	}{
-		"F0":           {f0, false, view{6, http.StatusOK, "3 11"}},
-		"F1":           {f1, false, view{4, http.StatusForbidden, "7 3"}},
+		"F0":           {f0, false, view{6, http.StatusOK, "15 11"}},
+		"F1":           {f1, false, view{6, http.StatusOK, "15 11"}},
 		"admin, as F1": {f1, true, view{6, http.StatusOK, "15 11"}},
 		"trader":       {f2, false, view{5, http.StatusOK, ""}},
 		"admin, as F2": {f2, true, view{5, http.StatusOK, ""}},
@@ -679,7 +683,7 @@ func TestPG_OverviewShowsOnlyRealFigures(t *testing.T) {
 	f2.trade("before-link", "64", linked.Add(-time.Hour))
 	a, b := overview(f0), overview(f1)
 	equal(t, "none none before-link none", show(a.Agents[0].R1Rate)+" "+show(a.Split.R2Rate)+" "+show(a.Split.SampleTicket)+" "+show(b.Split.R2Rate), "no deal yet")
-	equal(t, "none", show(b.Split.SampleTicket), "the F1 may not open a trade from before the link")
+	equal(t, "before-link", show(b.Split.SampleTicket), "split when the F2 got his place")
 
 	// A deal of 0% is real, and one that starts tomorrow is not in force.
 	p.deal(f0, &f1.id, "0", now.Add(-time.Hour))
@@ -690,13 +694,13 @@ func TestPG_OverviewShowsOnlyRealFigures(t *testing.T) {
 	equal(t, "0 after-link 0 after-link", show(a.Agents[0].R1Rate)+" "+show(a.Split.SampleTicket)+" "+show(b.Split.R2Rate)+" "+show(b.Split.SampleTicket))
 
 	// More trades than one page of the list, and one that is older than the period.
-	p.exec(`INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, symbol, lots, close_time, rebate_amount, rebate_usd, status)
-		SELECT $1, $2, $2, 'bulk-' || i, 'X', 1, $3, 0, 0, 'PROCESSED' FROM generate_series(1, 150) i`, f0.tenant, f2.id, linked.Add(2*time.Hour))
+	p.exec(`INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, symbol, lots, close_time, rebate_amount, rebate_usd, status, f0_tenant_user_id, f1_tenant_user_id)
+		SELECT $1, $2, $2, 'bulk-' || i, 'X', 1, $3, 0, 0, 'PROCESSED', $4, $5 FROM generate_series(1, 150) i`, f0.tenant, f2.id, linked.Add(2*time.Hour), f0.id, f1.id)
 	f1.trade("old", "500", now.AddDate(0, 0, -31))
 	for name, tc := range map[string]struct {
 		m    *pgMember
 		want string
-	}{"F0": {f0, "215"}, "F1": {f1, "151"}, "F2": {f2, "215"}} {
+	}{"F0": {f0, "215"}, "F1": {f1, "215"}, "F2": {f2, "215"}} {
 		equal(t, tc.want, fmt.Sprint(overview(tc.m).Metrics["totalVolume"]), name)
 	}
 }
@@ -708,8 +712,7 @@ func TestPG_TreeIncomeIsForTheF0Only(t *testing.T) {
 	f1 := f0.child("F1", linked.Add(-time.Hour))
 	f2 := f1.child("F2", linked)
 	idle := f0.child("F1", linked)
-	loose := f0.child("F2", linked)
-	p.exec(`UPDATE tenant_users SET parent_tenant_user_id = NULL, linked_at = NULL, tree_path = '' WHERE id = $1`, loose.id)
+	loose := f0.child("F2", linked) // without an agent
 	p.deal(f0, &f1.id, "70", linked.Add(-time.Hour))
 	p.deal(f1, nil, "40", linked.Add(-time.Hour))
 	f2.trade("before", "1", linked.Add(-time.Second))
@@ -726,12 +729,12 @@ func TestPG_TreeIncomeIsForTheF0Only(t *testing.T) {
 	p.exec(`INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, symbol, close_time, rebate_amount, rebate_usd)
 		VALUES ($1, $2, $2, 'pending', 'X', NOW(), 1000, 1000)`, f0.tenant, f2.id)
 
-	// Everyone's POSTED shares on the branch's trades since the link.
+	// Everyone's POSTED shares on the branch's trades.
 	shares := func(only string) string {
 		return p.text(`SELECT trim_scale(SUM(ct.commission_amount))::text FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id
-			WHERE t.tenant_id = $1 AND ct.status = 'POSTED' AND t.external_transaction_id IN ('at-link', 'after', 'cb-after', 'f1-own') AND ct.role LIKE $2`, f0.tenant, only)
+			WHERE t.tenant_id = $1 AND ct.status = 'POSTED' AND t.external_transaction_id IN ('at-link', 'after', 'cb-after', 'f1-own', 'before', 'cb-before', 'f1-before') AND ct.role LIKE $2`, f0.tenant, only)
 	}
-	equal(t, "2666.666667", shares("%"))
+	equal(t, "4166.666667", shares("%"))
 
 	type node struct {
 		ID               uuid.UUID

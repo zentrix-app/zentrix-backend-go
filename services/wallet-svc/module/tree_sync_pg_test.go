@@ -5,7 +5,6 @@ package module
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -115,7 +114,7 @@ func (p *pgEnv) mustDeliver(tenant, account uuid.UUID, ticket string, closed tim
 func (p *pgEnv) requireSplitsAddUp(tenant uuid.UUID) {
 	p.t.Helper()
 	equal(p.t, 0, p.count(`SELECT COUNT(*) FROM transactions t WHERE t.tenant_id = $1
-		AND t.rebate_usd <> (SELECT COALESCE(SUM(commission_amount), 0) FROM commission_transactions WHERE transaction_id = t.id)`, tenant), "shares differ from the rebate")
+		AND CASE t.status WHEN 'PENDING' THEN 0 ELSE t.rebate_usd END <> (SELECT COALESCE(SUM(commission_amount), 0) FROM commission_transactions WHERE transaction_id = t.id)`, tenant), "shares differ from the rebate")
 }
 
 // place describes a member as "role under parent since time".
@@ -145,7 +144,7 @@ func TestPG_FirstReportPaysPeopleWhoNeverSignedIn(t *testing.T) {
 	p.requireShares(tenant, "same-moment", map[*pgMember]string{minh: "300", lan: "420", hung: "280"})
 	equal(t, "1300 420 280", minh.held()+" "+lan.held()+" "+hung.held())
 	p.mustDeliver(tenant, account, "before", since.Add(-time.Second))
-	p.requireShares(tenant, "before", map[*pgMember]string{minh: "1000"})
+	p.requireShares(tenant, "before", map[*pgMember]string{minh: "300", lan: "420", hung: "280"}) // as if closed when he got his place
 	p.requireSplitsAddUp(tenant)
 
 	equal(t, 3, p.count(`SELECT COUNT(*) FROM tenant_users tu JOIN users u ON u.id = tu.user_id
@@ -167,10 +166,10 @@ func TestPG_ReportsMayArriveFromTheBottomUp(t *testing.T) {
 	tenant, since := p.tenant(), time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	p.report(tenant, "hung", "F2", "lan", since)
 	p.sync(tenant)
-	equal(t, "no_f0", p.problem(tenant, "hung"))
+	equal(t, "parent_unknown", p.problem(tenant, "hung"))
 	p.report(tenant, "lan", "F1", "minh", since.Add(time.Second))
 	p.sync(tenant)
-	equal(t, "no_f0 no_f0", p.problem(tenant, "hung")+" "+p.problem(tenant, "lan"))
+	equal(t, "parent_not_f1 parent_unknown", p.problem(tenant, "hung")+" "+p.problem(tenant, "lan"))
 	p.report(tenant, "minh", "F0", "", since.Add(2*time.Second))
 	p.sync(tenant)
 	minh, lan, hung := p.clientMember(tenant, "minh"), p.clientMember(tenant, "lan"), p.clientMember(tenant, "hung")
@@ -181,19 +180,6 @@ func TestPG_ReportsMayArriveFromTheBottomUp(t *testing.T) {
 	p.agree(minh, lan, "70", "40", since)
 	hung.p.mustDeliver(tenant, p.clientAccount(tenant, "hung"), "t", since.Add(time.Second)) // Hung counts from when Lan was an F1
 	p.requireShares(tenant, "t", map[*pgMember]string{minh: "300", lan: "420", hung: "280"})
-}
-
-func TestPG_TradeWaitsForTheFirstF0(t *testing.T) {
-	p := newPgEnv(t)
-	tenant := p.tenant()
-	account, closed := p.clientAccount(tenant, "hung"), time.Now().UTC().Add(-time.Minute)
-	if err := p.deliver(tenant, account, "t", closed); !errors.Is(err, service.ErrF0NotFound) {
-		t.Fatal("the queue must keep the trade:", err)
-	}
-	equal(t, 0, p.count(`SELECT COUNT(*) FROM transactions WHERE tenant_id = $1`, tenant))
-	p.report(tenant, "minh", "F0", "", closed.Add(time.Second))
-	p.mustDeliver(tenant, account, "t", closed)
-	p.requireShares(tenant, "t", map[*pgMember]string{p.clientMember(tenant, "minh"): "1000"})
 }
 
 func TestPG_UnknownParentIsAppliedOnceReported(t *testing.T) {
@@ -228,27 +214,6 @@ func TestPG_UnknownParentIsAppliedOnceReported(t *testing.T) {
 	p.requireTree(f0.tenant)
 }
 
-func TestPG_ReplacedF0KeepsTheDealsOfTheBranches(t *testing.T) {
-	p := newPgEnv(t)
-	old, f1, f2 := p.branch()
-	now := time.Now().UTC().Truncate(time.Second)
-	// A rate changed after the date the broker gives: both rates move over, each for its own time.
-	p.exec(`UPDATE commission_agreements SET effective_to = $3 WHERE parent_tenant_user_id = $1 AND child_tenant_user_id = $2`, old.id, f1.id, now.Add(-time.Hour))
-	p.deal(old, &f1.id, "50", now.Add(-time.Hour))
-	next := old.outsider()
-	next.reported("F0", nil, now.Add(-2*time.Hour))
-	old.reported("F1", next, now)
-	f2.trade("first-rate", "1", now.Add(-90*time.Minute))
-	f2.trade("second-rate", "1", now.Add(-time.Minute))
-	f2.trade("old-f0", "1", now.Add(-3*time.Hour))
-	p.requireShares(old.tenant, "first-rate", map[*pgMember]string{next: "300", f1: "420", f2: "280"})
-	p.requireShares(old.tenant, "second-rate", map[*pgMember]string{next: "500", f1: "300", f2: "200"})
-	p.requireShares(old.tenant, "old-f0", map[*pgMember]string{old: "300", f1: "420", f2: "280"})
-	equal(t, "F0, F1 under "+next.id.String(), next.place()+", "+old.place())
-	p.requireTree(old.tenant)
-	p.requireSplitsAddUp(old.tenant)
-}
-
 func TestPG_PromotedAndDemotedAgent(t *testing.T) {
 	p := newPgEnv(t)
 	f0, a, hung := p.branch() // 70 / 40
@@ -269,7 +234,7 @@ func TestPG_PromotedAndDemotedAgent(t *testing.T) {
 	mai.trade("alone", "1", hour(-5))
 	mai.trade("under-hung-late", "1", hour(-7))
 	hung.trade("under-a", "1", hour(-5))
-	p.requireShares(f0.tenant, "alone", map[*pgMember]string{f0: "1000"})
+	p.requireWaiting(f0.tenant, "alone")
 	p.requireShares(f0.tenant, "under-hung-late", map[*pgMember]string{f0: "500", hung: "400", mai: "100"})
 	p.requireShares(f0.tenant, "under-a", map[*pgMember]string{f0: "300", a: "420", hung: "280"})
 
@@ -279,88 +244,12 @@ func TestPG_PromotedAndDemotedAgent(t *testing.T) {
 	equal(t, "", p.problem(f0.tenant, mai.id.String()))
 	mai.trade("between", "1", hour(-4))
 	mai.trade("again", "1", hour(-2))
+	p.splitWaiting()
+	p.requireShares(f0.tenant, "alone", map[*pgMember]string{f0: "1000"})
 	p.requireShares(f0.tenant, "between", map[*pgMember]string{f0: "1000"})
 	p.requireShares(f0.tenant, "again", map[*pgMember]string{f0: "1000"})
 	p.requireTree(f0.tenant)
 	p.requireSplitsAddUp(f0.tenant)
-}
-
-// A new F0 and a demoted F1 in one report: until his demotion the F1 belonged to whoever was F0 then.
-func TestPG_DemotionBeforeOrAfterANewF0(t *testing.T) {
-	p := newPgEnv(t)
-	at := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour) // the F0 changes
-	for name, demoted := range map[string]time.Time{"before": at.Add(-30 * time.Minute), "after": at.Add(30 * time.Minute)} {
-		old, f1, f2 := p.branch()
-		next := old.outsider()
-		next.reported("F0", nil, at)
-		f1.reported("F2", nil, demoted)
-		p.sync(old.tenant)
-		f2.trade("early", "1", at.Add(-40*time.Minute))
-		f2.trade("middle", "1", at.Add(-10*time.Minute))
-		f2.trade("new-f0", "1", at.Add(10*time.Minute))
-		f2.trade("late", "1", at.Add(40*time.Minute))
-		split := func(f0 *pgMember) map[*pgMember]string { return map[*pgMember]string{f0: "300", f1: "420", f2: "280"} }
-		p.requireShares(old.tenant, "early", split(old))
-		if name == "before" {
-			p.requireShares(old.tenant, "middle", map[*pgMember]string{old: "1000"})
-			p.requireShares(old.tenant, "new-f0", map[*pgMember]string{next: "1000"})
-		} else {
-			p.requireShares(old.tenant, "middle", split(old))
-			p.requireShares(old.tenant, "new-f0", split(next))
-		}
-		p.requireShares(old.tenant, "late", map[*pgMember]string{next: "1000"})
-		p.requireTree(old.tenant)
-		equal(t, 0, p.count(`SELECT COUNT(*) FROM commission_agreements WHERE tenant_id = $1 AND effective_to IS NULL`, old.tenant), name)
-	}
-}
-
-func TestPG_AgentBecomesTheF0(t *testing.T) {
-	p := newPgEnv(t)
-	old, a, f2 := p.branch()
-	b := old.child("F1", time.Now().UTC().Add(-48*time.Hour))
-	p.agree(old, b, "50", "10", time.Now().UTC().Add(-48*time.Hour))
-	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
-	a.becomes("F0", nil, at)
-	equal(t, "F0, F2, F2, F1 under "+a.id.String(), a.place()+", "+old.place()+", "+f2.place()+", "+b.place())
-	f2.trade("after", "1", at)
-	f2.trade("before", "1", at.Add(-time.Second))
-	b.trade("b", "1", at)
-	p.requireShares(old.tenant, "after", map[*pgMember]string{a: "1000"})
-	p.requireShares(old.tenant, "before", map[*pgMember]string{old: "300", a: "420", f2: "280"})
-	p.requireShares(old.tenant, "b", map[*pgMember]string{a: "500", b: "500"})
-	equal(t, 1, p.count(`SELECT COUNT(*) FROM commission_agreements WHERE tenant_id = $1 AND child_tenant_user_id IS NOT NULL AND effective_to IS NULL`, old.tenant))
-	p.requireTree(old.tenant)
-}
-
-func TestPG_F0StaysUntilTheBrokerNamesAnother(t *testing.T) {
-	p := newPgEnv(t)
-	f0, f1, _ := p.branch()
-	since := time.Now().UTC().Add(-time.Hour)
-	f0.reported("F2", nil, since)
-	p.sync(f0.tenant)
-	equal(t, "F0 no_f0", f0.place()+" "+p.problem(f0.tenant, f0.id.String()))
-
-	// Two clients named F0 in one statement: nobody can tell who it is.
-	x, y := f0.outsider(), f0.outsider()
-	x.reported("F0", nil, since)
-	y.reported("F0", nil, since)
-	p.exec(`UPDATE broker_clients SET tier_reported_at = $2 WHERE tenant_id = $1 AND tier = 'F0'`, f0.tenant, time.Now())
-	p.sync(f0.tenant)
-	p.sync(f0.tenant)
-	equal(t, "F0 another_f0 another_f0", f0.place()+" "+p.problem(f0.tenant, x.id.String())+" "+p.problem(f0.tenant, y.id.String()))
-
-	// The next statement repeats only y; every trade looks again.
-	p.exec(`UPDATE broker_clients SET tier_reported_at = clock_timestamp() + INTERVAL '1 hour' WHERE tenant_id = $1 AND external_client_id = $2`, f0.tenant, y.id.String())
-	f1.trade("t", "1", time.Now())
-	equal(t, "F2, F2, F0", f0.place()+", "+x.place()+", "+y.place())
-	equal(t, 0, p.count(`SELECT COUNT(*) FROM broker_clients WHERE tenant_id = $1 AND tier_pending`, f0.tenant))
-	p.requireShares(f0.tenant, "t", map[*pgMember]string{y: "300", f1: "700"})
-
-	// A claim older than the current F0's comes too late.
-	x.reported("F0", nil, time.Now())
-	p.sync(f0.tenant)
-	equal(t, "F2, F0, ", x.place()+", "+y.place()+", "+p.problem(f0.tenant, x.id.String()))
-	p.requireTree(f0.tenant)
 }
 
 func TestPG_LineWithoutTierChangesNothing(t *testing.T) {
@@ -391,6 +280,7 @@ func TestPG_SyncsTradesAndRatesTakeTurns(t *testing.T) {
 		p.agree(f0, b, "50", "10", linked)
 		next, since := f0.outsider(), time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 		next.reported("F0", nil, since)
+		a.reported("F1", next, since)
 		f2.reported("F2", b, since)
 		p.report(f0.tenant, "joining", "F2", a.id.String(), since)
 		account := p.clientAccount(f0.tenant, "joining")
@@ -426,16 +316,15 @@ func TestPG_SyncsTradesAndRatesTakeTurns(t *testing.T) {
 		codes := parallel(sync, sync, trade("new", since), trade("new", since), trade("old", since.Add(-time.Second)), moved, rate, sync)
 		equal(t, len(codes), tally(codes, 0), codes)
 
-		joining := p.clientMember(f0.tenant, "joining")
-		p.requireShares(f0.tenant, "new", map[*pgMember]string{next: "300", a: "420", joining: "280"})
-		p.requireShares(f0.tenant, "old", map[*pgMember]string{f0: "1000"})
-		p.requireShares(f0.tenant, "moved", map[*pgMember]string{next: "500", b: "450", f2: "50"})
+		p.requireShares(f0.tenant, "new", map[*pgMember]string{next: "1000"}) // no deal with the new F0 yet
+		p.requireShares(f0.tenant, "old", map[*pgMember]string{next: "1000"})
+		p.requireShares(f0.tenant, "moved", map[*pgMember]string{f0: "500", b: "450", f2: "50"})
 		p.requireTree(f0.tenant)
 		p.requireSplitsAddUp(f0.tenant)
 		equal(t, 1, p.notices(a, "MEMBER_LINKED"))
 		equal(t, 1, p.count(`SELECT COUNT(*) FROM tree_history WHERE tenant_user_id = $1`, f2.id))
 		equal(t, 1, p.partnerEvents(f0.tenant, "member.linked"))
-		equal(t, next.id.String(), p.text(`SELECT string_agg(parent_tenant_user_id::text, ',') FROM commission_agreements WHERE child_tenant_user_id = $1 AND effective_to IS NULL`, a.id))
+		equal(t, 0, p.count(`SELECT COUNT(*) FROM commission_agreements WHERE child_tenant_user_id = $1 AND effective_to IS NULL`, a.id))
 	}
 }
 
@@ -443,13 +332,15 @@ func TestPG_TreeEventSyncsWithoutATrade(t *testing.T) {
 	p := newPgEnv(t)
 	tenant := p.tenant()
 	p.report(tenant, "minh", "F0", "", time.Now())
-	w := worker.NewTreeSyncWorker(nil, p.tree(), logger.NewNopLogger())
+	synced := 0
+	w := worker.NewTreeSyncWorker(nil, p.tree(), func() { synced++ }, logger.NewNopLogger())
 	for _, payload := range []string{`{`, `{"schema_version":1}`, fmt.Sprintf(`{"schema_version":1,"tenant_id":%q}`, tenant)} {
 		if err := w.Handle(context.Background(), "k", []byte(payload)); err != nil {
 			t.Fatal(payload, err)
 		}
 	}
 	equal(t, "F0", p.clientMember(tenant, "minh").place())
+	equal(t, 1, synced)
 }
 
 // purge removes a tenant's members and tree: thousands of them would change the plans, and the speed, of every other test.
@@ -501,10 +392,11 @@ func TestPG_TenThousandClientsAreFast(t *testing.T) {
 	p.exec(`UPDATE broker_clients SET parent_client_id = 'a1', tier_since = NOW(), tier_pending = TRUE WHERE tenant_id = $1 AND tier = 'F2'`, tenant)
 	run()
 	p.report(tenant, "new-f0", "F0", "", time.Now())
+	p.exec(`UPDATE broker_clients SET parent_client_id = 'new-f0', tier_since = NOW(), tier_pending = TRUE WHERE tenant_id = $1 AND tier = 'F1'`, tenant)
 	run()
 	run() // nothing left to do
 	p.requireTree(tenant)
-	t.Log("first report, everybody moves, F0 replaced, nothing new:", took)
+	t.Log("first report, everybody moves, all F1s to another F0, nothing new:", took)
 	if slices.Max(took) > 5*time.Second {
 		t.Fatal("too slow", took)
 	}

@@ -22,13 +22,15 @@ type TreeSyncer interface {
 type TreeSyncWorker struct {
 	subscriber messaging.Subscriber
 	tree       TreeSyncer
+	synced     func()
 	logger     logger.Logger
 	cancel     context.CancelFunc
 	mu         sync.Mutex
 }
 
-func NewTreeSyncWorker(sub messaging.Subscriber, tree TreeSyncer, log logger.Logger) *TreeSyncWorker {
-	return &TreeSyncWorker{subscriber: sub, tree: tree, logger: log}
+// NewTreeSyncWorker calls synced after every sync.
+func NewTreeSyncWorker(sub messaging.Subscriber, tree TreeSyncer, synced func(), log logger.Logger) *TreeSyncWorker {
+	return &TreeSyncWorker{subscriber: sub, tree: tree, synced: synced, logger: log}
 }
 
 // Start subscribes to the tree events topic.
@@ -50,6 +52,7 @@ func (w *TreeSyncWorker) Handle(ctx context.Context, key string, payload []byte)
 		w.logger.WithContext(ctx).Error("broker tree not applied, will retry", logger.Error(err), logger.String("key", key))
 		return err
 	}
+	w.synced()
 	return nil
 }
 

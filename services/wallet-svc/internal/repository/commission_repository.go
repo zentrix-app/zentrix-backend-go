@@ -51,13 +51,14 @@ type CommissionRepository interface {
 	ListAgents(ctx context.Context, tenantID, f0ID uuid.UUID) ([]dto.TopAgentDTO, error)
 	// ListTraders names an F1's F2s and the given former ones; the amounts are left at zero.
 	ListTraders(ctx context.Context, tenantID, f1ID uuid.UUID, formerIDs []uuid.UUID) ([]dto.TopTraderDTO, error)
-	// GetSampleTicket is the latest trade of the tenant or, given an F1, of his F2s since they linked; "" without one.
-	GetSampleTicket(ctx context.Context, tenantID uuid.UUID, f1ID *uuid.UUID) (string, error)
+	// GetSampleTicket is the latest trade split under an F0 or, for an F1, of his F2s since they linked; "" without one.
+	GetSampleTicket(ctx context.Context, viewer *entity.TenantUser) (string, error)
 	// GetCurrentR2 is nil without a deal.
 	GetCurrentR2(ctx context.Context, tenantID, f1ID uuid.UUID) (*decimal.Decimal, error)
 	// FindLatestRecall is the last received clawback that took money from the member; "" without one.
 	FindLatestRecall(ctx context.Context, tenantID, tenantUserID uuid.UUID) (ticket string, amount decimal.Decimal, err error)
-	GetUnlinkedCount(ctx context.Context, tenantID uuid.UUID) (int, error)
+	// GetDirectTraderCount counts the active F2s directly under an F0, whose rebate he keeps.
+	GetDirectTraderCount(ctx context.Context, f0ID uuid.UUID) (int, error)
 	GetAccumulatedCommission(ctx context.Context, tenantID, tenantUserID uuid.UUID) (decimal.Decimal, error)
 	GetPeriodCommissionSum(ctx context.Context, tenantID, tenantUserID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 }
@@ -260,6 +261,7 @@ const queryPaidFlows = `
 			SELECT CASE WHEN t.f1_tenant_user_id IS NOT NULL THEN t.f1_tenant_user_id
 			            WHEN t.close_time < date_trunc('second', o.linked_at) THEN NULL
 			            WHEN o.role = 'F1' THEN o.id
+			            WHEN mine.role = 'F0' AND o.parent_tenant_user_id = $2 THEN NULL -- directly under the F0
 			            ELSE o.parent_tenant_user_id END AS id
 		) a
 		WHERE mine.beneficiary_tenant_user_id = $2 AND mine.status = 'POSTED'
@@ -348,23 +350,23 @@ func (r *commissionRepository) ListTraders(ctx context.Context, tenantID, f1ID u
 	})
 }
 
-func (r *commissionRepository) GetSampleTicket(ctx context.Context, tenantID uuid.UUID, f1ID *uuid.UUID) (ticket string, err error) {
+func (r *commissionRepository) GetSampleTicket(ctx context.Context, viewer *entity.TenantUser) (ticket string, err error) {
 	db := database.ResolveExecutor(ctx, r.db, nil)
-	if f1ID == nil {
+	if viewer.Role == entity.RoleF0 {
 		err = db.QueryRow(ctx, `
-			SELECT external_transaction_id FROM transactions WHERE tenant_id = $1 AND type = 'TRADE' ORDER BY close_time DESC LIMIT 1
-		`, tenantID).Scan(&ticket)
+			SELECT external_transaction_id FROM transactions WHERE f0_tenant_user_id = $1 AND type = 'TRADE' ORDER BY close_time DESC LIMIT 1
+		`, viewer.ID).Scan(&ticket)
 	} else {
-		// Only a trade the F1 may open: closed since its trader linked, and not split for an earlier F1.
+		// Only a trade the F1 may open: split under him or, without any F1, closed since its trader linked.
 		err = db.QueryRow(ctx, `
 			SELECT t.external_transaction_id
 			FROM tenant_users o
 			JOIN trading_accounts ta ON ta.tenant_user_id = o.id
 			JOIN transactions t ON t.trading_account_id = ta.id AND COALESCE(t.tenant_user_id, ta.tenant_user_id) = o.id
-			WHERE t.tenant_id = $1 AND o.parent_tenant_user_id = $2 AND t.type = 'TRADE' AND t.close_time >= date_trunc('second', o.linked_at)
-			  AND (t.f1_tenant_user_id IS NULL OR t.f1_tenant_user_id = $2)
+			WHERE t.tenant_id = $1 AND o.parent_tenant_user_id = $2 AND t.type = 'TRADE'
+			  AND (t.f1_tenant_user_id = $2 OR t.f1_tenant_user_id IS NULL AND t.close_time >= date_trunc('second', o.linked_at))
 			ORDER BY t.close_time DESC LIMIT 1
-		`, tenantID, *f1ID).Scan(&ticket)
+		`, viewer.TenantID, viewer.ID).Scan(&ticket)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
@@ -395,10 +397,10 @@ func (r *commissionRepository) FindLatestRecall(ctx context.Context, tenantID, t
 	return ticket, amount, err
 }
 
-func (r *commissionRepository) GetUnlinkedCount(ctx context.Context, tenantID uuid.UUID) (int, error) {
+func (r *commissionRepository) GetDirectTraderCount(ctx context.Context, f0ID uuid.UUID) (int, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	var count int
-	err := executor.QueryRow(ctx, `SELECT COUNT(*) FROM tenant_users WHERE tenant_id = $1 AND role = 'F2' AND parent_tenant_user_id IS NULL AND status = 'ACTIVE'`, tenantID).Scan(&count)
+	err := executor.QueryRow(ctx, `SELECT COUNT(*) FROM tenant_users WHERE parent_tenant_user_id = $1 AND role = 'F2' AND status = 'ACTIVE'`, f0ID).Scan(&count)
 	return count, err
 }
 

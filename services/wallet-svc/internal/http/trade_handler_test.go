@@ -99,7 +99,7 @@ func TestTradeHandler_IngestTrade(t *testing.T) {
 	t.Run("service error returns 400", func(t *testing.T) {
 		affiliateSvc := &mockAffiliateService{
 			processTradeFn: func(ctx context.Context, cmd service.IngestTradeCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
-				return nil, nil, service.ErrF0NotFound
+				return nil, nil, service.ErrTraderTenantMismatch
 			},
 		}
 		h := NewTradeHandler(log, affiliateSvc)

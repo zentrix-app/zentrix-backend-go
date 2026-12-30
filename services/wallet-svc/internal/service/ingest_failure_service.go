@@ -176,7 +176,7 @@ func (s *IngestFailureService) run(ctx context.Context, id uuid.UUID, accepted f
 			return refused
 		}
 		if err := ApplyRebateEvent(txCtx, s.affiliate, &ev); err != nil {
-			if IsPermanent(err) || errors.Is(err, ErrParentNotFound) || errors.Is(err, ErrF0NotFound) {
+			if IsPermanent(err) {
 				refused = err
 			}
 			return err

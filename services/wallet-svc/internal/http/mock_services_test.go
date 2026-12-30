@@ -168,6 +168,10 @@ func (m *mockAffiliateService) ProcessTrade(ctx context.Context, cmd service.Ing
 	return &entity.Transaction{ID: uuid.New(), ExternalTransactionID: cmd.ExternalTransactionID}, nil, nil
 }
 
+func (m *mockAffiliateService) SplitWaiting(context.Context, uuid.UUID) (*entity.Transaction, error) {
+	return nil, nil
+}
+
 func (m *mockAffiliateService) ProcessClawback(ctx context.Context, cmd service.IngestClawbackCommand) (*entity.Transaction, []*entity.CommissionTransaction, error) {
 	if m.processClawbackFn != nil {
 		return m.processClawbackFn(ctx, cmd)

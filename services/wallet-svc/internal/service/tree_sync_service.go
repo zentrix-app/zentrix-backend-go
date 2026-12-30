@@ -60,21 +60,17 @@ func (s *TreeSyncService) Sync(ctx context.Context, tenantID uuid.UUID) error {
 		if err != nil {
 			return err
 		}
-		f0Since, err := s.reports.LastF0Change(txCtx, tenantID)
-		if err != nil {
-			return err
-		}
-		plan := planTree(reports, members, f0Since)
+		plan := planTree(reports, members)
 
 		moved := plan.movedTraders()
-		before, err := s.traderRates(txCtx, moved, func(n *treeNode) *uuid.UUID { return n.wasParent })
+		before, err := s.traderRates(txCtx, plan, moved, func(n *treeNode) *uuid.UUID { return n.wasParent })
 		if err != nil {
 			return err
 		}
 		if err := s.carryOut(txCtx, tenantID, plan); err != nil {
 			return err
 		}
-		after, err := s.traderRates(txCtx, moved, func(n *treeNode) *uuid.UUID { return n.ParentID })
+		after, err := s.traderRates(txCtx, plan, moved, func(n *treeNode) *uuid.UUID { return n.ParentID })
 		if err != nil {
 			return err
 		}
@@ -112,52 +108,47 @@ func (s *TreeSyncService) loadMembers(ctx context.Context, tenantID uuid.UUID, r
 }
 
 func (s *TreeSyncService) carryOut(ctx context.Context, tenantID uuid.UUID, plan *treePlan) error {
-	if err := s.leave(ctx, tenantID, plan.before); err != nil {
-		return err
-	}
-	if c := plan.f0; c != nil {
-		if c.old != nil { // one F0 per tenant: the old one steps down first
-			if err := s.members.MoveMembers(ctx, []entity.TreeMove{{MemberID: c.old.ID, Role: entity.RoleF2, At: c.at}}); err != nil {
-				return err
-			}
-		}
-		if err := s.members.MoveMembers(ctx, []entity.TreeMove{{MemberID: c.new.ID, Role: entity.RoleF0, At: c.at}}); err != nil {
+	if len(plan.ended) > 0 {
+		ids, at := movesOf(plan.ended)
+		if err := s.deals.EndAll(ctx, tenantID, ids, at); err != nil {
 			return err
 		}
-		if c.old != nil {
-			if err := s.members.AdoptBranches(ctx, tenantID, c.old.ID, c.new.ID, c.at); err != nil {
-				return err
-			}
-			if err := s.deals.TransferR1(ctx, tenantID, c.old.ID, c.new.ID, c.at); err != nil {
-				return err
-			}
+	}
+	if len(plan.movedAgents) > 0 {
+		ids, at := movesOf(plan.movedAgents)
+		if err := s.deals.EndReceived(ctx, tenantID, ids, at); err != nil {
+			return err
 		}
 	}
-	if err := s.leave(ctx, tenantID, plan.after); err != nil {
+	if err := s.members.MoveMembers(ctx, plan.masters); err != nil {
 		return err
 	}
 	if err := s.members.MoveMembers(ctx, plan.agents); err != nil {
 		return err
 	}
+	if uplines, _ := movesOf(append(slices.Clone(plan.masters), plan.agents...)); len(uplines) > 0 {
+		if err := s.members.RefreshPaths(ctx, uplines); err != nil {
+			return err
+		}
+	}
+	if len(plan.leavers) > 0 {
+		if err := s.members.MoveMembers(ctx, append(slices.Clone(plan.leavers), plan.orphans...)); err != nil {
+			return err
+		}
+		ids, at := movesOf(plan.leavers)
+		if err := s.members.EndBranches(ctx, tenantID, ids, at); err != nil {
+			return err
+		}
+	}
 	return s.members.MoveMembers(ctx, plan.traders)
 }
 
-// leave ends the R1 and R2 of F1s who are none any more and frees their F2s.
-func (s *TreeSyncService) leave(ctx context.Context, tenantID uuid.UUID, l leavers) error {
-	if len(l.agents) == 0 {
-		return nil
-	}
-	ids, at := make([]uuid.UUID, len(l.agents)), make([]time.Time, len(l.agents))
-	for i, m := range l.agents {
+func movesOf(moves []entity.TreeMove) (ids []uuid.UUID, at []time.Time) {
+	ids, at = make([]uuid.UUID, len(moves)), make([]time.Time, len(moves))
+	for i, m := range moves {
 		ids[i], at[i] = m.MemberID, m.At
 	}
-	if err := s.deals.EndAll(ctx, tenantID, ids, at); err != nil {
-		return err
-	}
-	if err := s.members.MoveMembers(ctx, append(l.agents, l.orphans...)); err != nil {
-		return err
-	}
-	return s.members.EndBranches(ctx, tenantID, ids, at)
+	return ids, at
 }
 
 func (s *TreeSyncService) saveProblems(ctx context.Context, tenantID uuid.UUID, reports []entity.TreeReport, problems map[string]string) error {
@@ -174,7 +165,7 @@ func (s *TreeSyncService) saveProblems(ctx context.Context, tenantID uuid.UUID, 
 	return s.reports.SaveProblems(ctx, tenantID, ids, changed)
 }
 
-// movedTraders are the F2s who had an agent and now have another one or none.
+// movedTraders are the F2s who had an upline and now have another one or none.
 func (p *treePlan) movedTraders() []*treeNode {
 	var moved []*treeNode
 	for _, n := range p.nodes {
@@ -187,9 +178,13 @@ func (p *treePlan) movedTraders() []*treeNode {
 
 func sameMember(a, b *uuid.UUID) bool { return a == b || a != nil && b != nil && *a == *b }
 
-func (s *TreeSyncService) traderRates(ctx context.Context, traders []*treeNode, agent func(*treeNode) *uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) {
-	var f1s []uuid.UUID
+// traderRates is what the F2s get now under the uplines of the traders and under the F1s who change their F0.
+func (s *TreeSyncService) traderRates(ctx context.Context, plan *treePlan, traders []*treeNode, agent func(*treeNode) *uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) {
+	f1s, _ := movesOf(plan.movedAgents)
 	seen := map[uuid.UUID]bool{}
+	for _, id := range f1s {
+		seen[id] = true
+	}
 	for _, n := range traders {
 		if id := agent(n); id != nil && !seen[*id] {
 			seen[*id] = true
@@ -220,6 +215,29 @@ func (s *TreeSyncService) notify(ctx context.Context, tenantID uuid.UUID, plan *
 			notice.Message += " " + traderChangeText(change, *n.Start)
 		}
 		notices = append(notices, notice)
+	}
+
+	for _, m := range plan.movedAgents {
+		notices = append(notices, contracts.MemberNotice{
+			TenantID: tenantID, TenantUserID: m.MemberID, Kind: contracts.NoticeBranchMoved,
+			Title: "Tuyến đại lý đã được cập nhật",
+			Message: "Tuyến đại lý của bạn đã được cập nhật theo dữ liệu của sàn. Tỷ lệ hoa hồng cũ của nhánh đã kết thúc, " +
+				"tỷ lệ mới có hiệu lực khi tuyến trên đặt lại.",
+		})
+		change := traderChange(before[m.MemberID], after[m.MemberID])
+		if change == "" {
+			continue
+		}
+		f2s, err := s.members.FindChildren(ctx, m.MemberID)
+		if err != nil {
+			return err
+		}
+		for _, f2 := range f2s {
+			notices = append(notices, contracts.MemberNotice{
+				TenantID: tenantID, TenantUserID: f2.ID, Kind: contracts.NoticeRateChanged,
+				Title: "Mức hoa hồng của bạn đã " + change, Message: traderChangeText(change, m.At),
+			})
+		}
 	}
 
 	joined := map[uuid.UUID]int{}

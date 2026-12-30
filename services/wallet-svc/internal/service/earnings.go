@@ -68,7 +68,7 @@ func summarize(role string, days int, flows []entity.PaidFlow) *dto.EarningsSumm
 }
 
 func (s *tradeQueryService) addF0Reports(ctx context.Context, f0 *entity.TenantUser, since, now time.Time, out *dto.OverviewAnalyticsResponse) (err error) {
-	if out.Network, err = s.txRepo.GetNetworkReport(ctx, f0.TenantID, since, now); err != nil {
+	if out.Network, err = s.txRepo.GetNetworkReport(ctx, f0.ID, since, now); err != nil {
 		return fmt.Errorf("network report: %w", err)
 	}
 	flows, err := s.commRepo.ListPaidFlows(ctx, f0.TenantID, f0.ID, nil, true)
@@ -98,7 +98,7 @@ func (s *tradeQueryService) addF0Reports(ctx context.Context, f0 *entity.TenantU
 	total := you.Add(agents).Add(traders)
 	f1, f2 := splitPart(agents, total, len(paidAgents)), splitPart(traders, total, len(paidTraders))
 	out.Split = &dto.CommissionSplitDTO{Total: total, Currency: contracts.CurrencyUSD, OwnAmount: own, You: splitPart(you, total, 0), F1: &f1, F2: &f2}
-	if out.Split.SampleTicket, err = s.commRepo.GetSampleTicket(ctx, f0.TenantID, nil); err != nil {
+	if out.Split.SampleTicket, err = s.commRepo.GetSampleTicket(ctx, f0); err != nil {
 		return fmt.Errorf("find sample trade: %w", err)
 	}
 
@@ -116,9 +116,9 @@ func (s *tradeQueryService) addF0Reports(ctx context.Context, f0 *entity.TenantU
 		out.TopAgents[i].Tone = i%5 + 1
 	}
 
-	unlinked, err := s.commRepo.GetUnlinkedCount(ctx, f0.TenantID)
+	unlinked, err := s.commRepo.GetDirectTraderCount(ctx, f0.ID)
 	if err != nil {
-		return fmt.Errorf("count unlinked: %w", err)
+		return fmt.Errorf("count direct traders: %w", err)
 	}
 	keepAll := entity.Hundred
 	out.Actions = append(out.Actions, dto.ActionItemDTO{ID: "unlinked", Kind: "unlinked", Count: unlinked, KeepPct: &keepAll})
@@ -153,7 +153,7 @@ func (s *tradeQueryService) addF1Reports(ctx context.Context, f1 *entity.TenantU
 	if out.Split.R2Rate, err = s.commRepo.GetCurrentR2(ctx, f1.TenantID, f1.ID); err != nil {
 		return fmt.Errorf("find current R2: %w", err)
 	}
-	if out.Split.SampleTicket, err = s.commRepo.GetSampleTicket(ctx, f1.TenantID, &f1.ID); err != nil {
+	if out.Split.SampleTicket, err = s.commRepo.GetSampleTicket(ctx, f1); err != nil {
 		return fmt.Errorf("find sample trade: %w", err)
 	}
 

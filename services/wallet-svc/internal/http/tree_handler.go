@@ -123,7 +123,7 @@ func toTreeMeResponse(tu *entity.TenantUser) dto.TreeMeResponse {
 
 // GetDownline godoc
 // @Summary Get Downline Tree
-// @Description Retrieves downline tree hierarchy (transparent downwards, hiding upline). An F0 gets its F1s and their F2s plus unlinked, the members without an upline; an F1 gets its F2s and no unlinked. On each downline node `flow` is where the rebate of their trades that paid the viewer went. On an F1's own node `rebate_rate` is the R2 he gives and `received_rate` the R1 he gets. Admins also get tree_path on every node.
+// @Description Retrieves downline tree hierarchy (transparent downwards, hiding upline). An F0 gets its F1s and their F2s plus unlinked, its F2s without an agent; an F1 gets its F2s and no unlinked. On each downline node `flow` is where the rebate of their trades that paid the viewer went. On an F1's own node `rebate_rate` is the R2 he gives and `received_rate` the R1 he gets. Admins also get tree_path on every node.
 // @Tags Tree
 // @Produce json
 // @Security BearerAuth

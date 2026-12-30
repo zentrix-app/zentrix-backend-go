@@ -79,7 +79,7 @@ type ClientUpsert struct {
 	Name string `json:"name,omitempty"`
 	// Tier empty says nothing about the tree: the stored position stays.
 	Tier string `json:"tier,omitempty"`
-	// ParentClientID is the F0 of an F1 or the F1 of an F2; an F2 without one has no agent.
+	// ParentClientID is the F0 of an F1, or the F1 or F0 of an F2; an F2 without one is nobody's client yet.
 	ParentClientID string     `json:"parent_client_id,omitempty"`
 	TierSince      *time.Time `json:"tier_since,omitempty"`
 }

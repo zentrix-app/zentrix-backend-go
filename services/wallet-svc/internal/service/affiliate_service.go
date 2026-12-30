@@ -35,9 +35,8 @@ var (
 
 	// ErrUplineNotF1 is a recorded tree that contradicts itself. No retry can mend it, and it must not hold back the account.
 	ErrUplineNotF1 = errors.New("the trader's upline was no F1 at close time")
-	// Transient errors: the message is retried (e.g. the tenant's F0 may not exist yet).
-	ErrParentNotFound = errors.New("parent tenant user not found in tree")
-	ErrF0NotFound     = errors.New("master F0 not found for tenant")
+	// ErrOriginalTradePending refuses the recall of a trade nobody was paid for yet; it is applied once the trade is split.
+	ErrOriginalTradePending = errors.New("original trade waits for its trader's place in the tree")
 )
 
 // IsPermanent reports whether the queue should record the event and move on instead of retrying it.
@@ -50,6 +49,7 @@ func IsPermanent(err error) bool {
 		errors.Is(err, ErrClawbackCurrency) ||
 		errors.Is(err, ErrTradingAccountMismatch) ||
 		errors.Is(err, ErrOriginalTradeNotFound) ||
+		errors.Is(err, ErrOriginalTradePending) ||
 		errors.Is(err, ErrUplineNotF1) ||
 		isDataException(err)
 }
@@ -128,6 +128,9 @@ type CommissionSplitResult struct {
 type AffiliateService interface {
 	ProcessTrade(ctx context.Context, cmd IngestTradeCommand) (*entity.Transaction, []*entity.CommissionTransaction, error)
 	ProcessClawback(ctx context.Context, cmd IngestClawbackCommand) (*entity.Transaction, []*entity.CommissionTransaction, error)
+	// SplitWaiting splits a PENDING trade once its trader has a place in the tree; it returns nil while he has none or when the
+	// trade was split already.
+	SplitWaiting(ctx context.Context, tradeID uuid.UUID) (*entity.Transaction, error)
 }
 
 // AffiliateOption configures optional AffiliateService behaviour.
@@ -292,13 +295,10 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 			}
 		}
 
-		// A zero-rebate trade is still recorded for volume/history, with nothing to split.
-		split := &CommissionSplitResult{}
-		if rebateUsd.IsPositive() {
-			split, err = s.calculateTradeSplit(txCtx, trader, cmd.TenantID, rebateUsd, cmd.CloseTime)
-			if err != nil {
-				return err
-			}
+		// nil keeps the trade waiting: nobody is paid before the broker says whose client the trader is.
+		split, err := s.calculateTradeSplit(txCtx, trader, rebateUsd, cmd.CloseTime)
+		if err != nil {
+			return err
 		}
 
 		transaction = &entity.Transaction{
@@ -315,9 +315,12 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 			RebateAmount:          cmd.RebateAmount,
 			RebateCurrency:        currency,
 			RebateUsd:             rebateUsd,
-			Status:                entity.TransactionStatusProcessed,
+			Status:                entity.TransactionStatusPending,
 			ReceivedAt:            time.Now().UTC(),
-			F1TenantUserID:        split.F1UserID,
+		}
+		if split != nil {
+			transaction.Status = entity.TransactionStatusProcessed
+			transaction.F0TenantUserID, transaction.F1TenantUserID = &split.F0UserID, split.F1UserID
 		}
 		err = s.txRepo.Create(txCtx, transaction)
 		if errors.Is(err, repository.ErrTransactionExists) {
@@ -328,12 +331,10 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 			return err
 		}
 
-		commTxs = heldCommissions(transaction, split)
-		if err := s.postToWallets(txCtx, entity.LedgerTypeCommission, commTxs); err != nil {
-			return err
-		}
-		if err := s.commRepo.CreateCommissionTransactions(txCtx, commTxs); err != nil {
-			return err
+		if split != nil {
+			if commTxs, err = s.payTrade(txCtx, transaction, split); err != nil {
+				return err
+			}
 		}
 		return s.notifier.Partner(txCtx, contracts.PartnerEvent{
 			Type: contracts.PartnerTradeCreated, TenantID: cmd.TenantID,
@@ -345,6 +346,69 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 	})
 
 	return transaction, commTxs, err
+}
+
+// payTrade books the shares of a trade on the held balances.
+func (s *affiliateService) payTrade(ctx context.Context, trade *entity.Transaction, split *CommissionSplitResult) ([]*entity.CommissionTransaction, error) {
+	rows := heldCommissions(trade, split)
+	if err := s.postToWallets(ctx, entity.LedgerTypeCommission, rows); err != nil {
+		return nil, err
+	}
+	return rows, s.commRepo.CreateCommissionTransactions(ctx, rows)
+}
+
+func (s *affiliateService) SplitWaiting(ctx context.Context, tradeID uuid.UUID) (*entity.Transaction, error) {
+	var done *entity.Transaction
+	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		trade, err := s.txRepo.FindByID(txCtx, tradeID)
+		if err != nil {
+			return err
+		}
+		// The lock order of processTrade: the tree, then the trade, then the wallets.
+		if err := s.tenantUserRepo.LockTreeShared(txCtx, trade.TenantID); err != nil {
+			return err
+		}
+		if trade, err = s.txRepo.FindByExternalIDForUpdate(txCtx, trade.TenantID, trade.ExternalTransactionID); err != nil {
+			return err
+		}
+		if trade.Status != entity.TransactionStatusPending {
+			return nil
+		}
+		if trade.TenantUserID == nil {
+			owner, err := s.accountRepo.FindOwner(txCtx, trade.TradingAccountID)
+			if err != nil {
+				return err
+			}
+			if trade.TenantUserID = owner.TenantUserID; owner.TenantUserID == nil && owner.ClientMemberID != nil {
+				trade.TenantUserID = owner.ClientMemberID
+				if err := s.accountRepo.BindOwner(txCtx, trade.TradingAccountID, *owner.ClientMemberID); err != nil {
+					return err
+				}
+			}
+		}
+		if trade.TenantUserID == nil {
+			return nil
+		}
+		trader, err := s.tenantUserRepo.FindByID(txCtx, *trade.TenantUserID)
+		if err != nil {
+			return err
+		}
+		split, err := s.calculateTradeSplit(txCtx, trader, trade.RebateUsd, trade.CloseTime)
+		if err != nil || split == nil {
+			return err
+		}
+		trade.Status, trade.F0TenantUserID, trade.F1TenantUserID = entity.TransactionStatusProcessed, &split.F0UserID, split.F1UserID
+		if err := s.txRepo.MarkSplit(txCtx, trade); err != nil {
+			return err
+		}
+		done = trade
+		_, err = s.payTrade(txCtx, trade, split)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("split waiting trade %s: %w", tradeID, err)
+	}
+	return done, nil
 }
 
 // heldCommissions are the rows of a new trade, one per member who gets a share.
@@ -430,43 +494,48 @@ func (s *affiliateService) accountOwner(ctx context.Context, cmd IngestTradeComm
 	return owner.TenantUserID, nil
 }
 
+// calculateTradeSplit decides who gets what of a trade by the tree and the rates of the moment it closed, so data that arrives
+// after a move still pays the upline of that moment. A trade closed before its trader had a place is split as if it had closed
+// when he got one. The result is nil while he has none.
 func (s *affiliateService) calculateTradeSplit(
 	ctx context.Context,
 	trader *entity.TenantUser,
-	tenantID uuid.UUID,
 	p decimal.Decimal,
 	closeTime time.Time,
 ) (*CommissionSplitResult, error) {
-	// The account has no Zentrix member yet.
 	if trader == nil {
-		return s.tenantF0Keeps(ctx, tenantID, p, closeTime)
+		return nil, nil
 	}
-
-	// The tree at close time decides, so data that arrives after a move still pays the upline of that moment.
-	pos, err := s.tenantUserRepo.PositionAt(ctx, trader.ID, closeTime)
+	pos, err := s.tenantUserRepo.PlaceAt(ctx, trader.ID, closeTime)
 	if err != nil {
 		return nil, fmt.Errorf("find trader position at %s: %w", closeTime, err)
 	}
-
-	if pos.Role == entity.RoleF1 && pos.ParentTenantUserID == nil {
-		return nil, ErrParentNotFound
+	if pos == nil {
+		return nil, nil
 	}
-	// Section 2: the F0 trades for himself, or the trade closed before its trader was linked.
-	if pos.Role == entity.RoleF0 || !pos.LinkedBy(closeTime) {
-		return s.tenantF0Keeps(ctx, tenantID, p, closeTime)
+	// Brokers report whole seconds, so a position counts from the second it began in.
+	if pos.LinkedAt != nil && pos.LinkedAt.Truncate(time.Second).After(closeTime) {
+		closeTime = *pos.LinkedAt
 	}
 
+	if pos.Role == entity.RoleF0 {
+		return &CommissionSplitResult{F0UserID: trader.ID, F0Amount: p}, nil
+	}
 	// An F1 trading for himself is paid like a direct trader of the F0 (Section 4.2): no second step.
 	f1ID, f1 := trader.ID, pos
 	if pos.Role == entity.RoleF2 {
 		f1ID = *pos.ParentTenantUserID
 		if f1, err = s.tenantUserRepo.PositionAt(ctx, f1ID, closeTime); err != nil {
-			return nil, fmt.Errorf("find F1 parent: %w", err)
+			return nil, fmt.Errorf("find upline: %w", err)
+		}
+		if f1.Role == entity.RoleF0 { // no agent in between: the F0 keeps everything
+			return &CommissionSplitResult{F0UserID: f1ID, F0Amount: p}, nil
 		}
 		if f1.Role != entity.RoleF1 || f1.ParentTenantUserID == nil {
 			return nil, fmt.Errorf("%w: %s at %s", ErrUplineNotF1, f1ID, closeTime)
 		}
 	}
+	tenantID := trader.TenantID
 	res := &CommissionSplitResult{F0UserID: *f1.ParentTenantUserID, F1UserID: &f1ID}
 
 	r1, err := orNoDeal(s.agreementRepo.FindEffectiveR1(ctx, tenantID, res.F0UserID, f1ID, closeTime))
@@ -510,18 +579,6 @@ func orNoDeal(ag *entity.CommissionAgreement, err error) (*entity.CommissionAgre
 		return nil, nil
 	}
 	return ag, err
-}
-
-// tenantF0Keeps gives the whole rebate to whoever was the tenant's single F0 at close time.
-func (s *affiliateService) tenantF0Keeps(ctx context.Context, tenantID uuid.UUID, p decimal.Decimal, closeTime time.Time) (*CommissionSplitResult, error) {
-	f0ID, err := s.tenantUserRepo.F0At(ctx, tenantID, closeTime)
-	if errors.Is(err, repository.ErrTenantUserNotFound) {
-		return nil, ErrF0NotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &CommissionSplitResult{F0UserID: f0ID, F0Amount: p}, nil
 }
 
 // postToWallets books the rows of one trade or recall in member id order, the order every writer locks wallets in: roles
@@ -595,6 +652,9 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 		if origTx.Type != entity.TransactionTypeTrade {
 			return fmt.Errorf("%w: %s is not a trade", ErrTransactionConflict, cmd.OriginalExternalTransactionID)
 		}
+		if origTx.Status == entity.TransactionStatusPending {
+			return ErrOriginalTradePending
+		}
 		if !strings.EqualFold(strings.TrimSpace(origTx.RebateCurrency), currency) {
 			return ErrClawbackCurrency
 		}
@@ -657,6 +717,7 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 			SettlementID:          settlementID,
 			ClawbackReason:        reason,
 			ReceivedAt:            time.Now().UTC(),
+			F0TenantUserID:        origTx.F0TenantUserID,
 			F1TenantUserID:        origTx.F1TenantUserID,
 		}
 		if err := s.txRepo.Create(txCtx, clawbackTx); err != nil {

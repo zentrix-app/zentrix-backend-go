@@ -799,7 +799,7 @@ func (m *pgMember) trade(ticket, lots string, closed time.Time) {
 	equal(m.p.t, http.StatusOK, code, body)
 }
 
-func TestPG_TradesHideUplineIncomeAndPreLinkVolume(t *testing.T) {
+func TestPG_TradesHideUplineIncome(t *testing.T) {
 	p := newPgEnv(t)
 	f0 := p.member("1")
 	linked := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second).Add(500 * time.Millisecond)
@@ -838,16 +838,20 @@ func TestPG_TradesHideUplineIncomeAndPreLinkVolume(t *testing.T) {
 	for _, tc := range []struct {
 		m    *pgMember
 		want string
-	}{{f0, "1000 1000 -500 1000"}, {f1, " 700 -350 0"}, {f2, "0 280 -140 0"}} {
+	}{{f0, "1000 1000 -500 "}, {f1, "700 700 -350 0"}, {f2, "280 280 -140 0"}} {
 		equal(t, tc.want, rebates(p.do(tc.m.token(), http.MethodGet, "/trades", "")))
 		equal(t, tc.want, rebates(p.do(tc.m.token(), http.MethodGet, "/trades/"+tc.m.path(), "")))
-		equal(t, "1000 1000 -500 1000", rebates(p.call(p.super, http.MethodGet, "/trades/"+tc.m.path(), "")), "admin")
+		admin := "1000 1000 -500 1000"
+		if tc.m == f0 { // nobody was paid for the pending one yet
+			admin = tc.want
+		}
+		equal(t, admin, rebates(p.call(p.super, http.MethodGet, "/trades/"+tc.m.path(), "")), "admin")
 	}
 
-	// F1 counts own trades (4) and the F2's since the link second (1+2); F2 counts all of theirs.
+	// F1 counts own trades (4) and the F2's that were split under him (8+1+2); F2 counts all of theirs.
 	txs := repository.NewTransactionRepository(p.db)
 	from, to := linked.Add(-24*time.Hour), time.Now().Add(time.Hour)
-	for viewer, want := range map[uuid.UUID]string{f1.id: "7", f2.id: "11"} {
+	for viewer, want := range map[uuid.UUID]string{f1.id: "15", f2.id: "11"} {
 		ids := []uuid.UUID{f2.id}
 		if viewer == f1.id {
 			ids = append(ids, f1.id)
@@ -860,8 +864,8 @@ func TestPG_TradesHideUplineIncomeAndPreLinkVolume(t *testing.T) {
 	}
 	code, body = p.do(f1.token(), http.MethodGet, "/analytics/overview", "")
 	equal(t, http.StatusOK, code, body)
-	contains(t, body, `"totalVolume":"7"`)
-	contains(t, body, `"lots":"3"`)
+	contains(t, body, `"totalVolume":"15"`)
+	contains(t, body, `"lots":"11"`)
 
 	// An inactive membership, user or tenant locks the viewer out; an admin still reads.
 	for _, sql := range []string{

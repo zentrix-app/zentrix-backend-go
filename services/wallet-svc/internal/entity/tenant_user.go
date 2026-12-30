@@ -9,9 +9,9 @@ import (
 
 // Roles in Zentrix Affiliate
 const (
-	RoleF0 = "F0" // Master IB (1 per broker)
+	RoleF0 = "F0" // Master IB, any number per broker
 	RoleF1 = "F1" // Tier 1 IB
-	RoleF2 = "F2" // Trader (lowest tier)
+	RoleF2 = "F2" // Trader, under an F1 or directly under an F0
 
 	TreePathSeparator = "/"
 
@@ -24,11 +24,6 @@ type TreePosition struct {
 	Role               string
 	ParentTenantUserID *uuid.UUID
 	LinkedAt           *time.Time
-}
-
-// LinkedBy reports whether a trade closed at the given time counts as closed after the link; brokers report whole seconds.
-func (p TreePosition) LinkedBy(at time.Time) bool {
-	return p.ParentTenantUserID != nil && p.LinkedAt != nil && !at.Before(p.LinkedAt.Truncate(time.Second))
 }
 
 // TenantUser represents a user's role and placement in a tenant's affiliate tree.

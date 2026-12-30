@@ -62,9 +62,10 @@ func TestPG_ListTradesFilters(t *testing.T) {
 	account := func(tenant uuid.UUID, owner *uuid.UUID, number string) uuid.UUID {
 		return insert(`INSERT INTO trading_accounts (tenant_id, tenant_user_id, account_number) VALUES ($1, $2, $3)`, tenant, owner, number)
 	}
+	var master *uuid.UUID // the F0 of the trades that follow
 	trade := func(tenant uuid.UUID, owner *uuid.UUID, acc uuid.UUID, ticket, symbol string, daysAfterLink int) {
-		insert(`INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, symbol, close_time, rebate_amount, rebate_usd)
-			VALUES ($1, $2, $3, $4, $5, $6, 1, 1)`, tenant, owner, acc, ticket, symbol, linked.AddDate(0, 0, daysAfterLink))
+		insert(`INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, symbol, close_time, rebate_amount, rebate_usd, f0_tenant_user_id)
+			VALUES ($1, $2, $3, $4, $5, $6, 1, 1, $7)`, tenant, owner, acc, ticket, symbol, linked.AddDate(0, 0, daysAfterLink), master)
 	}
 
 	tenant := newTenant()
@@ -76,12 +77,21 @@ func TestPG_ListTradesFilters(t *testing.T) {
 	lanAcc, hoaAcc, minhAcc := account(tenant, &lan, "7001"), account(tenant, &hoa, "7002"), account(tenant, &nameless, "8001")
 	loose := account(tenant, nil, "9001")
 
+	master = &f0
 	trade(tenant, &lan, lanAcc, "T-lan", "XAUUSD", 1)
 	trade(tenant, &hoa, hoaAcc, "T-hoa", "EURUSD", 1)
 	trade(tenant, nil, hoaAcc, "T-hoa-by-account", "XAUUSD", 2)
 	trade(tenant, &hoa, hoaAcc, "T-hoa-before-link", "XAUUSD", -1)
 	trade(tenant, &nameless, minhAcc, "T-nameless", "EURUSD", 1)
 	trade(tenant, nil, loose, "T-loose", "BTCUSD", 1)
+
+	// Another F0 of the same broker, and a trade that waits for its trader's place.
+	f0b := member(tenant, "Second Master", "master2", "F0", nil)
+	far := member(tenant, "Far", "far", "F1", &f0b)
+	master = &f0b
+	trade(tenant, &far, account(tenant, &far, "9101"), "T-far", "XAUUSD", 1)
+	master = nil
+	trade(tenant, nil, account(tenant, nil, "9102"), "T-waiting", "XAUUSD", 1)
 
 	other := newTenant()
 	stranger := member(other, "Lan Pham", "lan", "F2", nil)
@@ -91,27 +101,31 @@ func TestPG_ListTradesFilters(t *testing.T) {
 	all := []string{"T-hoa", "T-hoa-before-link", "T-hoa-by-account", "T-lan", "T-loose", "T-nameless"}
 	cases := []struct {
 		name   string
-		viewer *uuid.UUID // nil views the whole tenant
+		viewer *uuid.UUID
 		filter TransactionListFilter
 		want   []string
 	}{
-		{"no filter", nil, TransactionListFilter{}, all},
-		{"trader, also when only the account names the owner", nil, TransactionListFilter{TraderID: &hoa}, []string{"T-hoa", "T-hoa-before-link", "T-hoa-by-account"}},
-		{"agent counts the downline from its link time", nil, TransactionListFilter{AgentID: &lan}, []string{"T-hoa", "T-hoa-by-account", "T-lan"}},
-		{"agent with a trader", nil, TransactionListFilter{AgentID: &lan, TraderID: &hoa}, []string{"T-hoa", "T-hoa-by-account"}},
-		{"trader of another branch", nil, TransactionListFilter{AgentID: &minh, TraderID: &hoa}, nil},
-		{"account is exact", nil, TransactionListFilter{Account: "700"}, nil},
-		{"account", nil, TransactionListFilter{Account: "7001"}, []string{"T-lan"}},
-		{"search ticket", nil, TransactionListFilter{Search: "t-LOO"}, []string{"T-loose"}},
-		{"search symbol", nil, TransactionListFilter{Search: "eur"}, []string{"T-hoa", "T-nameless"}},
-		{"search account", nil, TransactionListFilter{Search: "900"}, []string{"T-loose"}},
-		{"search name", nil, TransactionListFilter{Search: "lan p"}, []string{"T-lan"}},
-		{"search broker id of a member shown without a name", nil, TransactionListFilter{Search: "ext-noname"}, []string{"T-nameless"}},
-		{"search does not reveal the name of another broker", nil, TransactionListFilter{Search: "global"}, nil},
-		{"search does not reveal a hidden email", nil, TransactionListFilter{Search: "secret"}, nil},
-		{"search wildcards are literal", nil, TransactionListFilter{Search: "%"}, nil},
-		{"search underscore is literal", nil, TransactionListFilter{Search: "a_n"}, []string{"T-hoa", "T-hoa-before-link", "T-hoa-by-account"}},
-		{"search with another filter", nil, TransactionListFilter{Search: "xau", TraderID: &lan}, []string{"T-lan"}},
+		{"no filter", &f0, TransactionListFilter{}, all},
+		{"trader, also when only the account names the owner", &f0, TransactionListFilter{TraderID: &hoa}, []string{"T-hoa", "T-hoa-before-link", "T-hoa-by-account"}},
+		{"agent counts the downline from its link time", &f0, TransactionListFilter{AgentID: &lan}, []string{"T-hoa", "T-hoa-by-account", "T-lan"}},
+		{"agent with a trader", &f0, TransactionListFilter{AgentID: &lan, TraderID: &hoa}, []string{"T-hoa", "T-hoa-by-account"}},
+		{"trader of another branch", &f0, TransactionListFilter{AgentID: &minh, TraderID: &hoa}, nil},
+		{"account is exact", &f0, TransactionListFilter{Account: "700"}, nil},
+		{"account", &f0, TransactionListFilter{Account: "7001"}, []string{"T-lan"}},
+		{"search ticket", &f0, TransactionListFilter{Search: "t-LOO"}, []string{"T-loose"}},
+		{"search symbol", &f0, TransactionListFilter{Search: "eur"}, []string{"T-hoa", "T-nameless"}},
+		{"search account", &f0, TransactionListFilter{Search: "900"}, []string{"T-loose"}},
+		{"search name", &f0, TransactionListFilter{Search: "lan p"}, []string{"T-lan"}},
+		{"search broker id of a member shown without a name", &f0, TransactionListFilter{Search: "ext-noname"}, []string{"T-nameless"}},
+		{"search does not reveal the name of another broker", &f0, TransactionListFilter{Search: "global"}, nil},
+		{"search does not reveal a hidden email", &f0, TransactionListFilter{Search: "secret"}, nil},
+		{"search wildcards are literal", &f0, TransactionListFilter{Search: "%"}, nil},
+		{"search underscore is literal", &f0, TransactionListFilter{Search: "a_n"}, []string{"T-hoa", "T-hoa-before-link", "T-hoa-by-account"}},
+		{"search with another filter", &f0, TransactionListFilter{Search: "xau", TraderID: &lan}, []string{"T-lan"}},
+		{"another F0 has only his own trees", &f0b, TransactionListFilter{}, []string{"T-far"}},
+		{"F0 cannot reach another F0's trades by trader", &f0, TransactionListFilter{TraderID: &far}, nil},
+		{"F0 cannot reach another F0's trades by agent", &f0b, TransactionListFilter{AgentID: &lan}, nil},
+		{"F0 cannot reach another F0's trades by search", &f0, TransactionListFilter{Search: "far"}, nil},
 		{"F1 cannot reach another branch by trader", &lan, TransactionListFilter{TraderID: &nameless}, nil},
 		{"F1 cannot reach another branch by agent", &lan, TransactionListFilter{AgentID: &minh}, nil},
 		{"F1 cannot reach another branch by account", &lan, TransactionListFilter{Account: "8001"}, nil},
@@ -119,9 +133,10 @@ func TestPG_ListTradesFilters(t *testing.T) {
 		{"F1 filters inside its branch", &lan, TransactionListFilter{TraderID: &hoa}, []string{"T-hoa", "T-hoa-by-account"}},
 		{"F2 cannot reach its agent", &hoa, TransactionListFilter{TraderID: &lan}, nil},
 	}
+	roles := map[uuid.UUID]string{f0: "F0", f0b: "F0", lan: "F1", hoa: "F2"}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rows, total, err := repo.ListTradesFiltered(ctx, tenant, TradeScope{Viewer: tc.viewer}, tc.filter, 50, 0)
+			rows, total, err := repo.ListTradesFiltered(ctx, tenant, TradeScope{Viewer: *tc.viewer, Role: roles[*tc.viewer]}, tc.filter, 50, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

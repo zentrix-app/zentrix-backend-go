@@ -4,6 +4,8 @@
 
 > **Bổ sung 26/12/2026**, chủ sản phẩm đã chốt: **bỏ mã giới thiệu**. Ai là F0, F1, F2 và ai thuộc ai chỉ lấy từ dữ liệu của sàn (mục 1, 2, 7). Quy tắc "chuyển nhánh" và "thay F0" do Admin làm của ngày 24/12 được thay bằng thay đổi do sàn báo.
 
+> **Bổ sung 30/12/2026**, chủ sản phẩm đã chốt: **một sàn có nhiều F0**, mỗi F0 một cây riêng; lệnh của khách chưa thuộc ai thì **chờ**, chia khi sàn xếp nhánh (mục 1, 2). Các quy tắc này có nhãn **(30/12)**.
+
 > **Ghi chú:** Các quy tắc có nhãn **(mới)** được bổ sung ngày 24/10/2026, cần Product Owner xác nhận trước khi code.
 
 **Thuật ngữ**
@@ -48,9 +50,9 @@ Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.** **(26/12)*
 
 **(26/12) Cây có tối đa 3 tầng và do dữ liệu của sàn quyết định.** Không có mã giới thiệu: không ai nhập, xem hay chia sẻ mã.
 
-1. **F0**: sàn báo ai là F0. Mỗi sàn có đúng **một F0**.
-2. **F1**: sàn báo F1 thuộc F0.
-3. **F2**: sàn báo F2 thuộc F1 nào. F2 không có F1, hoặc sàn ghi thẳng dưới F0, là khách **không có đại lý**.
+1. **F0**: sàn báo ai là F0. **(30/12)** Một sàn có **nhiều F0**, mỗi F0 một cây riêng.
+2. **F1**: sàn báo F1 thuộc F0 nào.
+3. **F2**: sàn báo F2 thuộc F1 nào. F2 đứng thẳng dưới một F0 là khách **không có đại lý** của F0 đó.
 
 Định dạng dữ liệu, mốc hiệu lực và các lý do chưa áp dụng được: [`broker-data-contract.md`](./broker-data-contract.md) mục 4.1.
 
@@ -61,25 +63,28 @@ Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.** **(26/12)*
 - **(26/12) Sàn báo thay đổi thì Zentrix tự áp dụng**, không cần Admin duyệt:
   - Mỗi lệnh chia theo **cây tại giờ đóng lệnh**: lệnh đóng trước lúc đổi vẫn thuộc tuyến cũ, dù dữ liệu về sau. Lệnh đã chia không chia lại.
   - **F2 đổi F1:** F2 được báo tuyến đã cập nhật và mức nhận tăng hay giảm.
-  - **Đổi F0:** các F1 và mức R1 đang áp dụng chuyển sang F0 mới. F0 cũ nhận vị trí sàn báo, hoặc thành F2 không có đại lý, và vẫn rút được số dư của mình.
-  - **F1 không còn là F1:** R1 và R2 của người đó kết thúc. Các F2 dưới họ không có đại lý cho đến khi sàn báo tuyến mới.
+  - **(30/12) F1 đổi F0:** các F2 đi theo. R1 với F0 cũ kết thúc, F0 mới tự đặt R1. F0 cũ vẫn giữ và rút được phần đã nhận.
+  - **(30/12) F0 thôi làm F0:** chỉ khi không còn F1 nào bên dưới.
+  - **F1 không còn là F1:** R1 và R2 của người đó kết thúc. Các F2 dưới họ chưa thuộc ai cho đến khi sàn báo tuyến mới.
   - Tuyến trên nhận **một** thông báo với số thành viên mới. Không ai được cho biết tuyến trên của mình là ai.
 - **(26/12) Người chưa từng đăng nhập Zentrix vẫn được chia tiền** như mọi người. Phần của họ nằm chờ trong ví đến khi họ đăng nhập lần đầu.
 - **(26/12)** Dữ liệu sàn chưa áp dụng được (ví dụ chưa báo F1 của một F2) thì vị trí đang lưu giữ nguyên, lệnh vẫn chia theo vị trí đó, và Admin thấy lý do ở trang của sàn.
-- **(26/12)** Sàn chưa báo F0: lệnh **chờ** và được chia khi có F0.
+- **(30/12) F0 chỉ thấy cây, lệnh và số liệu của mình**, không thấy F0 khác của cùng sàn.
+- **(30/12) Khách chưa thuộc ai:** lệnh **chờ**, chưa ghi tiền cho ai và chưa tính vào công nợ của sàn. Khi sàn xếp nhánh, lệnh được chia theo tuyến và tỷ lệ tại lúc khách vào nhánh. Trong lúc chờ chỉ khách và Admin thấy lệnh.
 - **(24/12) Khóa thành viên:** Admin khóa kèm lý do. Thành viên bị khóa không đăng nhập và không rút được, nhưng vẫn được ghi nhận hoa hồng. Không khóa F0 được.
 - **(mới)** Quan hệ tính **riêng từng sàn**. Cùng một người có thể là F2 của anh A ở Exness và là F2 của chị B ở XM.
 
 **Trạng thái của F2:**
 
-- **Chưa liên kết:** sàn chưa báo đại lý. **(mới)** F0 của sàn đó giữ 100% hoa hồng sàn.
-- **Đã liên kết:** sàn đã báo F1. Giao dịch được chia hoa hồng **từ lúc liên kết trở đi**, là mốc sàn báo (`tier_since`).
-- **(28/10/2026)** Lệnh của **tài khoản chưa xác định được chủ** cũng tính như chưa liên kết: F0 của sàn giữ 100%. **(26/12)** Nếu sàn đã báo khách của tài khoản đó thì tài khoản được gán cho khách ngay khi có lệnh, dù khách chưa đăng nhập.
+- **(30/12) Chưa thuộc ai:** sàn chưa báo tuyến. Lệnh chờ.
+- **(30/12) Không có đại lý:** sàn báo F2 đứng thẳng dưới một F0. F0 đó giữ 100% hoa hồng sàn.
+- **Đã liên kết:** sàn đã báo F1. Giao dịch được chia hoa hồng theo mốc sàn báo (`tier_since`).
+- **(30/12)** Lệnh của **tài khoản chưa xác định được chủ** cũng chờ. **(26/12)** Nếu sàn đã báo khách của tài khoản đó thì tài khoản được gán cho khách ngay khi có lệnh, dù khách chưa đăng nhập.
 
 **(mới) "Từ lúc liên kết" so theo giờ đóng lệnh.**
 
 > Ví dụ 1: F2 đóng lệnh lúc 9:00, sàn ghi nhận F2 thuộc F1 từ 9:30, dữ liệu lệnh về lúc 11:00.
-> Lệnh đóng **trước** khi liên kết → không chia hoa hồng, F0 giữ 100%.
+> **(30/12)** Lệnh đóng **trước** khi F2 có tuyến đầu tiên → chờ, rồi chia như thể đóng lúc 9:30. Nếu trước đó F2 đã thuộc tuyến khác thì chia theo tuyến khi đó.
 >
 > Ví dụ 2: F2 mở lệnh lúc 8:00, thuộc F1 từ 9:30, đóng lệnh lúc 10:00.
 > Lệnh đóng **sau** khi liên kết → **có** chia hoa hồng.
@@ -332,11 +337,11 @@ Có txHash **chưa** có nghĩa là thành công, và mất kết nối **chưa*
 - ❌ **Từ chối dòng dữ liệu khi:** thiếu tuyến trên của F1, F0 có tuyến trên, khách là tuyến trên của chính mình, hoặc mốc hiệu lực ở tương lai.
 - ⚠️ **Trường hợp đặc biệt:**
   - Sàn chưa báo tuyến trên, hoặc tuyến trên sai cấp → giữ vị trí cũ, tự thử lại, Admin thấy trong danh sách cần xử lý.
-  - Sàn báo hai F0 cùng lúc → giữ F0 hiện tại, chờ sàn sửa.
+  - **(30/12)** Sàn đổi vai trò một F0 vẫn còn F1 → giữ F0, chờ sàn chuyển các F1 đi.
   - Báo cáo cũ đến sau báo cáo mới → bỏ qua.
   - Dòng không có `tier` → không đổi gì.
   - Thành viên chưa có đại lý → thấy thông báo tuyến do sàn ghi nhận và liên kết hỗ trợ, không có ô nhập mã.
-  - **(mới)** F2 chưa liên kết vẫn giao dịch → F0 giữ 100%.
+  - **(30/12)** F2 chưa thuộc ai vẫn giao dịch → lệnh chờ. F2 thẳng dưới F0 → F0 đó giữ 100%.
 
 ### Giao kèo %
 

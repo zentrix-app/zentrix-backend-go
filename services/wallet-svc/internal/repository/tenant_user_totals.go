@@ -22,8 +22,8 @@ const (
 	// queryOwnerTotals takes owners with the time their trades count from in $1 and $2 and the F1 above them in $5, members to
 	// total commission for in $3, and in $4 the members whose commission is also wanted for their counted trades only.
 	// Lots follow the account's owner, branch lots the trade's owner. A NULL time counts nothing.
-	// A trade split under another F1 than the owner's stays with that F1, even where the broker reported the move late;
-	// a NULL F1 rules nothing out.
+	// A trade belongs to the F1 it was split under, even where the broker reported a move late or the trade waited for its
+	// trader's place. Only one without an F1 goes by the time.
 	queryOwnerTotals = `
 		WITH owner AS (
 			SELECT * FROM unnest($1::uuid[], $2::timestamptz[], $5::uuid[]) AS o(id, since, agent)
@@ -35,14 +35,14 @@ const (
 		), unowned AS (
 			SELECT o.id, SUM(t.lots) AS lots
 			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id JOIN owner o ON o.id = ta.tenant_user_id
-			WHERE ta.tenant_user_id = ANY($1) AND t.tenant_user_id IS NULL AND t.type = 'TRADE' AND t.close_time >= o.since
-			  AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL OR t.f1_tenant_user_id = o.agent)
+			WHERE ta.tenant_user_id = ANY($1) AND t.tenant_user_id IS NULL AND t.type = 'TRADE' AND (t.f1_tenant_user_id = o.agent
+			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL))
 			GROUP BY 1
 		), owned AS (
 			SELECT o.id, SUM(t.lots) AS lots
 			FROM transactions t JOIN owner o ON o.id = t.tenant_user_id
-			WHERE t.tenant_user_id = ANY($1) AND t.type = 'TRADE' AND t.close_time >= o.since
-			  AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL OR t.f1_tenant_user_id = o.agent)
+			WHERE t.tenant_user_id = ANY($1) AND t.type = 'TRADE' AND (t.f1_tenant_user_id = o.agent
+			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL))
 			GROUP BY 1
 		), earned AS (
 			SELECT beneficiary_tenant_user_id AS id, SUM(commission_amount) AS amount
@@ -51,8 +51,8 @@ const (
 		), counted AS (
 			SELECT o.id, SUM(ct.commission_amount) AS amount
 			FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id JOIN owner o ON o.id = ct.beneficiary_tenant_user_id
-			WHERE ct.beneficiary_tenant_user_id = ANY($4) AND ct.status = 'POSTED' AND t.close_time >= o.since
-			  AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL OR t.f1_tenant_user_id = o.agent)
+			WHERE ct.beneficiary_tenant_user_id = ANY($4) AND ct.status = 'POSTED' AND (t.f1_tenant_user_id = o.agent
+			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL))
 			GROUP BY 1
 		)
 		SELECT o.id, COALESCE(a.lots, 0), COALESCE(u.lots, 0) + COALESCE(w.lots, 0), COALESCE(e.amount, 0), COALESCE(c.amount, 0)

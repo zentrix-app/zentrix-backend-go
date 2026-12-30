@@ -85,7 +85,7 @@ func (p *pgEnv) requireTree(tenant uuid.UUID) {
 	p.t.Helper()
 	equal(p.t, 0, p.count(`
 		SELECT COUNT(*) FROM tenant_users c JOIN tenant_users p ON p.id = c.parent_tenant_user_id
-		WHERE c.tenant_id = $1 AND (c.tree_path <> p.tree_path || '/' || c.id OR (p.role, c.role) NOT IN (('F0', 'F1'), ('F1', 'F2')))`, tenant), "tree path")
+		WHERE c.tenant_id = $1 AND (c.tree_path <> p.tree_path || '/' || c.id OR (p.role, c.role) NOT IN (('F0', 'F1'), ('F0', 'F2'), ('F1', 'F2')))`, tenant), "tree path")
 	equal(p.t, 0, p.count(`
 		SELECT COUNT(*) FROM tree_history a JOIN tree_history b ON b.tenant_user_id = a.tenant_user_id AND b.id <> a.id
 		WHERE a.tenant_id = $1 AND a.effective_from < b.effective_to AND b.effective_from < a.effective_to`, tenant), "overlapping history")
@@ -116,7 +116,7 @@ func TestPG_MovedMemberIsSplitByTheTreeAtCloseTime(t *testing.T) {
 	f2.trade("before-link", "1", linked.Add(-time.Hour))
 	f2.trade("before-move", "1", before)
 	f2.trade("after-move", "1", time.Now().Add(2*time.Second))
-	p.requireShares(f0.tenant, "before-link", map[*pgMember]string{f0: "1000"})
+	p.requireShares(f0.tenant, "before-link", map[*pgMember]string{f0: "300", a: "420", f2: "280"}) // as if closed when A got him
 	p.requireShares(f0.tenant, "before-move", map[*pgMember]string{f0: "300", a: "420", f2: "280"})
 	p.requireShares(f0.tenant, "after-move", map[*pgMember]string{f0: "500", b: "450", f2: "50"})
 
@@ -204,63 +204,6 @@ func TestPG_MovedMemberShowsOnlyTheNewBranch(t *testing.T) {
 	equal(t, "17 lots, 610", node(f0))
 }
 
-func TestPG_ReplacedF0IsSplitByTheTreeAtCloseTime(t *testing.T) {
-	p := newPgEnv(t)
-	old, f1, f2 := p.branch()
-	p.exec(`UPDATE tenant_users SET tree_path = id::text WHERE id = $1`, old.id)
-	p.exec(`UPDATE tenant_users SET tree_path = $2 || '/' || $3 || '/' || $1 WHERE id::text = $1`, f2.id.String(), old.id.String(), f1.id.String())
-	p.exec(`INSERT INTO trading_accounts (id, tenant_id, tenant_user_id, account_number) VALUES ($1, $2, $1, 'old-f0')`, old.id, old.tenant)
-	next, unowned := old.outsider(), p.account(old.tenant, nil)
-	before := time.Now().UTC().Add(-time.Hour)
-	balance := old.balance()
-
-	next.becomes("F0", nil, time.Now())
-	p.requireTree(old.tenant)
-	equal(t, next.id.String()+"/"+f1.id.String()+"/"+f2.id.String(), p.text(`SELECT tree_path FROM tenant_users WHERE id = $1`, f2.id))
-	equal(t, 1, p.count(`SELECT COUNT(*) FROM tenant_users WHERE id = $1 AND role = 'F2' AND parent_tenant_user_id IS NULL AND linked_at IS NULL`, old.id))
-	equal(t, balance, old.balance())
-	equal(t, 1, p.count(`SELECT COUNT(*) FROM commission_agreements a JOIN commission_agreements b
-		ON b.child_tenant_user_id = a.child_tenant_user_id AND b.rate = a.rate AND b.effective_from = a.effective_to
-		WHERE a.parent_tenant_user_id = $1 AND b.parent_tenant_user_id = $2 AND b.effective_to IS NULL`, old.id, next.id))
-
-	after := time.Now().Add(2 * time.Second)
-	f2.trade("f2-before", "1", before)
-	f2.trade("f2-after", "1", after)
-	f1.trade("f1-before", "1", before)
-	f1.trade("f1-after", "1", after)
-	f1.trade("f1-before-link", "1", before.Add(-72*time.Hour))
-	next.trade("next-before", "1", before)
-	next.trade("next-after", "1", after)
-	old.trade("old-before", "1", before)
-	old.trade("old-after", "1", after)
-	p.unownedTrade(old.tenant, unowned, "unowned-before", before)
-	p.unownedTrade(old.tenant, unowned, "unowned-after", after)
-	for ticket, want := range map[string]map[*pgMember]string{
-		"f2-before":      {old: "300", f1: "420", f2: "280"},
-		"f2-after":       {next: "300", f1: "420", f2: "280"},
-		"f1-before":      {old: "300", f1: "700"},
-		"f1-after":       {next: "300", f1: "700"},
-		"f1-before-link": {old: "1000"},
-		"next-before":    {old: "1000"},
-		"next-after":     {next: "1000"},
-		"old-before":     {old: "1000"},
-		"old-after":      {next: "1000"},
-		"unowned-before": {old: "1000"},
-		"unowned-after":  {next: "1000"},
-	} {
-		p.requireShares(old.tenant, ticket, want)
-	}
-
-	// The first F0 comes back: his two terms stay apart and the trades of the first one stay his.
-	old.becomes("F0", nil, time.Now())
-	p.requireTree(old.tenant)
-	f2.trade("f2-before-both", "1", before.Add(time.Minute))
-	f2.trade("f2-again", "1", time.Now().Add(2*time.Second))
-	p.requireShares(old.tenant, "f2-before-both", map[*pgMember]string{old: "300", f1: "420", f2: "280"})
-	p.requireShares(old.tenant, "f2-again", map[*pgMember]string{old: "300", f1: "420", f2: "280"})
-
-}
-
 // listed maps the caller's trades to the rebate shown for each, reading every page.
 func (m *pgMember) listed(pageSize int) map[string]string {
 	m.p.t.Helper()
@@ -297,7 +240,8 @@ func TestPG_FormerF0SeesWhatHeWasPaid(t *testing.T) {
 		f2.trade("split", "1", yesterday())
 		next := old.outsider()
 		next.becomes("F0", nil, time.Now())
-		equal(t, "1000", old.listed(20)["own"], "unlinked")
+		f1.becomes("F1", next, time.Now())
+		equal(t, "1000", old.listed(20)["own"], "without an F1")
 
 		if role == "F2" {
 			old.becomes("F2", f1, time.Now())

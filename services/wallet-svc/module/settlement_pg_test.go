@@ -712,11 +712,13 @@ func TestPG_NewF1SeesNothingOfTheOldBranch(t *testing.T) {
 
 func TestPG_NewF0SplitLeavesOutTheOldF0(t *testing.T) {
 	p := newPgEnv(t)
-	old, _, f2 := p.branch()
+	old, f1, f2 := p.branch()
 	p.exec(`UPDATE tenant_users SET tree_path = id::text WHERE id = $1`, old.id)
 	next := old.outsider()
 	f2.trade("before", "1", yesterday())
 	next.becomes("F0", nil, time.Now())
+	f1.becomes("F1", next, time.Now())
+	p.deal(next, &f1.id, "70", time.Now())
 	show := func() string {
 		o, _ := next.overview()
 		return fmt.Sprintf("you %s, F1 %s, F2 %s, accumulated %s", o.Split.You.Amount, o.Split.F1.Amount, o.Split.F2.Amount, o.Metrics.AccumulatedCommission)
