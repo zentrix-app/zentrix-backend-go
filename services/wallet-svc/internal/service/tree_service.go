@@ -58,7 +58,7 @@ func (s *treeService) RegisterTrader(
 ) (*entity.TenantUser, error) {
 	existing, err := s.tenantUserRepo.FindByExternalUUID(ctx, tenantID, externalUUID)
 	if err == nil && existing != nil {
-		if err := s.tenantUserRepo.LoadTotals(ctx, existing); err != nil {
+		if err := s.tenantUserRepo.LoadTotals(ctx, nil, existing); err != nil {
 			return nil, err
 		}
 		return existing, nil
@@ -129,7 +129,14 @@ func (s *treeService) GetDownline(
 		result = append(result, f2s...)
 	}
 
-	if err := s.tenantUserRepo.LoadTotals(ctx, append([]*entity.TenantUser{viewer}, result...)...); err != nil {
+	if viewer.Role == entity.RoleF0 {
+		if err := s.tenantUserRepo.LoadTotals(ctx, nil, viewer); err != nil {
+			return nil, nil, err
+		}
+		if err := s.tenantUserRepo.LoadTotals(ctx, &viewer.ID, result...); err != nil {
+			return nil, nil, err
+		}
+	} else if err := s.tenantUserRepo.LoadTotals(ctx, nil, append([]*entity.TenantUser{viewer}, result...)...); err != nil {
 		return nil, nil, err
 	}
 	if viewer.Role == entity.RoleF1 && !isAdminViewer(ctx) {
@@ -238,7 +245,7 @@ func (s *treeService) GetUnlinked(ctx context.Context, f0 *entity.TenantUser) ([
 	if err != nil {
 		return nil, err
 	}
-	if err := s.tenantUserRepo.LoadTotals(ctx, users...); err != nil {
+	if err := s.tenantUserRepo.LoadTotals(ctx, &f0.ID, users...); err != nil {
 		return nil, err
 	}
 	return users, s.tenantUserRepo.LoadViewerIncome(ctx, f0, users...)

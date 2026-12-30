@@ -56,6 +56,7 @@ SELECT t.id, t.code, t.name, t.status, t.billing_email, t.created_at,
        a.total, a.unowned,
        (SELECT COUNT(*) FROM broker_clients bc WHERE bc.tenant_id = t.id AND bc.is_partner),
        f0.id, f0.external_user_uuid, ` + memberName("f0") + `, ` + memberEmail("f0", "f0u") + `, COALESCE(f0.linked_at, f0.created_at),
+       ARRAY(SELECT ` + memberName("m0") + ` FROM tenant_users m0 WHERE m0.tenant_id = t.id AND m0.role = 'F0' ORDER BY m0.created_at, m0.id),
        (SELECT MAX(received_at) FROM transactions x WHERE x.tenant_id = t.id),
        st.statement_date::text, st.status, st.source, st.received_at,
        w.trades, w.lots, w.rebate, w.clawback,
@@ -81,7 +82,7 @@ CROSS JOIN LATERAL (
 CROSS JOIN LATERAL (
   SELECT COUNT(*) FILTER (WHERE type = 'TRADE') AS trades,
          COALESCE(SUM(lots) FILTER (WHERE type = 'TRADE'), 0) AS lots,
-         COALESCE(SUM(rebate_usd) FILTER (WHERE type = 'TRADE'), 0) AS rebate,
+         COALESCE(SUM(rebate_usd) FILTER (WHERE type = 'TRADE' AND status <> 'PENDING'), 0) AS rebate,
          COALESCE(SUM(-rebate_usd) FILTER (WHERE type = 'CLAWBACK'), 0) AS clawback
   FROM transactions x WHERE x.tenant_id = t.id AND x.close_time >= $1) w
 CROSS JOIN LATERAL (
@@ -127,7 +128,7 @@ func (r *Repository) tenants(ctx context.Context, sql string, days int, now time
 		err := row.Scan(&t.ID, &t.Code, &t.Name, &t.Status, &t.BillingEmail, &t.CreatedAt, &t.SSOConfigured,
 			&t.Members.F0, &t.Members.F1, &t.Members.F2, &t.Members.Total, &t.Members.Unlinked,
 			&t.TradingAccounts, &t.UnownedAccounts, &t.PartnerClients,
-			&f0ID, &f0Client, &f0Name, &f0Email, &f0Since, &t.LastTradeReceivedAt,
+			&f0ID, &f0Client, &f0Name, &f0Email, &f0Since, &t.F0Names, &t.LastTradeReceivedAt,
 			&stDate, &stStatus, &stSource, &stAt,
 			&t.Window.Trades, &t.Window.Lots, &t.Window.RebateUSD, &t.Window.ClawbackUSD, &t.Window.CommissionUSD,
 			&t.Window.Shares.F0USD, &t.Window.Shares.F1USD, &t.Window.Shares.F2USD,

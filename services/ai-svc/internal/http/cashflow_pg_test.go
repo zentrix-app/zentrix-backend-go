@@ -539,6 +539,17 @@ func TestPG_F0sOfOneBrokerDoNotSeeEachOther(t *testing.T) {
 	if len(b.Branches) != 1 || b.Summary.UnlinkedCount != 0 {
 		t.Errorf("second F0 = %+v", b.Summary)
 	}
+
+	// Lan moves to the second F0: what her branch did before stays with the first one.
+	f.exec(t, `UPDATE tenant_users SET parent_tenant_user_id = $2, linked_at = NOW() WHERE id = $1`, f.lan, quan)
+	assertHidden(t, everything(t, e, "f0-after-move", his), []string{"XAUUSD", "EURUSD", f.minh.String()},
+		[]decimal.Decimal{dec("7.48"), f.binhTrade.base, f.binhTrade.f0, dec("333.33")})
+	code, body = post(e, "briefing", his, map[string]any{"period": "30d", "locale": "en"})
+	for _, branch := range ok[insight.Briefing](t, code, body).Branches {
+		if branch.ID == f.lan.String() && (!branch.VolumeLots.IsZero() || !branch.CommissionUSD.IsZero()) {
+			t.Errorf("tells what the branch did under another F0: %+v", branch)
+		}
+	}
 }
 
 func TestPG_ClawbackCountsTradesNotRows(t *testing.T) {

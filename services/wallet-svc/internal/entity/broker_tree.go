@@ -30,6 +30,8 @@ type TreeMember struct {
 	Tier *string
 	// LastAgentLeft is when an F0 last lost an F1, nil when he never did.
 	LastAgentLeft *time.Time
+	// AgentSince is when an F1 became one, whichever F0s he stood under since.
+	AgentSince *time.Time
 }
 
 // TreeMove gives a member a new position from At on; an F2 without a parent has no place in the tree.

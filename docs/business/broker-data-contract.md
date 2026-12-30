@@ -198,17 +198,26 @@ Trong lúc chờ, lệnh của khách đó vẫn chia theo **vị trí đang lư
 - `clients` nên có đủ mọi khách trong tuyến kèm `tier_since`: dòng không đổi thì không làm gì, dòng khác với dữ liệu đang lưu sẽ bù webhook bị rớt. Khách **không có** trong sao kê giữ nguyên vị trí.
 - **`totals` phải khớp với các dòng** (số lượng và tổng tiền đã quy ra USD). Lệch thì **không áp dụng dòng nào**: sao kê bị coi là thiếu hoặc bị sửa, được ghi `FAILED`.
 - Endpoint pull của sàn phải trả về đúng `statement_date` được hỏi.
-- Mỗi lần nhận sao kê được lưu vào `BrokerStatement` (`PROCESSED` / `PARTIAL` / `FAILED`).
+- Mỗi lần nhận sao kê được lưu vào `BrokerStatement` (`PROCESSED` / `PARTIAL` / `FAILED`). Sao kê nhận khi ngày đó (UTC) chưa kết thúc vẫn được xử lý, nhưng Zentrix sẽ kéo lại sau khi ngày kết thúc.
+- Dòng bị từ chối (sao kê và webhook) được lưu nguyên nội dung; khi sàn gửi lại đúng dòng đó và được nhận thì tự đóng. Ngày `PARTIAL` được kéo lại mỗi ngày một lần trong 7 ngày gần nhất.
+- Giới hạn: `ticket`, `original_ticket`, `clawback_id` tối đa 120 ký tự; `symbol` tối đa 20; số tiền nhỏ hơn 10^14; `lots` nhỏ hơn 10^10. Không gửi `clawback_id` thì `original_ticket` tối đa 106 ký tự.
 
 ## 6. Phản hồi
 
 ```json
-{ "accepted": 2, "rejected": 1, "errors": [ { "kind": "TRADE_CLOSED", "ref": "evt_03", "reason": "close_time is required" } ] }
+{
+  "success": true, "status_code": 200, "message": "webhook processed",
+  "data": { "accepted": 2, "rejected": 1, "errors": [ { "kind": "TRADE_CLOSED", "ref": "evt_03", "reason": "close_time is required" } ] }
+}
 ```
+
+- **`success: true` không có nghĩa là mọi dòng đã được nhận.** Luôn xem `data.rejected`; `data.errors` chỉ có khi có dòng bị từ chối.
+- `ref`: với webhook là `event_id`; với sao kê là `client_id`, `account_number`, `ticket` hoặc `clawback_id` của dòng.
+- Khi lỗi (400, 401, 503): `success` là `false`, không có `data`, lý do nằm trong `message`.
 
 | HTTP | Ý nghĩa | Sàn cần làm |
 | :--- | :------ | :---------- |
-| 200 | Đã xử lý; dòng lỗi liệt kê trong `errors` | Sửa các dòng lỗi rồi gửi lại (các dòng đã nhận sẽ không bị tính 2 lần) |
+| 200 | Đã xử lý; dòng lỗi liệt kê trong `data.errors` | Sửa các dòng lỗi rồi gửi lại (các dòng đã nhận sẽ không bị tính 2 lần) |
 | 400 | Envelope sai (phiên bản, JSON, totals lệch) | Sửa toàn bộ request |
 | 401 | Chữ ký sai, sàn lạ, timestamp lệch | Kiểm tra secret, đồng hồ |
 | 503 | Zentrix tạm lỗi (DB/EventBus) | Gửi lại sau |

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -43,6 +44,20 @@ func (s *TreeSyncService) SyncNew(ctx context.Context, tenantID uuid.UUID) error
 		return nil
 	}
 	return s.Sync(ctx, tenantID)
+}
+
+// SyncPending syncs every tenant with new reports. Each report also sends an event; this covers rows that got none, such as
+// those a migration put back.
+func (s *TreeSyncService) SyncPending(ctx context.Context) error {
+	tenants, err := s.reports.TenantsWithNew(ctx)
+	if err != nil {
+		return fmt.Errorf("list tenants with tree reports: %w", err)
+	}
+	failed := make([]error, len(tenants))
+	for i, id := range tenants {
+		failed[i] = s.Sync(ctx, id)
+	}
+	return errors.Join(failed...)
 }
 
 // Sync applies every pending report it can. One that cannot be applied yet keeps the member's position, says why, and is

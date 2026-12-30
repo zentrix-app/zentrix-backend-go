@@ -297,7 +297,7 @@ func wire(
 	// Dispatch rebate events persisted by standalone broker-svc onto this process's bus.
 	m.brokerOutboxWorker = database.NewOutboxWorker(contracts.ServiceBroker, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, ingestFailureSvc, appLogger)
-	m.waitingWorker = worker.NewWaitingTradesWorker(service.NewWaitingTradeService(txRepo, affiliateSvc, ingestFailureSvc), waitingTradesInterval, appLogger)
+	m.waitingWorker = worker.NewWaitingTradesWorker(service.NewWaitingTradeService(treeSyncSvc, txRepo, affiliateSvc, ingestFailureSvc), waitingTradesInterval, appLogger)
 	m.treeWorker = worker.NewTreeSyncWorker(sub, treeSyncSvc, m.waitingWorker.Wake, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
 	m.autoWithdrawWorker = worker.NewAutoWithdrawWorker(

@@ -140,7 +140,7 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 }
 
 // mayOpenTrade applies the rule of the list (user-spec §1): a trade that paid the viewer or his own, for an F0 also any split
-// under him, for an F1 also one split under him or, without any F1, closed by his current branch since linking.
+// under him, for an F1 also one split under him or, without any F1, paid to his F0 and closed by his current branch since linking.
 func (s *tradeQueryService) mayOpenTrade(ctx context.Context, viewer *entity.TenantUser, trade *entity.Transaction, paid *repository.TradeSlices) bool {
 	if trade.F0TenantUserID != nil && *trade.F0TenantUserID == viewer.ID || paidTo(paid.Paid, viewer.ID) != nil {
 		return true
@@ -160,7 +160,8 @@ func (s *tradeQueryService) mayOpenTrade(ctx context.Context, viewer *entity.Ten
 	}
 	trader, err := s.tenantUserRepo.FindByID(ctx, *owner)
 	return err == nil && trader.ParentTenantUserID != nil && *trader.ParentTenantUserID == viewer.ID &&
-		(isAdminViewer(ctx) || trade.F1TenantUserID == nil && closedSinceLink(trade, trader))
+		(isAdminViewer(ctx) || trade.F1TenantUserID == nil && closedSinceLink(trade, trader) &&
+			trade.F0TenantUserID != nil && viewer.ParentTenantUserID != nil && *trade.F0TenantUserID == *viewer.ParentTenantUserID)
 }
 
 // clawbackSummary sums up every recall of a trade; clawbacks come oldest first.

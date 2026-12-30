@@ -16,17 +16,35 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
-// referenceTotals states the rules with plain ORs; it is what every member lookup used to run.
+// referenceTotals states the rules with plain ORs. With $2 only what was split under that F0 counts.
 const referenceTotals = `
-	SELECT tu.id,
-	       COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE (ta.tenant_user_id = tu.id OR (tu.role = 'F1' AND ta.tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = tu.id))) AND t.type = 'TRADE'), 0),
-	       COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id) WHERE (o.id = tu.id OR (tu.role = 'F1' AND o.parent_tenant_user_id = tu.id)) AND (o.role = 'F1' OR (COALESCE(t.f1_tenant_user_id = o.parent_tenant_user_id, t.close_time >= date_trunc('second', o.linked_at)))) AND t.type = 'TRADE'), 0),
-	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED'), 0),
-	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED' AND (tu.role <> 'F2' OR (COALESCE(t.f1_tenant_user_id = tu.parent_tenant_user_id, t.close_time >= date_trunc('second', tu.linked_at))))), 0)
-	FROM tenant_users tu WHERE tu.tenant_id = $1`
+	WITH trade AS (
+		SELECT t.*, ta.tenant_user_id AS account_owner, COALESCE(t.tenant_user_id, ta.tenant_user_id) AS owner
+		FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id
+		WHERE t.tenant_id = $1 AND ($2::uuid IS NULL OR t.f0_tenant_user_id = $2)
+	), member AS (
+		SELECT tu.*, CASE WHEN up.role = 'F1' THEN up.parent_tenant_user_id ELSE up.id END AS master
+		FROM tenant_users tu LEFT JOIN tenant_users up ON up.id = tu.parent_tenant_user_id WHERE tu.tenant_id = $1
+	), view AS (
+		-- What of a member's trades his own upline sees.
+		SELECT t.id, m.id AS member FROM trade t CROSS JOIN member m
+		WHERE m.role = 'F1' OR COALESCE(t.f1_tenant_user_id = m.parent_tenant_user_id, t.close_time >= date_trunc('second', m.linked_at)
+			AND (m.parent_tenant_user_id IS NULL OR t.f0_tenant_user_id = m.master))
+	)
+	SELECT m.id,
+	       COALESCE((SELECT SUM(t.lots) FROM trade t WHERE t.type = 'TRADE' AND (t.account_owner = m.id
+	           OR (m.role = 'F1' AND t.account_owner IN (SELECT id FROM member WHERE parent_tenant_user_id = m.id)))), 0),
+	       COALESCE((SELECT SUM(t.lots) FROM trade t JOIN view v ON v.id = t.id AND v.member = t.owner WHERE t.type = 'TRADE' AND (t.owner = m.id
+	           OR (m.role = 'F1' AND t.owner IN (SELECT id FROM member WHERE parent_tenant_user_id = m.id)))), 0),
+	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN trade t ON t.id = ct.transaction_id
+	           WHERE ct.beneficiary_tenant_user_id = m.id AND ct.status = 'POSTED'), 0),
+	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN trade t ON t.id = ct.transaction_id
+	           WHERE ct.beneficiary_tenant_user_id = m.id AND ct.status = 'POSTED'
+	             AND (m.role <> 'F2' OR EXISTS (SELECT 1 FROM view v WHERE v.id = t.id AND v.member = m.id))), 0)
+	FROM member m`
 
 // referenceIncome is what member $2 may see of each node: the trades split under it, those of its own and of the members
-// below it that had no F1, and the clawbacks of both.
+// below it that had no F1, and the clawbacks of both; only trades split under $2 himself.
 const referenceIncome = `
 	WITH line AS (
 		SELECT n.id AS node_id, t.id
@@ -34,7 +52,7 @@ const referenceIncome = `
 		JOIN transactions t ON t.tenant_id = n.tenant_id AND t.type = 'TRADE'
 		JOIN trading_accounts ta ON ta.id = t.trading_account_id
 		LEFT JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
-		WHERE n.tenant_id = $1 AND CASE WHEN t.f1_tenant_user_id IS NOT NULL THEN t.f1_tenant_user_id = n.id
+		WHERE n.tenant_id = $1 AND t.f0_tenant_user_id = $2 AND CASE WHEN t.f1_tenant_user_id IS NOT NULL THEN t.f1_tenant_user_id = n.id
 			ELSE t.status = 'PROCESSED' AND (o.id = n.id OR o.parent_tenant_user_id = n.id)
 			     AND (t.close_time >= date_trunc('second', o.linked_at) OR (o.id = n.id AND o.linked_at IS NULL)) END
 	), counted AS (
@@ -144,54 +162,60 @@ func TestPG_TotalsMatchTheReference(t *testing.T) {
 		}
 		tenant := randomTree(t, tx, rnd)
 
-		var users []*entity.TenantUser
-		want := map[uuid.UUID][4]decimal.Decimal{}
-		rows, err := tx.Query(ctx, referenceTotals, tenant)
-		if err != nil {
+		var master uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id FROM tenant_users WHERE tenant_id = $1 AND role = 'F0'`, tenant).Scan(&master); err != nil {
 			t.Fatal(err)
 		}
-		for rows.Next() {
-			var id uuid.UUID
-			var w [4]decimal.Decimal
-			if err := rows.Scan(&id, &w[0], &w[1], &w[2], &w[3]); err != nil {
-				t.Fatal(err)
-			}
-			want[id] = w
-			users = append(users, &entity.TenantUser{ID: id})
-		}
-		if rows.Err() != nil {
-			t.Fatal(rows.Err())
-		}
-		repo := NewTenantUserRepository(tx)
-		check := func(how string, u *entity.TenantUser) {
-			w := want[u.ID]
-			if !u.TotalLots.Equal(w[0]) || !u.BranchLots.Equal(w[1]) || !u.TotalCommission.Equal(w[2]) || !u.BranchCommission.Equal(w[3]) {
-				t.Fatalf("seed %d %s %s: got %s/%s/%s/%s, want %v", seed, how, u.ID, u.TotalLots, u.BranchLots, u.TotalCommission, u.BranchCommission, w)
-			}
-			compared++
-			if w[0].IsPositive() {
-				withLots++
-			}
-			if !w[0].Equal(w[1]) {
-				narrower++
-			}
-			if !w[2].Equal(w[3]) {
-				lessCommission++
-			}
-		}
-		if err := repo.LoadTotals(ctx, users...); err != nil {
-			t.Fatal(err)
-		}
-		for _, u := range users {
-			check("batch", u)
-			single, err := repo.FindByID(ctx, u.ID)
+		for _, f0 := range []*uuid.UUID{nil, &master} {
+			var users []*entity.TenantUser
+			want := map[uuid.UUID][4]decimal.Decimal{}
+			rows, err := tx.Query(ctx, referenceTotals, tenant, f0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.LoadTotals(ctx, single, single); err != nil {
+			for rows.Next() {
+				var id uuid.UUID
+				var w [4]decimal.Decimal
+				if err := rows.Scan(&id, &w[0], &w[1], &w[2], &w[3]); err != nil {
+					t.Fatal(err)
+				}
+				want[id] = w
+				users = append(users, &entity.TenantUser{ID: id})
+			}
+			if rows.Err() != nil {
+				t.Fatal(rows.Err())
+			}
+			repo := NewTenantUserRepository(tx)
+			check := func(how string, u *entity.TenantUser) {
+				w := want[u.ID]
+				if !u.TotalLots.Equal(w[0]) || !u.BranchLots.Equal(w[1]) || !u.TotalCommission.Equal(w[2]) || !u.BranchCommission.Equal(w[3]) {
+					t.Fatalf("seed %d %s %s: got %s/%s/%s/%s, want %v", seed, how, u.ID, u.TotalLots, u.BranchLots, u.TotalCommission, u.BranchCommission, w)
+				}
+				compared++
+				if w[0].IsPositive() {
+					withLots++
+				}
+				if !w[0].Equal(w[1]) {
+					narrower++
+				}
+				if !w[2].Equal(w[3]) {
+					lessCommission++
+				}
+			}
+			if err := repo.LoadTotals(ctx, f0, users...); err != nil {
 				t.Fatal(err)
 			}
-			check("single", single)
+			for _, u := range users {
+				check("batch", u)
+				single, err := repo.FindByID(ctx, u.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := repo.LoadTotals(ctx, f0, single, single); err != nil {
+					t.Fatal(err)
+				}
+				check("single", single)
+			}
 		}
 		_ = tx.Rollback(ctx)
 	}
@@ -268,6 +292,9 @@ func randomTree(t *testing.T, tx pgx.Tx, rnd *rand.Rand) uuid.UUID {
 			rebate, []string{"PROCESSED", "PROCESSED", "PENDING"}[rnd.Intn(3)], original)
 		if kind == "TRADE" {
 			trades = append(trades, id)
+		}
+		if f0 := []*uuid.UUID{&members[0], &members[0], &members[0], pick()}[rnd.Intn(4)]; f0 != nil {
+			scan(&id, `UPDATE transactions SET f0_tenant_user_id = $2 WHERE id = $1 RETURNING id`, id, *f0)
 		}
 		paid := id
 		if rnd.Intn(2) == 0 {

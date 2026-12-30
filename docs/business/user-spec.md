@@ -40,7 +40,9 @@ Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.** **(26/12)*
 
 - Phần trăm luôn ghi rõ tính trên số nào: R1 trên **số sàn trả**, R2 trên **phần của nhánh**.
 - Mỗi lệnh ghi rõ tiền đang **Chờ đối soát**, **Đã vào ví** hay **Đã thu hồi**. Không gọi tiền Chờ đối soát là đã nhận.
-- Người từng được chia tiền của một lệnh luôn xem lại được lệnh đó, kể cả khi tuyến đã đổi hoặc F0 đã được thay. Lệnh hiện theo cách chia lúc đó.
+- Người từng được chia tiền của một lệnh luôn xem lại được lệnh đó, kể cả khi tuyến đã đổi hoặc F0 đã được thay. Lệnh hiện theo cách chia lúc đó. **(31/12)** Người lên cấp vẫn xem lệnh cũ theo vai lúc đó: F2 lên F1 hoặc F0 không thấy phần của tuyến trên cũ.
+- **(31/12)** F1 đổi F0 thì F0 mới không thấy gì của thời F0 cũ: lệnh, lot, hoa hồng của F1 và F2 đều chỉ tính từ các lệnh chia cho chính F0 đó. F1 cũng không thấy lệnh đã chia cho một F0 khác khi lệnh đó không có phần của mình.
+- **(31/12)** Lệnh đang chờ xếp nhánh chỉ trader của nó và quản trị viên thấy.
 - Volume và danh sách lệnh của nhánh hiện tại chỉ gồm lệnh F2 đóng **từ lúc liên kết**. **(26/12)** Lệnh đã chia cho F1 cũ thì F1 mới không thấy, kể cả khi sàn báo đổi tuyến trễ.
 - **(26/12)** Thành viên chưa từng đăng nhập có nhãn "Chưa đăng nhập" trong danh sách của F0 và F1; tiền của họ vẫn hiện.
 

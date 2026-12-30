@@ -71,6 +71,7 @@ type Tenant struct {
 	UnownedAccounts     int             `json:"unowned_accounts"`
 	PartnerClients      int             `json:"partner_clients"`
 	F0                  *TenantF0       `json:"f0"`
+	F0Names             []string        `json:"f0_names"`
 	LastTradeReceivedAt *time.Time      `json:"last_trade_received_at"`
 	LastStatement       *StatementBrief `json:"last_statement"`
 	Window              TenantWindow    `json:"window"`

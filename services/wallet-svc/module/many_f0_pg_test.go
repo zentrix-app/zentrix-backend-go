@@ -16,14 +16,17 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
-func (p *pgEnv) splitWaiting() {
-	p.t.Helper()
-	tx := repository.NewTransactionManager(p.db)
-	affiliate := service.NewAffiliateService(tx, repository.NewTenantUserRepository(p.db), repository.NewAgreementRepository(p.db),
+func (p *pgEnv) affiliate() service.AffiliateService {
+	return service.NewAffiliateService(repository.NewTransactionManager(p.db), repository.NewTenantUserRepository(p.db), repository.NewAgreementRepository(p.db),
 		repository.NewTransactionRepository(p.db), repository.NewCommissionRepository(p.db), repository.NewWalletRepository(p.db),
 		repository.NewTradingAccountRepository(p.db), p.tree(), service.WithAffiliateNotifier(service.NewNotifier(database.NewOutboxRepository(p.db))))
-	failures := service.NewIngestFailureService(tx, repository.NewIngestFailureRepository(p.db), affiliate, nil)
-	if err := service.NewWaitingTradeService(repository.NewTransactionRepository(p.db), affiliate, failures).RunOnce(context.Background()); err != nil {
+}
+
+func (p *pgEnv) splitWaiting() {
+	p.t.Helper()
+	affiliate := p.affiliate()
+	failures := service.NewIngestFailureService(repository.NewTransactionManager(p.db), repository.NewIngestFailureRepository(p.db), affiliate, nil)
+	if err := service.NewWaitingTradeService(p.tree(), repository.NewTransactionRepository(p.db), affiliate, failures).RunOnce(context.Background()); err != nil {
 		p.t.Fatal(err)
 	}
 }

@@ -1,6 +1,7 @@
 package http
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -174,7 +175,7 @@ func memberView(ctx echo.Context, tu *entity.TenantUser, withParent bool) any {
 	view := dto.MemberResponse{
 		ID: tu.ID, TenantID: tu.TenantID, UserID: tu.UserID, ExternalUserUUID: tu.ExternalUserUUID, Role: tu.Role,
 		LinkedAt: tu.LinkedAt, Status: tu.Status, CreatedAt: tu.CreatedAt, UpdatedAt: tu.UpdatedAt,
-		SignedIn: tu.SignedIn, UserName: tu.UserName, UserEmail: tu.UserEmail, AccountNumber: tu.AccountNumber, RebateRate: tu.RebateRate,
+		SignedIn: tu.SignedIn, UserName: tu.UserName, UserEmail: cmp.Or(tu.ContactEmail, tu.UserEmail), AccountNumber: tu.AccountNumber, RebateRate: tu.RebateRate,
 		TotalLots: tu.TotalLots, TotalCommission: tu.TotalCommission,
 		BranchRebate: tu.BranchRebate, ViewerCommission: tu.ViewerCommission, Flow: tu.Flow,
 	}
