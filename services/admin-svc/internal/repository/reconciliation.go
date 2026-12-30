@@ -72,16 +72,17 @@ WITH day_clawbacks AS MATERIALIZED (
   JOIN transactions x ON x.received_at >= d.day::timestamp AT TIME ZONE 'UTC' AND x.received_at < (d.day + 1)::timestamp AT TIME ZONE 'UTC'
   WHERE x.type = 'CLAWBACK' AND x.status = 'PROCESSED')`
 
-	// statementPairs matches the lines of tenant t on day d.day with what the commission engine recorded.
+	// statementPairs matches the lines of tenant t on day d.day with what the commission engine recorded. A PENDING trade is
+	// recorded too: it only waits for its trader's place in the tree.
 	statementPairs = `broker_statement_lines l
-  LEFT JOIN transactions x ON x.tenant_id = l.tenant_id AND x.external_transaction_id = l.ref AND x.type = l.kind AND x.status = 'PROCESSED'
+  LEFT JOIN transactions x ON x.tenant_id = l.tenant_id AND x.external_transaction_id = l.ref AND x.type = l.kind AND x.status IN ('PROCESSED', 'PENDING')
   WHERE l.tenant_id = t.id AND l.statement_date = d.day`
 
 	// unlistedRows are transactions of tenant t that no statement of any day lists. A trade belongs to the UTC day it closed;
 	// a clawback keeps its trade's close_time, so it belongs to the UTC day it arrived.
 	unlistedRows = `(
   SELECT x.type AS kind, x.external_transaction_id AS ref, ABS(x.rebate_usd) AS amount FROM transactions x
-  WHERE x.tenant_id = t.id AND x.type = 'TRADE' AND x.status = 'PROCESSED'
+  WHERE x.tenant_id = t.id AND x.type = 'TRADE' AND x.status IN ('PROCESSED', 'PENDING')
     AND x.close_time >= d.day::timestamp AT TIME ZONE 'UTC' AND x.close_time < (d.day + 1)::timestamp AT TIME ZONE 'UTC'
     AND NOT EXISTS (SELECT 1 FROM broker_statement_lines l WHERE l.tenant_id = x.tenant_id AND l.kind = 'TRADE' AND l.ref = x.external_transaction_id)
   UNION ALL

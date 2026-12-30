@@ -254,14 +254,14 @@ func TestPG_ReconciliationFindsEveryDifference(t *testing.T) {
 	}
 	r := get("2026-03-10")
 	sums(r["statement"], 4, 1, "43", "4")
-	sums(r["recorded"], 4, 2, "38.5", "5.5") // OK, WRONG, LATE, EXTRA; CB1, CB2
-	if refs(r["missing"]) != "TRADE GONE" || refs(r["mismatched"]) != "TRADE WRONG" || refs(r["not_in_statement"]) != "TRADE EXTRA, CLAWBACK CB2" {
+	sums(r["recorded"], 5, 2, "115.5", "5.5") // OK, WRONG, LATE, EXTRA and PENDING, which waits for its trader's place; CB1, CB2
+	if refs(r["missing"]) != "TRADE GONE" || refs(r["mismatched"]) != "TRADE WRONG" || refs(r["not_in_statement"]) != "TRADE PENDING, TRADE EXTRA, CLAWBACK CB2" {
 		t.Errorf("differences: missing %q, mismatched %q, not in statement %q", refs(r["missing"]), refs(r["mismatched"]), refs(r["not_in_statement"]))
 	}
 	m := r["mismatched"].([]any)[0].(obj)
 	v.money("statement side", m["statement_usd"], "20")
 	v.money("recorded side", m["recorded_usd"], "19.5")
-	if c := r["counts"].(obj); c["missing"] != 1.0 || c["mismatched"] != 1.0 || c["not_in_statement"] != 2.0 || r["ok"] != false || r["statement_status"] != "PROCESSED" {
+	if c := r["counts"].(obj); c["missing"] != 1.0 || c["mismatched"] != 1.0 || c["not_in_statement"] != 3.0 || r["ok"] != false || r["statement_status"] != "PROCESSED" {
 		t.Errorf("report = %v", r)
 	}
 
@@ -273,7 +273,7 @@ func TestPG_ReconciliationFindsEveryDifference(t *testing.T) {
 	// Everything explained: the day balances
 	v.exec(`UPDATE transactions SET rebate_usd = 20 WHERE tenant_id = $1 AND external_transaction_id = 'WRONG'`, n.id)
 	v.record(n, tx{ref: "GONE", usd: "7", closed: time.Date(2026, 3, 10, 4, 0, 0, 0, time.UTC)})
-	for _, l := range [][3]string{{"TRADE", "EXTRA", "3"}, {"CLAWBACK", "CB2", "1.5"}} {
+	for _, l := range [][3]string{{"TRADE", "EXTRA", "3"}, {"TRADE", "PENDING", "77"}, {"CLAWBACK", "CB2", "1.5"}} {
 		v.exec(`INSERT INTO broker_statement_lines (tenant_id, kind, ref, statement_date, amount_usd) VALUES ($1, $2, $3, '2026-03-10', $4)`, n.id, l[0], l[1], l[2])
 	}
 	if r := get("2026-03-10"); r["ok"] != true || fmt.Sprint(r["statement"]) != fmt.Sprint(r["recorded"]) {

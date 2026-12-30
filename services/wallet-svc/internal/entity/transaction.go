@@ -11,6 +11,7 @@ const (
 	TransactionTypeTrade    = "TRADE"
 	TransactionTypeClawback = "CLAWBACK"
 
+	// TransactionStatusPending is a trade whose trader has no place in the tree yet: nobody is paid until the broker gives him one.
 	TransactionStatusPending   = "PENDING"
 	TransactionStatusProcessed = "PROCESSED"
 	TransactionStatusFailed    = "FAILED"
@@ -20,8 +21,7 @@ const (
 type Transaction struct {
 	ID       uuid.UUID `json:"id"`
 	TenantID uuid.UUID `json:"tenant_id"`
-	// TenantUserID is the trader; nil when the trading account has no Zentrix
-	// member yet (the tenant's F0 then keeps 100%).
+	// TenantUserID is the trader; nil when the trading account has no Zentrix member yet.
 	TenantUserID          *uuid.UUID      `json:"tenant_user_id,omitempty"`
 	TradingAccountID      uuid.UUID       `json:"trading_account_id"`
 	ExternalTransactionID string          `json:"external_transaction_id"`
@@ -36,6 +36,8 @@ type Transaction struct {
 	RebateUsd             decimal.Decimal `json:"rebate_usd"` // P
 	Status                string          `json:"status"`
 	SettlementID          *uuid.UUID      `json:"settlement_id,omitempty"`
+	// F0TenantUserID is the F0 the trade was split under, nil while it is PENDING.
+	F0TenantUserID *uuid.UUID `json:"-"`
 	// F1TenantUserID is the F1 the trade was split under, also when his share was zero; nil when the F0 kept everything.
 	F1TenantUserID *uuid.UUID `json:"-"`
 	ClawbackReason *string    `json:"clawback_reason,omitempty"`

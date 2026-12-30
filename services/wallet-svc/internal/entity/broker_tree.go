@@ -13,7 +13,6 @@ type TreeReport struct {
 	Tier           string
 	ParentClientID string
 	Since          time.Time
-	ReportedAt     time.Time
 	Pending        bool
 	Problem        string // one of contracts.TreeProblem*, empty without one
 }
@@ -27,12 +26,13 @@ type TreeMember struct {
 	LinkedAt *time.Time
 	// Start is when the current position began, nil for a member who never had a place in the tree.
 	Start *time.Time
-	// Tier and ReportedAt come from the broker's report, nil when it never placed him.
-	Tier       *string
-	ReportedAt *time.Time
+	// Tier is what the broker reported, nil when it never placed him.
+	Tier *string
+	// LastAgentLeft is when an F0 last lost an F1, nil when he never did.
+	LastAgentLeft *time.Time
 }
 
-// TreeMove gives a member a new position from At on; an F2 without a parent has no agent.
+// TreeMove gives a member a new position from At on; an F2 without a parent has no place in the tree.
 type TreeMove struct {
 	MemberID uuid.UUID
 	Role     string

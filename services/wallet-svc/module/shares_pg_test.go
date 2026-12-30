@@ -270,6 +270,7 @@ func TestPG_SharesFollowThoseWhoWerePaid(t *testing.T) {
 	b := old.child("F1", linked)
 	p.agree(old, b, "50", "10", linked)
 	next := old.outsider()
+	next.becomes("F2", old, linked)
 	ingest := func(m *pgMember, ticket string) { t.Helper(); m.trade(ticket, "2", time.Now()) }
 	// The tree changes by whole seconds.
 	wait := func() { time.Sleep(2100 * time.Millisecond) }
@@ -305,7 +306,7 @@ func TestPG_SharesFollowThoseWhoWerePaid(t *testing.T) {
 	equal(t, " 1 trades 2 lots, 1000 = hidden + 500 (450 + 50), mine 450", nodes[f2.id].Flow.String())
 	p.requireSharesAddUp(old, a, b, f2, next)
 
-	// Back again, then another rate, then another F0.
+	// Back again, then another rate, then to another F0.
 	f2.becomes("F2", a, time.Now())
 	wait()
 	ingest(f2, "second-stay")
@@ -314,14 +315,16 @@ func TestPG_SharesFollowThoseWhoWerePaid(t *testing.T) {
 	wait()
 	ingest(f2, "lower-rate")
 	next.becomes("F0", nil, time.Now())
+	a.becomes("F1", next, time.Now())
+	p.deal(next, &a.id, "50", time.Now())
 	wait()
 	ingest(f2, "next-f0")
 
 	equal(t, "a-own first-stay lower-rate next-f0 second-stay", tickets(a.shares("")))
-	equal(t, "a-own first-stay loose lower-rate second-stay under-b", tickets(old.shares("")), "a former F0 keeps his trades")
+	equal(t, "a-own first-stay loose lower-rate second-stay under-b", tickets(old.shares("")), "the first F0 keeps his trades")
 	p.requireShare(old, "lower-rate", "F0 500-0=500 held")
-	p.requireShare(next, "lower-rate", "F0 0-0=0 none earlier_upline")
 	p.requireShare(next, "next-f0", "F0 500-0=500 held")
+	equal(t, "loose next-f0", tickets(next.shares("")), "the new one only his own")
 	p.requireShare(next, "loose", "F0 0-0=0 none earlier_upline")
 	p.requireShare(a, "second-stay", "F1 420-0=420 held")
 	p.requireShare(a, "lower-rate", "F1 300-0=300 held")
@@ -437,6 +440,7 @@ func TestPG_SharesTellWhyTheyAreZero(t *testing.T) {
 	p.deal(f0, &zero.id, "0", linked)
 	x, y, z := noR1.child("F2", linked), noR2.child("F2", linked), zero.child("F2", linked)
 	loose := f0.outsider()
+	loose.becomes("F2", f0, linked) // no agent
 	x.trade("no-r1", "1", yesterday())
 	noR1.trade("no-r1-own", "1", yesterday())
 	y.trade("no-r2", "1", yesterday())
@@ -446,7 +450,7 @@ func TestPG_SharesTellWhyTheyAreZero(t *testing.T) {
 	x.trade("before-link", "1", linked.Add(-time.Hour))
 	unowned := p.account(f0.tenant, nil)
 	p.unownedTrade(f0.tenant, unowned, "unowned", yesterday())
-	// Claimed later: the trade is his to see, the money stays where it went.
+	// Claimed later: it waits until the next run gives it to his branch.
 	p.exec(`UPDATE trading_accounts SET tenant_user_id = $2 WHERE id = $1`, unowned, y.id)
 
 	for _, tc := range []struct {
@@ -462,17 +466,19 @@ func TestPG_SharesTellWhyTheyAreZero(t *testing.T) {
 		{zero, "zero", "F1 0-0=0 none zero_rate"},
 		{z, "zero", "F2 0-0=0 none no_rebate"},
 		{loose, "loose", "F2 0-0=0 none not_linked"},
-		{x, "before-link", "F2 0-0=0 none not_linked"},
-		{noR2, "unowned", "F1 0-0=0 none not_linked"},
-		{y, "unowned", "F2 0-0=0 none not_linked"},
+		{x, "before-link", "F2 0-0=0 none no_rebate"},
+		{noR2, "unowned", "F1 0-0=0 none waiting"},
+		{y, "unowned", "F2 0-0=0 none waiting"},
 	} {
 		p.requireShare(tc.m, tc.ticket, tc.want)
 	}
-	equal(t, "no-r1 no-r1-own", tickets(f0.shares("&agentId="+noR1.id.String())), "nobody was paid as the F1")
-	equal(t, "downline 2 trades 2 lots, 2000 = 1300 + 700 (700 + 0), mine 1300; agent_own 1 trades 1 lots, 1000 = 1000 + 0 (0 + 0), mine 1000; "+
-		"unsplit 5 trades 5 lots, 5000 = 5000 + 0 (0 + 0), mine 5000", f0.earnings("0").groups())
+	p.splitWaiting()
+	p.requireShare(noR2, "unowned", "F1 700-0=700 held")
+	equal(t, "before-link no-r1 no-r1-own", tickets(f0.shares("&agentId="+noR1.id.String())), "nobody was paid as the F1")
+	equal(t, "downline 3 trades 3 lots, 3000 = 1600 + 1400 (1400 + 0), mine 1600; agent_own 1 trades 1 lots, 1000 = 1000 + 0 (0 + 0), mine 1000; "+
+		"unsplit 4 trades 4 lots, 4000 = 4000 + 0 (0 + 0), mine 4000", f0.earnings("0").groups())
 	_, nodes := f0.tree()
-	equal(t, " 2 trades 2 lots, 2000 = 2000 + 0 (0 + 0), mine 2000", nodes[noR1.id].Flow.String())
+	equal(t, " 3 trades 3 lots, 3000 = 3000 + 0 (0 + 0), mine 3000", nodes[noR1.id].Flow.String())
 	p.requireSharesAddUp(f0, noR1, noR2, zero, x, y, z, loose)
 
 	viewer, _ := noR1.tree()

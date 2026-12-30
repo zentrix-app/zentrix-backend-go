@@ -16,7 +16,7 @@ var callerErrors = []error{
 	service.ErrInvalidAgreementRate, service.ErrNotF0IB, service.ErrNotF1IB, service.ErrNotChildOfF0,
 	service.ErrInvalidTradeInput, service.ErrInvalidCurrency, service.ErrClawbackCurrency, service.ErrClawbackExceedsOriginal,
 	service.ErrTraderTenantMismatch, service.ErrTradingAccountMismatch, service.ErrTransactionConflict,
-	service.ErrOriginalTradeNotFound, service.ErrParentNotFound, service.ErrF0NotFound,
+	service.ErrOriginalTradeNotFound, service.ErrOriginalTradePending,
 	service.ErrF2CannotViewTree, service.ErrMembershipNotFound,
 	service.ErrInvalidWalletAddress, service.ErrOtpExpired, service.ErrOtpTooManyFailedAttempts, service.ErrInvalidOtp,
 	service.ErrNoActiveOtp, service.ErrWalletNotFoundOrNotOwned, service.ErrOtpCooldown, service.ErrOtpDailyLimit, service.ErrEmailNotVerified,

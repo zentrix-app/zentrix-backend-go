@@ -27,6 +27,10 @@ func viewTrade(viewer *entity.TenantUser, tx *entity.Transaction, trade *reposit
 		view.ViewerRole = own.Role
 	}
 	view.mine = viewerShare(view.ViewerRole, own, trade)
+	if tx.Status == entity.TransactionStatusPending {
+		waiting := dto.ZeroWaiting
+		view.mine.ZeroReason = &waiting
+	}
 
 	if view.ViewerRole == entity.RoleF2 {
 		view.rebate = view.mine.Amount

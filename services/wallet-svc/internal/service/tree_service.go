@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,7 +21,7 @@ var (
 type TreeService interface {
 	TreeAdminService
 	GetDownline(ctx context.Context, tenantID uuid.UUID, viewerTenantUserID uuid.UUID) (*entity.TenantUser, []*entity.TenantUser, error)
-	// GetUnlinked lists the members without an upline, for their F0.
+	// GetUnlinked lists the F2s directly under an F0, who have no agent.
 	GetUnlinked(ctx context.Context, f0 *entity.TenantUser) ([]*entity.TenantUser, error)
 	RegisterTrader(ctx context.Context, tenantID uuid.UUID, userID uint64, externalUUID string, mayCreate bool) (*entity.TenantUser, error)
 	GetMembership(ctx context.Context, tenantID, tenantUserID uuid.UUID) (*entity.TenantUser, error)
@@ -110,8 +111,10 @@ func (s *treeService) GetDownline(
 		return nil, nil, err
 	}
 
-	result := make([]*entity.TenantUser, 0, len(directChildren))
-	result = append(result, directChildren...)
+	if viewer.Role == entity.RoleF0 { // GetUnlinked lists his F2s without an agent
+		directChildren = slices.DeleteFunc(directChildren, func(u *entity.TenantUser) bool { return u.Role != entity.RoleF1 })
+	}
+	result := slices.Clone(directChildren)
 
 	// If viewer is F0, batch fetch F2s under all F1s in one single query
 	if viewer.Role == entity.RoleF0 && len(directChildren) > 0 {
@@ -231,7 +234,7 @@ func (s *treeService) GetUnlinked(ctx context.Context, f0 *entity.TenantUser) ([
 	if f0.Role != entity.RoleF0 {
 		return nil, ErrTradeAccessDenied
 	}
-	users, err := s.tenantUserRepo.FindUnlinkedByTenant(ctx, f0.TenantID)
+	users, err := s.tenantUserRepo.FindDirectTraders(ctx, f0.ID)
 	if err != nil {
 		return nil, err
 	}

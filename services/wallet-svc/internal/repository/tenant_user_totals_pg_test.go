@@ -20,9 +20,9 @@ import (
 const referenceTotals = `
 	SELECT tu.id,
 	       COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id WHERE (ta.tenant_user_id = tu.id OR (tu.role = 'F1' AND ta.tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = tu.id))) AND t.type = 'TRADE'), 0),
-	       COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id) WHERE (o.id = tu.id OR (tu.role = 'F1' AND o.parent_tenant_user_id = tu.id)) AND (o.role = 'F1' OR (t.close_time >= date_trunc('second', o.linked_at) AND COALESCE(t.f1_tenant_user_id = o.parent_tenant_user_id, TRUE))) AND t.type = 'TRADE'), 0),
+	       COALESCE((SELECT SUM(t.lots) FROM transactions t JOIN trading_accounts ta ON t.trading_account_id = ta.id JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id) WHERE (o.id = tu.id OR (tu.role = 'F1' AND o.parent_tenant_user_id = tu.id)) AND (o.role = 'F1' OR (COALESCE(t.f1_tenant_user_id = o.parent_tenant_user_id, t.close_time >= date_trunc('second', o.linked_at)))) AND t.type = 'TRADE'), 0),
 	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED'), 0),
-	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED' AND (tu.role <> 'F2' OR (t.close_time >= date_trunc('second', tu.linked_at) AND COALESCE(t.f1_tenant_user_id = tu.parent_tenant_user_id, TRUE)))), 0)
+	       COALESCE((SELECT SUM(ct.commission_amount) FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id WHERE ct.beneficiary_tenant_user_id = tu.id AND ct.status = 'POSTED' AND (tu.role <> 'F2' OR (COALESCE(t.f1_tenant_user_id = tu.parent_tenant_user_id, t.close_time >= date_trunc('second', tu.linked_at))))), 0)
 	FROM tenant_users tu WHERE tu.tenant_id = $1`
 
 // referenceIncome is what member $2 may see of each node: the trades split under it, those of its own and of the members

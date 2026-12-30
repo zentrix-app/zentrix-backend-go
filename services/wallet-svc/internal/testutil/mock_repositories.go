@@ -35,7 +35,7 @@ type MockTenantUserRepository struct {
 	CreateFn                  func(ctx context.Context, user *entity.TenantUser) error
 	FindChildrenFn            func(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
 	FindChildrenByParentIDsFn func(ctx context.Context, parentIDs []uuid.UUID) ([]*entity.TenantUser, error)
-	FindUnlinkedByTenantFn    func(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
+	FindDirectTradersFn       func(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
 
 	Rows        []*entity.TenantUser
 	CreateCount int
@@ -127,13 +127,13 @@ func (m *MockTenantUserRepository) PositionAt(ctx context.Context, id uuid.UUID,
 	return &entity.TreePosition{Role: tu.Role, ParentTenantUserID: tu.ParentTenantUserID, LinkedAt: tu.LinkedAt}, nil
 }
 
-func (m *MockTenantUserRepository) F0At(_ context.Context, tenantID uuid.UUID, _ time.Time) (uuid.UUID, error) {
-	for _, r := range m.Rows {
-		if r.TenantID == tenantID && r.Role == entity.RoleF0 {
-			return r.ID, nil
-		}
+// PlaceAt answers with the current position, nil without one.
+func (m *MockTenantUserRepository) PlaceAt(ctx context.Context, id uuid.UUID, at time.Time) (*entity.TreePosition, error) {
+	pos, err := m.PositionAt(ctx, id, at)
+	if err != nil || pos.Role != entity.RoleF0 && pos.ParentTenantUserID == nil {
+		return nil, err
 	}
-	return uuid.Nil, repository.ErrTenantUserNotFound
+	return pos, nil
 }
 
 func (m *MockTenantUserRepository) LockTree(context.Context, uuid.UUID) error { return nil }
@@ -153,13 +153,13 @@ func (m *MockTenantUserRepository) LoadFlows(context.Context, *entity.TenantUser
 	return nil
 }
 
-func (m *MockTenantUserRepository) FindUnlinkedByTenant(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error) {
-	if m.FindUnlinkedByTenantFn != nil {
-		return m.FindUnlinkedByTenantFn(ctx, tenantID)
+func (m *MockTenantUserRepository) FindDirectTraders(ctx context.Context, f0ID uuid.UUID) ([]*entity.TenantUser, error) {
+	if m.FindDirectTradersFn != nil {
+		return m.FindDirectTradersFn(ctx, f0ID)
 	}
 	var out []*entity.TenantUser
 	for _, r := range m.Rows {
-		if r.TenantID == tenantID && r.ParentTenantUserID == nil && r.Role == entity.RoleF2 {
+		if r.ParentTenantUserID != nil && *r.ParentTenantUserID == f0ID && r.Role == entity.RoleF2 {
 			out = append(out, r)
 		}
 	}
@@ -680,7 +680,6 @@ type MockTransactionRepository struct {
 	GetTradingAccountNumberFn   func(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
 	CreateFn                    func(ctx context.Context, tx *entity.Transaction) error
 	SumClawbackUsdFn            func(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
-	UpdateStatusFn              func(ctx context.Context, id uuid.UUID, status string) error
 	GetPeriodVolumeSumFn        func(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 	GetPeriodVolumeSumByUsersFn func(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 	GetNetworkReportFn          func(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error)
@@ -765,11 +764,10 @@ func (m *MockTransactionRepository) SumClawbackUsd(ctx context.Context, original
 	return decimal.Zero, nil
 }
 
-func (m *MockTransactionRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status string) error {
-	if m.UpdateStatusFn != nil {
-		return m.UpdateStatusFn(ctx, id, status)
-	}
-	return nil
+func (m *MockTransactionRepository) MarkSplit(context.Context, *entity.Transaction) error { return nil }
+
+func (m *MockTransactionRepository) ListSplittable(context.Context, repository.WaitingTrade, int) ([]repository.WaitingTrade, error) {
+	return nil, nil
 }
 
 func (m *MockTransactionRepository) GetPeriodVolumeSum(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error) {
@@ -788,11 +786,11 @@ type MockCommissionRepository struct {
 	ListPaidFlowsFn                      func(ctx context.Context, tenantID, viewerID uuid.UUID, since *time.Time, byMember bool) ([]entity.PaidFlow, error)
 	ListAgentsFn                         func(ctx context.Context, tenantID, f0ID uuid.UUID) ([]dto.TopAgentDTO, error)
 	ListTradersFn                        func(ctx context.Context, tenantID, f1ID uuid.UUID, formerIDs []uuid.UUID) ([]dto.TopTraderDTO, error)
-	GetSampleTicketFn                    func(ctx context.Context, tenantID uuid.UUID, f1ID *uuid.UUID) (string, error)
+	GetSampleTicketFn                    func(ctx context.Context, viewer *entity.TenantUser) (string, error)
 	GetCurrentR2Fn                       func(ctx context.Context, tenantID, f1ID uuid.UUID) (*decimal.Decimal, error)
 	FindLatestRecallFn                   func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (string, decimal.Decimal, error)
 	FindTradeSlicesFn                    func(ctx context.Context, transactionIDs []uuid.UUID) (map[uuid.UUID]*repository.TradeSlices, error)
-	GetUnlinkedCountFn                   func(ctx context.Context, tenantID uuid.UUID) (int, error)
+	GetDirectTraderCountFn               func(ctx context.Context, tenantID uuid.UUID) (int, error)
 	GetAccumulatedCommissionFn           func(ctx context.Context, tenantID, tenantUserID uuid.UUID) (decimal.Decimal, error)
 	GetPeriodCommissionSumFn             func(ctx context.Context, tenantID, tenantUserID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 }
@@ -862,9 +860,9 @@ func (m *MockCommissionRepository) ListTraders(ctx context.Context, tenantID, f1
 	return nil, nil
 }
 
-func (m *MockCommissionRepository) GetSampleTicket(ctx context.Context, tenantID uuid.UUID, f1ID *uuid.UUID) (string, error) {
+func (m *MockCommissionRepository) GetSampleTicket(ctx context.Context, viewer *entity.TenantUser) (string, error) {
 	if m.GetSampleTicketFn != nil {
-		return m.GetSampleTicketFn(ctx, tenantID, f1ID)
+		return m.GetSampleTicketFn(ctx, viewer)
 	}
 	return "", nil
 }
@@ -883,9 +881,9 @@ func (m *MockCommissionRepository) FindLatestRecall(ctx context.Context, tenantI
 	return "", decimal.Zero, nil
 }
 
-func (m *MockCommissionRepository) GetUnlinkedCount(ctx context.Context, tenantID uuid.UUID) (int, error) {
-	if m.GetUnlinkedCountFn != nil {
-		return m.GetUnlinkedCountFn(ctx, tenantID)
+func (m *MockCommissionRepository) GetDirectTraderCount(ctx context.Context, f0ID uuid.UUID) (int, error) {
+	if m.GetDirectTraderCountFn != nil {
+		return m.GetDirectTraderCountFn(ctx, f0ID)
 	}
 	return 0, nil
 }

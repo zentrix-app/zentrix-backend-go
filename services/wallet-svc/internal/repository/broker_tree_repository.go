@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -12,24 +11,17 @@ import (
 )
 
 const (
-	// A row with a problem waits for another row to change, which is then new itself. Only the question who the F0 is can be
-	// settled by a claim being repeated, which changes no row: a tie of two claims, or the current F0 named something else.
-	queryTreeHasNewReports = `
-		SELECT EXISTS (SELECT 1 FROM broker_clients WHERE tenant_id = $1 AND tier_pending AND tier_problem IS NULL)
-		    OR EXISTS (SELECT 1 FROM broker_clients WHERE tenant_id = $1 AND tier_pending AND tier_problem = '` + contracts.TreeProblemAnotherF0 + `')
-		    OR EXISTS (SELECT 1 FROM tenant_users f0 JOIN broker_clients bc ON bc.tenant_id = f0.tenant_id AND bc.external_client_id = f0.external_user_uuid
-		               WHERE f0.tenant_id = $1 AND f0.role = '` + entity.RoleF0 + `' AND bc.tier_pending AND bc.tier_problem = '` + contracts.TreeProblemNoF0 + `')
-	`
+	// A row with a problem waits for another row to change, which is then new itself.
+	queryTreeHasNewReports = `SELECT EXISTS (SELECT 1 FROM broker_clients WHERE tenant_id = $1 AND tier_pending AND tier_problem IS NULL)`
 
-	// The F2s of a pending client are read too: his new tier decides whether they have an agent. So is every F0 claim: one
-	// that was replaced counts again when the broker takes the replacement back. Rows are locked in the
-	// order broker-svc writes them. The OR keeps the planner, which knows nothing of a tenant's first report, from a nested
+	// Whoever stands below a pending client is read too: his new tier decides whether they have an upline. Rows are locked in
+	// the order broker-svc writes them. The OR keeps the planner, which knows nothing of a tenant's first report, from a nested
 	// loop over all its clients.
 	queryTreeLockReports = `
 		SELECT external_client_id, COALESCE(display_name, ''), tier, COALESCE(parent_client_id, ''),
-		       COALESCE(tier_since, tier_reported_at, reported_at), COALESCE(tier_reported_at, reported_at), tier_pending, COALESCE(tier_problem, '')
+		       COALESCE(tier_since, tier_reported_at, reported_at), tier_pending, COALESCE(tier_problem, '')
 		FROM broker_clients
-		WHERE tenant_id = $1 AND tier IS NOT NULL AND (tier_pending OR tier = '` + entity.RoleF0 + `' OR tier = '` + entity.RoleF2 + `' AND parent_client_id IN (
+		WHERE tenant_id = $1 AND tier IS NOT NULL AND (tier_pending OR parent_client_id IN (
 			SELECT external_client_id FROM broker_clients WHERE tenant_id = $1 AND tier_pending))
 		ORDER BY external_client_id COLLATE "C"
 		FOR UPDATE
@@ -64,16 +56,18 @@ const (
 		SELECT tu.id, tu.external_user_uuid, tu.role, tu.parent_tenant_user_id, tu.linked_at,
 		       CASE WHEN tu.role = '` + entity.RoleF2 + `' AND tu.linked_at IS NULL AND h.until IS NULL THEN NULL
 		            ELSE COALESCE(GREATEST(tu.linked_at, h.until), tu.created_at) END,
-		       bc.tier, bc.tier_reported_at
+		       bc.tier,
+		       CASE WHEN tu.role = '` + entity.RoleF0 + `' THEN (
+		            SELECT MAX(effective_to) FROM tree_history WHERE parent_tenant_user_id = tu.id AND role = '` + entity.RoleF1 + `') END
 		FROM tenant_users tu
 		CROSS JOIN LATERAL (SELECT MAX(effective_to) AS until FROM tree_history WHERE tenant_user_id = tu.id) h
 		LEFT JOIN LATERAL (
-			SELECT tier, tier_reported_at FROM broker_clients WHERE tenant_id = tu.tenant_id AND external_client_id = tu.external_user_uuid LIMIT 1
+			SELECT tier FROM broker_clients WHERE tenant_id = tu.tenant_id AND external_client_id = tu.external_user_uuid LIMIT 1
 		) bc ON TRUE
 		WHERE tu.tenant_id = $1
 		  AND (tu.role IN ('` + entity.RoleF0 + `', '` + entity.RoleF1 + `') OR tu.external_user_uuid = ANY($2)
 		       OR tu.parent_tenant_user_id IN (
-		            SELECT id FROM tenant_users WHERE tenant_id = $1 AND role = '` + entity.RoleF1 + `' AND external_user_uuid = ANY($3)))
+		            SELECT id FROM tenant_users WHERE tenant_id = $1 AND role <> '` + entity.RoleF2 + `' AND external_user_uuid = ANY($3)))
 	`
 
 	queryTreeSaveProblems = `
@@ -117,20 +111,13 @@ func (r *BrokerTreeRepository) CreateMembers(ctx context.Context, tenantID uuid.
 	return err
 }
 
-// Members returns the tenant's F0 and F1s, the named clients, and the F2s of those F1s who may stop being one.
+// Members returns the tenant's F0s and F1s, the named clients, and the F2s of those uplines who may stop being one.
 func (r *BrokerTreeRepository) Members(ctx context.Context, tenantID uuid.UUID, clientIDs, leaving []string) ([]entity.TreeMember, error) {
 	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx, queryTreeMembers, tenantID, clientIDs, leaving)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[entity.TreeMember])
-}
-
-// LastF0Change is when the current F0 took over from another one, nil for the tenant's first F0.
-func (r *BrokerTreeRepository) LastF0Change(ctx context.Context, tenantID uuid.UUID) (at *time.Time, err error) {
-	err = database.ResolveExecutor(ctx, r.db, nil).
-		QueryRow(ctx, `SELECT MAX(effective_to) FROM tree_history WHERE tenant_id = $1 AND role = '`+entity.RoleF0+`'`, tenantID).Scan(&at)
-	return at, err
 }
 
 // SaveProblems stores what became of each report: empty is applied, anything else stays pending.

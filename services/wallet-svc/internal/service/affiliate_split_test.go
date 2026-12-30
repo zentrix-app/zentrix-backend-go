@@ -187,13 +187,13 @@ func TestCentAccountIsConvertedBeforeSplit(t *testing.T) {
 	}
 }
 
-func TestF1SelfTradeClosedBeforeLinkGoesToF0(t *testing.T) {
+func TestF1SelfTradeClosedBeforeLinkIsSplitAsOfTheLink(t *testing.T) {
 	f := newAffiliateFixture()
 	beforeLink := f.lan.LinkedAt.Add(-time.Hour)
 	if err := f.trade(f.lan, "T-1", beforeLink); err != nil {
 		t.Fatal(err)
 	}
-	f.assertBalances(t, "split", "1000", "0", "0")
+	f.assertBalances(t, "split", "300", "700", "0")
 }
 
 func TestTradeClosedBeforeAgreementGivesDownlineZero(t *testing.T) {

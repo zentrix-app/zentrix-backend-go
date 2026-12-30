@@ -89,8 +89,8 @@ func (f *fixture) trade(t *testing.T, kind, symbol, lots string, sign int64, s s
 		agent = &f1
 	}
 	f.exec(t, `INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, original_transaction_id,
-		symbol, lots, close_time, rebate_amount, rebate_usd, status, received_at, f1_tenant_user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, 'PROCESSED', $10, $12)`,
-		id, f.tenant, f2, account, id.String(), kind, original, symbol, lots, at, s.base.Mul(k), agent)
+		symbol, lots, close_time, rebate_amount, rebate_usd, status, received_at, f1_tenant_user_id, f0_tenant_user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, 'PROCESSED', $10, $12, $13)`,
+		id, f.tenant, f2, account, id.String(), kind, original, symbol, lots, at, s.base.Mul(k), agent, f0)
 	for _, slice := range []struct {
 		who    uuid.UUID
 		role   string
@@ -105,7 +105,7 @@ func (f *fixture) trade(t *testing.T, kind, symbol, lots string, sign int64, s s
 	return id
 }
 
-// newFixture seeds F0 Minh > F1 Lan > F2 An (one trade, part of it clawed back), F0 > F1 Hoa > F2 Binh, and an unlinked F2 Khoa.
+// newFixture seeds F0 Minh > F1 Lan > F2 An (one trade, part of it clawed back), F0 > F1 Hoa > F2 Binh, and F2 Khoa directly under F0.
 func newFixture(t *testing.T) *fixture {
 	dsn := os.Getenv("AI_PG_TEST_DSN")
 	if dsn == "" {
@@ -123,7 +123,7 @@ func newFixture(t *testing.T) *fixture {
 	f.hoa = f.member(t, "F1", "Hoa Nguyen", &f.minh)
 	f.an = f.member(t, "F2", "An Vo", &f.lan)
 	f.binh = f.member(t, "F2", "Binh Le", &f.hoa)
-	f.khoa = f.member(t, "F2", "Khoa Do", nil)
+	f.khoa = f.member(t, "F2", "Khoa Do", &f.minh)
 	f.exec(t, `INSERT INTO commission_agreements (tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, created_by) VALUES
 		($1, $2, $3, 69, $5, $2), ($1, $2, $4, 53, $5, $2), ($1, $3, NULL, 41, $5, $3), ($1, $4, NULL, 47, $5, $4)`,
 		f.tenant, f.minh, f.lan, f.hoa, f.now.AddDate(0, 0, -20))
@@ -313,7 +313,7 @@ func TestPG_F1SeesOnlyOwnBranch(t *testing.T) {
 	}
 }
 
-func TestPG_F0SeesTenantTree(t *testing.T) {
+func TestPG_F0SeesHisTree(t *testing.T) {
 	f := newFixture(t)
 	e := f.server(nil, 1000, 0)
 	token := f.token(t, f.tenant, f.minh, "F0")
@@ -514,6 +514,30 @@ func TestPG_LateReportedMoveKeepsTradesWithTheF1TheyPaid(t *testing.T) {
 	}
 	if n := nodes[f.hoa.String()].SubMemberCount; n != 2 {
 		t.Errorf("new branch counts %d members, want 2", n)
+	}
+}
+
+func TestPG_F0sOfOneBrokerDoNotSeeEachOther(t *testing.T) {
+	f := newFixture(t)
+	e := f.server(nil, 1000, 0)
+	quan := f.member(t, "F0", "Quan Bui", nil)
+	tam := f.member(t, "F1", "Tam Ly", &quan)
+	yen := f.member(t, "F2", "Yen Ho", &tam)
+	account := uuid.New()
+	f.exec(t, `INSERT INTO trading_accounts (id, tenant_id, tenant_user_id, account_number) VALUES ($1, $2, $3, $4)`, account, f.tenant, yen, "555"+f.tenant.String()[:5])
+	other := splitOf("523.9", "61", "43")
+	f.trade(t, "TRADE", "USDCHF", "3.19", 1, other, quan, tam, yen, account, nil, f.now.Add(-40*time.Hour))
+
+	minh, his := f.token(t, f.tenant, f.minh, "F0"), f.token(t, f.tenant, quan, "F0")
+	assertHidden(t, everything(t, e, "f0-first", minh), []string{"Quan Bui", "Tam Ly", "Yen Ho", "USDCHF", quan.String(), tam.String()},
+		[]decimal.Decimal{dec("3.19"), other.base, other.f0, other.f1, other.f2})
+	assertHidden(t, everything(t, e, "f0-second", his), []string{"Minh Tran", "XAUUSD", "EURUSD", f.minh.String(), f.lan.String(), f.hoa.String()},
+		[]decimal.Decimal{dec("7.48"), f.binhTrade.base, f.binhTrade.f0, dec("333.33")})
+	code, body := post(e, "briefing", his, map[string]any{"period": "30d", "locale": "en"})
+	b := ok[insight.Briefing](t, code, body)
+	equal(t, "lots", b.Summary.TotalVolumeLots, dec("3.19"))
+	if len(b.Branches) != 1 || b.Summary.UnlinkedCount != 0 {
+		t.Errorf("second F0 = %+v", b.Summary)
 	}
 }
 

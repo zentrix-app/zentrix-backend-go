@@ -174,7 +174,7 @@ func (r *Repository) SymbolFlows(ctx context.Context, v *Viewer, w Window) ([]Sy
 // tradeBranch finds which direct downline b of the viewer ($2) a trade t belongs to, by wallet-svc's rule. A trade belongs
 // to the F1 it was split under: the broker may report a move after later trades were already split for the old F1. Only a trade
 // without an F1 follows its trader's current place, from the link time on. A clawback follows its trade. b is empty for
-// trades outside every branch; for an F1 each trader is a branch.
+// trades outside every branch, such as those of an F0's direct traders; for an F1 each trader is a branch.
 const tradeBranch = `
 			JOIN trading_accounts ta ON ta.id = t.trading_account_id
 			LEFT JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
@@ -184,9 +184,10 @@ const tradeBranch = `
 				            WHEN o.role = 'F1' THEN o.id
 				            ELSE o.parent_tenant_user_id END AS id
 			) agent
-			LEFT JOIN tenant_users b ON b.id = CASE WHEN agent.id = $2 THEN o.id ELSE agent.id END AND b.parent_tenant_user_id = $2`
+			LEFT JOIN tenant_users b ON b.id = CASE WHEN agent.id = $2 THEN o.id ELSE agent.id END AND b.parent_tenant_user_id = $2
+				AND (b.role = 'F1' OR (SELECT role FROM tenant_users WHERE id = $2) = 'F1')`
 
-// SymbolVolumes counts closed trades: the whole tenant for F0, self for F2. For F1 their own, those split under them,
+// SymbolVolumes counts closed trades: those split under an F0 for him, self for F2. For F1 their own, those split under them,
 // and their current traders' since they linked where there was no F1.
 func (r *Repository) SymbolVolumes(ctx context.Context, v *Viewer, w Window) ([]SymbolVolume, error) {
 	rows, err := r.queryPeriod(ctx, `
@@ -195,7 +196,7 @@ func (r *Repository) SymbolVolumes(ctx context.Context, v *Viewer, w Window) ([]
 		JOIN trading_accounts ta ON ta.id = t.trading_account_id
 		LEFT JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
 		WHERE t.tenant_id = $1 AND t.type = 'TRADE' AND t.close_time >= $4 AND t.close_time < $5
-		  AND ($3 = 'F0' OR o.id = $2 OR ($3 = 'F1' AND (t.f1_tenant_user_id = $2
+		  AND (t.f0_tenant_user_id = $2 OR o.id = $2 OR ($3 = 'F1' AND (t.f1_tenant_user_id = $2
 		       OR (t.f1_tenant_user_id IS NULL AND o.parent_tenant_user_id = $2 AND t.close_time >= date_trunc('second', o.linked_at)))))
 		GROUP BY 1 ORDER BY 1`, v.TenantID, v.ID, v.Role, w.From, w.To)
 	if err != nil {
@@ -207,12 +208,16 @@ func (r *Repository) SymbolVolumes(ctx context.Context, v *Viewer, w Window) ([]
 	})
 }
 
-// Branches lists every direct downline. tradeBranch says which trades are theirs.
+// Branches lists the F1s of an F0 or the traders of an F1. tradeBranch says which trades are theirs.
 // Names come from this tenant's display_name; users.name is shared with the person's other tenants.
 // An F1's cut held by F0 is not selected at all, so it cannot leak.
 func (r *Repository) Branches(ctx context.Context, v *Viewer, w Window) ([]Branch, error) {
 	if v.Role != RoleF0 && v.Role != RoleF1 {
 		return nil, nil
+	}
+	branchRole := RoleF1
+	if v.Role == RoleF1 {
+		branchRole = RoleF2
 	}
 	rows, err := r.queryPeriod(ctx, `
 		WITH volume AS (
@@ -242,9 +247,9 @@ func (r *Repository) Branches(ctx context.Context, v *Viewer, w Window) ([]Branc
 		FROM tenant_users b
 		LEFT JOIN volume v ON v.branch_id = b.id
 		LEFT JOIN flow f ON f.branch_id = b.id
-		WHERE b.tenant_id = $1 AND b.parent_tenant_user_id = $2
+		WHERE b.tenant_id = $1 AND b.parent_tenant_user_id = $2 AND b.role = $5
 		ORDER BY COALESCE(f.received, 0) DESC, COALESCE(v.lots, 0) DESC, b.id`,
-		v.TenantID, v.ID, w.From, w.To)
+		v.TenantID, v.ID, w.From, w.To, branchRole)
 	if err != nil {
 		return nil, fmt.Errorf("read branches: %w", err)
 	}
@@ -318,7 +323,7 @@ func (r *Repository) FirstCommission(ctx context.Context, v *Viewer) (*time.Time
 	return at, nil
 }
 
-// UnlinkedCount is tenant-wide knowledge, so only F0 gets it.
+// UnlinkedCount counts the traders directly under an F0, who have no agent.
 func (r *Repository) UnlinkedCount(ctx context.Context, v *Viewer) (int, error) {
 	if v.Role != RoleF0 {
 		return 0, nil
@@ -326,7 +331,7 @@ func (r *Repository) UnlinkedCount(ctx context.Context, v *Viewer) (int, error) 
 	var n int
 	err := r.db.QueryRow(ctx, `
 		SELECT COUNT(*) FROM tenant_users
-		WHERE tenant_id = $1 AND role = 'F2' AND parent_tenant_user_id IS NULL AND status = 'ACTIVE'`, v.TenantID).Scan(&n)
+		WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND role = 'F2' AND status = 'ACTIVE'`, v.TenantID, v.ID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count unlinked traders: %w", err)
 	}

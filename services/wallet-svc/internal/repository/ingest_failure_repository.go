@@ -49,13 +49,13 @@ func (r *IngestFailureRepository) RecordWallet(ctx context.Context, tenantID uui
 	return err
 }
 
-// RunnableRecalls lists the OPEN clawbacks of a ticket, oldest first; none while the trade itself is missing.
+// RunnableRecalls lists the OPEN clawbacks of a ticket, oldest first; none while the trade itself is missing or PENDING.
 func (r *IngestFailureRepository) RunnableRecalls(ctx context.Context, tenantID uuid.UUID, ticket string) ([]uuid.UUID, error) {
 	rows, err := r.exec(ctx).Query(ctx, `
 		SELECT id FROM ingest_failures
 		WHERE tenant_id = $1 AND source = '`+entity.IngestSourceWallet+`' AND kind = 'CLAWBACK' AND status = 'OPEN'
 		  AND payload->'clawback'->>'original_ticket' = $2
-		  AND EXISTS (SELECT 1 FROM transactions WHERE tenant_id = $1 AND external_transaction_id = $2)
+		  AND EXISTS (SELECT 1 FROM transactions WHERE tenant_id = $1 AND external_transaction_id = $2 AND status <> '`+entity.TransactionStatusPending+`')
 		ORDER BY created_at, id`, tenantID, ticket)
 	if err != nil {
 		return nil, err

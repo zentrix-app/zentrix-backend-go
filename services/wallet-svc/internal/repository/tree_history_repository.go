@@ -18,15 +18,6 @@ const (
 	queryTreeLock       = `SELECT pg_advisory_xact_lock(hashtext('wallet.tree'), hashtext($1::uuid::text))`
 	queryTreeLockShared = `SELECT pg_advisory_xact_lock_shared(hashtext('wallet.tree'), hashtext($1::uuid::text))`
 
-	// Terms of F0s follow each other without a gap, so the first one that ended after the trade held it;
-	// this also covers a trade closed before the first F0 signed in.
-	queryTreeF0At = `
-		SELECT COALESCE(
-			(SELECT tenant_user_id FROM tree_history WHERE tenant_id = $1 AND role = '` + entity.RoleF0 + `' AND effective_to > $2 ORDER BY effective_to LIMIT 1),
-			(SELECT id FROM tenant_users WHERE tenant_id = $1 AND role = '` + entity.RoleF0 + `')
-		)
-	`
-
 	// treeHistoryInsert closes the current position of the members it is given: v(id, until). A later change starts where the
 	// member's previous row ended; a position that never lasted leaves no row.
 	treeHistoryInsert = `
@@ -41,8 +32,6 @@ const (
 
 	queryTreeCloseMoved = `WITH v AS (SELECT * FROM unnest($1::uuid[], $2::timestamptz[]) x(id, until))` + treeHistoryInsert
 
-	queryTreeCloseBranches = `WITH v AS (SELECT id, $2::timestamptz AS until FROM tenant_users WHERE parent_tenant_user_id = $1)` + treeHistoryInsert
-
 	queryTreeMove = `
 		UPDATE tenant_users tu
 		SET role = v.role, parent_tenant_user_id = v.parent_id, updated_at = NOW(),
@@ -53,31 +42,26 @@ const (
 		WHERE tu.id = v.id
 	`
 
-	queryTreeAdoptBranches = `
-		UPDATE tenant_users tu
-		SET parent_tenant_user_id = CASE WHEN tu.parent_tenant_user_id = $2::uuid THEN $3::uuid ELSE tu.parent_tenant_user_id END,
-		    tree_path = $3::uuid::text || '` + entity.TreePathSeparator + `'
-		                || CASE WHEN tu.parent_tenant_user_id = $2::uuid THEN '' ELSE tu.parent_tenant_user_id::text || '` + entity.TreePathSeparator + `' END
-		                || tu.id::text,
-		    updated_at = NOW()
-		WHERE tu.tenant_id = $1
-		  AND (tu.parent_tenant_user_id = $2::uuid
-		       OR tu.parent_tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = $2::uuid))
+	// queryTreeRefreshPaths follows a move of an upline: only F2s stand below him by then.
+	queryTreeRefreshPaths = `
+		UPDATE tenant_users tu SET tree_path = p.tree_path || '` + entity.TreePathSeparator + `' || tu.id::text, updated_at = NOW()
+		FROM tenant_users p
+		WHERE p.id = ANY($1) AND tu.parent_tenant_user_id = p.id AND tu.role = '` + entity.RoleF2 + `'
 	`
 
-	// queryTreeReassignHistory puts everyone who was below a member of $2 at or after his time in $3 under $4 from then on. The
-	// broker dates changes back, so the past below him may be recorded already.
-	queryTreeReassignHistory = `
+	// queryTreeEndBranches leaves everyone who was below a member of $2 at or after his time in $3 without an upline from then
+	// on. The broker dates changes back, so the past below him may be recorded already.
+	queryTreeEndBranches = `
 		WITH cut AS (
 			SELECT h.id, v.at FROM unnest($2::uuid[], $3::timestamptz[]) v(upline, at)
 			JOIN tree_history h ON h.tenant_id = $1 AND h.parent_tenant_user_id = v.upline AND h.effective_to > v.at
 		), later AS (
 			INSERT INTO tree_history (tenant_id, tenant_user_id, role, parent_tenant_user_id, effective_from, effective_to, reason, changed_by)
-			SELECT h.tenant_id, h.tenant_user_id, h.role, $4::uuid, cut.at, h.effective_to, h.reason, h.changed_by
+			SELECT h.tenant_id, h.tenant_user_id, h.role, NULL, cut.at, h.effective_to, h.reason, h.changed_by
 			FROM cut JOIN tree_history h USING (id) WHERE h.effective_from < cut.at
 		)
 		UPDATE tree_history h
-		SET parent_tenant_user_id = CASE WHEN h.effective_from < cut.at THEN h.parent_tenant_user_id ELSE $4::uuid END,
+		SET parent_tenant_user_id = CASE WHEN h.effective_from < cut.at THEN h.parent_tenant_user_id END,
 		    effective_to = CASE WHEN h.effective_from < cut.at THEN cut.at ELSE h.effective_to END
 		FROM cut WHERE h.id = cut.id
 	`
@@ -106,6 +90,19 @@ const queryTreePositionAt = `
 		WHERE tu.id = $1
 `
 
+// queryTreePlaceAt is the position a trade closed at $2 is split in: the one its trader had then or, when he had none, his next
+// one. since is when that position began. Only an F0 has a place without an upline.
+const queryTreePlaceAt = `
+	SELECT role, parent_id, since FROM (
+		SELECT role, parent_tenant_user_id AS parent_id, effective_from AS since, effective_to AS until
+		FROM tree_history WHERE tenant_user_id = $1 AND effective_to > $2
+		UNION ALL
+		SELECT role, parent_tenant_user_id, COALESCE(linked_at, created_at), 'infinity' FROM tenant_users WHERE id = $1
+	) p
+	WHERE role = '` + entity.RoleF0 + `' OR parent_id IS NOT NULL
+	ORDER BY until LIMIT 1
+`
+
 // TreeHistoryRepository reads the tree as it was and rewrites it; every write needs LockTree first.
 type TreeHistoryRepository interface {
 	// LockTree serializes every change of one tenant's tree and rates until the transaction ends. Take it before
@@ -113,18 +110,18 @@ type TreeHistoryRepository interface {
 	LockTree(ctx context.Context, tenantID uuid.UUID) error
 	// PositionAt is where the member stood in the tree at the given time.
 	PositionAt(ctx context.Context, tenantUserID uuid.UUID, at time.Time) (*entity.TreePosition, error)
-	// F0At is the tenant's F0 at the given time.
-	F0At(ctx context.Context, tenantID uuid.UUID, at time.Time) (uuid.UUID, error)
+	// PlaceAt is the position a trade the member closed at the given time belongs to: the one he had then, or else the first one
+	// he got after it. It is nil when he never had one since.
+	PlaceAt(ctx context.Context, tenantUserID uuid.UUID, at time.Time) (*entity.TreePosition, error)
 	// LockTreeShared keeps the tree and its rates as they are until the transaction ends; readers do not block each other.
 	LockTreeShared(ctx context.Context, tenantID uuid.UUID) error
 	// MoveMembers ends each member's current position at the time of his move and starts the new one. One call cannot
 	// depend on another of its own moves: parents first.
 	MoveMembers(ctx context.Context, moves []entity.TreeMove) error
-	// AdoptBranches puts the F1s of one F0 under another, also those who were his F1s later than that but are none now, and
-	// rewrites the path of everyone below.
-	AdoptBranches(ctx context.Context, tenantID, fromF0, toF0 uuid.UUID, at time.Time) error
-	// EndBranches leaves everyone who was below an F1 after the time he stopped being one without an agent for that time.
-	EndBranches(ctx context.Context, tenantID uuid.UUID, f1s []uuid.UUID, at []time.Time) error
+	// RefreshPaths rewrites the path of the F2s below uplines who moved.
+	RefreshPaths(ctx context.Context, uplines []uuid.UUID) error
+	// EndBranches leaves everyone who was below an upline after the time he stopped being one without an upline for that time.
+	EndBranches(ctx context.Context, tenantID uuid.UUID, uplines []uuid.UUID, at []time.Time) error
 	SetStatus(ctx context.Context, id uuid.UUID, status, reason string, adminID uuid.UUID, at time.Time) error
 }
 
@@ -145,15 +142,14 @@ func (r *tenantUserRepository) PositionAt(ctx context.Context, tenantUserID uuid
 	return &p, nil
 }
 
-func (r *tenantUserRepository) F0At(ctx context.Context, tenantID uuid.UUID, at time.Time) (uuid.UUID, error) {
-	var id *uuid.UUID
-	if err := database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, queryTreeF0At, tenantID, at).Scan(&id); err != nil {
-		return uuid.Nil, err
+func (r *tenantUserRepository) PlaceAt(ctx context.Context, tenantUserID uuid.UUID, at time.Time) (*entity.TreePosition, error) {
+	var p entity.TreePosition
+	err := database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, queryTreePlaceAt, tenantUserID, at).
+		Scan(&p.Role, &p.ParentTenantUserID, &p.LinkedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
 	}
-	if id == nil {
-		return uuid.Nil, ErrTenantUserNotFound
-	}
-	return *id, nil
+	return &p, err
 }
 
 func (r *tenantUserRepository) LockTreeShared(ctx context.Context, tenantID uuid.UUID) error {
@@ -175,18 +171,12 @@ func (r *tenantUserRepository) MoveMembers(ctx context.Context, moves []entity.T
 	return r.exec(ctx, queryTreeMove, ids, at, roles, parents)
 }
 
-func (r *tenantUserRepository) AdoptBranches(ctx context.Context, tenantID, fromF0, toF0 uuid.UUID, at time.Time) error {
-	if err := r.exec(ctx, queryTreeCloseBranches, fromF0, at); err != nil {
-		return err
-	}
-	if err := r.exec(ctx, queryTreeAdoptBranches, tenantID, fromF0, toF0); err != nil {
-		return err
-	}
-	return r.exec(ctx, queryTreeReassignHistory, tenantID, []uuid.UUID{fromF0}, []time.Time{at}, toF0)
+func (r *tenantUserRepository) RefreshPaths(ctx context.Context, uplines []uuid.UUID) error {
+	return r.exec(ctx, queryTreeRefreshPaths, uplines)
 }
 
-func (r *tenantUserRepository) EndBranches(ctx context.Context, tenantID uuid.UUID, f1s []uuid.UUID, at []time.Time) error {
-	return r.exec(ctx, queryTreeReassignHistory, tenantID, f1s, at, nil)
+func (r *tenantUserRepository) EndBranches(ctx context.Context, tenantID uuid.UUID, uplines []uuid.UUID, at []time.Time) error {
+	return r.exec(ctx, queryTreeEndBranches, tenantID, uplines, at)
 }
 
 func (r *tenantUserRepository) SetStatus(ctx context.Context, id uuid.UUID, status, reason string, adminID uuid.UUID, at time.Time) error {

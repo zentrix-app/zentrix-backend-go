@@ -16,6 +16,5 @@ const (
 	TreeProblemParentUnknown = "parent_unknown" // the broker has not placed the parent yet
 	TreeProblemParentNotF1   = "parent_not_f1"
 	TreeProblemParentNotF0   = "parent_not_f0"
-	TreeProblemNoF0          = "no_f0"      // the tenant would have no F0
-	TreeProblemAnotherF0     = "another_f0" // two clients were reported as F0 at the same time
+	TreeProblemHasAgents     = "has_agents" // an F0 cannot become something else while F1s stand under him
 )

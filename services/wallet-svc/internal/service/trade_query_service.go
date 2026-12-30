@@ -139,10 +139,10 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 	return resp, nil
 }
 
-// mayOpenTrade applies the rule of the list (user-spec §1): the F0 any trade, anyone else one that paid him, his own, or
-// one his current branch closed since linking, unless it was split under an earlier F1.
+// mayOpenTrade applies the rule of the list (user-spec §1): a trade that paid the viewer or his own, for an F0 also any split
+// under him, for an F1 also one split under him or, without any F1, closed by his current branch since linking.
 func (s *tradeQueryService) mayOpenTrade(ctx context.Context, viewer *entity.TenantUser, trade *entity.Transaction, paid *repository.TradeSlices) bool {
-	if viewer.Role == entity.RoleF0 || paidTo(paid.Paid, viewer.ID) != nil {
+	if trade.F0TenantUserID != nil && *trade.F0TenantUserID == viewer.ID || paidTo(paid.Paid, viewer.ID) != nil {
 		return true
 	}
 	owner := trade.TenantUserID
@@ -155,9 +155,12 @@ func (s *tradeQueryService) mayOpenTrade(ctx context.Context, viewer *entity.Ten
 	if *owner == viewer.ID || viewer.Role != entity.RoleF1 {
 		return *owner == viewer.ID
 	}
+	if trade.F1TenantUserID != nil && *trade.F1TenantUserID == viewer.ID {
+		return true
+	}
 	trader, err := s.tenantUserRepo.FindByID(ctx, *owner)
 	return err == nil && trader.ParentTenantUserID != nil && *trader.ParentTenantUserID == viewer.ID &&
-		(isAdminViewer(ctx) || closedSinceLink(trade, trader) && (trade.F1TenantUserID == nil || *trade.F1TenantUserID == viewer.ID))
+		(isAdminViewer(ctx) || trade.F1TenantUserID == nil && closedSinceLink(trade, trader))
 }
 
 // clawbackSummary sums up every recall of a trade; clawbacks come oldest first.
@@ -294,10 +297,7 @@ func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTena
 		To:       query.To,
 	}
 	admin := isAdminViewer(ctx)
-	scope := repository.TradeScope{BeforeLink: admin}
-	if viewer.Role != entity.RoleF0 {
-		scope.Viewer = &viewer.ID
-	}
+	scope := repository.TradeScope{Viewer: viewer.ID, Role: viewer.Role, BeforeLink: admin}
 
 	rows, totalItems, err := s.txRepo.ListTradesFiltered(ctx, tenantID, scope, filter, limit, offset)
 	if err != nil {
@@ -448,18 +448,21 @@ func (s *tradeQueryService) countDownline(ctx context.Context, viewer *entity.Te
 	if err != nil {
 		return 0, 0, fmt.Errorf("find F1s: %w", err)
 	}
-	if len(f1Children) == 0 {
-		return 0, 0, nil
+	f1IDs := make([]uuid.UUID, 0, len(f1Children))
+	for _, child := range f1Children {
+		if child.Role == entity.RoleF1 {
+			f1IDs = append(f1IDs, child.ID)
+		}
 	}
-	f1IDs := make([]uuid.UUID, len(f1Children))
-	for i, f1 := range f1Children {
-		f1IDs[i] = f1.ID
+	direct := len(f1Children) - len(f1IDs)
+	if len(f1IDs) == 0 {
+		return 0, direct, nil
 	}
 	f2Children, err := s.tenantUserRepo.FindChildrenByParentIDs(ctx, f1IDs)
 	if err != nil {
 		return 0, 0, fmt.Errorf("find F2s: %w", err)
 	}
-	return len(f1Children), len(f2Children), nil
+	return len(f1IDs), direct + len(f2Children), nil
 }
 
 // commissionSummary compares each of the last 8 days with the same date one month before.
@@ -548,18 +551,18 @@ func (s *tradeQueryService) findViewer(ctx context.Context, tenantID, viewerTena
 	return viewer, nil
 }
 
-// tradeScope is whose trades a viewer may aggregate: the whole tenant (F0) or the listed users.
+// tradeScope is whose trades a viewer may aggregate: all split under him (F0) or those of the listed users.
 type tradeScope struct {
-	tenantWide bool
-	userIDs    []uuid.UUID
-	children   []*entity.TenantUser // an F1's own F2s
+	master   bool
+	userIDs  []uuid.UUID
+	children []*entity.TenantUser // an F1's own F2s
 }
 
 // resolveTradeScope applies user-spec §1: F0 whole tree, F1 self + own F2s, F2 own trades.
 func (s *tradeQueryService) resolveTradeScope(ctx context.Context, viewer *entity.TenantUser) (tradeScope, error) {
 	switch viewer.Role {
 	case entity.RoleF0:
-		return tradeScope{tenantWide: true}, nil
+		return tradeScope{master: true}, nil
 	case entity.RoleF1:
 		ids := []uuid.UUID{viewer.ID}
 		children, err := s.tenantUserRepo.FindChildren(ctx, viewer.ID)
@@ -577,8 +580,8 @@ func (s *tradeQueryService) resolveTradeScope(ctx context.Context, viewer *entit
 }
 
 func (s *tradeQueryService) scopedVolumeSum(ctx context.Context, tenantID, viewerID uuid.UUID, scope tradeScope, from, to time.Time) (decimal.Decimal, error) {
-	if scope.tenantWide {
-		return s.txRepo.GetPeriodVolumeSum(ctx, tenantID, from, to)
+	if scope.master {
+		return s.txRepo.GetPeriodVolumeSum(ctx, viewerID, from, to)
 	}
 	return s.txRepo.GetPeriodVolumeSumByUsers(ctx, tenantID, viewerID, scope.userIDs, from, to)
 }
