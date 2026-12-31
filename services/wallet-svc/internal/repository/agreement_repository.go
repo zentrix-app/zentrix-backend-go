@@ -100,6 +100,13 @@ const (
 		WHERE ct.beneficiary_tenant_user_id = $1 AND ct.role = 'F2' AND ct.status = 'POSTED' AND t.close_time >= $2
 	`
 
+	queryAgreementRatesInForce = `
+		SELECT DISTINCT ON (parent_tenant_user_id, child_tenant_user_id) parent_tenant_user_id, child_tenant_user_id, rate
+		FROM commission_agreements
+		WHERE tenant_id = $1 AND parent_tenant_user_id = ANY($2) AND effective_from <= $3 AND (effective_to IS NULL OR effective_to > $3)
+		ORDER BY parent_tenant_user_id, child_tenant_user_id, effective_from DESC
+	`
+
 	queryAgreementListHistory = `
 		SELECT id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, effective_to, created_by, created_at
 		FROM commission_agreements
@@ -109,6 +116,12 @@ const (
 	`
 )
 
+// Rates are the deals in force at one moment; a member without a deal is absent.
+type Rates struct {
+	R1 map[uuid.UUID]decimal.Decimal // by the F1 who receives it
+	R2 map[uuid.UUID]decimal.Decimal // by the F1 who gives it to all his traders
+}
+
 type AgreementRepository interface {
 	FindEffectiveR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error)
 	FindEffectiveR2(ctx context.Context, tenantID, f1ID uuid.UUID, closeTime time.Time) (*entity.CommissionAgreement, error)
@@ -116,6 +129,8 @@ type AgreementRepository interface {
 	CloseAgreement(ctx context.Context, id uuid.UUID, effectiveTo time.Time) error
 	FindCurrentR1(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
 	FindCurrentR2(ctx context.Context, tenantID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
+	// RatesInForce reads every deal these members give at once.
+	RatesInForce(ctx context.Context, tenantID uuid.UUID, givers []uuid.UUID, at time.Time) (Rates, error)
 	ListHistory(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error)
 	// EndReceived ends the R1 of F1s who leave their F0, each at his own time. What they give their traders goes on.
 	EndReceived(ctx context.Context, tenantID uuid.UUID, f1s []uuid.UUID, at []time.Time) error
@@ -285,6 +300,31 @@ func (r *agreementRepository) FindCurrentR2(ctx context.Context, tenantID, f1ID 
 		return nil, err
 	}
 	return &agreement, nil
+}
+
+func (r *agreementRepository) RatesInForce(ctx context.Context, tenantID uuid.UUID, givers []uuid.UUID, at time.Time) (Rates, error) {
+	rates := Rates{R1: map[uuid.UUID]decimal.Decimal{}, R2: map[uuid.UUID]decimal.Decimal{}}
+	if len(givers) == 0 {
+		return rates, nil
+	}
+	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx, queryAgreementRatesInForce, tenantID, givers, at)
+	if err != nil {
+		return Rates{}, err
+	}
+	var giver uuid.UUID
+	var receiver *uuid.UUID
+	var rate decimal.Decimal
+	if _, err := pgx.ForEachRow(rows, []any{&giver, &receiver, &rate}, func() error {
+		if receiver == nil {
+			rates.R2[giver] = rate
+		} else {
+			rates.R1[*receiver] = rate
+		}
+		return nil
+	}); err != nil {
+		return Rates{}, err
+	}
+	return rates, nil
 }
 
 func (r *agreementRepository) ListHistory(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error) {

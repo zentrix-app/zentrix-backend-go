@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/tradesql"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
@@ -246,7 +247,7 @@ func (r *commissionRepository) GetDailyCommissionSums(ctx context.Context, tenan
 // it was split under; where there was none, its owner's current branch counts from the link time on, like branchTrades. Clawbacks
 // follow their trade, so a recall too small to reach every share still leaves the parts equal to the total. Master takes
 // only the viewer's own slices: nobody may read another F0's. A trade that paid him as an F2 shows him his slice alone.
-const queryPaidFlows = `
+var queryPaidFlows = `
 	WITH paid AS (
 		SELECT t.id, t.lots, mine.role, o.id AS owner_id, a.id AS agent_id,
 		       CASE WHEN o.id = $2 THEN '` + entity.FlowOwn + `'
@@ -256,7 +257,7 @@ const queryPaidFlows = `
 		FROM commission_transactions mine
 		JOIN transactions t ON t.id = mine.transaction_id AND t.type = 'TRADE'
 		LEFT JOIN trading_accounts ta ON ta.id = t.trading_account_id AND t.tenant_user_id IS NULL
-		LEFT JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
+		LEFT JOIN tenant_users o ON o.id = ` + tradesql.Owner("t", "ta") + `
 		CROSS JOIN LATERAL (
 			SELECT CASE WHEN t.f1_tenant_user_id IS NOT NULL THEN t.f1_tenant_user_id
 			            WHEN t.close_time < date_trunc('second', o.linked_at) THEN NULL
@@ -363,9 +364,9 @@ func (r *commissionRepository) GetSampleTicket(ctx context.Context, viewer *enti
 			SELECT t.external_transaction_id
 			FROM tenant_users o
 			JOIN trading_accounts ta ON ta.tenant_user_id = o.id
-			JOIN transactions t ON t.trading_account_id = ta.id AND COALESCE(t.tenant_user_id, ta.tenant_user_id) = o.id
+			JOIN transactions t ON t.trading_account_id = ta.id AND `+tradesql.Owner("t", "ta")+` = o.id
 			WHERE t.tenant_id = $1 AND o.parent_tenant_user_id = $2 AND t.type = 'TRADE'
-			  AND (t.f1_tenant_user_id = $2 OR t.f1_tenant_user_id IS NULL AND t.close_time >= date_trunc('second', o.linked_at)
+			  AND (t.f1_tenant_user_id = $2 OR t.f1_tenant_user_id IS NULL AND `+tradesql.SinceLink("t", "o")+`
 			       AND t.f0_tenant_user_id = $3)
 			ORDER BY t.close_time DESC LIMIT 1
 		`, viewer.TenantID, viewer.ID, viewer.ParentTenantUserID).Scan(&ticket)

@@ -912,6 +912,7 @@ type MockAgreementRepository struct {
 	CloseAgreementFn  func(ctx context.Context, id uuid.UUID, effectiveTo time.Time) error
 	FindCurrentR1Fn   func(ctx context.Context, tenantID, f0ID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
 	FindCurrentR2Fn   func(ctx context.Context, tenantID, f1ID uuid.UUID) (*entity.CommissionAgreement, error)
+	RatesInForceFn    func(ctx context.Context, tenantID uuid.UUID, givers []uuid.UUID, at time.Time) (repository.Rates, error)
 	ListHistoryFn     func(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error)
 }
 
@@ -955,6 +956,13 @@ func (m *MockAgreementRepository) FindCurrentR2(ctx context.Context, tenantID, f
 		return m.FindCurrentR2Fn(ctx, tenantID, f1ID)
 	}
 	return nil, repository.ErrAgreementNotFound
+}
+
+func (m *MockAgreementRepository) RatesInForce(ctx context.Context, tenantID uuid.UUID, givers []uuid.UUID, at time.Time) (repository.Rates, error) {
+	if m.RatesInForceFn != nil {
+		return m.RatesInForceFn(ctx, tenantID, givers, at)
+	}
+	return repository.Rates{}, nil
 }
 
 func (m *MockAgreementRepository) ListHistory(ctx context.Context, tenantID, parentID uuid.UUID, limit, offset int) ([]*entity.CommissionAgreement, error) {

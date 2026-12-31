@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -625,6 +626,14 @@ func TestPG_ProductsComparePeriodsWithinScope(t *testing.T) {
 	if a, _ := open(e, f.an, "F2"); a != nil {
 		t.Errorf("F2 gets a product analysis: %+v", a)
 	}
+
+	// A trade that names nobody belongs to the owner of its account.
+	named, _ := open(e, f.minh, "F0")
+	f.exec(t, `UPDATE transactions SET tenant_user_id = NULL WHERE trading_account_id = $1`, f.anAcc)
+	if nameless, _ := open(e, f.minh, "F0"); !reflect.DeepEqual(named, nameless) {
+		t.Errorf("the branch lost trades that name nobody:\n%+v\n%+v", named.Insights, nameless.Insights)
+	}
+	f.exec(t, `UPDATE transactions SET tenant_user_id = $2 WHERE trading_account_id = $1`, f.anAcc, f.an)
 
 	// The model may repeat every number of the rule-based answer, in both languages.
 	for _, locale := range []string{"vi", "en"} {
