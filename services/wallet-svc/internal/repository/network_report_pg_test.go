@@ -53,15 +53,16 @@ func TestPG_NetworkReport(t *testing.T) {
 	to := time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC)
 	from := to.AddDate(0, 0, -30)
 	old := from.AddDate(0, 0, -10)
+	var master uuid.UUID // the F0 of what follows
 	trade := func(tenant uuid.UUID, owner *uuid.UUID, account uuid.UUID, closed time.Time) {
 		t.Helper()
-		insert(`INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, symbol, close_time, received_at, rebate_amount, rebate_usd)
-			VALUES ($1, $2, $3, $4, 'XAUUSD', $5, $5, 10, 10)`, tenant, owner, account, uuid.NewString(), closed)
+		insert(`INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, symbol, close_time, received_at, rebate_amount, rebate_usd, f0_tenant_user_id)
+			VALUES ($1, $2, $3, $4, 'XAUUSD', $5, $5, 10, 10, $6)`, tenant, owner, account, uuid.NewString(), closed, master)
 	}
 	recall := func(tenant, owner, account uuid.UUID, amount string, closed, received time.Time) {
 		t.Helper()
-		insert(`INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, symbol, close_time, received_at, rebate_amount, rebate_usd)
-			VALUES ($1, $2, $3, $4, 'CLAWBACK', 'XAUUSD', $5, $6, $7, $7)`, tenant, owner, account, uuid.NewString(), closed, received, amount)
+		insert(`INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, symbol, close_time, received_at, rebate_amount, rebate_usd, f0_tenant_user_id)
+			VALUES ($1, $2, $3, $4, 'CLAWBACK', 'XAUUSD', $5, $6, $7, $7, $8)`, tenant, owner, account, uuid.NewString(), closed, received, amount, master)
 	}
 
 	tenant := newTenant()
@@ -69,14 +70,16 @@ func TestPG_NetworkReport(t *testing.T) {
 	f1, f1Acc := member(tenant, "F1", "ACTIVE", &f0)
 	busy, busyAcc := member(tenant, "F2", "ACTIVE", &f1)
 	_, byAccountAcc := member(tenant, "F2", "ACTIVE", &f1)
-	unlinked, unlinkedAcc := member(tenant, "F2", "ACTIVE", nil)
+	direct, directAcc := member(tenant, "F2", "ACTIVE", &f0)
+	member(tenant, "F2", "ACTIVE", nil) // nobody's yet
+	master = f0
 	idle, idleAcc := member(tenant, "F2", "ACTIVE", &f1)
 	suspended, suspendedAcc := member(tenant, "F2", "SUSPENDED", &f1)
 
 	trade(tenant, &busy, busyAcc, from)
 	trade(tenant, &busy, busyAcc, from.AddDate(0, 0, 3))
 	trade(tenant, nil, byAccountAcc, from.AddDate(0, 0, 5))
-	trade(tenant, &unlinked, unlinkedAcc, to.Add(-time.Second))
+	trade(tenant, &direct, directAcc, to.Add(-time.Second))
 	trade(tenant, &idle, idleAcc, old)
 	trade(tenant, &idle, idleAcc, to)
 	trade(tenant, &f1, f1Acc, from.AddDate(0, 0, 1))
@@ -86,13 +89,14 @@ func TestPG_NetworkReport(t *testing.T) {
 	recall(tenant, busy, busyAcc, "-4", from, from.AddDate(0, 0, 4))
 	recall(tenant, busy, busyAcc, "-100", old, from.Add(-time.Second))
 
-	other := newTenant()
-	stranger, strangerAcc := member(other, "F2", "ACTIVE", nil)
-	trade(other, &stranger, strangerAcc, from.AddDate(0, 0, 1))
-	recall(other, stranger, strangerAcc, "-50", from, from.AddDate(0, 0, 1))
+	// Another F0 of the same broker.
+	master, _ = member(tenant, "F0", "ACTIVE", nil)
+	stranger, strangerAcc := member(tenant, "F2", "ACTIVE", &master)
+	trade(tenant, &stranger, strangerAcc, from.AddDate(0, 0, 1))
+	recall(tenant, stranger, strangerAcc, "-50", from, from.AddDate(0, 0, 1))
 
 	repo := NewTransactionRepository(tx)
-	got, err := repo.GetNetworkReport(ctx, tenant, from, to)
+	got, err := repo.GetNetworkReport(ctx, f0, from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +104,8 @@ func TestPG_NetworkReport(t *testing.T) {
 		t.Errorf("got %+v, want 4 traders, 3 active, 6.5 recalled", got)
 	}
 
-	empty, err := repo.GetNetworkReport(ctx, newTenant(), from, to)
+	alone, _ := member(newTenant(), "F0", "ACTIVE", nil)
+	empty, err := repo.GetNetworkReport(ctx, alone, from, to)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,12 @@
 
 > **Bổ sung 24/12/2026**, Product Owner đã chốt: hoa hồng chờ đối soát (mục 4.6), chuyển nhánh và thay F0 (mục 2), giới hạn duyệt của vận hành viên và hàng đợi chi trả (mục 6), tài khoản của sàn (mục 1), KYC và ví bị cấm vận (mục 8). Các quy tắc này có nhãn **(24/12)**.
 
+> **Bổ sung 26/12/2026**, chủ sản phẩm đã chốt: **bỏ mã giới thiệu**. Ai là F0, F1, F2 và ai thuộc ai chỉ lấy từ dữ liệu của sàn (mục 1, 2, 7). Quy tắc "chuyển nhánh" và "thay F0" do Admin làm của ngày 24/12 được thay bằng thay đổi do sàn báo.
+
+> **Bổ sung 30/12/2026**, chủ sản phẩm đã chốt: **một sàn có nhiều F0**, mỗi F0 một cây riêng; lệnh của khách chưa thuộc ai thì **chờ**, chia khi sàn xếp nhánh (mục 1, 2). Các quy tắc này có nhãn **(30/12)**.
+
+> **Bổ sung 31/12/2026**, theo yêu cầu của chủ sản phẩm: tiền sàn trả phải được **Admin duyệt** rồi mới giải ngân cho F0, F1, F2 (mục 4.6). Ghi nhận tiền về và duyệt là hai bước riêng.
+
 > **Ghi chú:** Các quy tắc có nhãn **(mới)** được bổ sung ngày 24/10/2026, cần Product Owner xác nhận trước khi code.
 
 **Thuật ngữ**
@@ -16,53 +22,75 @@
 
 ## 1. Vai trò và quyền xem
 
-Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.**
+Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.** **(26/12)** Ngoại lệ: F1 được xem số tiền sàn trả và mức R1 của chính mình (xem bảng "Mỗi người thấy gì trên một lệnh").
 
 | Vai trò | Là ai         | Được xem gì                                          | Được làm gì                  |
 | :------ | :------------ | :--------------------------------------------------- | :--------------------------- |
 | **F0**  | Tổng đại lý   | Toàn bộ cây F0 → F1 → F2, thống kê toàn hệ thống     | Đặt % chia cho từng F1       |
-| **F1**  | Đại lý cấp 1  | Chỉ nhánh của mình (F1 → F2). Không thấy gì về F0    | Đặt % chia cho các F2        |
-| **F2**  | Trader        | Không xem cây. Chỉ thấy volume (lot) và lịch sử của mình   | Nhập mã giới thiệu của F1    |
+| **F1**  | Đại lý cấp 1  | Chỉ nhánh của mình (F1 → F2), cùng P và R1 của các lệnh đó. Không có dòng nào ghi phần của F0 | Đặt % chia cho các F2        |
+| **F2**  | Trader        | Không xem cây. Chỉ thấy volume (lot) và lịch sử của mình   | **(26/12)** Rút tiền; không nhập mã, không tự chọn tuyến |
 
 **(24/12) Tài khoản của sàn (`TENANT`)** dùng trang quản trị, chỉ xem dữ liệu của sàn mình và gửi sao kê. Sao kê sàn gửi phải được `SUPER_ADMIN` duyệt mới cộng tiền. Tài khoản này không duyệt lệnh rút, không khóa ví, không sửa dữ liệu nào khác.
 
-Tiền của một lệnh: F0 thấy hoa hồng sàn (P), F1 chỉ thấy phần của nhánh mình (F1 + F2), F2 chỉ thấy phần của mình. Volume và danh sách lệnh F1 xem chỉ gồm lệnh của F2 đóng **từ lúc liên kết**.
+**(26/12) Mỗi người thấy gì trên một lệnh.** Mọi màn đặt **số tiền của chính người xem lên đầu**. Ví dụ P = 100 USD, R1 = 70%, R2 = 40%:
+
+| Người xem | Số chính      | Phần giải thích đi kèm                                                               | Không bao giờ hiện                          |
+| :-------- | :------------ | :----------------------------------------------------------------------------------- | :------------------------------------------ |
+| **F0**    | Bạn giữ 30    | Sàn trả 100, nhánh nhận 70% = 70, F1 giữ 42, trader nhận 40% phần của nhánh = 28     |                                             |
+| **F1**    | Bạn giữ 42    | Sàn trả 100, nhánh nhận 70% = 70, trader nhận 40% phần của nhánh = 28                | Dòng ghi phần của F0                        |
+| **F2**    | Bạn nhận 28   | Số lot, USD mỗi lot                                                                  | Phần trăm, P, phần của F1 hoặc F0           |
+
+- Phần trăm luôn ghi rõ tính trên số nào: R1 trên **số sàn trả**, R2 trên **phần của nhánh**.
+- Mỗi lệnh ghi rõ tiền đang **Chờ đối soát**, **Đã vào ví** hay **Đã thu hồi**. Không gọi tiền Chờ đối soát là đã nhận.
+- Người từng được chia tiền của một lệnh luôn xem lại được lệnh đó, kể cả khi tuyến đã đổi hoặc F0 đã được thay. Lệnh hiện theo cách chia lúc đó. **(31/12)** Người lên cấp vẫn xem lệnh cũ theo vai lúc đó: F2 lên F1 hoặc F0 không thấy phần của tuyến trên cũ.
+- **(31/12)** F1 đổi F0 thì F0 mới không thấy gì của thời F0 cũ: lệnh, lot, hoa hồng của F1 và F2 đều chỉ tính từ các lệnh chia cho chính F0 đó. F1 cũng không thấy lệnh đã chia cho một F0 khác khi lệnh đó không có phần của mình.
+- **(31/12)** Lệnh đang chờ xếp nhánh chỉ trader của nó và quản trị viên thấy.
+- Volume và danh sách lệnh của nhánh hiện tại chỉ gồm lệnh F2 đóng **từ lúc liên kết**. **(26/12)** Lệnh đã chia cho F1 cũ thì F1 mới không thấy, kể cả khi sàn báo đổi tuyến trễ.
+- **(26/12)** Thành viên chưa từng đăng nhập có nhãn "Chưa đăng nhập" trong danh sách của F0 và F1; tiền của họ vẫn hiện.
 
 ---
 
-## 2. Cây giới thiệu
+## 2. Cây đại lý
 
-**Cây có tối đa 3 tầng và được tạo như sau:**
+**(26/12) Cây có tối đa 3 tầng và do dữ liệu của sàn quyết định.** Không có mã giới thiệu: không ai nhập, xem hay chia sẻ mã.
 
-1. **F0** do Admin tạo, mỗi F0 thuộc một sàn. **(mới)** Chỉ `SUPER_ADMIN` được chọn F0, từ người đã đăng nhập sàn đó hoặc tạo trước cho người chưa đăng nhập.
-2. **F1** nhập mã giới thiệu của F0 để vào cây.
-3. **F2** nhập mã giới thiệu của F1 để vào cây.
+1. **F0**: sàn báo ai là F0. **(30/12)** Một sàn có **nhiều F0**, mỗi F0 một cây riêng.
+2. **F1**: sàn báo F1 thuộc F0 nào.
+3. **F2**: sàn báo F2 thuộc F1 nào. F2 đứng thẳng dưới một F0 là khách **không có đại lý** của F0 đó.
+
+Định dạng dữ liệu, mốc hiệu lực và các lý do chưa áp dụng được: [`broker-data-contract.md`](./broker-data-contract.md) mục 4.1.
 
 **Quy tắc:**
 
-- Mỗi F2 chỉ thuộc **một F1**, mỗi F1 chỉ thuộc **một F0**.
-- Đã vào cây thì **không tự đổi tuyến được**, và không được tự nhập mã của chính mình.
-- **(24/12) Ngoại lệ, chỉ `SUPER_ADMIN` làm được, phải có lý do và được ghi nhật ký:**
-  - **Chuyển nhánh:** khi một F1 nghỉ, chuyển toàn bộ F2 của F1 đó sang một F1 khác cùng sàn.
-  - **Thay F0:** chọn một thành viên chưa vào cây làm F0 mới. Mức R1 đang áp dụng được giữ nguyên. F0 cũ trở thành thành viên chưa liên kết và vẫn rút được số dư của mình.
-  - Mỗi lệnh chia theo **cây tại giờ đóng lệnh**: lệnh đóng trước lúc đổi vẫn thuộc tuyến cũ, dù dữ liệu về sau.
-- **(24/12) Khóa thành viên:** Admin khóa kèm lý do. Thành viên bị khóa không đăng nhập và không rút được, nhưng vẫn được ghi nhận hoa hồng. Không khóa F0 được, phải thay F0 trước.
-- **(mới)** F2 không có mã giới thiệu, nên không ai đứng dưới F2 được.
-- **(mới)** F2 không được gắn thẳng vào F0. Nếu F0 muốn có trader trực tiếp, F0 tự tạo một tài khoản F1 cho mình.
+- Mỗi F2 chỉ thuộc **một F1**, mỗi F1 chỉ thuộc **một F0**. Không ai đứng dưới F2.
+- **(26/12)** Thành viên và Admin **không tự đặt hay đổi tuyến được**. Muốn đổi thì đổi ở sàn.
+- **(26/12) Sàn báo thay đổi thì Zentrix tự áp dụng**, không cần Admin duyệt:
+  - Mỗi lệnh chia theo **cây tại giờ đóng lệnh**: lệnh đóng trước lúc đổi vẫn thuộc tuyến cũ, dù dữ liệu về sau. Lệnh đã chia không chia lại.
+  - **F2 đổi F1:** F2 được báo tuyến đã cập nhật và mức nhận tăng hay giảm.
+  - **(30/12) F1 đổi F0:** các F2 đi theo. R1 với F0 cũ kết thúc, F0 mới tự đặt R1. F0 cũ vẫn giữ và rút được phần đã nhận.
+  - **(30/12) F0 thôi làm F0:** chỉ khi không còn F1 nào bên dưới.
+  - **F1 không còn là F1:** R1 và R2 của người đó kết thúc. Các F2 dưới họ chưa thuộc ai cho đến khi sàn báo tuyến mới.
+  - Tuyến trên nhận **một** thông báo với số thành viên mới. Không ai được cho biết tuyến trên của mình là ai.
+- **(26/12) Người chưa từng đăng nhập Zentrix vẫn được chia tiền** như mọi người. Phần của họ nằm chờ trong ví đến khi họ đăng nhập lần đầu.
+- **(26/12)** Dữ liệu sàn chưa áp dụng được (ví dụ chưa báo F1 của một F2) thì vị trí đang lưu giữ nguyên, lệnh vẫn chia theo vị trí đó, và Admin thấy lý do ở trang của sàn.
+- **(30/12) F0 chỉ thấy cây, lệnh và số liệu của mình**, không thấy F0 khác của cùng sàn.
+- **(30/12) Khách chưa thuộc ai:** lệnh **chờ**, chưa ghi tiền cho ai và chưa tính vào công nợ của sàn. Khi sàn xếp nhánh, lệnh được chia theo tuyến và tỷ lệ tại lúc khách vào nhánh. Trong lúc chờ chỉ khách và Admin thấy lệnh.
+- **(24/12) Khóa thành viên:** Admin khóa kèm lý do. Thành viên bị khóa không đăng nhập và không rút được, nhưng vẫn được ghi nhận hoa hồng. Không khóa F0 được.
 - **(mới)** Quan hệ tính **riêng từng sàn**. Cùng một người có thể là F2 của anh A ở Exness và là F2 của chị B ở XM.
 
 **Trạng thái của F2:**
 
-- **Chưa liên kết:** chưa nhập mã. Giao dịch không chia hoa hồng. **(mới)** F0 của sàn đó giữ 100% hoa hồng sàn.
-- **Đã liên kết:** đã nhập mã F1. Giao dịch được chia hoa hồng **từ lúc liên kết trở đi**.
-- **(28/10/2026)** Lệnh của **tài khoản chưa xác định được chủ** trên Zentrix cũng tính như chưa liên kết: F0 của sàn giữ 100%. Mỗi sàn có đúng **một F0**. Dữ liệu sàn gửi về xem [`broker-data-contract.md`](./broker-data-contract.md).
+- **(30/12) Chưa thuộc ai:** sàn chưa báo tuyến. Lệnh chờ.
+- **(30/12) Không có đại lý:** sàn báo F2 đứng thẳng dưới một F0. F0 đó giữ 100% hoa hồng sàn.
+- **Đã liên kết:** sàn đã báo F1. Giao dịch được chia hoa hồng theo mốc sàn báo (`tier_since`).
+- **(30/12)** Lệnh của **tài khoản chưa xác định được chủ** cũng chờ. **(26/12)** Nếu sàn đã báo khách của tài khoản đó thì tài khoản được gán cho khách ngay khi có lệnh, dù khách chưa đăng nhập.
 
 **(mới) "Từ lúc liên kết" so theo giờ đóng lệnh.**
 
-> Ví dụ 1: F2 đóng lệnh lúc 9:00, nhập mã F1 lúc 9:30, sàn gửi dữ liệu về lúc 11:00.
-> Lệnh đóng **trước** khi liên kết → không chia hoa hồng, F0 giữ 100%.
+> Ví dụ 1: F2 đóng lệnh lúc 9:00, sàn ghi nhận F2 thuộc F1 từ 9:30, dữ liệu lệnh về lúc 11:00.
+> **(30/12)** Lệnh đóng **trước** khi F2 có tuyến đầu tiên → chờ, rồi chia như thể đóng lúc 9:30. Nếu trước đó F2 đã thuộc tuyến khác thì chia theo tuyến khi đó.
 >
-> Ví dụ 2: F2 mở lệnh lúc 8:00, nhập mã F1 lúc 9:30, đóng lệnh lúc 10:00.
+> Ví dụ 2: F2 mở lệnh lúc 8:00, thuộc F1 từ 9:30, đóng lệnh lúc 10:00.
 > Lệnh đóng **sau** khi liên kết → **có** chia hoa hồng.
 
 ---
@@ -82,6 +110,9 @@ Tiền của một lệnh: F0 thấy hoa hồng sàn (P), F1 chỉ thấy phần
 
   > Ví dụ: P = 1,000 USD, R2 = 40%. F0 hạ R1 từ 70% xuống 50%.
   > → F2 nhận từ 1,000 × 70% × 40% = **280** giảm còn 1,000 × 50% × 40% = **200**.
+
+- **(26/12) Chưa đặt mức nào thì tính là 0%.** Chưa có R1: F0 giữ 100%, F1 và F2 không có gì. Chưa có R2: F1 giữ cả phần của nhánh. Người bị ảnh hưởng thấy cảnh báo trên cổng thành viên.
+- **(26/12) Báo cho F2:** khi mức F2 thật sự nhận (R1 × R2) thay đổi vì R1, R2 hoặc sàn đổi tuyến, F2 được báo mức nhận **tăng** hay **giảm** và áp dụng từ lúc nào. Thông báo không nêu phần trăm và không nêu ai đổi.
 
 **Khi nào % mới có hiệu lực?**
 
@@ -187,7 +218,8 @@ Hoa hồng mới **chưa rút được ngay**, vì sàn chưa chắc đã trả 
 1. Lệnh đóng → phần của mỗi người vào số dư **Chờ đối soát**.
 2. `SUPER_ADMIN` tạo **kỳ đối soát** cho một sàn đến hết một ngày (UTC). Kỳ gom mọi lệnh và khoản thu hồi chưa thuộc kỳ nào, có giờ đóng lệnh tới hết ngày đó. Số sàn phải trả = tổng hoa hồng − tổng thu hồi của kỳ.
 3. Admin ghi từng lần sàn chuyển tiền, kèm mã giao dịch ngân hàng. Mỗi mã chỉ ghi được một lần.
-4. Đủ tiền → toàn bộ hoa hồng của kỳ chuyển từ **Chờ đối soát** sang **Khả dụng**. Trả thiếu thì chưa ai được giải ngân.
+4. **(31/12)** Đủ tiền → `SUPER_ADMIN` bấm **Duyệt và giải ngân**, toàn bộ hoa hồng của kỳ chuyển từ **Chờ đối soát** sang **Khả dụng**. Chưa duyệt hoặc trả thiếu thì chưa ai được giải ngân.
+5. **(31/12)** Khoản ghi nhầm hủy được khi kỳ chưa giải ngân, có ghi nhật ký. Sàn chuyển nhiều hơn số còn phải trả thì Admin xác nhận, phần dư được ghi có cho kỳ sau.
 
 - Lệnh về trễ sau khi đã tạo kỳ thì thuộc **kỳ sau**.
 - Kỳ có tổng bằng 0 hoặc âm thì chưa tạo được, chờ gộp với kỳ sau.
@@ -197,7 +229,7 @@ Hoa hồng mới **chưa rút được ngay**, vì sàn chưa chắc đã trả 
 
 > **Ví dụ:** ngày 10/10 lệnh P = 1,000 chia F0 = 300, F1 = 420, F2 = 280, cả ba ở **Chờ đối soát**.
 > Ngày 12/10 sàn thu hồi 200 của lệnh này → Chờ đối soát còn 240 / 336 / 224, sàn chỉ còn phải trả 800.
-> Ngày 15/10 sàn trả 500 → chưa giải ngân. Ngày 16/10 trả nốt 300 → cả ba khoản chuyển sang **Khả dụng**.
+> Ngày 15/10 sàn trả 500 → chưa giải ngân. Ngày 16/10 trả nốt 300 → Admin duyệt → cả ba khoản chuyển sang **Khả dụng**.
 
 ---
 
@@ -263,7 +295,7 @@ Hoa hồng mới **chưa rút được ngay**, vì sàn chưa chắc đã trả 
 - **(24/12)** Vận hành viên (`OPERATOR`) chỉ duyệt được lệnh tới **500 USDT** (`OPERATOR_APPROVAL_MAX`). Lệnh lớn hơn cần `SUPER_ADMIN`.
 - **(24/12)** User tự hủy được lệnh của mình khi còn chờ duyệt, tiền hoàn đủ về Khả dụng.
 - Lúc duyệt kiểm tra lại: hạn mức hiện tại, tính năng rút tiền đang bật, thành viên, user và sàn đều đang hoạt động, ví không bị khóa, Khả dụng không âm. Không đạt thì chưa duyệt được, nhưng vẫn từ chối được.
-- Chỉ `SUPER_ADMIN` được làm thay thành viên (tạo lệnh rút, đặt rút tự động, gắn mã giới thiệu, đặt R1/R2), có ghi nhật ký. Admin đã tạo lệnh rút thay thành viên, hoặc là người lưu cài đặt rút tự động đã sinh ra lệnh, thì **không được tự duyệt** lệnh đó.
+- Chỉ `SUPER_ADMIN` được làm thay thành viên (tạo lệnh rút, đặt rút tự động, đặt R1/R2), có ghi nhật ký. Admin đã tạo lệnh rút thay thành viên, hoặc là người lưu cài đặt rút tự động đã sinh ra lệnh, thì **không được tự duyệt** lệnh đó.
 - Khác với "chưa rõ kết quả" bên dưới: loại đó có thể tiền **đã** đi.
 
 **(24/12) Xếp hàng chi trả.** Khi vault không đủ tiền, đang tạm dừng, hoặc đã chạm hạn mức chi trong ngày, lệnh **không bị hoàn** mà nằm trong hàng đợi, chưa ký gì. Lệnh vào trước được trả trước. Chạm hạn mức ngày thì chạy tiếp sau 00:00 UTC. Quá **72 giờ** vẫn chưa trả được thì hoàn tiền. User thấy lý do và lần thử kế tiếp.
@@ -304,16 +336,17 @@ Có txHash **chưa** có nghĩa là thành công, và mất kết nối **chưa*
 
 ## 7. Các tình huống cần xử lý
 
-### Liên kết giới thiệu
+### Tuyến đại lý từ sàn (26/12)
 
-- ✅ **Bình thường:** nhập đúng mã của F1 → đã liên kết.
-- ❌ **Báo lỗi khi:**
-  - Mã sai hoặc không tồn tại.
-  - Nhập mã của chính mình hoặc của người tuyến dưới.
-  - **(mới)** F2 nhập mã của F0 hoặc của F2 khác (F2 chỉ được nhập mã F1).
+- ✅ **Bình thường:** sàn báo F2 thuộc F1 → liên kết từ mốc sàn báo, không cần ai thao tác.
+- ❌ **Từ chối dòng dữ liệu khi:** thiếu tuyến trên của F1, F0 có tuyến trên, khách là tuyến trên của chính mình, hoặc mốc hiệu lực ở tương lai.
 - ⚠️ **Trường hợp đặc biệt:**
-  - Đã liên kết rồi mà nhập mã khác → chặn, báo *"Không thể đổi tuyến"*.
-  - **(mới)** F2 chưa liên kết vẫn giao dịch → F0 giữ 100%.
+  - Sàn chưa báo tuyến trên, hoặc tuyến trên sai cấp → giữ vị trí cũ, tự thử lại, Admin thấy trong danh sách cần xử lý.
+  - **(30/12)** Sàn đổi vai trò một F0 vẫn còn F1 → giữ F0, chờ sàn chuyển các F1 đi.
+  - Báo cáo cũ đến sau báo cáo mới → bỏ qua.
+  - Dòng không có `tier` → không đổi gì.
+  - Thành viên chưa có đại lý → thấy thông báo tuyến do sàn ghi nhận và liên kết hỗ trợ, không có ô nhập mã.
+  - **(30/12)** F2 chưa thuộc ai vẫn giao dịch → lệnh chờ. F2 thẳng dưới F0 → F0 đó giữ 100%.
 
 ### Giao kèo %
 

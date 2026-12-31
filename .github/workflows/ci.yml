@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [ "master", "dev" ]
+    branches: [ "main", "dev" ]
     tags: [ "v*" ]
     paths-ignore:
       - '**.md'
@@ -14,7 +14,7 @@ on:
       - 'LICENSE'
       - '.editorconfig'
   pull_request:
-    branches: [ "master", "dev" ]
+    branches: [ "main", "dev" ]
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -32,7 +32,7 @@ concurrency:
 permissions: {}
 
 # Every job skips pull requests from dev: the push to dev already ran CI on the
-# same commit, and the push to master runs it again after the merge.
+# same commit, and the push to main runs it again after the merge.
 #
 # Each job has its own Go cache. With one shared key, the job that finished first
 # saved its build output and the others recompiled every dependency on each run.

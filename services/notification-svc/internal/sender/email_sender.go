@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 )
 
@@ -193,6 +194,9 @@ func (s *SMTPEmailSender) SendEmailFrom(ctx context.Context, from Address, to, s
 	cleanTo, cleanSubject := stripLines(to), stripLines(subject)
 	if cleanTo == "" {
 		return fmt.Errorf("recipient email address cannot be empty")
+	}
+	if contracts.Undeliverable(cleanTo) {
+		return fmt.Errorf("%w: %s can never receive email", ErrRecipientRefused, cleanTo)
 	}
 	from = Address{Name: stripLines(from.Name), Email: stripLines(from.Email)}
 	message, err := buildMessage(from, cleanTo, cleanSubject, htmlBody, textBody)

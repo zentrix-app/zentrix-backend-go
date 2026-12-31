@@ -271,15 +271,11 @@ func (s *authService) GetProfile(ctx context.Context, userID uint, tenantUserID 
 			// Never users.name: another broker may have supplied it.
 			res.Name = profile.DisplayName
 			res.TenantID = &profile.TenantID
+			res.TenantCode = profile.TenantCode
+			res.TenantName = profile.TenantName
 			res.TenantUserID = &profile.ID
-			if profile.ReferralCode != nil {
-				res.ReferralCode = *profile.ReferralCode
-			}
-			if profile.ParentReferralCode != nil {
-				res.ParentReferralCode = *profile.ParentReferralCode
-			}
 			res.LinkedAt = profile.LinkedAt
-			res.IsLinked = profile.Role == entity.RoleF0 || profile.ParentTenantUserID != nil || profile.LinkedAt != nil
+			res.IsLinked = profile.Role == entity.RoleF0 || profile.ParentTenantUserID != nil
 		}
 	}
 

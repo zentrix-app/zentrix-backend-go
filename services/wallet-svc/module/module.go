@@ -32,6 +32,9 @@ import (
 // autoWithdrawInterval is how often users due for an automatic withdrawal are looked up.
 const autoWithdrawInterval = time.Minute
 
+// waitingTradesInterval is how often trades that waited for a place in the tree are looked up without a change of the tree.
+const waitingTradesInterval = time.Minute
+
 // Module is the wallet bounded context: ledger, affiliate tree, agreements and withdrawals.
 type Module struct {
 	cfg        *config.Config
@@ -54,7 +57,9 @@ type Module struct {
 	partnerWorker      *database.OutboxWorker
 	brokerOutboxWorker *database.OutboxWorker
 	tradeWorker        *worker.TradeIngestionWorker
+	treeWorker         *worker.TreeSyncWorker
 	withdrawalWorker   *worker.WithdrawalStatusWorker
+	waitingWorker      *worker.WaitingTradesWorker
 	autoWithdrawWorker *worker.AutoWithdrawWorker
 }
 
@@ -70,9 +75,10 @@ type options struct {
 	metrics *telemetry.Metrics
 	logger  logger.Logger
 
-	payoutLimit  func() decimal.Decimal
-	refundCheck  service.RefundCheckFunc
-	paymentCheck service.PaymentCheckFunc
+	payoutLimit           func() decimal.Decimal
+	requiredConfirmations int64
+	refundCheck           service.RefundCheckFunc
+	paymentCheck          service.PaymentCheckFunc
 
 	addressScreen service.AddressScreenFunc
 }
@@ -88,6 +94,13 @@ func WithAddressScreen(screen func(ctx context.Context, address string) (sanctio
 func WithPayoutLimit(current func() decimal.Decimal) Option {
 	return func(o *options) {
 		o.payoutLimit = current
+	}
+}
+
+// WithRequiredConfirmations passes on the block depth payout-svc waits for, so clients can show it.
+func WithRequiredConfirmations(blocks int64) Option {
+	return func(o *options) {
+		o.requiredConfirmations = blocks
 	}
 }
 
@@ -215,6 +228,7 @@ func New(opts ...Option) (*Module, error) {
 		service.WithApprovalThreshold(cfg.Withdrawal.Threshold()),
 		service.WithOperatorApprovalMax(cfg.Withdrawal.OperatorMax()),
 		service.WithPayoutLimit(opt.payoutLimit),
+		service.WithRequiredConfirmations(opt.requiredConfirmations),
 		service.WithRefundCheck(opt.refundCheck),
 		service.WithPaymentCheck(opt.paymentCheck))
 	m.cfg = cfg
@@ -253,7 +267,8 @@ func wire(
 	outboxRepo := database.NewOutboxRepository(db)
 
 	notifier := service.NewNotifier(outboxRepo)
-	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, repository.NewTradingAccountRepository(db),
+	treeSyncSvc := service.NewTreeSyncService(txManager, tenantUserRepo, repository.NewBrokerTreeRepository(db), agreementRepo, notifier)
+	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, repository.NewTradingAccountRepository(db), treeSyncSvc,
 		service.WithAffiliateMetrics(metrics), service.WithAffiliateNotifier(notifier))
 	flags := func(ctx context.Context, key string, tenantID uuid.UUID) (bool, error) {
 		return featureflag.Enabled(ctx, db, key, tenantID)
@@ -266,7 +281,7 @@ func wire(
 	treeSvc := service.NewTreeService(txManager, tenantUserRepo, agreementRepo, notifier)
 	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo, notifier)
 	payoutWalletSvc := service.NewPayoutWalletService(txManager, userWalletRepo, walletOtpRepo, tenantUserRepo, userRepo, pub, outboxRepo, payoutWalletOpts...)
-	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, agreementRepo, walletRepo)
+	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, walletRepo)
 	autoWithdrawSvc := service.NewAutoWithdrawService(autoWithdrawRepo, userWalletRepo, func() decimal.Decimal { return walletSvc.WithdrawalLimits().MaxAmount }, flags)
 
 	m.handlers = &http.Handlers{
@@ -291,6 +306,8 @@ func wire(
 	// Dispatch rebate events persisted by standalone broker-svc onto this process's bus.
 	m.brokerOutboxWorker = database.NewOutboxWorker(contracts.ServiceBroker, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, ingestFailureSvc, appLogger)
+	m.waitingWorker = worker.NewWaitingTradesWorker(service.NewWaitingTradeService(treeSyncSvc, txRepo, affiliateSvc, ingestFailureSvc), waitingTradesInterval, appLogger)
+	m.treeWorker = worker.NewTreeSyncWorker(sub, treeSyncSvc, m.waitingWorker.Wake, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
 	m.autoWithdrawWorker = worker.NewAutoWithdrawWorker(
 		service.NewAutoWithdrawRunner(txManager, autoWithdrawRepo, userWalletRepo, walletRepo, withdrawalRepo, walletSvc, flags, appLogger),
@@ -328,17 +345,24 @@ func (m *Module) Start(ctx context.Context) error {
 	if err := m.tradeWorker.Start(ctx); err != nil {
 		return fmt.Errorf("start trade worker: %w", err)
 	}
+	if err := m.treeWorker.Start(ctx); err != nil {
+		return fmt.Errorf("start tree worker: %w", err)
+	}
 	if err := m.withdrawalWorker.Start(ctx); err != nil {
 		return fmt.Errorf("start withdrawal worker: %w", err)
 	}
-	// Start after tradeWorker subscribes so synchronous MemoryBus dispatch never misses the first batch.
+	// Start after tradeWorker and treeWorker subscribe so synchronous MemoryBus dispatch never misses the first batch.
 	m.brokerOutboxWorker.Start(ctx)
+	m.waitingWorker.Start(ctx)
 	m.autoWithdrawWorker.Start(ctx)
 	return nil
 }
 
 // Stop drains the outbox before closing the bus it publishes to.
 func (m *Module) Stop(context.Context) error {
+	if m.waitingWorker != nil {
+		m.waitingWorker.Stop()
+	}
 	if m.autoWithdrawWorker != nil {
 		m.autoWithdrawWorker.Stop()
 	}
@@ -362,6 +386,9 @@ func (m *Module) Stop(context.Context) error {
 	}
 	if m.tradeWorker != nil {
 		m.tradeWorker.Stop()
+	}
+	if m.treeWorker != nil {
+		m.treeWorker.Stop()
 	}
 	var errs []error
 	if m.busOwned {

@@ -634,8 +634,4 @@ func TestAdversarial_SQLConstantsAndPartialIndexMatch(t *testing.T) {
 	if !strings.Contains(queryCommissionFindOriginalTransactions, "'POSTED'") {
 		t.Errorf("queryCommissionFindOriginalTransactions must contain 'POSTED', got:\n%s", queryCommissionFindOriginalTransactions)
 	}
-
-	if !strings.Contains(queryTenantUserFindF0ByTenant, "'F0'") {
-		t.Errorf("queryTenantUserFindF0ByTenant must contain 'F0', got:\n%s", queryTenantUserFindF0ByTenant)
-	}
 }

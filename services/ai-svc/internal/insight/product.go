@@ -194,25 +194,25 @@ func (r *Report) trend(metrics []ProductMetric, flows []repository.ProductFlow, 
 	if direction == directionDown {
 		i.Severity = severityWarning
 		i.Title = r.tr("Hoa hồng từ %s giảm %s", "%s commission fell %s", top.Symbol, pct(size))
-		i.Summary = r.tr("Bạn nhận %s từ %s trong %d ngày qua, giảm %s so với kỳ trước.",
-			"You earned %s from %s in the last %d days, down %s on the previous period.", usd(top.NetUSD), top.Symbol, r.Days, usd(move)) + cause
+		i.Summary = r.tr("Bạn được ghi nhận %s trong %d ngày qua, trước đó là %s.",
+			"You earned %s in the last %d days, compared with %s before.", usd(top.NetUSD), r.Days, usd(*top.PreviousNetUSD)) + cause
 		if driver != nil {
 			i.Summary += r.tr(" Phần giảm lớn nhất đến từ %s: %s.", " The largest fall came from %s: %s.", target, usd(share))
 		}
 		switch {
 		case i.Cause == causePerLot:
-			i.Recommendation = r.tr("Kiểm tra lệnh bị thu hồi và tỷ lệ chia của %s.", "Check clawbacks and split rates for %s.", target)
+			i.Recommendation = r.tr("Kiểm tra lệnh bị sàn thu hồi và mức chia của %s.", "Check the split rate and the trades the broker took back for %s.", target)
 		case driver != nil:
 			i.Recommendation = r.tr("Liên hệ %s để hỏi lý do giảm giao dịch %s.", "Ask %s why %s trading fell.", target, top.Symbol)
 		default:
-			i.Recommendation = r.tr("Tìm hiểu vì sao khối lượng %s giảm.", "Find out why %s volume fell.", target)
+			i.Recommendation = r.tr("Tìm hiểu vì sao khối lượng %s giảm.", "Find out why %s trading fell.", target)
 		}
 		return i
 	}
 	i.Severity = severityPositive
 	i.Title = r.tr("Hoa hồng từ %s tăng %s", "%s commission rose %s", top.Symbol, pct(size))
-	i.Summary = r.tr("Bạn nhận %s từ %s trong %d ngày qua, tăng %s so với kỳ trước.",
-		"You earned %s from %s in the last %d days, up %s on the previous period.", usd(top.NetUSD), top.Symbol, r.Days, usd(move)) + cause
+	i.Summary = r.tr("Bạn được ghi nhận %s trong %d ngày qua, trước đó là %s.",
+		"You earned %s in the last %d days, compared with %s before.", usd(top.NetUSD), r.Days, usd(*top.PreviousNetUSD)) + cause
 	i.Recommendation = r.tr("Xem điều gì giúp %s tăng để áp dụng cho nơi khác.", "See what lifted %s and repeat it elsewhere.", top.Symbol)
 	if driver != nil {
 		i.Summary += r.tr(" Phần tăng lớn nhất đến từ %s: %s.", " The largest rise came from %s: %s.", target, usd(share))
@@ -241,12 +241,12 @@ func (r *Report) explain(i *ProductInsight, m *ProductMetric, sign decimal.Decim
 			usd(*m.NetPerLotUSD), usd(before))
 	}
 	if down {
-		return r.tr(" Nguyên nhân chính: khối lượng giảm từ %s xuống %s lot.", " Main cause: volume fell from %s to %s lots.", Amount(m.PreviousLots), Amount(m.Lots))
+		return r.tr(" Nguyên nhân chính: khối lượng giảm từ %s xuống %s lot.", " Main cause: trading fell from %s to %s lots.", Amount(m.PreviousLots), Amount(m.Lots))
 	}
-	return r.tr(" Nguyên nhân chính: khối lượng tăng từ %s lên %s lot.", " Main cause: volume rose from %s to %s lots.", Amount(m.PreviousLots), Amount(m.Lots))
+	return r.tr(" Nguyên nhân chính: khối lượng tăng từ %s lên %s lot.", " Main cause: trading rose from %s to %s lots.", Amount(m.PreviousLots), Amount(m.Lots))
 }
 
-// quality reports the product that loses the largest part to clawbacks, or else the one that keeps the most per lot.
+// quality reports the product of which the broker takes back the largest part, or else the one that keeps the most per lot.
 func (r *Report) quality(metrics []ProductMetric) *ProductInsight {
 	var worst, best *ProductMetric
 	worstRate, rated := decimal.Zero, 0
@@ -270,10 +270,10 @@ func (r *Report) quality(metrics []ProductMetric) *ProductInsight {
 		}
 		return &ProductInsight{
 			ID: "product-quality", Kind: kindQuality, Severity: severity, Symbol: worst.Symbol, ImpactUSD: worst.ClawbackUSD, Percent: &worstRate,
-			Title: r.tr("%s bị thu hồi %s hoa hồng", "%s loses %s of its commission to clawbacks", worst.Symbol, pct(worstRate)),
-			Summary: r.tr("Trong %d ngày qua, mỗi lot %s mang về %s nhưng chỉ còn %s sau thu hồi.",
-				"Over the last %d days, each lot of %s earned %s but kept %s after clawbacks.", r.Days, worst.Symbol, usd(*worst.GrossPerLotUSD), usd(*worst.NetPerLotUSD)),
-			Recommendation: r.tr("Rà soát các lệnh %s bị thu hồi.", "Review the clawed-back %s trades.", worst.Symbol),
+			Title: r.tr("Sàn thu hồi %s của bạn ở %s", "The broker took back %s of yours on %s", usd(worst.ClawbackUSD), worst.Symbol),
+			Summary: r.tr("Trong %d ngày qua, mỗi lot %s mang về %s nhưng chỉ còn %s sau khi sàn thu hồi.",
+				"Over the last %d days, each lot of %s earned %s but kept %s after the broker took its part back.", r.Days, worst.Symbol, usd(*worst.GrossPerLotUSD), usd(*worst.NetPerLotUSD)),
+			Recommendation: r.tr("Mở các lệnh %s bị thu hồi để xem lý do.", "Open the %s trades that were taken back to see why.", worst.Symbol),
 			Href:           href(routeTrades, "type", "CLAWBACK", "q", worst.Symbol),
 		}
 	}
@@ -284,9 +284,9 @@ func (r *Report) quality(metrics []ProductMetric) *ProductInsight {
 	return &ProductInsight{
 		ID: "product-quality", Kind: kindQuality, Severity: severityInfo, Symbol: best.Symbol, ImpactUSD: best.NetUSD,
 		Title: r.tr("%s giữ lại nhiều nhất trên mỗi lot", "%s keeps the most per lot", best.Symbol),
-		Summary: r.tr("Trong %d ngày qua, mỗi lot %s còn lại %s sau thu hồi, cao nhất trong các sản phẩm đủ dữ liệu.",
-			"Over the last %d days, each lot of %s kept %s after clawbacks, the most among products with enough data.", r.Days, best.Symbol, usd(*best.NetPerLotUSD)),
-		Recommendation: r.tr("Ưu tiên giữ khối lượng giao dịch %s.", "Protect your %s volume first.", best.Symbol),
+		Summary: r.tr("Trong %d ngày qua, mỗi lot %s mang về cho bạn %s, cao nhất trong các sản phẩm đủ dữ liệu.",
+			"Over the last %d days, each lot of %s kept %s for you, the most among products with enough data.", r.Days, best.Symbol, usd(*best.NetPerLotUSD)),
+		Recommendation: r.tr("Ưu tiên giữ khối lượng giao dịch %s.", "Keep your %s trading going first.", best.Symbol),
 		Href:           best.Href,
 	}
 }
@@ -323,9 +323,9 @@ func (r *Report) dependency(flows []repository.ProductFlow, names map[uuid.UUID]
 	return &ProductInsight{
 		ID: "product-dependency", Kind: kindDependency, Severity: severity, Symbol: top.Symbol, ImpactUSD: amount, Percent: &share,
 		BranchID: top.BranchID.String(), BranchName: name, BranchUSD: &amount,
-		Title: r.tr("%s dồn %s vào %s", "%s puts %s into %s", capital(r.downline(name)), pct(share), top.Symbol),
-		Summary: r.tr("%s chiếm %s hoa hồng bạn nhận từ %s trong %d ngày qua, tương đương %s trước thu hồi.",
-			"%s makes up %s of what you earned from %s in the last %d days, or %s before clawbacks.", top.Symbol, pct(share), r.downline(name), r.Days, usd(amount)),
+		Title: r.tr("%s chủ yếu giao dịch %s", "%s mostly trades %s", capital(r.downline(name)), top.Symbol),
+		Summary: r.tr("%s chiếm %s số tiền bạn được ghi nhận từ đây trong %d ngày qua: %s, chưa trừ phần sàn thu hồi.",
+			"%s makes up %s of what you earned from there in the last %d days: %s, before anything the broker took back.", top.Symbol, pct(share), r.Days, usd(amount)),
 		Recommendation: r.tr("Gợi ý %s giao dịch thêm sản phẩm khác.", "Encourage %s to trade other products too.", r.downline(name)),
 		Href:           href(routeTrades, memberKey(r.Role), top.BranchID.String(), "q", top.Symbol),
 	}
@@ -337,7 +337,7 @@ func (r *Report) replyProducts() ChatReply {
 		return ChatReply{Content: r.tr("Chưa có hoa hồng từ sản phẩm nào trong %d ngày qua.", "No product earned commission in the last %d days.", r.Days)}
 	}
 	out := ChatReply{Table: &Table{Title: r.tr("Hoa hồng theo sản phẩm", "Commission by product"),
-		Columns: []string{r.tr("Sản phẩm", "Product"), r.tr("Số lệnh", "Trades"), r.tr("Còn lại", "Kept"), r.tr("So với kỳ trước", "Change")}}}
+		Columns: []string{r.tr("Sản phẩm", "Product"), r.tr("Số lệnh", "Trades"), r.tr("Bạn được ghi nhận", "You earned"), r.tr("So với kỳ trước", "Change")}}}
 	for _, m := range head(a.Products, tableRows) {
 		row := TableRow{Cells: []string{m.Symbol, decimal.NewFromInt(int64(m.Trades)).String(), usd(m.NetUSD), "—"}, Tone: toneNeu}
 		if m.ChangePercent != nil {

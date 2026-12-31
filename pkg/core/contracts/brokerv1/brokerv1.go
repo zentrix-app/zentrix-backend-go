@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
@@ -20,7 +21,7 @@ import (
 //     the day's trades (filling any webhook gap) and is the only channel for
 //     clawbacks, which the broker settles per order on each statement.
 //
-// The F0/F1/F2 tree is never set by the broker; partner status is a hint only.
+// Clients carry the F0/F1/F2 tree (tier, parent_client_id): the broker is its only source. Partner status is a hint only.
 
 const SchemaVersion = "1.0"
 
@@ -40,6 +41,13 @@ const (
 
 	AccountStatusActive   = "ACTIVE"
 	AccountStatusArchived = "ARCHIVED"
+)
+
+// Tiers of a client in the broker's tree.
+const (
+	TierF0 = "F0"
+	TierF1 = "F1"
+	TierF2 = "F2"
 )
 
 // Limits keep one request from monopolising the service.
@@ -62,11 +70,18 @@ var clawbackReasons = map[string]bool{
 	ReasonOther:      true,
 }
 
-// ClientUpsert reports who a client is on the broker side.
+// ClientUpsert reports who a client is on the broker side and, with a tier, where he stands in the tree.
 type ClientUpsert struct {
 	ClientID    string `json:"client_id"`
 	IsPartner   bool   `json:"is_partner"`
 	PartnerCode string `json:"partner_code,omitempty"`
+	// Name is shown until the member signs in.
+	Name string `json:"name,omitempty"`
+	// Tier empty says nothing about the tree: the stored position stays.
+	Tier string `json:"tier,omitempty"`
+	// ParentClientID is the F0 of an F1, or the F1 or F0 of an F2; an F2 without one is nobody's client yet.
+	ParentClientID string     `json:"parent_client_id,omitempty"`
+	TierSince      *time.Time `json:"tier_since,omitempty"`
 }
 
 // AccountUpsert reports that a trading account belongs to a client.
@@ -152,9 +167,57 @@ func (w *WebhookEnvelope) Validate() error {
 	return nil
 }
 
+const (
+	maxClientIDLen   = 100
+	maxClientNameLen = 200
+	// maxClockSkew is how far ahead a broker's clock may run.
+	maxClockSkew = 5 * time.Minute
+)
+
+// minTierSince refuses the zero dates some systems send for "unknown".
+var minTierSince = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+
 func (c ClientUpsert) Validate() error {
 	if strings.TrimSpace(c.ClientID) == "" {
 		return errors.New("client_id is required")
+	}
+	if utf8.RuneCountInString(c.Name) > maxClientNameLen {
+		return fmt.Errorf("name is longer than %d characters", maxClientNameLen)
+	}
+	return c.validateTier(time.Now())
+}
+
+func (c ClientUpsert) validateTier(now time.Time) error {
+	hasParent := c.ParentClientID != ""
+	switch c.Tier {
+	case "":
+		if hasParent || c.TierSince != nil {
+			return errors.New("parent_client_id and tier_since need a tier")
+		}
+		return nil
+	case TierF0:
+		if hasParent {
+			return errors.New("an F0 has no parent_client_id")
+		}
+	case TierF1:
+		if !hasParent {
+			return errors.New("an F1 needs the client id of the F0 as parent_client_id")
+		}
+	case TierF2:
+	default:
+		return errors.New("tier must be F0, F1 or F2")
+	}
+	if hasParent && strings.TrimSpace(c.ParentClientID) == "" {
+		return errors.New("parent_client_id is blank")
+	}
+	if utf8.RuneCountInString(c.ParentClientID) > maxClientIDLen {
+		return fmt.Errorf("parent_client_id is longer than %d characters", maxClientIDLen)
+	}
+	if c.ParentClientID == c.ClientID {
+		return errors.New("a client cannot be his own parent")
+	}
+	if c.TierSince != nil && (c.TierSince.After(now.Add(maxClockSkew)) || c.TierSince.Before(minTierSince)) {
+		return errors.New("tier_since is out of range")
 	}
 	return nil
 }

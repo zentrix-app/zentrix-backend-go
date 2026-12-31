@@ -99,6 +99,31 @@ func TestMockEmailSender_Concurrency(t *testing.T) {
 	}
 }
 
+func TestSMTPEmailSender_NeverContactsAServerForInvalidDomain(t *testing.T) {
+	server, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	host, port, _ := net.SplitHostPort(server.Addr().String())
+	dialed := make(chan struct{}, 1)
+	go func() {
+		if conn, err := server.Accept(); err == nil {
+			_ = conn.Close()
+			dialed <- struct{}{}
+		}
+	}()
+	s := sender.NewSMTPEmailSender(host, port, "", "", "no-reply@zentrix.com", "Zentrix", nil)
+	if err := s.SendEmail(context.Background(), "client.x@Unclaimed.INVALID\r\n", "s", "h", "t"); !errors.Is(err, sender.ErrRecipientRefused) {
+		t.Fatalf("err = %v", err)
+	}
+	select {
+	case <-dialed:
+		t.Fatal("the mail server was contacted")
+	default:
+	}
+}
+
 func TestSMTPEmailSender_EmptyRecipient(t *testing.T) {
 	smtpSender := sender.NewSMTPEmailSender("localhost", "25", "user", "pass", "no-reply@zentrix.com", "Zentrix", nil)
 

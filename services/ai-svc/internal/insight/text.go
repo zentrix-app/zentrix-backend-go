@@ -49,7 +49,7 @@ func (r *Report) unit() string {
 
 func (r *Report) units() string {
 	if r.Role == repository.RoleF0 {
-		return r.tr("nhánh", "downline branches")
+		return r.tr("nhánh", "branches")
 	}
 	return r.tr("trader", "traders")
 }
@@ -70,25 +70,53 @@ func (r *Report) sharedBy() string {
 	return ""
 }
 
+// ownPart follows a downline's amount with what the viewer earned from the same trades.
+func (r *Report) ownPart(b BranchNode) string {
+	return r.tr(" Phần của bạn từ %s này là %s.", " Your own part from this %s is %s.", r.unit(), usd(b.ViewerCommissionUSD))
+}
+
 func capital(s string) string {
 	first, size := utf8.DecodeRuneInString(s)
 	return string(unicode.ToUpper(first)) + s[size:]
 }
 
+// trades counts trades; Vietnamese has no plural.
+func (r *Report) trades(n int) string {
+	if n == 1 {
+		return r.tr("1 lệnh", "1 trade")
+	}
+	return r.tr("%d lệnh", "%d trades", n)
+}
+
+// headline says what happened in at most two sentences. The viewer's commission, its trend and the estimate stand next to it on
+// the screen and every other amount in the wallet or in an action, so it holds counts only.
 func (r *Report) headline() string {
 	s := r.Briefing.Summary
-	held := ""
-	if s.HeldBalance.IsPositive() {
-		held = r.tr("; %s đang chờ đối soát", "; %s is held until the broker pays", usd(s.HeldBalance))
+	var out string
+	switch {
+	case r.closedTrades == 0:
+		out = r.tr("Chưa có lệnh nào đóng trong %d ngày qua.", "No trades were closed in the last %d days.", r.Days)
+	case r.Role == repository.RoleF2 || len(r.AllBranches) == 0:
+		out = r.tr("Có %s đã đóng trong %d ngày qua.", "%s closed in the last %d days.", r.trades(r.closedTrades), r.Days)
+	default:
+		out = r.tr("%d trong %d %s có giao dịch trong %d ngày qua.", "%d of your %d %s traded in the last %d days.",
+			s.ActiveBranchesCount, len(r.AllBranches), r.units(), r.Days)
 	}
-	if r.Role == repository.RoleF2 {
-		return r.tr("Tài khoản ghi nhận %s hoàn phí trong %d ngày qua; tốc độ hiện tại dự phóng đạt %s/30 ngày%s.",
-			"Your account recorded %s in rebates over the last %d days, projecting %s over 30 days at current velocity%s.",
-			usd(s.TotalCommission), r.Days, usd(s.Projected30dUSD), held)
+	switch {
+	case s.AvailableBalance.IsNegative():
+		out += r.tr(" Số dư ví đang âm.", " Your wallet balance is below zero.")
+	case r.Briefing.Clawback.AffectedTradesCount > 0:
+		out += r.tr(" Sàn đã thu hồi tiền của một số lệnh.", " The broker took back money on some trades.")
+	case s.HeldBalance.IsPositive():
+		out += r.tr(" Có tiền đang chờ sàn thanh toán, chưa rút được.", " Some money is waiting for the broker's payment and cannot be withdrawn yet.")
 	}
-	return r.tr("%d/%d %s đang phát sinh giao dịch; bạn được ghi nhận %s hoa hồng trong %d ngày qua, dự phóng đạt %s/30 ngày%s.",
-		"%d/%d %s are active; you earned %s in commissions over the last %d days, projecting %s over 30 days%s.",
-		s.ActiveBranchesCount, len(r.AllBranches), r.units(), usd(s.TotalCommission), r.Days, usd(s.Projected30dUSD), held)
+	return out
+}
+
+// projection names what the estimate contains, because new commission is held until the broker pays.
+func (r *Report) projection() string {
+	return r.tr("Ước tính %s trong 30 ngày, gồm cả tiền còn chờ đối soát.", "That is an estimated %s over 30 days, including money that is still held.",
+		usd(r.Briefing.Summary.Projected30dUSD))
 }
 
 // playbook fills the action items and returns the unclamped health score.
@@ -101,9 +129,9 @@ func (r *Report) playbook() int {
 		debt := s.AvailableBalance.Abs()
 		items = append(items, PlaybookItem{
 			ID: "negative-balance", Severity: severityCritical, Category: "negativeBalance",
-			Title: r.tr("Số dư khả dụng đang âm", "Negative available balance"),
-			Summary: r.tr("Tài khoản đang âm %s do thu hồi hoàn phí. Cần kiểm tra các lệnh clawback trước khi rút mới.",
-				"Available balance is short by %s due to clawbacks. Audit affected trades before requesting payouts.", usd(debt)),
+			Title: r.tr("Số dư ví đang âm %s", "Your wallet is short by %s", usd(debt)),
+			Summary: r.tr("Sàn đã thu hồi nhiều hơn số tiền còn trong ví. Bạn rút được trở lại khi tiền mới bù đủ phần này.",
+				"The broker took back more than was left in the wallet. You can withdraw again once new money covers it."),
 			ImpactUSD: &debt, MetricValue: usd(s.AvailableBalance), Href: href(routeTrades, "type", "CLAWBACK"),
 		})
 	}
@@ -117,11 +145,14 @@ func (r *Report) playbook() int {
 			score -= penaltyClawback
 		}
 		loss, top := c.TotalLossUSD, c.BySymbol[0]
+		where := r.tr("Nhiều nhất ở cặp %s.", "Most of it was on %s.", top.Symbol)
+		if len(c.BySymbol) == 1 {
+			where = r.tr("Tất cả ở cặp %s.", "All of it was on %s.", top.Symbol)
+		}
 		items = append(items, PlaybookItem{
 			ID: "clawback-erosion", Severity: severity, Category: "clawbackErosion",
-			Title: r.tr("Rò rỉ %s do Clawback (%s)", "%s lost to Clawbacks (%s)", usd(loss), pct(c.RatePercent)),
-			Summary: r.tr("Có %d lệnh bị thu hồi hoa hồng, tập trung mạnh nhất ở cặp %s. Cần rà soát các lệnh này.",
-				"%d trade(s) suffered commission clawbacks, concentrated in %s. Review these trades.", c.AffectedTradesCount, top.Symbol),
+			Title:     r.tr("Sàn thu hồi %s của bạn từ %s", "The broker took back %s of yours on %s", usd(loss), r.trades(c.AffectedTradesCount)),
+			Summary:   where + r.tr(" Mở từng lệnh để xem lý do.", " Open a trade to see the reason."),
 			ImpactUSD: &loss, MetricValue: usd(loss.Neg()), Href: top.Href,
 		})
 	}
@@ -134,9 +165,9 @@ func (r *Report) playbook() int {
 		atRisk := c.AtRiskUSD
 		items = append(items, PlaybookItem{
 			ID: "churn-cooling", Severity: severityWarning, Category: "churnRisk",
-			Title: r.tr("%s sụt giảm %s (nguy cơ mất %s)", "%s dropped %s (%s at risk)", capital(r.downline(c.Name)), pct(*c.DropPercent), usd(atRisk)),
-			Summary: r.tr("Hoa hồng bạn nhận từ %s này trong 7 ngày gần nhất giảm mạnh so với 7 ngày trước đó. Nên liên hệ kiểm tra ngay.",
-				"Your commission from this %s fell sharply in the last 7 days compared to the prior 7 days. Follow up soon.", r.unit()),
+			Title: r.tr("Bạn nhận ít hơn %s từ %s", "You earned %s less from %s", usd(atRisk), r.downline(c.Name)),
+			Summary: r.tr("Tiền bạn nhận trong 7 ngày qua giảm %s so với 7 ngày trước đó. Nên hỏi xem có chuyện gì.",
+				"What you earned in the last 7 days fell %s from the 7 days before. Ask what changed.", pct(*c.DropPercent)),
 			ImpactUSD: &atRisk, MetricValue: "-" + pct(*c.DropPercent), Href: c.Href, BranchID: c.ID, BranchName: c.Name,
 		})
 		break
@@ -145,26 +176,15 @@ func (r *Report) playbook() int {
 	if s.UnlinkedCount > 0 {
 		items = append(items, PlaybookItem{
 			ID: "unlinked-pool", Severity: severityInfo, Category: "idleNetwork",
-			Title: r.tr("%d trader F2 chưa được gắn vào nhánh", "%d unlinked F2 trader(s) outside tree", s.UnlinkedCount),
-			Summary: r.tr("Các trader này chưa có đại lý tuyến trên trong cây, có nguy cơ bỏ lỡ phân bổ hoa hồng.",
-				"These traders have no assigned upline agent yet and represent unplaced rebate flow."),
+			Title: r.tr("%d trader chưa có đại lý", "Traders without an agent: %d", s.UnlinkedCount),
+			Summary: r.tr("Bạn giữ %s số tiền sàn trả cho lệnh của họ, cho tới khi sàn gắn họ vào một đại lý.",
+				"You keep %s of what the broker pays for their trades, until the broker places them under an agent.", pct(hundred)),
 			MetricValue: fmt.Sprint(s.UnlinkedCount), Href: routeNetwork,
 		})
 	}
 
-	if r.Role == repository.RoleF2 {
-		items = append(items, PlaybookItem{
-			ID: "personal-performance", Severity: severityPositive, Category: "personalPerformance",
-			Title: r.tr("Tổng hợp hoàn phí cá nhân", "Personal rebate cashflow summary"),
-			Summary: r.tr("Bạn được ghi nhận %s hoàn phí trong %d ngày qua; số dư khả dụng là %s.",
-				"You earned %s in rebates over the last %d days; available balance is %s.",
-				usd(s.TotalCommission), r.Days, usd(s.AvailableBalance)) + r.heldNote(),
-			MetricValue: usd(s.TotalCommission), Href: routeTrades,
-		})
-	} else if len(r.AllBranches) > 0 {
-		branchItems, penalty := r.branchItems()
-		items, score = append(items, branchItems...), score-penalty
-	}
+	branchItems, penalty := r.branchItems()
+	items, score = append(items, branchItems...), score-penalty
 
 	if s.PendingPayout.IsPositive() {
 		severity, ratio := severityInfo, hundred
@@ -176,9 +196,8 @@ func (r *Report) playbook() int {
 		}
 		items = append(items, PlaybookItem{
 			ID: "pending-liquidity", Severity: severity, Category: "withdrawalLiquidity",
-			Title: r.tr("Tiền đang nằm trong lệnh rút", "Funds locked in withdrawals"),
-			Summary: r.tr("Có %s đang trong lệnh rút chưa xong so với %s khả dụng.",
-				"%s is locked in unfinished withdrawals compared to %s available.", usd(s.PendingPayout), usd(s.AvailableBalance)),
+			Title:       r.tr("%s đang được rút", "%s is being withdrawn", usd(s.PendingPayout)),
+			Summary:     r.tr("Lệnh rút chưa xong. Mở ví để xem trạng thái.", "The withdrawal is not finished yet. Open your wallet to see its status."),
 			MetricValue: usd(s.PendingPayout), Href: routeWallet,
 		})
 	}
@@ -201,30 +220,27 @@ func (r *Report) branchItems() (items []PlaybookItem, penalty int) {
 		n := r.AllBranches[overpaid]
 		items = append(items, PlaybookItem{
 			ID: "deal-efficiency", Severity: severityWarning, Category: "commissionSplit",
-			Title: r.tr("%s nhận R1 %s nhưng mới chạy %s lot", "%s has %s R1 with only %s lots", capital(r.downline(n.Name)), pct(*n.R1Rate), Amount(n.VolumeLots)),
-			Summary: r.tr("Mức chia đang cao hơn sản lượng thực tế. Dùng bộ giả lập bên dưới để tính biên lợi nhuận giữ lại nếu điều chỉnh R1.",
-				"Deal split is high relative to volume delivered. Use the simulator below to model retained margin."),
-			MetricValue: pct(*n.R1Rate) + " R1", Href: href(routeNetwork, "node", n.ID), BranchID: n.ID, BranchName: n.Name,
+			Title: r.tr("%s được chia %s số sàn trả nhưng mới có %s lot", "%s gets %s of what the broker pays, with only %s lots",
+				capital(r.downline(n.Name)), pct(*n.R1Rate), Amount(n.VolumeLots)),
+			Summary: r.tr("Mức chia này cao so với lượng giao dịch. Hãy thử mức khác trong mục Thử mức chia khác bên dưới trước khi đổi.",
+				"This split rate is high for so little trading. Try another rate in the rate simulator below before you change it."),
+			MetricValue: pct(*n.R1Rate), Href: href(routeNetwork, "node", n.ID), BranchID: n.ID, BranchName: n.Name,
 		})
 	}
-	top := r.AllBranches[0]
-	switch {
-	case !idle(top) && top.SharePercent.GreaterThanOrEqual(concentrationWarn) && len(r.AllBranches) > 1:
+	var main BranchNode
+	for _, n := range r.AllBranches {
+		if n.ViewerSharePercent.GreaterThan(main.ViewerSharePercent) {
+			main = n
+		}
+	}
+	if main.ViewerSharePercent.GreaterThanOrEqual(concentrationWarn) && len(r.AllBranches) > 1 {
 		penalty += penaltyConcentration
 		items = append(items, PlaybookItem{
 			ID: "branch-concentration", Severity: severityWarning, Category: "concentration",
-			Title: r.tr("Phụ thuộc %s vào %s", "%s revenue concentration in %s", pct(top.SharePercent), r.downline(top.Name)),
-			Summary: r.tr("Phần lớn dòng tiền tuyến dưới đến từ một %s duy nhất, rủi ro lớn nếu volume giảm.",
-				"Most downline flow depends on one %s; diversify volume across the others.", r.unit()),
-			MetricValue: pct(top.SharePercent), Href: href(routeNetwork, "node", top.ID), BranchID: top.ID, BranchName: top.Name,
-		})
-	case !idle(top):
-		items = append(items, PlaybookItem{
-			ID: "top-contributor", Severity: severityPositive, Category: "commissionSplit",
-			Title: r.tr("Đóng góp cao nhất: %s", "Top cashflow contributor: %s", r.downline(top.Name)),
-			Summary: r.tr("%s được ghi nhận %s hoa hồng%s, từ %s lot giao dịch.", "%s earned %s commission%s, across %s traded lots.",
-				capital(r.downline(top.Name)), usd(top.CommissionUSD), r.sharedBy(), Amount(top.VolumeLots)),
-			MetricValue: usd(top.CommissionUSD), Href: href(routeNetwork, "node", top.ID), BranchID: top.ID, BranchName: top.Name,
+			Title: r.tr("%s số tiền của bạn đến từ %s", "%s of your money comes from %s", pct(main.ViewerSharePercent), r.downline(main.Name)),
+			Summary: r.tr("Bạn được ghi nhận %s từ đây trong %d ngày qua. Nếu nơi này giao dịch ít đi, thu nhập của bạn giảm theo.",
+				"You earned %s from there in the last %d days. If trading there slows down, your income falls with it.", usd(main.ViewerCommissionUSD), r.Days),
+			MetricValue: pct(main.ViewerSharePercent), Href: href(routeNetwork, "node", main.ID), BranchID: main.ID, BranchName: main.Name,
 		})
 	}
 	if idleBranches {
@@ -236,18 +252,18 @@ func (r *Report) branchItems() (items []PlaybookItem, penalty int) {
 type prompt struct{ id, viLabel, viText, enLabel, enText string }
 
 var (
-	promptClawback = prompt{"clawback-audit", "Kiểm toán Clawback", "Phân tích chi tiết các lệnh bị clawback và cặp tiền gây thất thoát nhiều nhất",
-		"Clawback audit", "Analyze clawback trades and highest-leakage symbols in detail"}
+	promptClawback = prompt{"clawback-audit", "Sàn thu hồi", "Sàn đã thu hồi tiền của lệnh nào, nhiều nhất ở cặp nào?",
+		"Money taken back", "On which trades and pairs did the broker take money back?"}
 	promptProduct = prompt{"product-analysis", "Phân tích sản phẩm", "Sản phẩm nào đang tăng, giảm và nên làm gì tiếp theo?",
 		"Product analysis", "Which products are growing or falling, and what should I do next?"}
-	promptTop = prompt{"top-branches", "Xếp hạng đóng góp", "Nhánh tuyến dưới nào đang đóng góp dòng tiền lớn nhất?",
-		"Top contributors", "Which downline branches contribute the largest cashflow?"}
-	promptRisk = prompt{"risk-anomalies", "Rủi ro & Rời bỏ", "Có nhánh nào sụt giảm volume, ngủ đông hoặc rủi ro số dư không?",
-		"Churn & risks", "Are there any cooling branches, idle accounts, or balance risks?"}
-	promptLiquidity = prompt{"liquidity-check", "Thanh khoản & chờ rút", "Kiểm tra số dư khả dụng và các lệnh rút tiền đang chờ xử lý",
-		"Payout liquidity", "Check available balance and pending payout withdrawals"}
-	promptPersonal = prompt{"personal-summary", "Tóm tắt dòng tiền", "Tóm tắt tình hình hoàn phí, clawback và tốc độ dự phóng 30 ngày của tôi",
-		"Cashflow summary", "Summarize my rebates, clawbacks, and 30-day projected run-rate"}
+	promptTop = prompt{"top-branches", "Ai dẫn đầu", "Ai có hoa hồng cao nhất?",
+		"Who leads", "Who has the highest commission?"}
+	promptRisk = prompt{"risk-anomalies", "Cần để ý", "Ai đang giảm giao dịch, và có rủi ro nào không?",
+		"Needs attention", "Who is trading less, and is there any risk?"}
+	promptLiquidity = prompt{"liquidity-check", "Tiền rút được", "Tôi rút được bao nhiêu, và lệnh rút nào đang chờ?",
+		"Money I can withdraw", "How much can I withdraw, and which withdrawals are pending?"}
+	promptPersonal = prompt{"personal-summary", "Tóm tắt", "Tóm tắt số tiền tôi nhận trong kỳ này",
+		"Summary", "Summarize what I earned in this period"}
 )
 
 func suggestedPrompts(role string, english bool) []SuggestedPrompt {

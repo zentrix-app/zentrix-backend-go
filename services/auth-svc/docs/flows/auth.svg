@@ -18,7 +18,7 @@
 <text class="m" x="375" y="242">Chuyển về redirect_uri kèm code, state</text><path class="reply" marker-end="url(#reply)" d="M671 250H81"/>
 <text class="m" x="207" y="282">POST /auth/sso/callback</text><path class="call" marker-end="url(#call)" d="M79 290H333"/>
 <text class="m" x="503" y="322">Đổi code (PKCE) lấy id_token</text><path class="call" marker-end="url(#call)" d="M335 330H669"/>
-<path class="call" marker-end="url(#call)" d="M335 356h26v18h-24"/><text x="371" y="369">Xác minh id_token; lần đầu tạo member F2</text>
+<path class="call" marker-end="url(#call)" d="M335 356h26v18h-24"/><text x="371" y="369">Xác minh id_token; nhận chỗ sàn báo hoặc tạo F2</text>
 <text class="m" x="207" y="402">200 access_token và refresh_token</text><path class="reply" marker-end="url(#reply)" d="M335 410H81"/>
 <text class="m" x="207" y="442">POST /auth/token/refresh</text><path class="call" marker-end="url(#call)" d="M79 450H333"/>
 <path class="call" marker-end="url(#call)" d="M335 476h26v18h-24"/><text x="371" y="489">Đọc lại trạng thái, thu hồi token cũ</text>

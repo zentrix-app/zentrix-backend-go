@@ -21,6 +21,8 @@ type SettlementPaymentRequest struct {
 	Reference string `json:"reference" example:"FT26300123456"`
 	Note      string `json:"note" example:"First half"`
 	PaidAt    string `json:"paid_at" example:"2026-11-03T08:00:00Z"`
+	// AllowOverpaid confirms an amount above the outstanding one; the excess is credit for the next settlement.
+	AllowOverpaid bool `json:"allow_overpaid" example:"false"`
 }
 
 // MemberLedgerRow is one wallet movement as its member sees it.

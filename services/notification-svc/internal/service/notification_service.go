@@ -316,6 +316,9 @@ func (s *notificationService) handleEmailNotification(ctx context.Context, event
 	if cleanRecipient == "" {
 		return fmt.Errorf("%w: recipient email address cannot be empty", ErrPermanent)
 	}
+	if contracts.Undeliverable(cleanRecipient) {
+		return nil // The member never signed in and has no address yet; the inbox keeps the notification.
+	}
 
 	if _, known := template.Lookup(event.Template); known {
 		return s.sendEmail(ctx, Email{Key: event.Template, To: cleanRecipient, Data: event.Data})

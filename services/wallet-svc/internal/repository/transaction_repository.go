@@ -20,12 +20,12 @@ import (
 const (
 	transactionColumns = `id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
 		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
-		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at, settlement_id, clawback_reason`
+		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at, settlement_id, clawback_reason, f1_tenant_user_id, f0_tenant_user_id`
 
 	// transactionColumnsT is transactionColumns of the alias t.
 	transactionColumnsT = `t.id, t.tenant_id, t.tenant_user_id, t.trading_account_id, t.external_transaction_id, t.type,
 		       t.original_transaction_id, t.symbol, t.lots, t.open_time, t.close_time, t.rebate_amount,
-		       t.rebate_currency, t.rebate_usd, t.status, t.received_at, t.created_at, t.updated_at, t.settlement_id, t.clawback_reason`
+		       t.rebate_currency, t.rebate_usd, t.status, t.received_at, t.created_at, t.updated_at, t.settlement_id, t.clawback_reason, t.f1_tenant_user_id, t.f0_tenant_user_id`
 
 	queryTransactionFindByID = `
 		SELECT ` + transactionColumns + `
@@ -45,7 +45,7 @@ const (
 
 	queryTransactionCreate = `
 		INSERT INTO transactions (` + transactionColumns + `)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 		ON CONFLICT (tenant_id, external_transaction_id) DO NOTHING
 		RETURNING received_at, created_at, updated_at
 	`
@@ -56,10 +56,26 @@ const (
 		WHERE original_transaction_id = $1 AND type = $2
 	`
 
-	queryTransactionUpdateStatus = `
-		UPDATE transactions
-		SET status = $1, updated_at = $2
-		WHERE id = $3
+	queryTransactionMarkSplit = `
+		UPDATE transactions SET status = $2, tenant_user_id = $3, f0_tenant_user_id = $4, f1_tenant_user_id = $5, updated_at = NOW()
+		WHERE id = $1
+	`
+
+	// queryTransactionSplittable lists PENDING trades whose trader has, or had after the close, a place in the tree, oldest first after ($1, $2).
+	queryTransactionSplittable = `
+		SELECT t.id, t.tenant_id, t.external_transaction_id, t.close_time
+		FROM transactions t
+		JOIN trading_accounts ta ON ta.id = t.trading_account_id
+		CROSS JOIN LATERAL (
+			SELECT COALESCE(t.tenant_user_id, ta.tenant_user_id, (
+				SELECT id FROM tenant_users WHERE tenant_id = t.tenant_id AND external_user_uuid = ta.external_client_id)) AS id
+		) owner
+		JOIN tenant_users o ON o.id = owner.id
+		WHERE t.status = '` + entity.TransactionStatusPending + `' AND (o.role = '` + entity.RoleF0 + `' OR o.parent_tenant_user_id IS NOT NULL
+		       OR EXISTS (SELECT 1 FROM tree_history h WHERE h.tenant_user_id = o.id AND h.effective_to > t.close_time
+		                  AND (h.role = '` + entity.RoleF0 + `' OR h.parent_tenant_user_id IS NOT NULL)))
+		  AND (t.close_time, t.id) > ($1, $2)
+		ORDER BY t.close_time, t.id LIMIT $3
 	`
 
 	queryTransactionListClawbacks = `
@@ -69,50 +85,28 @@ const (
 		ORDER BY received_at, id
 	`
 
-	// Latest by received_at: a recall keeps the close time of its trade.
-	queryTransactionLatestClawback = `
-		SELECT ` + transactionColumns + `
-		FROM transactions
-		WHERE tenant_id = $1 AND type = 'CLAWBACK'
-		ORDER BY received_at DESC, id DESC
-		LIMIT 1
-	`
-
 	queryGetTradingAccountNumber = `
 		SELECT COALESCE((SELECT account_number FROM trading_accounts WHERE id = $1 LIMIT 1), '')
 	`
 )
 
 var (
-	// branchTradeScope: the viewer's own trades, plus a downline's trades closed from their link time on.
+	// branchTradeScope: the viewer's own trades, plus those of his downline that were split under him or, without any F1, paid
+	// his F0 and closed from their link time on (user-spec section 2, same whole-second rule as calculateTradeSplit). The broker may report a move
+	// after some of the later trades were split, and a trade may have waited for its trader's place.
 	branchTradeScope = `
 		FROM transactions t
 		LEFT JOIN trading_accounts ta ON ta.id = t.trading_account_id
 		JOIN tenant_users o ON o.id = ` + tradesql.Owner("t", "ta") + `
 		WHERE t.tenant_id = $1 AND o.id = ANY($3)
-		  AND (o.id = $2 OR ` + tradesql.SinceLink("t", "o") + `)
-	`
-
-	queryTransactionLatestClawbackByUsers = `
-		SELECT ` + transactionColumnsT + branchTradeScope + `
-		  AND t.type = 'CLAWBACK'
-		ORDER BY t.received_at DESC, t.id DESC
-		LIMIT 1
+		  AND (o.id = $2 OR t.f1_tenant_user_id = $2 OR (` + tradesql.SinceLink("t", "o") + ` AND t.f1_tenant_user_id IS NULL
+		       AND t.f0_tenant_user_id = (SELECT parent_tenant_user_id FROM tenant_users WHERE id = $2)))
 	`
 
 	queryTransactionPeriodVolumeSumByUsers = `
 		SELECT COALESCE(SUM(t.lots), 0)
 	` + branchTradeScope + `
 		  AND t.type = 'TRADE' AND t.close_time >= $4 AND t.close_time < $5
-	`
-
-	queryTransactionLatestDownlineTicket = `
-		SELECT t.external_transaction_id
-		FROM tenant_users o
-		JOIN trading_accounts ta ON ta.tenant_user_id = o.id
-		JOIN transactions t ON t.trading_account_id = ta.id AND ` + tradesql.Owner("t", "ta") + ` = o.id
-		WHERE t.tenant_id = $1 AND o.parent_tenant_user_id = $2 AND t.type = 'TRADE' AND ` + tradesql.SinceLink("t", "o") + `
-		ORDER BY t.close_time DESC LIMIT 1
 	`
 
 	tradeOwner = tradesql.OwnerLookup("t")
@@ -122,12 +116,13 @@ var (
 		SELECT COUNT(*),
 			COUNT(*) FILTER (WHERE tu.id IN (
 				SELECT ` + tradeOwner + ` FROM transactions t
-				WHERE t.tenant_id = $1 AND t.type = 'TRADE' AND t.close_time >= $2 AND t.close_time < $3
+				WHERE t.f0_tenant_user_id = $1 AND t.type = 'TRADE' AND t.close_time >= $2 AND t.close_time < $3
 			)),
 			(SELECT COALESCE(SUM(-rebate_usd), 0) FROM transactions
-			 WHERE tenant_id = $1 AND type = 'CLAWBACK' AND received_at >= $2 AND received_at < $3)
+			 WHERE f0_tenant_user_id = $1 AND type = 'CLAWBACK' AND received_at >= $2 AND received_at < $3)
 		FROM tenant_users tu
-		WHERE tu.tenant_id = $1 AND tu.role = 'F2' AND tu.status = 'ACTIVE'
+		WHERE tu.role = 'F2' AND tu.status = 'ACTIVE'
+		  AND (tu.parent_tenant_user_id = $1 OR tu.parent_tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = $1))
 	`
 )
 
@@ -144,13 +139,21 @@ type TransactionListFilter struct {
 	Search string
 	// TraderID keeps the trades one member owns.
 	TraderID *uuid.UUID
-	// AgentID keeps an F1's own trades and its downline's since they linked, the rule of branchTradeScope.
+	// AgentID keeps the trades made under one F1: those split under him and, where there was no F1, those of branchTrades.
 	AgentID *uuid.UUID
 	Account string
 	From    *time.Time
 	To      *time.Time
-	// BranchViewer hides a downline's trades closed before it linked, the rule of branchTradeScope; nil shows them all.
-	BranchViewer *uuid.UUID
+}
+
+// TradeScope is whose list of trades is read.
+type TradeScope struct {
+	// Viewer limits the list to the trades that paid him, his own, and his downline's: those split under an F0, or those since
+	// they linked for anyone else.
+	Viewer uuid.UUID
+	Role   string
+	// BeforeLink adds what the downline closed before it linked.
+	BeforeLink bool
 }
 
 // TransactionWithAccount pairs a Transaction with its trading account number to avoid N+1 lookups.
@@ -170,25 +173,33 @@ type TransactionRepository interface {
 	LockSettlement(ctx context.Context, settlementID uuid.UUID) error
 	// ListClawbacks returns every recall of a trade, oldest first.
 	ListClawbacks(ctx context.Context, tenantID uuid.UUID, originalID uuid.UUID) ([]*entity.Transaction, error)
-	// GetLatestClawback returns the tenant's most recently received recall, or ErrTransactionNotFound.
-	GetLatestClawback(ctx context.Context, tenantID uuid.UUID) (*entity.Transaction, error)
-	// GetLatestClawbackByUsers is GetLatestClawback for the trades GetPeriodVolumeSumByUsers counts.
-	GetLatestClawbackByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID) (*entity.Transaction, error)
-	// GetLatestDownlineTicket returns the last trade an F1 may open that one of his traders closed; "" when there is none.
-	GetLatestDownlineTicket(ctx context.Context, tenantID, f1ID uuid.UUID) (string, error)
-	ListTradesFiltered(ctx context.Context, tenantID uuid.UUID, scopeUserIDs []uuid.UUID, allTenant bool, filter TransactionListFilter, limit, offset int) ([]*TransactionWithAccount, int64, error)
+	ListTradesFiltered(ctx context.Context, tenantID uuid.UUID, scope TradeScope, filter TransactionListFilter, limit, offset int) ([]*TransactionWithAccount, int64, error)
 	GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error)
+	// SettlementReleasedAt is when the money of a settlement became available; nil while it is held.
+	SettlementReleasedAt(ctx context.Context, settlementID uuid.UUID) (*time.Time, error)
 	// GetBroker returns the code and display name of the tenant.
 	GetBroker(ctx context.Context, tenantID uuid.UUID) (code, name string, err error)
 	// Create returns ErrTransactionExists when the external id is taken; the surrounding transaction stays usable.
 	Create(ctx context.Context, tx *entity.Transaction) error
 	// SumClawbackUsd returns the USD already recalled from an original trade (positive).
 	SumClawbackUsd(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
-	UpdateStatus(ctx context.Context, id uuid.UUID, status string) error
-	GetPeriodVolumeSum(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
+	// MarkSplit stores the status, trader, F0 and F1 of a trade that waited.
+	MarkSplit(ctx context.Context, tx *entity.Transaction) error
+	// ListSplittable returns PENDING trades of any tenant whose trader has a place in the tree, oldest first after the given one.
+	ListSplittable(ctx context.Context, after WaitingTrade, limit int) ([]WaitingTrade, error)
+	// GetPeriodVolumeSum sums the lots split under an F0.
+	GetPeriodVolumeSum(ctx context.Context, f0ID uuid.UUID, from, to time.Time) (decimal.Decimal, error)
 	// GetPeriodVolumeSumByUsers sums the lots a viewer may count: their own, and a downline's since it linked.
 	GetPeriodVolumeSumByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID, from, to time.Time) (decimal.Decimal, error)
-	GetNetworkReport(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error)
+	GetNetworkReport(ctx context.Context, f0ID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error)
+}
+
+// WaitingTrade names a PENDING trade.
+type WaitingTrade struct {
+	ID        uuid.UUID
+	TenantID  uuid.UUID
+	Ticket    string
+	CloseTime time.Time
 }
 
 type transactionRepository struct {
@@ -204,7 +215,7 @@ func transactionDest(tx *entity.Transaction) []any {
 	return []any{
 		&tx.ID, &tx.TenantID, &tx.TenantUserID, &tx.TradingAccountID, &tx.ExternalTransactionID, &tx.Type,
 		&tx.OriginalTransactionID, &tx.Symbol, &tx.Lots, &tx.OpenTime, &tx.CloseTime, &tx.RebateAmount,
-		&tx.RebateCurrency, &tx.RebateUsd, &tx.Status, &tx.ReceivedAt, &tx.CreatedAt, &tx.UpdatedAt, &tx.SettlementID, &tx.ClawbackReason,
+		&tx.RebateCurrency, &tx.RebateUsd, &tx.Status, &tx.ReceivedAt, &tx.CreatedAt, &tx.UpdatedAt, &tx.SettlementID, &tx.ClawbackReason, &tx.F1TenantUserID, &tx.F0TenantUserID,
 	}
 }
 
@@ -266,31 +277,16 @@ func (r *transactionRepository) ListClawbacks(ctx context.Context, tenantID uuid
 	return scanTransactionRows(rows)
 }
 
-func (r *transactionRepository) GetLatestClawback(ctx context.Context, tenantID uuid.UUID) (*entity.Transaction, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	return scanTransactionRow(executor.QueryRow(ctx, queryTransactionLatestClawback, tenantID))
-}
-
-func (r *transactionRepository) GetLatestClawbackByUsers(ctx context.Context, tenantID, viewerID uuid.UUID, tenantUserIDs []uuid.UUID) (*entity.Transaction, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	return scanTransactionRow(executor.QueryRow(ctx, queryTransactionLatestClawbackByUsers, tenantID, viewerID, tenantUserIDs))
-}
-
-func (r *transactionRepository) GetLatestDownlineTicket(ctx context.Context, tenantID, f1ID uuid.UUID) (string, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	var ticket string
-	err := executor.QueryRow(ctx, queryTransactionLatestDownlineTicket, tenantID, f1ID).Scan(&ticket)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	return ticket, err
-}
-
 func (r *transactionRepository) GetTradingAccountNumber(ctx context.Context, tradingAccountID uuid.UUID) (string, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	var accountNum string
 	err := executor.QueryRow(ctx, queryGetTradingAccountNumber, tradingAccountID).Scan(&accountNum)
 	return accountNum, err
+}
+
+func (r *transactionRepository) SettlementReleasedAt(ctx context.Context, settlementID uuid.UUID) (at *time.Time, err error) {
+	err = database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, `SELECT released_at FROM broker_settlements WHERE id = $1`, settlementID).Scan(&at)
+	return at, err
 }
 
 func (r *transactionRepository) GetBroker(ctx context.Context, tenantID uuid.UUID) (code, name string, err error) {
@@ -333,6 +329,8 @@ func (r *transactionRepository) Create(ctx context.Context, tx *entity.Transacti
 		tx.UpdatedAt,
 		tx.SettlementID,
 		tx.ClawbackReason,
+		tx.F1TenantUserID,
+		tx.F0TenantUserID,
 	).Scan(&tx.ReceivedAt, &tx.CreatedAt, &tx.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrTransactionExists
@@ -350,21 +348,26 @@ func (r *transactionRepository) SumClawbackUsd(ctx context.Context, originalTxID
 	return total, nil
 }
 
-func (r *transactionRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status string) error {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	_, err := executor.Exec(ctx, queryTransactionUpdateStatus, status, time.Now().UTC(), id)
+func (r *transactionRepository) MarkSplit(ctx context.Context, tx *entity.Transaction) error {
+	_, err := database.ResolveExecutor(ctx, r.db, nil).
+		Exec(ctx, queryTransactionMarkSplit, tx.ID, tx.Status, tx.TenantUserID, tx.F0TenantUserID, tx.F1TenantUserID)
 	return err
 }
 
-func (r *transactionRepository) GetPeriodVolumeSum(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (decimal.Decimal, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	query := `
+func (r *transactionRepository) ListSplittable(ctx context.Context, after WaitingTrade, limit int) ([]WaitingTrade, error) {
+	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx, queryTransactionSplittable, after.CloseTime, after.ID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[WaitingTrade])
+}
+
+func (r *transactionRepository) GetPeriodVolumeSum(ctx context.Context, f0ID uuid.UUID, from, to time.Time) (decimal.Decimal, error) {
+	var sum decimal.Decimal
+	err := database.ResolveExecutor(ctx, r.db, nil).QueryRow(ctx, `
 		SELECT COALESCE(SUM(lots), 0)
 		FROM transactions
-		WHERE tenant_id = $1 AND type = 'TRADE' AND close_time >= $2 AND close_time < $3;
-	`
-	var sum decimal.Decimal
-	err := executor.QueryRow(ctx, query, tenantID, from, to).Scan(&sum)
+		WHERE f0_tenant_user_id = $1 AND type = 'TRADE' AND close_time >= $2 AND close_time < $3`, f0ID, from, to).Scan(&sum)
 	return sum, err
 }
 
@@ -378,10 +381,10 @@ func (r *transactionRepository) GetPeriodVolumeSumByUsers(ctx context.Context, t
 	return sum, err
 }
 
-func (r *transactionRepository) GetNetworkReport(ctx context.Context, tenantID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error) {
+func (r *transactionRepository) GetNetworkReport(ctx context.Context, f0ID uuid.UUID, from, to time.Time) (*dto.NetworkReportDTO, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	var out dto.NetworkReportDTO
-	err := executor.QueryRow(ctx, queryTransactionNetworkReport, tenantID, from, to).Scan(&out.Traders, &out.ActiveTraders, &out.ClawbackAmount)
+	err := executor.QueryRow(ctx, queryTransactionNetworkReport, f0ID, from, to).Scan(&out.Traders, &out.ActiveTraders, &out.ClawbackAmount)
 	if err != nil {
 		return nil, err
 	}
@@ -391,22 +394,18 @@ func (r *transactionRepository) GetNetworkReport(ctx context.Context, tenantID u
 func (r *transactionRepository) ListTradesFiltered(
 	ctx context.Context,
 	tenantID uuid.UUID,
-	scopeUserIDs []uuid.UUID,
-	allTenant bool,
+	scope TradeScope,
 	filter TransactionListFilter,
 	limit, offset int,
 ) ([]*TransactionWithAccount, int64, error) {
-	if !allTenant && len(scopeUserIDs) == 0 {
-		return []*TransactionWithAccount{}, 0, nil
-	}
 	limit, offset = response.NormalizeLimitOffset(limit, offset, 20, 100)
 
-	whereClause, args := buildTransactionFilterWhere(tenantID, scopeUserIDs, allTenant, filter)
+	whereClause, args := buildTransactionFilterWhere(tenantID, scope, filter)
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 
 	countQuery := "SELECT COUNT(*) FROM transactions t " + whereClause
 	var total int64
-	if err := executor.QueryRow(ctx, countQuery, args...).Scan(&total); err != nil {
+	if err := executor.QueryRow(ctx, countQuery, append([]any{planForArguments}, args...)...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	if total == 0 {
@@ -425,7 +424,7 @@ func (r *transactionRepository) ListTradesFiltered(
 		LIMIT $%d OFFSET $%d
 	`, whereClause, limitIdx, offsetIdx)
 
-	listArgs := append(args, limit, offset)
+	listArgs := append(append([]any{planForArguments}, args...), limit, offset)
 	rows, err := executor.Query(ctx, listQuery, listArgs...)
 	if err != nil {
 		return nil, 0, err
@@ -453,26 +452,36 @@ func (r *transactionRepository) ListTradesFiltered(
 // likeEscaper makes user text literal in an ILIKE pattern.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-func buildTransactionFilterWhere(
-	tenantID uuid.UUID,
-	scopeUserIDs []uuid.UUID,
-	allTenant bool,
-	filter TransactionListFilter,
-) (string, []any) {
+// branchTrades selects the ids of a member's own trades and of his downline's, by the rule of branchTradeScope unless
+// beforeLink. It is a union so that each part is driven by an index on one owner.
+func branchTrades(member string, beforeLink bool) string {
+	where := "(o.id = " + member + " OR o.parent_tenant_user_id = " + member + ")"
+	if !beforeLink {
+		where += ` AND (o.id = ` + member + ` OR x.f1_tenant_user_id = ` + member + `
+			OR (` + tradesql.SinceLink("x", "o") + ` AND x.f1_tenant_user_id IS NULL
+			    AND x.f0_tenant_user_id = (SELECT parent_tenant_user_id FROM tenant_users WHERE id = ` + member + `)))`
+	}
+	return `
+		SELECT x.id FROM tenant_users o JOIN transactions x ON x.tenant_user_id = o.id WHERE ` + where + `
+		UNION ALL
+		SELECT x.id FROM tenant_users o JOIN trading_accounts a ON a.tenant_user_id = o.id
+		JOIN transactions x ON x.trading_account_id = a.id AND x.tenant_user_id IS NULL WHERE ` + where
+}
+
+func buildTransactionFilterWhere(tenantID uuid.UUID, scope TradeScope, filter TransactionListFilter) (string, []any) {
 	clauses := []string{"t.tenant_id = $1"}
 	args := []any{tenantID}
 
-	if !allTenant {
-		args = append(args, scopeUserIDs)
-		clauses = append(clauses, tradesql.OwnedBy("t", fmt.Sprintf("$%d", len(args))))
+	args = append(args, scope.Viewer)
+	viewer := fmt.Sprintf("$%d", len(args))
+	downline := branchTrades(viewer, scope.BeforeLink)
+	if scope.Role == entity.RoleF0 {
+		downline = `
+			SELECT id FROM transactions WHERE f0_tenant_user_id = ` + viewer + ` OR tenant_user_id = ` + viewer
 	}
-	if filter.BranchViewer != nil {
-		args = append(args, *filter.BranchViewer)
-		clauses = append(clauses, fmt.Sprintf(`EXISTS (
-			SELECT 1 FROM tenant_users o
-			WHERE o.id = `+tradeOwner+`
-			  AND (o.id = $%d OR `+tradesql.SinceLink("t", "o")+`))`, len(args)))
-	}
+	clauses = append(clauses, `t.id IN (
+			SELECT transaction_id FROM commission_transactions WHERE beneficiary_tenant_user_id = `+viewer+`
+			UNION ALL`+downline+`)`)
 
 	if filter.Type != "" {
 		args = append(args, strings.ToUpper(filter.Type))
@@ -491,8 +500,8 @@ func buildTransactionFilterWhere(
 		clauses = append(clauses, fmt.Sprintf(`(t.external_transaction_id ILIKE $%[1]d OR t.symbol ILIKE $%[1]d
 			OR t.trading_account_id IN (SELECT id FROM trading_accounts WHERE tenant_id = $1 AND account_number ILIKE $%[1]d)
 			OR `+tradeOwner+` IN (
-				SELECT o.id FROM tenant_users o JOIN users u ON u.id = o.user_id
-				WHERE o.tenant_id = $1 AND COALESCE(NULLIF(u.name, ''), u.email) ILIKE $%[1]d))`, len(args)))
+				SELECT o.id FROM tenant_users o
+				WHERE o.tenant_id = $1 AND COALESCE(NULLIF(o.display_name, ''), o.external_user_uuid) ILIKE $%[1]d))`, len(args)))
 	}
 	if filter.TraderID != nil {
 		args = append(args, []uuid.UUID{*filter.TraderID})
@@ -500,10 +509,10 @@ func buildTransactionFilterWhere(
 	}
 	if filter.AgentID != nil {
 		args = append(args, *filter.AgentID)
-		clauses = append(clauses, fmt.Sprintf(`EXISTS (
-			SELECT 1 FROM tenant_users o
-			WHERE o.id = `+tradeOwner+`
-			  AND (o.id = $%[1]d OR (o.parent_tenant_user_id = $%[1]d AND `+tradesql.SinceLink("t", "o")+`)))`, len(args)))
+		agent := fmt.Sprintf("$%d", len(args))
+		clauses = append(clauses, `t.id IN (
+			SELECT id FROM transactions WHERE f1_tenant_user_id = `+agent+`
+			UNION ALL`+branchTrades(agent, false)+`)`)
 	}
 	if filter.Account != "" {
 		args = append(args, filter.Account)

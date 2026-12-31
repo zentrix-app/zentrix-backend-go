@@ -31,6 +31,10 @@ func (r *recordingAffiliate) ProcessClawback(_ context.Context, cmd service.Inge
 	return nil, nil, r.err
 }
 
+func (r *recordingAffiliate) SplitWaiting(context.Context, uuid.UUID) (*entity.Transaction, error) {
+	return nil, r.err
+}
+
 type fakeFailures struct {
 	refs      []string
 	recalls   int
@@ -123,7 +127,8 @@ func TestHandleRetryPolicy(t *testing.T) {
 		{"rejection that cannot be recorded is retried", valid, service.ErrClawbackExceedsOriginal, fakeFailures{err: recordErr}, recordErr, true},
 		{"recall of a missing trade is recorded", valid, service.ErrOriginalTradeNotFound, fakeFailures{}, nil, true},
 		{"trade whose recalls cannot be applied is retried", trade, nil, fakeFailures{recallErr: recordErr}, recordErr, false},
-		{"no F0 yet is retried", valid, service.ErrF0NotFound, fakeFailures{}, service.ErrF0NotFound, false},
+		{"recall of a waiting trade is recorded", valid, service.ErrOriginalTradePending, fakeFailures{}, nil, true},
+		{"database failure is retried", valid, recordErr, fakeFailures{}, recordErr, false},
 	}
 	for _, tc := range cases {
 		err := NewTradeIngestionWorker(nil, &recordingAffiliate{err: tc.svcErr}, &tc.failures, nil).Handle(context.Background(), "k", tc.payload)

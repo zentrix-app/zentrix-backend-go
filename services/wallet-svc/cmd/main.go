@@ -14,8 +14,8 @@
 // @tag.description Số dư, sổ cái của thành viên và ví nhận tiền được xác nhận bằng OTP.<br>![Luồng đăng ký ví nhận tiền](flows/wallet.svg)
 // @tag.name Wallet Admin
 // @tag.description Admin khóa, mở khóa, điều chỉnh số dư và xem sổ cái của ví.<br>![Luồng khóa và điều chỉnh ví](flows/wallet-admin.svg)
-// @tag.name Tree & Referrals
-// @tag.description Cây F0, F1, F2: tạo F0, nhập mã giới thiệu, chuyển nhánh và thay F0.<br>![Luồng xây cây giới thiệu](flows/tree-referrals.svg)
+// @tag.name Tree
+// @tag.description Cây F0, F1, F2 do dữ liệu của sàn quyết định: xem vị trí của mình và tuyến dưới.<br>![Luồng cập nhật cây từ dữ liệu sàn](flows/tree.svg)
 // @tag.name Agreements
 // @tag.description Tỷ lệ hoa hồng R1 (F0 trả F1) và R2 (F1 trả F2), có lịch sử theo thời gian hiệu lực.<br>![Luồng đặt tỷ lệ hoa hồng](flows/agreements.svg)
 // @tag.name Members

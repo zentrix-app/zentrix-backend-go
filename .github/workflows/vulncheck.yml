@@ -4,7 +4,7 @@ name: Go Vulnerability Check
 # security-hygiene.yml runs the same check weekly to catch new advisories.
 on:
   pull_request:
-    branches: [ "master", "dev" ]
+    branches: [ "main", "dev" ]
     paths:
       - '**/go.mod'
       - '**/go.sum'

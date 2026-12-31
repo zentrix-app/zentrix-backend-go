@@ -92,7 +92,7 @@ func TestTradeQueryHandler_GetTradeDetail(t *testing.T) {
 		},
 	}
 
-	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, &testutil.MockAgreementRepository{}, walletRepo)
+	tradeQuerySvc := service.NewTradeQueryService(txRepo, commRepo, tenantUserRepo, walletRepo)
 	handler := NewTradeQueryHandler(logger.NewNopLogger(), tradeQuerySvc)
 
 	e := echo.New()

@@ -180,6 +180,27 @@ func TestPG_UndeliverableMemberNoticeIsPermanent(t *testing.T) {
 	require.Len(t, v.inbox(), 3, "every notice stays readable in the app")
 }
 
+// A client the broker placed who never signed in has only a placeholder address.
+func TestPG_NothingIsEmailedToUnclaimedMembers(t *testing.T) {
+	v := newNoticeEnv(t)
+	placeholder := contracts.UnclaimedEmail(v.member)
+	v.exec(`UPDATE users SET email = $2 WHERE id = (SELECT user_id FROM tenant_users WHERE id = $1)`, v.member, placeholder)
+	require.NoError(t, v.process(v.notice(contracts.NoticeBranchMoved)))
+	require.NoError(t, v.process(v.notice(contracts.NoticeWalletFrozen)), "not even a security notice")
+	require.Len(t, v.inbox(), 2)
+
+	direct := v.notice(contracts.NoticeKYC)
+	direct.Channel, direct.Recipient = contracts.ChannelEmail, " "+placeholder
+	require.NoError(t, v.process(direct), "an event nobody can receive is settled, not retried")
+	require.Len(t, v.inbox(), 3)
+	require.Zero(t, v.sent())
+	require.Empty(t, v.logs(v.admin("SUPER_ADMIN"), "q="+v.member.String()), "no failed email in the history")
+
+	v.exec(`UPDATE tenant_users SET contact_email = 'claimed@z.test' WHERE id = $1`, v.member)
+	require.NoError(t, v.process(v.notice(contracts.NoticeBranchMoved)))
+	require.Equal(t, "claimed@z.test", v.last().To)
+}
+
 func TestPG_InvoiceEmail(t *testing.T) {
 	v := newNoticeEnv(t)
 	require.NoError(t, v.process(contracts.NotificationEvent{

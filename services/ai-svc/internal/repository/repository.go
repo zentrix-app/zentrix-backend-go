@@ -75,21 +75,22 @@ type ProductFlow struct {
 
 // Branch is one direct downline with everyone below it.
 type Branch struct {
-	ID           uuid.UUID
-	Name         string
-	ReferralCode string
-	R1           *decimal.Decimal
-	R2           *decimal.Decimal
-	SubMembers   int
-	Lots         decimal.Decimal
+	ID         uuid.UUID
+	Name       string
+	R1         *decimal.Decimal
+	R2         *decimal.Decimal
+	SubMembers int
+	Lots       decimal.Decimal
 	// Commission and Clawback total the member and everyone below, without the viewer's share; never one agent's own income.
 	Commission decimal.Decimal
 	Clawback   decimal.Decimal
-	// Viewer* is what the viewer earned from, or lost to, this branch; Branches leaves it at zero and AddViewerFlows fills it.
-	ViewerRecent7d  decimal.Decimal
-	ViewerPrior7d   decimal.Decimal
-	ViewerClawback  decimal.Decimal
-	ViewerClawbacks int
+	// Viewer* is what the viewer earned from, or lost to, this branch; ViewerCommission is net of clawbacks.
+	// Branches leaves them at zero and AddViewerFlows fills them.
+	ViewerCommission decimal.Decimal
+	ViewerRecent7d   decimal.Decimal
+	ViewerPrior7d    decimal.Decimal
+	ViewerClawback   decimal.Decimal
+	ViewerClawbacks  int
 }
 
 // Window bounds a briefing: From starts the period, Previous the period before it, Prior the previous 7 days.
@@ -171,7 +172,30 @@ func (r *Repository) SymbolFlows(ctx context.Context, v *Viewer, w Window) ([]Sy
 	})
 }
 
-// SymbolVolumes counts closed trades: the whole tenant for F0, self and own traders since they linked for F1, self for F2.
+// tradeBranch finds which direct downline b of the viewer ($2) a trade t belongs to, by wallet-svc's rule. A trade belongs
+// to the F1 it was split under: the broker may report a move after later trades were already split for the old F1. Only a trade
+// without an F1 follows its trader's current place, from the link time on. A clawback follows its trade. b is empty for trades
+// that paid another F0 than the viewer or, for an F1, than his own: neither may learn of them. It is empty as well for trades
+// outside every branch, such as those of an F0's direct traders; for an F1 each trader is a branch.
+var tradeBranch = `
+			JOIN trading_accounts ta ON ta.id = t.trading_account_id
+			LEFT JOIN tenant_users o ON o.id = ` + tradesql.Owner("t", "ta") + `
+			CROSS JOIN (
+				SELECT role, CASE WHEN role = 'F1' THEN parent_tenant_user_id ELSE id END AS master FROM tenant_users WHERE id = $2
+			) viewer
+			CROSS JOIN LATERAL (
+				SELECT CASE WHEN viewer.role = 'F0' AND t.f0_tenant_user_id IS DISTINCT FROM $2 THEN NULL
+				            WHEN t.f1_tenant_user_id IS NOT NULL THEN t.f1_tenant_user_id
+				            WHEN ` + tradeClosed + ` < date_trunc('second', o.linked_at)
+				                 OR t.f0_tenant_user_id IS DISTINCT FROM viewer.master THEN NULL
+				            WHEN o.role = 'F1' THEN o.id
+				            ELSE o.parent_tenant_user_id END AS id
+			) agent
+			LEFT JOIN tenant_users b ON b.id = CASE WHEN agent.id = $2 THEN o.id ELSE agent.id END AND b.parent_tenant_user_id = $2
+				AND (b.role = 'F1' OR viewer.role = 'F1')`
+
+// SymbolVolumes counts closed trades: those split under an F0 for him, self for F2. For F1 their own, those split under them,
+// and their current traders' since they linked where there was no F1.
 func (r *Repository) SymbolVolumes(ctx context.Context, v *Viewer, w Window) ([]SymbolVolume, error) {
 	rows, err := r.queryPeriod(ctx, `
 		SELECT UPPER(t.symbol), SUM(t.lots), COUNT(*)
@@ -179,8 +203,9 @@ func (r *Repository) SymbolVolumes(ctx context.Context, v *Viewer, w Window) ([]
 		JOIN trading_accounts ta ON ta.id = t.trading_account_id
 		LEFT JOIN tenant_users o ON o.id = `+tradesql.Owner("t", "ta")+`
 		WHERE t.tenant_id = $1 AND t.type = 'TRADE' AND t.close_time >= $4 AND t.close_time < $5
-		  AND ($3 = 'F0' OR o.id = $2 OR ($3 = 'F1' AND o.parent_tenant_user_id = $2
-		       AND `+tradesql.SinceLink("t", "o")+`))
+		  AND (t.f0_tenant_user_id = $2 OR o.id = $2 OR ($3 = 'F1' AND (t.f1_tenant_user_id = $2
+		       OR (t.f1_tenant_user_id IS NULL AND o.parent_tenant_user_id = $2 AND `+tradesql.SinceLink("t", "o")+`
+		           AND t.f0_tenant_user_id = (SELECT parent_tenant_user_id FROM tenant_users WHERE id = $2)))))
 		GROUP BY 1 ORDER BY 1`, v.TenantID, v.ID, v.Role, w.From, w.To)
 	if err != nil {
 		return nil, fmt.Errorf("read volume by symbol: %w", err)
@@ -191,38 +216,32 @@ func (r *Repository) SymbolVolumes(ctx context.Context, v *Viewer, w Window) ([]
 	})
 }
 
-// Branches lists every direct downline. Like affiliate_service.go, a trade belongs to a branch only if its trader was linked at close time.
+// Branches lists the F1s of an F0 or the traders of an F1. tradeBranch says which trades are theirs.
 // Names come from this tenant's display_name; users.name is shared with the person's other tenants.
 // An F1's cut held by F0 is not selected at all, so it cannot leak.
 func (r *Repository) Branches(ctx context.Context, v *Viewer, w Window) ([]Branch, error) {
 	if v.Role != RoleF0 && v.Role != RoleF1 {
 		return nil, nil
 	}
+	branchRole := RoleF1
+	if v.Role == RoleF1 {
+		branchRole = RoleF2
+	}
 	rows, err := r.queryPeriod(ctx, `
-		WITH member AS (
-			SELECT tu.id, CASE WHEN tu.parent_tenant_user_id = $2 THEN tu.id ELSE tu.parent_tenant_user_id END AS branch_id,
-			       date_trunc('second', CASE WHEN tu.role = 'F1' THEN COALESCE(tu.linked_at, '-infinity') ELSE tu.linked_at END) AS linked_at
-			FROM tenant_users tu LEFT JOIN tenant_users p ON p.id = tu.parent_tenant_user_id
-			WHERE tu.tenant_id = $1 AND (tu.parent_tenant_user_id = $2 OR p.parent_tenant_user_id = $2)
-		), volume AS (
-			-- The left join and the filter keep the planner from reading the whole period again for every member.
-			SELECT m.branch_id, SUM(t.lots) FILTER (WHERE t.close_time >= m.linked_at) AS lots
-			FROM transactions t
-			JOIN trading_accounts ta ON ta.id = t.trading_account_id
-			LEFT JOIN member m ON m.id = `+tradesql.Owner("t", "ta")+`
+		WITH volume AS (
+			SELECT b.id AS branch_id, SUM(t.lots) AS lots
+			FROM transactions t`+tradeBranch+`
 			WHERE t.tenant_id = $1 AND t.type = 'TRADE' AND t.close_time >= $3 AND t.close_time < $4
 			GROUP BY 1
 		), flow AS (
-			-- A trade without a named owner only ever paid the F0, whose slices are left out, so its account is not looked up.
-			SELECT m.branch_id, SUM(ct.commission_amount) AS received, -SUM(ct.commission_amount) FILTER (WHERE ct.commission_amount < 0) AS recalled
+			SELECT b.id AS branch_id, SUM(ct.commission_amount) AS received, -SUM(ct.commission_amount) FILTER (WHERE ct.commission_amount < 0) AS recalled
 			FROM commission_transactions ct
-			JOIN transactions t ON t.id = ct.transaction_id
-			LEFT JOIN member m ON m.id = t.tenant_user_id AND `+tradeClosed+` >= m.linked_at
+			JOIN transactions t ON t.id = ct.transaction_id`+tradeBranch+`
 			WHERE ct.tenant_id = $1 AND ct.status = 'POSTED' AND ct.role <> 'F0' AND ct.beneficiary_tenant_user_id <> $2
 			  AND ct.created_at >= $3 AND ct.created_at < $4
 			GROUP BY 1
 		)
-		SELECT b.id, COALESCE(NULLIF(BTRIM(b.display_name), ''), b.role || ' #' || LEFT(b.id::text, 8)), COALESCE(b.referral_code, ''),
+		SELECT b.id, COALESCE(NULLIF(BTRIM(b.display_name), ''), b.role || ' #' || LEFT(b.id::text, 8)),
 		       (SELECT rate FROM commission_agreements a
 		        WHERE a.tenant_id = $1 AND a.parent_tenant_user_id = $2 AND a.child_tenant_user_id = b.id
 		          AND a.effective_from <= $4 AND (a.effective_to IS NULL OR a.effective_to > $4)
@@ -231,54 +250,45 @@ func (r *Repository) Branches(ctx context.Context, v *Viewer, w Window) ([]Branc
 		        WHERE a.tenant_id = $1 AND a.parent_tenant_user_id = b.id AND a.child_tenant_user_id IS NULL
 		          AND a.effective_from <= $4 AND (a.effective_to IS NULL OR a.effective_to > $4)
 		        ORDER BY a.effective_from DESC LIMIT 1),
-		       (SELECT COUNT(*) FROM member m WHERE m.branch_id = b.id AND m.id <> b.id),
+		       (SELECT COUNT(*) FROM tenant_users c WHERE c.parent_tenant_user_id = b.id),
 		       COALESCE(v.lots, 0), COALESCE(f.received, 0), COALESCE(f.recalled, 0)
 		FROM tenant_users b
 		LEFT JOIN volume v ON v.branch_id = b.id
 		LEFT JOIN flow f ON f.branch_id = b.id
-		WHERE b.tenant_id = $1 AND b.parent_tenant_user_id = $2
+		WHERE b.tenant_id = $1 AND b.parent_tenant_user_id = $2 AND b.role = $5
 		ORDER BY COALESCE(f.received, 0) DESC, COALESCE(v.lots, 0) DESC, b.id`,
-		v.TenantID, v.ID, w.From, w.To)
+		v.TenantID, v.ID, w.From, w.To, branchRole)
 	if err != nil {
 		return nil, fmt.Errorf("read branches: %w", err)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (b Branch, err error) {
-		err = row.Scan(&b.ID, &b.Name, &b.ReferralCode, &b.R1, &b.R2, &b.SubMembers, &b.Lots, &b.Commission, &b.Clawback)
+		err = row.Scan(&b.ID, &b.Name, &b.R1, &b.R2, &b.SubMembers, &b.Lots, &b.Commission, &b.Clawback)
 		return b, err
 	})
 }
 
-// ProductFlows assigns a trade to a branch by the same linking rule as Branches. A member gets at most one share of a trade,
+// ProductFlows assigns a trade to a branch by the same rule as Branches. A member gets at most one share of a trade,
 // so each row is one trade and its lots count once.
 func (r *Repository) ProductFlows(ctx context.Context, v *Viewer, w Window) ([]ProductFlow, error) {
 	if v.Role != RoleF0 && v.Role != RoleF1 {
 		return nil, nil
 	}
 	rows, err := r.queryPeriod(ctx, `
-		WITH member AS (
-			SELECT tu.id, CASE WHEN tu.parent_tenant_user_id = $2 THEN tu.id ELSE tu.parent_tenant_user_id END AS branch_id,
-			       date_trunc('second', CASE WHEN tu.role = 'F1' THEN COALESCE(tu.linked_at, '-infinity') ELSE tu.linked_at END) AS linked_at
-			FROM tenant_users tu LEFT JOIN tenant_users p ON p.id = tu.parent_tenant_user_id
-			WHERE tu.tenant_id = $1 AND (tu.parent_tenant_user_id = $2 OR p.parent_tenant_user_id = $2)
-		), entry AS (
+		WITH entry AS (
 			-- Few groups and three plain sums; the FILTERs below then run per group instead of per commission row.
-			SELECT m.branch_id, t.symbol, t.type = 'TRADE' AS is_trade, ct.commission_amount > 0 AS is_gain,
+			SELECT b.id AS branch_id, t.symbol, t.type = 'TRADE' AS is_trade, ct.commission_amount > 0 AS is_gain,
 			       ct.created_at >= $4 AS is_current, ct.created_at >= $5 AS since_prior, ct.created_at >= $6 AS is_recent,
 			       COUNT(*) AS n, SUM(t.lots) AS lots, SUM(ct.commission_amount) AS amount
 			FROM commission_transactions ct
-			JOIN transactions t ON t.id = ct.transaction_id
-			JOIN trading_accounts ta ON ta.id = t.trading_account_id
-			LEFT JOIN member m ON m.id = `+tradesql.Owner("t", "ta")+` AND `+tradeClosed+` >= m.linked_at
+			JOIN transactions t ON t.id = ct.transaction_id`+tradeBranch+`
 			WHERE ct.tenant_id = $1 AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED'
 			  AND ct.created_at >= $3 AND ct.created_at < $7
 			GROUP BY 1, 2, 3, 4, 5, 6, 7
 		), recall AS (
 			-- Recalled trades, not recall rows; kept apart because counting them needs a sort.
-			SELECT m.branch_id, UPPER(t.symbol) AS symbol, COUNT(DISTINCT COALESCE(t.original_transaction_id, t.id)) AS trades
+			SELECT b.id AS branch_id, UPPER(t.symbol) AS symbol, COUNT(DISTINCT COALESCE(t.original_transaction_id, t.id)) AS trades
 			FROM commission_transactions ct
-			JOIN transactions t ON t.id = ct.transaction_id
-			JOIN trading_accounts ta ON ta.id = t.trading_account_id
-			LEFT JOIN member m ON m.id = `+tradesql.Owner("t", "ta")+` AND `+tradeClosed+` >= m.linked_at
+			JOIN transactions t ON t.id = ct.transaction_id`+tradeBranch+`
 			WHERE ct.tenant_id = $1 AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED' AND ct.commission_amount < 0
 			  AND ct.created_at >= $4 AND ct.created_at < $7
 			GROUP BY 1, 2
@@ -321,7 +331,7 @@ func (r *Repository) FirstCommission(ctx context.Context, v *Viewer) (*time.Time
 	return at, nil
 }
 
-// UnlinkedCount is tenant-wide knowledge, so only F0 gets it.
+// UnlinkedCount counts the traders directly under an F0, who have no agent.
 func (r *Repository) UnlinkedCount(ctx context.Context, v *Viewer) (int, error) {
 	if v.Role != RoleF0 {
 		return 0, nil
@@ -329,7 +339,7 @@ func (r *Repository) UnlinkedCount(ctx context.Context, v *Viewer) (int, error) 
 	var n int
 	err := r.db.QueryRow(ctx, `
 		SELECT COUNT(*) FROM tenant_users
-		WHERE tenant_id = $1 AND role = 'F2' AND parent_tenant_user_id IS NULL AND status = 'ACTIVE'`, v.TenantID).Scan(&n)
+		WHERE tenant_id = $1 AND parent_tenant_user_id = $2 AND role = 'F2' AND status = 'ACTIVE'`, v.TenantID, v.ID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count unlinked traders: %w", err)
 	}

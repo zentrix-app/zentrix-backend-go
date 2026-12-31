@@ -38,6 +38,11 @@ const docTemplateauth = `{
         },
         "/auth/admin/admins": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -79,14 +84,14 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
+                }
+            },
+            "post": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ]
-            },
-            "post": {
+                ],
                 "description": "A TENANT account (a broker's own read-only login) needs all_tenants false and at least one tenant. temporary_password and totp_uri are returned only once.",
                 "consumes": [
                     "application/json"
@@ -164,16 +169,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/admins/{id}": {
             "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Only the fields present change. Disabling ends the admin's sessions.",
                 "consumes": [
                     "application/json"
@@ -252,16 +257,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/admins/{id}/reset-credentials": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Returned only once; every session of that admin ends.",
                 "produces": [
                     "application/json"
@@ -334,12 +339,7 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/login": {
@@ -414,6 +414,11 @@ const docTemplateauth = `{
         },
         "/auth/admin/me": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -452,16 +457,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/me/password": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Needs the current password and an unused TOTP code (401 when wrong). Every session of the caller ends, so log in again.",
                 "consumes": [
                     "application/json"
@@ -521,16 +526,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/tenants": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "The tenant starts SUSPENDED.",
                 "consumes": [
                     "application/json"
@@ -608,16 +613,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/tenants/{id}": {
             "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Only the fields present change. ACTIVE needs sso_issuer and sso_client_id. A new sso_issuer needs sso_client_secret when one is stored.",
                 "consumes": [
                     "application/json"
@@ -708,16 +713,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/tenants/{id}/connection": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Secrets are never returned. Only a SUPER_ADMIN sees the full statement URL; others get it without credentials, query and fragment.",
                 "produces": [
                     "application/json"
@@ -778,14 +783,14 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
+                }
+            },
+            "put": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ]
-            },
-            "put": {
+                ],
                 "description": "Only the fields present change; an empty string clears the value. A new statement_url origin needs statement_token when one is stored; clearing the URL clears the token.",
                 "consumes": [
                     "application/json"
@@ -870,16 +875,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/tenants/{id}/connection/webhook-secret": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "The secret is returned only once and replaces the old one at once.",
                 "produces": [
                     "application/json"
@@ -946,12 +951,7 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/login": {
@@ -1042,6 +1042,11 @@ const docTemplateauth = `{
         },
         "/auth/me": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieves profile information of the authenticated user from JWT token. Admin tokens get 401; admins use /auth/admin/me.",
                 "produces": [
                     "application/json"
@@ -1081,12 +1086,7 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/sso/authorize": {
@@ -1155,7 +1155,7 @@ const docTemplateauth = `{
         },
         "/auth/sso/callback": {
             "post": {
-                "description": "Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only. A first login creates an unlinked F2 member.",
+                "description": "Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only. A first login takes over the membership the broker already reported, with its balance and history; without one it creates an unlinked F2 member.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1553,19 +1553,19 @@ const docTemplateauth = `{
                 "name": {
                     "type": "string"
                 },
-                "parent_referral_code": {
-                    "type": "string"
-                },
-                "referral_code": {
-                    "type": "string"
-                },
                 "role": {
                     "type": "string"
                 },
                 "status": {
                     "type": "string"
                 },
+                "tenant_code": {
+                    "type": "string"
+                },
                 "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_name": {
                     "type": "string"
                 },
                 "tenant_user_id": {

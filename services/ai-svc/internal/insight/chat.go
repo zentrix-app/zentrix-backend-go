@@ -34,17 +34,18 @@ const (
 	intentEfficiency
 )
 
-// Same patterns and order as INTENT_PATTERNS in the frontend's analyzer.ts, plus products, which its offline fallback cannot answer.
+// The order of INTENT_PATTERNS in the frontend's chat-intent.ts, plus products, which its offline fallback cannot answer.
+// Users keep typing words the answers no longer use, such as clawback, volume or R2.
 var intents = []struct {
 	pattern *regexp.Regexp
 	intent  intent
 }{
-	{regexp.MustCompile(`(?i)clawback|thu hồi|trừ phí|toxic|lỗ|bị trừ`), intentClawback},
+	{regexp.MustCompile(`(?i)clawback|thu hồi|trừ phí|toxic|lỗ|bị trừ|recall|\bt(?:ake|ook|aken)\b.*\bback\b`), intentClawback},
 	{regexp.MustCompile(`(?i)sản phẩm|san pham|product|symbol|cặp nào|cặp tiền`), intentProduct},
-	{regexp.MustCompile(`(?i)top|cao nhất|mạnh nhất|đóng góp|best|leader|rank|nhiều nhất|contribut`), intentTop},
+	{regexp.MustCompile(`(?i)top|cao nhất|mạnh nhất|đóng góp|best|leader|highest|rank|nhiều nhất|contribut`), intentTop},
 	{regexp.MustCompile(`(?i)rủi ro|cảnh báo|âm|sụt|giảm|risk|alert|negative|idle|ngủ|yếu|churn`), intentRisk},
 	{regexp.MustCompile(`(?i)rút|ví|thanh khoản|chờ|payout|withdraw|balance|available|khả dụng`), intentLiquidity},
-	{regexp.MustCompile(`(?i)hiệu suất|tỷ lệ|r1|r2|efficiency|lot|commission|hoa hồng`), intentEfficiency},
+	{regexp.MustCompile(`(?i)hiệu suất|tỷ lệ|r1|r2|efficiency|volume|khối lượng|deal|split|lot|commission|hoa hồng`), intentEfficiency},
 }
 
 var toneOfHealth = map[string]string{healthy: toneUp, watch: toneWarn, critical: toneDown}
@@ -59,7 +60,7 @@ func (r *Report) FindBranch(branchID, message string) *BranchNode {
 	var found *BranchNode
 	for i := range r.AllBranches {
 		b := &r.AllBranches[i]
-		if (ContainsWord(message, b.Name) || ContainsWord(message, b.Code)) && (found == nil || len(b.Name) > len(found.Name)) {
+		if ContainsWord(message, b.Name) && (found == nil || len(b.Name) > len(found.Name)) {
 			found = b
 		}
 	}
@@ -118,61 +119,50 @@ func (r *Report) replyIntent(i intent) ChatReply {
 func (r *Report) replyClawback() ChatReply {
 	c := r.Briefing.Clawback
 	if !c.TotalLossUSD.IsPositive() {
-		return ChatReply{
-			Content: r.tr("Không ghi nhận khoản thu hồi hoàn phí (clawback) nào trong %d ngày qua.",
-				"No clawbacks were recorded in the last %d days.", r.Days),
-			Highlights: []Highlight{{r.tr("Tỷ lệ Clawback", "Clawback Rate"), "0%", toneUp}},
-		}
+		return ChatReply{Content: r.tr("Sàn không thu hồi khoản nào của bạn trong %d ngày qua.", "The broker took nothing back from you in the last %d days.", r.Days)}
 	}
 	top := c.BySymbol[0]
-	tone := toneInfo
-	if c.RatePercent.GreaterThanOrEqual(clawbackWarn) {
-		tone = toneWarn
+	where := r.tr("Tất cả ở cặp %s.", "All of it was on %s.", top.Symbol)
+	if len(c.BySymbol) > 1 {
+		where = r.tr("Nhiều nhất ở cặp %s: %s.", "Most of it was on %s: %s.", top.Symbol, usd(top.ClawbackUSD))
 	}
-	t := &Table{Title: r.tr("Clawback theo cặp tiền", "Clawback by Symbol"),
-		Columns: []string{r.tr("Cặp tiền", "Symbol"), r.tr("Số lệnh", "Trades"), r.tr("Bị trừ", "Clawback")}}
+	t := &Table{Title: r.tr("Sàn thu hồi theo cặp tiền", "Taken back by the broker, by pair"),
+		Columns: []string{r.tr("Cặp tiền", "Pair"), r.tr("Số lệnh", "Trades"), r.tr("Sàn thu hồi", "Taken back")}}
 	for _, s := range c.BySymbol {
 		t.Rows = append(t.Rows, TableRow{Cells: []string{s.Symbol, fmt.Sprint(s.ClawbackCount), usd(s.ClawbackUSD.Neg())}, Tone: toneDown})
 	}
 	return ChatReply{
-		Content: r.tr("Bạn bị thu hồi %s (chiếm %s hoa hồng được ghi nhận) trên %d lệnh trong %d ngày qua. Cặp %s gây thất thoát nhiều nhất (%s).",
-			"Clawbacks took %s (%s of your gross) across %d trade(s) in the last %d days. %s is the top source (%s).",
-			usd(c.TotalLossUSD), pct(c.RatePercent), c.AffectedTradesCount, r.Days, top.Symbol, usd(top.ClawbackUSD)),
-		Highlights: []Highlight{
-			{r.tr("Thất thoát Clawback", "Clawback Loss"), usd(c.TotalLossUSD.Neg()), toneDown},
-			{r.tr("Tỷ lệ ăn mòn", "Erosion Rate"), pct(c.RatePercent), tone},
-		},
-		Table: t,
+		Content: r.tr("Sàn thu hồi %s của bạn từ %s trong %d ngày qua. ", "The broker took back %s of yours on %s in the last %d days. ",
+			usd(c.TotalLossUSD), r.trades(c.AffectedTradesCount), r.Days) + where,
+		Highlights: []Highlight{{r.tr("Sàn thu hồi", "Taken back"), usd(c.TotalLossUSD.Neg()), toneDown}},
+		Table:      t,
 	}
 }
 
 func (r *Report) replyTop() ChatReply {
 	s := r.Briefing.Summary
 	if s.ActiveBranchesCount == 0 {
-		return ChatReply{
-			Content: r.tr("Chưa có %s nào phát sinh volume hoặc hoa hồng trong %d ngày qua.",
-				"None of your %s recorded volume or commission in the last %d days.", r.units(), r.Days),
-			Highlights: []Highlight{{r.tr("Hoa hồng", "Commission"), usd(s.TotalCommission), toneNeu}},
-		}
+		return ChatReply{Content: r.tr("Chưa có %s nào có giao dịch hoặc hoa hồng trong %d ngày qua.",
+			"None of your %s had trades or commission in the last %d days.", r.units(), r.Days)}
 	}
 	top := r.AllBranches[0]
 	commission := r.tr("Hoa hồng", "Commission")
 	if r.Role == repository.RoleF0 {
 		commission = r.tr("Hoa hồng của nhánh", "Branch commission")
 	}
-	t := &Table{Title: r.tr("Bảng xếp hạng dòng tiền tuyến dưới", "Top Downline Contributors"),
-		Columns: []string{capital(r.unit()), r.tr("Volume (Lot)", "Volume (Lots)"), commission, r.tr("Tỷ trọng", "Share")}}
+	t := &Table{Title: r.tr("Xếp hạng theo hoa hồng", "Ranked by commission"),
+		Columns: []string{capital(r.unit()), r.tr("Lot", "Lots"), commission, r.tr("Tỷ trọng", "Share")}}
 	for _, b := range head(r.AllBranches, tableRows) {
 		t.Rows = append(t.Rows, TableRow{
 			Cells: []string{b.Name, Amount(b.VolumeLots), usd(b.CommissionUSD), pct(b.SharePercent)}, Tone: toneOfHealth[b.Health]})
 	}
 	return ChatReply{
-		Content: r.tr("Dẫn đầu là %s, chiếm %s dòng hoa hồng tuyến dưới (%s%s) trong %d ngày qua.",
-			"Top contributor is %s with %s of downline commission (%s%s) in the last %d days.",
-			r.downline(top.Name), pct(top.SharePercent), usd(top.CommissionUSD), r.sharedBy(), r.Days),
+		Content: r.tr("Dẫn đầu là %s: %s hoa hồng%s trong %d ngày qua, bằng %s tổng của các %s.",
+			"The leader is %s: %s commission%s in the last %d days, %s of the total for all %s.",
+			r.downline(top.Name), usd(top.CommissionUSD), r.sharedBy(), r.Days, pct(top.SharePercent), r.units()),
 		Highlights: []Highlight{
 			{capital(r.downline(top.Name)), pct(top.SharePercent), tonePri},
-			{r.tr("Đang hoạt động", "Active"), fmt.Sprintf("%d/%d", s.ActiveBranchesCount, len(r.AllBranches)), toneInfo},
+			{r.tr("Có giao dịch", "With trades"), fmt.Sprintf("%d/%d", s.ActiveBranchesCount, len(r.AllBranches)), toneInfo},
 		},
 		Table: t,
 	}
@@ -180,29 +170,32 @@ func (r *Report) replyTop() ChatReply {
 
 func (r *Report) replyRisk() ChatReply {
 	b := r.Briefing
-	balance := r.tr("Số dư khả dụng không âm.", "Available balance is not negative.")
+	loss := b.Clawback.TotalLossUSD
+	content, tone := r.tr("Số dư ví không âm.", "Your wallet balance is not below zero."), toneUp
 	if b.Summary.AvailableBalance.IsNegative() {
-		balance = r.tr("Cảnh báo: số dư khả dụng đang âm %s.", "Critical: available balance is negative by %s.", usd(b.Summary.AvailableBalance.Abs()))
+		content, tone = r.tr("Số dư ví đang âm %s.", "Your wallet is short by %s.", usd(b.Summary.AvailableBalance.Abs())), toneDown
 	}
-	out := ChatReply{
-		Content: r.tr("Điểm sức khỏe dòng tiền là %d/100. ", "Health score is %d/100. ", b.HealthScore) + balance,
-		Highlights: []Highlight{
-			{r.tr("Điểm sức khỏe", "Health Score"), fmt.Sprintf("%d/100", b.HealthScore), toneOfHealth[b.HealthStatus]},
-			{r.tr("Tỷ lệ Clawback", "Clawback Rate"), pct(b.Clawback.RatePercent), toneInfo},
-		},
+	out := ChatReply{Highlights: []Highlight{{r.tr("Khả dụng", "Available"), usd(b.Summary.AvailableBalance), tone}}}
+	if loss.IsPositive() {
+		content += r.tr(" Sàn thu hồi %s của bạn trong %d ngày qua.", " The broker took back %s of yours in the last %d days.", usd(loss), r.Days)
+		out.Highlights = append(out.Highlights, Highlight{r.tr("Sàn thu hồi", "Taken back"), usd(loss.Neg()), toneDown})
 	}
-	if r.Role == repository.RoleF2 {
-		return out
+	if r.Role != repository.RoleF2 {
+		content += r.tr(" Có %d %s đang mang về ít hơn tuần trước và %d chưa có giao dịch trong kỳ này.", " Bringing you less than the week before: %d of your %s; without trades in this period: %d.",
+			r.falling(), r.units(), len(r.AllBranches)-b.Summary.ActiveBranchesCount)
 	}
-	quiet := len(r.AllBranches) - b.Summary.ActiveBranchesCount
-	tone := toneUp
-	if len(b.ChurnSignals) > 0 {
-		tone = toneWarn
-	}
-	out.Content += r.tr(" Có %d tín hiệu sụt giảm và %d %s chưa phát sinh giao dịch.", " %d churn signal(s) found; %d of your %s had no trades.",
-		len(b.ChurnSignals), quiet, r.units())
-	out.Highlights = append(out.Highlights, Highlight{r.tr("Tín hiệu sụt giảm", "Churn Signals"), fmt.Sprint(len(b.ChurnSignals)), tone})
+	out.Content = content
 	return out
+}
+
+// falling counts the downlines that bring the viewer clearly less than in the week before.
+func (r *Report) falling() (n int) {
+	for _, c := range r.Briefing.ChurnSignals {
+		if c.DropPercent != nil {
+			n++
+		}
+	}
+	return n
 }
 
 func (r *Report) replyLiquidity() ChatReply {
@@ -215,12 +208,12 @@ func (r *Report) replyLiquidity() ChatReply {
 		pending = toneWarn
 	}
 	return ChatReply{
-		Content: r.tr("Số dư khả dụng hiện là %s, đang có %s trong lệnh rút chưa xong và tổng đã rút %s.",
-			"Available balance is %s, with %s locked in unfinished withdrawals and %s withdrawn so far.",
+		Content: r.tr("Số dư khả dụng là %s, đang rút %s, đã rút từ trước đến nay %s.",
+			"Your available balance is %s, %s is being withdrawn, and you have withdrawn %s so far.",
 			usd(s.AvailableBalance), usd(s.PendingPayout), usd(s.WithdrawnTotal)) + r.heldNote(),
 		Highlights: []Highlight{
 			{r.tr("Khả dụng", "Available"), usd(s.AvailableBalance), available},
-			{r.tr("Đang chờ rút", "Pending"), usd(s.PendingPayout), pending},
+			{r.tr("Đang rút", "Being withdrawn"), usd(s.PendingPayout), pending},
 			{r.tr("Chờ đối soát", "Held"), usd(s.HeldBalance), toneNeu},
 			{r.tr("Đã rút", "Withdrawn"), usd(s.WithdrawnTotal), toneInfo},
 		},
@@ -248,55 +241,63 @@ func (r *Report) perLot() decimal.Decimal {
 func (r *Report) replyEfficiency() ChatReply {
 	s := r.Briefing.Summary
 	perLot := r.perLot()
+	rate := ""
+	if r.Role == repository.RoleF1 && r.Briefing.ViewerR2Rate != nil {
+		rate = r.tr(" Bạn chia cho trader %s phần của nhánh.", " Your split rate for traders is %s of what you and they receive together.", pct(*r.Briefing.ViewerR2Rate))
+	}
 	return ChatReply{
-		Content: r.tr("Trên %s lot trong %d ngày qua, bạn đạt trung bình %s/lot, dự phóng 30 ngày khoảng %s.",
-			"Across %s lots in the last %d days you earned %s/lot on average, projecting %s over 30 days.",
-			Amount(s.TotalVolumeLots), r.Days, usd(perLot), usd(s.Projected30dUSD)),
+		Content: r.tr("Trung bình mỗi lot bạn được ghi nhận %s, tính trên %s lot trong %d ngày qua. ",
+			"You earned %s per lot on average, across %s lots in the last %d days. ",
+			usd(perLot), Amount(s.TotalVolumeLots), r.Days) + r.projection() + rate,
 		Highlights: []Highlight{
-			{r.tr("Hoa hồng / Lot", "Yield / Lot"), usd(perLot), tonePri},
-			{r.tr("Dự phóng 30 ngày", "30D Run-Rate"), usd(s.Projected30dUSD), toneInfo},
+			{r.tr("Mỗi lot", "Per lot"), usd(perLot), tonePri},
+			{r.tr("Ước tính 30 ngày, gồm tiền chờ đối soát", "30-day estimate incl. held"), usd(s.Projected30dUSD), toneInfo},
 		},
 	}
 }
 
 func (r *Report) replyBranch(b *BranchNode) ChatReply {
-	deal := ""
-	if b.R1Rate != nil {
-		deal = r.tr(" với mức deal R1 %s", " at a %s R1 deal", pct(*b.R1Rate))
-	}
 	commission := r.tr("Hoa hồng của trader", "Trader commission")
 	if r.Role == repository.RoleF0 {
 		commission = r.tr("Hoa hồng của nhánh", "Branch commission")
 	}
-	tone := toneUp
-	if b.ClawbackUSD.IsPositive() {
-		tone = toneDown
-	}
-	return ChatReply{
-		Content: r.tr("%s (%s) được ghi nhận %s hoa hồng%s, từ %s lot trong %d ngày qua (chiếm %s tỷ trọng)%s; bị thu hồi %s.",
-			"%s (%s) earned %s commission%s, from %s lots in the last %d days (%s share)%s; clawbacks were %s.",
-			capital(r.downline(b.Name)), b.Code, usd(b.CommissionUSD), r.sharedBy(), Amount(b.VolumeLots), r.Days, pct(b.SharePercent), deal, usd(b.ClawbackUSD)),
+	out := ChatReply{
+		Content: r.tr("%s được ghi nhận %s hoa hồng%s, từ %s lot trong %d ngày qua.", "%s earned %s commission%s, from %s lots in the last %d days.",
+			capital(r.downline(b.Name)), usd(b.CommissionUSD), r.sharedBy(), Amount(b.VolumeLots), r.Days),
 		Highlights: []Highlight{
 			{commission, usd(b.CommissionUSD), toneOfHealth[b.Health]},
-			{"Volume", Amount(b.VolumeLots) + " lots", toneInfo},
-			{r.tr("Thu hồi", "Clawback"), usd(b.ClawbackUSD), tone},
+			{r.tr("Lot", "Lots"), Amount(b.VolumeLots), toneInfo},
 		},
 	}
+	if b.ClawbackUSD.IsPositive() {
+		out.Content += r.tr(" Số này đã trừ %s sàn thu hồi.", " The broker took back %s, which is already deducted.", usd(b.ClawbackUSD))
+		out.Highlights = append(out.Highlights, Highlight{r.tr("Sàn thu hồi", "Taken back"), usd(b.ClawbackUSD.Neg()), toneDown})
+	}
+	out.Content += r.ownPart(*b)
+	if b.R1Rate != nil {
+		out.Content += r.tr(" Mức chia cho nhánh là %s số sàn trả.", " The branch's split rate is %s of what the broker pays.", pct(*b.R1Rate))
+	}
+	return out
 }
 
 func (r *Report) replySummary() ChatReply {
 	s := r.Briefing.Summary
 	tone := toneUp
-	if s.NetCashflow.IsNegative() {
+	if s.AvailableBalance.IsNegative() {
 		tone = toneDown
 	}
+	earned := r.tr("Trong %d ngày qua bạn được ghi nhận %s.", "Over the last %d days you earned %s.", r.Days, usd(s.TotalCommission))
+	if s.ClawbackLoss.IsPositive() {
+		earned = r.tr("Trong %d ngày qua bạn được ghi nhận %s, đã trừ %s sàn thu hồi.", "Over the last %d days you earned %s, after the broker took back %s.",
+			r.Days, usd(s.TotalCommission), usd(s.ClawbackLoss))
+	}
 	return ChatReply{
-		Content: r.tr("Trong %d ngày qua bạn được ghi nhận %s hoa hồng sau khi trừ clawback %s; dự phóng 30 ngày đạt %s.",
-			"Over the last %d days you earned %s after %s in clawbacks, projecting %s over 30 days.",
-			r.Days, usd(s.TotalCommission), usd(s.ClawbackLoss), usd(s.Projected30dUSD)) + r.heldNote(),
+		Content: earned + " " + r.projection() + r.heldNote(),
 		Highlights: []Highlight{
-			{r.tr("Dòng tiền ròng", "Net Cashflow"), usd(s.NetCashflow), tone},
-			{r.tr("Dự phóng 30N", "30D Projected"), usd(s.Projected30dUSD), tonePri},
+			{r.tr("Được ghi nhận", "Earned"), usd(s.TotalCommission), tonePri},
+			{r.tr("Chờ đối soát", "Held"), usd(s.HeldBalance), toneNeu},
+			{r.tr("Khả dụng", "Available"), usd(s.AvailableBalance), tone},
+			{r.tr("Ước tính 30 ngày, gồm tiền chờ đối soát", "30-day estimate incl. held"), usd(s.Projected30dUSD), toneInfo},
 		},
 	}
 }

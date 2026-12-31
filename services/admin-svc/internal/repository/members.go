@@ -8,10 +8,10 @@ import (
 
 // memberColumns aggregates only the members already chosen in the page CTE.
 var memberColumns = `
-SELECT tu.id, tu.tenant_id, t.code, u.id, ` + memberName("tu") + `, ` + memberEmail("tu", "u") + `, tu.role, tu.status, tu.referral_code,
+SELECT tu.id, tu.tenant_id, t.code, u.id, tu.external_user_uuid, ` + signedIn("u") + `, ` + memberName("tu") + `, ` + memberEmail("tu", "u") + `, tu.role, tu.status,
        tu.parent_tenant_user_id, ` + memberName("ptu") + `, tu.linked_at, tu.created_at,
        COALESCE(acc.numbers, '{}'), COALESCE(tr.trades, 0), COALESCE(tr.lots, 0), COALESCE(tr.month_lots, 0), COALESCE(tr.rebate, 0),
-       COALESCE(cm.commission, 0), COALESCE(wa.available_balance, 0), COALESCE(wa.pending_balance, 0),
+       COALESCE(cm.commission, 0), COALESCE(cm.recalled, 0), COALESCE(wa.available_balance, 0), COALESCE(wa.pending_balance, 0),
        COALESCE(wa.total_withdrawn, 0), tr.last_at, wa.status, wa.frozen_reason,
        COALESCE(wa.held_balance, 0), tu.status_reason
 FROM page p
@@ -36,12 +36,12 @@ LEFT JOIN LATERAL (
     WHERE ta.tenant_user_id = tu.id AND x.tenant_user_id IS NULL
   ) own) tr ON TRUE
 LEFT JOIN LATERAL (
-  SELECT SUM(commission_amount) AS commission
+  SELECT SUM(commission_amount) AS commission, -SUM(commission_amount) FILTER (WHERE commission_amount < 0) AS recalled
   FROM commission_transactions ct WHERE ct.beneficiary_tenant_user_id = tu.id) cm ON TRUE
 LEFT JOIN wallet_accounts wa ON wa.tenant_user_id = tu.id AND wa.currency = 'USD'
 ORDER BY p.code, p.role, p.created_at, p.id`
 
-// ListMembers returns tenant users with their accounts, earnings and wallet; Search matches name, email, referral code or account.
+// ListMembers returns tenant users with their accounts, earnings and wallet; Search matches name, email, client id or account.
 func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64, error) {
 	var w where
 	w.scope("tu.tenant_id", f)
@@ -51,7 +51,7 @@ func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64
 	if f.Status != "" {
 		w.add("tu.status = %s", f.Status)
 	}
-	w.search(f.Search, memberName("tu"), memberEmail("tu", "u"), "tu.referral_code",
+	w.search(f.Search, memberName("tu"), memberEmail("tu", "u"), "tu.external_user_uuid",
 		"(SELECT STRING_AGG(account_number, ' ') FROM trading_accounts ta2 WHERE ta2.tenant_user_id = tu.id)")
 	base := " FROM tenant_users tu JOIN users u ON u.id = tu.user_id JOIN tenants t ON t.id = tu.tenant_id " + w.sql()
 	var total int64
@@ -66,9 +66,9 @@ func (r *Repository) ListMembers(ctx context.Context, f Filter) ([]Member, int64
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Member, error) {
 		var m Member
-		err := row.Scan(&m.TenantUserID, &m.TenantID, &m.TenantCode, &m.UserID, &m.Name, &m.Email, &m.Role,
-			&m.Status, &m.ReferralCode, &m.ParentTenantUserID, &m.ParentName, &m.LinkedAt, &m.CreatedAt,
-			&m.Accounts, &m.Trades, &m.Lots, &m.MonthLots, &m.RebateUSD, &m.CommissionUSD,
+		err := row.Scan(&m.TenantUserID, &m.TenantID, &m.TenantCode, &m.UserID, &m.ClientID, &m.SignedIn, &m.Name, &m.Email, &m.Role,
+			&m.Status, &m.ParentTenantUserID, &m.ParentName, &m.LinkedAt, &m.CreatedAt,
+			&m.Accounts, &m.Trades, &m.Lots, &m.MonthLots, &m.RebateUSD, &m.CommissionUSD, &m.CommissionRecalledUSD,
 			&m.AvailableBalance, &m.PendingBalance, &m.TotalWithdrawn, &m.LastTradeAt,
 			&m.WalletStatus, &m.FrozenReason, &m.HeldBalance, &m.StatusReason)
 		return m, err

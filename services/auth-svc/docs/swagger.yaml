@@ -148,15 +148,15 @@ definitions:
         type: string
       name:
         type: string
-      parent_referral_code:
-        type: string
-      referral_code:
-        type: string
       role:
         type: string
       status:
         type: string
+      tenant_code:
+        type: string
       tenant_id:
+        type: string
+      tenant_name:
         type: string
       tenant_user_id:
         type: string
@@ -1085,8 +1085,9 @@ paths:
       consumes:
       - application/json
       description: Exchanges the authorization code returned by the broker. The user
-        is identified from the verified id_token only. A first login creates an unlinked
-        F2 member.
+        is identified from the verified id_token only. A first login takes over the
+        membership the broker already reported, with its balance and history; without
+        one it creates an unlinked F2 member.
       parameters:
       - description: Code, state and login ticket from the SSO redirect
         in: body

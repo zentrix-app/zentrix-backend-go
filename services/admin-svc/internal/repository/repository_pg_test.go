@@ -8,6 +8,7 @@ package repository
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +34,7 @@ func mustExec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
 	}
 }
 
-func member(t *testing.T, pool *pgxpool.Pool, tenant uuid.UUID, role, name string, parent *uuid.UUID, ref *string) uuid.UUID {
+func member(t *testing.T, pool *pgxpool.Pool, tenant uuid.UUID, role, name string, parent *uuid.UUID) uuid.UUID {
 	t.Helper()
 	var uid int64
 	if err := pool.QueryRow(context.Background(), `INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id`,
@@ -41,8 +42,8 @@ func member(t *testing.T, pool *pgxpool.Pool, tenant uuid.UUID, role, name strin
 		t.Fatal(err)
 	}
 	id := uuid.New()
-	mustExec(t, pool, `INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role, parent_tenant_user_id, referral_code, display_name)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, tenant, uid, id.String(), role, parent, ref, name)
+	mustExec(t, pool, `INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role, parent_tenant_user_id, display_name)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, id, tenant, uid, id.String(), role, parent, name)
 	return id
 }
 
@@ -53,11 +54,10 @@ func seed(t *testing.T, pool *pgxpool.Pool, now time.Time) seeded {
 	s.code = "t" + s.tenant.String()[:8]
 	mustExec(t, pool, `INSERT INTO tenants (id, code, name, sso_issuer, sso_client_id) VALUES ($1, $2, 'Sim Broker', 'https://idp', 'cid')`,
 		s.tenant, s.code)
-	ref := "LAN" + s.tenant.String()[:4]
-	s.f0 = member(t, pool, s.tenant, "F0", "Minh", nil, nil)
-	s.f1 = member(t, pool, s.tenant, "F1", "Lan", &s.f0, &ref)
-	s.f2 = member(t, pool, s.tenant, "F2", "An", &s.f1, nil)
-	member(t, pool, s.tenant, "F2", "Khoa", nil, nil)
+	s.f0 = member(t, pool, s.tenant, "F0", "Minh", nil)
+	s.f1 = member(t, pool, s.tenant, "F1", "Lan", &s.f0)
+	s.f2 = member(t, pool, s.tenant, "F2", "An", &s.f1)
+	member(t, pool, s.tenant, "F2", "Khoa", nil)
 
 	mustExec(t, pool, `INSERT INTO commission_agreements (tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, created_by)
 		VALUES ($1, $2, $3, 70, $4, $2), ($1, $3, NULL, 40, $4, $3), ($1, $2, $3, 60, $4::timestamptz - INTERVAL '30 days', $2)`,
@@ -106,6 +106,7 @@ func seed(t *testing.T, pool *pgxpool.Pool, now time.Time) seeded {
 		old, s.tenant, s.f2, s.ownedAcc, now.AddDate(0, 0, -40), now.Add(-time.Hour))
 	mustExec(t, pool, `INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, base_amount, commission_amount, created_at)
 		VALUES ($1, $2, $3, 'F1', 0, 5, $4)`, s.tenant, old, s.f1, now.Add(-time.Hour))
+	mustExec(t, pool, `UPDATE transactions SET f1_tenant_user_id = $2 WHERE tenant_id = $1`, s.tenant, s.f1)
 	// A re-pull supersedes the partial receipt for the same day
 	day := now.Add(-24 * time.Hour).Format(time.DateOnly)
 	mustExec(t, pool, `INSERT INTO broker_statements (tenant_id, statement_date, source, status, lines_total, lines_accepted, lines_rejected, received_at)
@@ -157,6 +158,9 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 	eq(t, "window rebate", tenant.Window.RebateUSD, "56")
 	eq(t, "window clawback", tenant.Window.ClawbackUSD, "10")
 	eq(t, "window commission", tenant.Window.CommissionUSD, "37.8")
+	eq(t, "window F0 share", tenant.Window.Shares.F0USD, "20")
+	eq(t, "window F1 share", tenant.Window.Shares.F1USD, "6.6")
+	eq(t, "window F2 share", tenant.Window.Shares.F2USD, "11.2")
 	eq(t, "in-progress withdrawals", tenant.WithdrawalsInProgressAmount, "0")
 	all, err := repo.ListTenants(ctx, nil, 30, now)
 	if err != nil || len(all) == 0 {
@@ -181,6 +185,11 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 	byAccount, n, err := repo.ListMembers(ctx, Filter{TenantID: &s.tenant, Search: "512" + s.tenant.String()[:5], Limit: 10})
 	if err != nil || n != 1 || byAccount[0].TenantUserID != s.f2 {
 		t.Fatalf("search by account: %v %d", err, n)
+	}
+
+	byClient, n, err := repo.ListMembers(ctx, Filter{TenantID: &s.tenant, Search: strings.ToUpper(s.f1.String()), Limit: 10})
+	if err != nil || n != 1 || byClient[0].TenantUserID != s.f1 || byClient[0].ClientID != s.f1.String() || !byClient[0].SignedIn {
+		t.Fatalf("search by client id: %v %d %+v", err, n, byClient)
 	}
 
 	unowned, n, err := repo.ListUnownedAccounts(ctx, f)
@@ -429,9 +438,9 @@ func TestPG_ReportsKeepTheTreeOfEachTrade(t *testing.T) {
 	ctx, now := context.Background(), time.Now().UTC()
 	repo, tenant := New(pool), uuid.New()
 	mustExec(t, pool, `INSERT INTO tenants (id, code, name) VALUES ($1, $2, 'n')`, tenant, "m"+tenant.String()[:12])
-	oldF0 := member(t, pool, tenant, "F0", "Old", nil, nil)
-	x, y := member(t, pool, tenant, "F1", "X", &oldF0, nil), member(t, pool, tenant, "F1", "Y", &oldF0, nil)
-	trader, account, deal := member(t, pool, tenant, "F2", "T", &x, nil), uuid.New(), uuid.New()
+	oldF0 := member(t, pool, tenant, "F0", "Old", nil)
+	x, y := member(t, pool, tenant, "F1", "X", &oldF0), member(t, pool, tenant, "F1", "Y", &oldF0)
+	trader, account, deal := member(t, pool, tenant, "F2", "T", &x), uuid.New(), uuid.New()
 	mustExec(t, pool, `INSERT INTO trading_accounts (id, tenant_id, tenant_user_id, account_number) VALUES ($1, $2, $3, '1')`, account, tenant, trader)
 	mustExec(t, pool, `INSERT INTO commission_agreements (id, tenant_id, parent_tenant_user_id, child_tenant_user_id, rate, effective_from, created_by) VALUES ($1, $2, $3, $4, 70, $5, $3)`,
 		deal, tenant, oldF0, x, now.AddDate(0, 0, -30))
@@ -441,30 +450,30 @@ func TestPG_ReportsKeepTheTreeOfEachTrade(t *testing.T) {
 		role   string
 		amount string
 	}
-	record := func(kind string, by uuid.UUID, lots, usd string, original, r1 *uuid.UUID, slices ...slice) uuid.UUID {
+	record := func(kind string, by uuid.UUID, lots, usd string, original, r1, f1 *uuid.UUID, slices ...slice) uuid.UUID {
 		t.Helper()
 		id := uuid.New()
-		mustExec(t, pool, `INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, original_transaction_id, symbol, lots, close_time, rebate_amount, rebate_usd, status)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, 'EURUSD', $8, $9, $10, $10, 'PROCESSED')`, id, tenant, by, account, id.String(), kind, original, lots, now.Add(-time.Hour), usd)
+		mustExec(t, pool, `INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, original_transaction_id, symbol, lots, close_time, rebate_amount, rebate_usd, status, f1_tenant_user_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 'EURUSD', $8, $9, $10, $10, 'PROCESSED', $11)`, id, tenant, by, account, id.String(), kind, original, lots, now.Add(-time.Hour), usd, f1)
 		for _, s := range slices {
 			mustExec(t, pool, `INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, r1_agreement_id, base_amount, commission_amount) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 				tenant, id, s.who, s.role, r1, usd, s.amount)
 		}
 		return id
 	}
-	first := record("TRADE", trader, "1", "100", nil, &deal, slice{oldF0, "F0", "30"}, slice{x, "F1", "42"}, slice{trader, "F2", "28"})
-	// R2 = 100%: the F1 earned nothing, so only the R1 deal shows whose branch it was
-	record("TRADE", trader, "2", "10", nil, &deal, slice{oldF0, "F0", "3"}, slice{trader, "F2", "7"})
+	first := record("TRADE", trader, "1", "100", nil, &deal, &x, slice{oldF0, "F0", "30"}, slice{x, "F1", "42"}, slice{trader, "F2", "28"})
+	// R2 = 100%: the F1 earned nothing and has no slice
+	record("TRADE", trader, "2", "10", nil, &deal, &x, slice{oldF0, "F0", "3"}, slice{trader, "F2", "7"})
 	// A recall so small that only the F0's part survives rounding
-	record("CLAWBACK", trader, "0", "-0.000001", &first, &deal, slice{oldF0, "F0", "-0.000001"})
-	record("TRADE", oldF0, "4", "8", nil, nil, slice{oldF0, "F0", "8"})
+	record("CLAWBACK", trader, "0", "-0.000001", &first, &deal, &x, slice{oldF0, "F0", "-0.000001"})
+	record("TRADE", oldF0, "4", "8", nil, nil, nil, slice{oldF0, "F0", "8"})
 	// Closed before the trader linked
-	record("TRADE", trader, "8", "5", nil, nil, slice{oldF0, "F0", "5"})
+	record("TRADE", trader, "8", "5", nil, nil, nil, slice{oldF0, "F0", "5"})
 
 	mustExec(t, pool, `UPDATE tenant_users SET parent_tenant_user_id = $2 WHERE id = $1`, trader, y)
-	record("TRADE", trader, "16", "50", nil, nil, slice{oldF0, "F0", "20"}, slice{y, "F1", "30"})
+	record("TRADE", trader, "16", "50", nil, nil, &y, slice{oldF0, "F0", "20"}, slice{y, "F1", "30"})
 	mustExec(t, pool, `UPDATE tenant_users SET role = 'F2' WHERE id = $1`, oldF0)
-	newF0 := member(t, pool, tenant, "F0", "New", nil, nil)
+	newF0 := member(t, pool, tenant, "F0", "New", nil)
 	mustExec(t, pool, `UPDATE tenant_users SET parent_tenant_user_id = $2 WHERE id = ANY($1)`, []uuid.UUID{x, y}, newF0)
 
 	facts, err := repo.AnalyticsFacts(ctx, []uuid.UUID{tenant}, now.AddDate(0, 0, -7), now)

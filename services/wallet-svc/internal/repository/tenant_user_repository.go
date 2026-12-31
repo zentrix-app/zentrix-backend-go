@@ -3,18 +3,18 @@ package repository
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
 const (
 	queryTenantUserSelect = `
-		SELECT tu.id, tu.tenant_id, tu.user_id, tu.external_user_uuid, tu.role, tu.referral_code,
+		SELECT tu.id, tu.tenant_id, tu.user_id, tu.external_user_uuid, tu.role,
 		       tu.parent_tenant_user_id, tu.tree_path, tu.linked_at, tu.status, tu.created_at, tu.updated_at,
 		       COALESCE(NULLIF(tu.display_name, ''), tu.external_user_uuid), COALESCE(u.email, ''), COALESCE(tu.contact_email, ''),
 		       COALESCE((SELECT account_number FROM trading_accounts ta WHERE ta.tenant_user_id = tu.id LIMIT 1), '')
@@ -32,33 +32,12 @@ const (
 		LIMIT 1
 	`
 
-	queryTenantUserFindByReferralCode = queryTenantUserSelect + `
-		WHERE tu.tenant_id = $1 AND UPPER(tu.referral_code) = UPPER($2)
-		LIMIT 1
-	`
-
 	queryTenantUserCreate = `
 		INSERT INTO tenant_users (
-			id, tenant_id, user_id, external_user_uuid, role, referral_code,
+			id, tenant_id, user_id, external_user_uuid, role,
 			parent_tenant_user_id, tree_path, linked_at, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		RETURNING created_at, updated_at
-	`
-
-	queryTenantUserPlace = `
-		UPDATE tenant_users
-		SET role = $2, referral_code = $3, parent_tenant_user_id = $4, tree_path = $5, linked_at = $6, updated_at = $7
-		WHERE id = $1 AND parent_tenant_user_id IS NULL AND linked_at IS NULL AND role <> '` + entity.RoleF0 + `'
-	`
-
-	queryTenantUserFindByUserID = queryTenantUserSelect + `
-		WHERE tu.tenant_id = $1 AND tu.user_id = $2
-		LIMIT 1
-	`
-
-	queryTenantUserFindF0ByTenant = queryTenantUserSelect + `
-		WHERE tu.tenant_id = $1 AND tu.role = '` + entity.RoleF0 + `'
-		LIMIT 1
 	`
 
 	queryTenantUserFindChildren = queryTenantUserSelect + `
@@ -71,8 +50,8 @@ const (
 		ORDER BY tu.created_at ASC
 	`
 
-	queryTenantUserFindUnlinked = queryTenantUserSelect + `
-		WHERE tu.tenant_id = $1 AND tu.parent_tenant_user_id IS NULL AND tu.role = '` + entity.RoleF2 + `'
+	queryTenantUserFindDirectTraders = queryTenantUserSelect + `
+		WHERE tu.parent_tenant_user_id = $1 AND tu.role = '` + entity.RoleF2 + `'
 		ORDER BY tu.created_at ASC
 	`
 
@@ -90,22 +69,19 @@ type TenantUserRepository interface {
 	IsActive(ctx context.Context, id uuid.UUID) (bool, error)
 	FindByID(ctx context.Context, id uuid.UUID) (*entity.TenantUser, error)
 	FindByExternalUUID(ctx context.Context, tenantID uuid.UUID, externalUUID string) (*entity.TenantUser, error)
-	FindByReferralCode(ctx context.Context, tenantID uuid.UUID, referralCode string) (*entity.TenantUser, error)
 	Create(ctx context.Context, user *entity.TenantUser) error
-	// Place writes a member's position in the tree once; a member who already has one gives ErrMemberAlreadyPlaced.
-	Place(ctx context.Context, user *entity.TenantUser) error
-	FindByUserID(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error)
-	FindF0ByTenant(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error)
 	FindChildren(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error)
 	FindChildrenByParentIDs(ctx context.Context, parentIDs []uuid.UUID) ([]*entity.TenantUser, error)
-	FindUnlinkedByTenant(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error)
-	// LoadTotals fills TotalLots, TotalCommission and their branch views, which every other lookup leaves at zero.
-	LoadTotals(ctx context.Context, users ...*entity.TenantUser) error
-	// LoadViewerIncome fills ViewerCommission, and BranchRebate on F1 nodes, with what the F0 may see of each node.
+	// FindDirectTraders lists the F2s of an F0 who have no F1.
+	FindDirectTraders(ctx context.Context, f0ID uuid.UUID) ([]*entity.TenantUser, error)
+	// LoadTotals fills TotalLots, TotalCommission and their branch views, which every other lookup leaves at zero. With an f0
+	// only the trades split under him count.
+	LoadTotals(ctx context.Context, f0 *uuid.UUID, users ...*entity.TenantUser) error
+	// LoadViewerIncome fills ViewerCommission with what the F0 got from each node. On F1 nodes it also fills BranchRebate and
+	// makes TotalLots and TotalCommission cover the same trades: call it after LoadTotals.
 	LoadViewerIncome(ctx context.Context, f0 *entity.TenantUser, nodes ...*entity.TenantUser) error
-	// IncomeFrom totals the own trades of each member, and the viewer's commission on them, since that member linked; one without
-	// trades is absent.
-	IncomeFrom(ctx context.Context, viewer *entity.TenantUser, members []*entity.TenantUser) (map[uuid.UUID]TradeIncome, error)
+	// LoadFlows fills Flow on downline nodes from the trades that paid the viewer, all time.
+	LoadFlows(ctx context.Context, viewer *entity.TenantUser, nodes ...*entity.TenantUser) error
 }
 
 type UserRepository interface {
@@ -142,11 +118,6 @@ func (r *tenantUserRepository) FindByExternalUUID(ctx context.Context, tenantID 
 	return scanTenantUserRow(executor.QueryRow(ctx, queryTenantUserFindByExternalUUID, tenantID, externalUUID))
 }
 
-func (r *tenantUserRepository) FindByReferralCode(ctx context.Context, tenantID uuid.UUID, referralCode string) (*entity.TenantUser, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	return scanTenantUserRow(executor.QueryRow(ctx, queryTenantUserFindByReferralCode, tenantID, strings.TrimSpace(referralCode)))
-}
-
 func (r *tenantUserRepository) Create(ctx context.Context, user *entity.TenantUser) error {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
 	if user.ID == uuid.Nil {
@@ -164,7 +135,6 @@ func (r *tenantUserRepository) Create(ctx context.Context, user *entity.TenantUs
 		user.UserID,
 		user.ExternalUserUUID,
 		user.Role,
-		user.ReferralCode,
 		user.ParentTenantUserID,
 		user.TreePath,
 		user.LinkedAt,
@@ -172,37 +142,6 @@ func (r *tenantUserRepository) Create(ctx context.Context, user *entity.TenantUs
 		user.CreatedAt,
 		user.UpdatedAt,
 	).Scan(&user.CreatedAt, &user.UpdatedAt)
-}
-
-func (r *tenantUserRepository) Place(ctx context.Context, user *entity.TenantUser) error {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	user.UpdatedAt = time.Now().UTC()
-	cmd, err := executor.Exec(ctx, queryTenantUserPlace,
-		user.ID,
-		user.Role,
-		user.ReferralCode,
-		user.ParentTenantUserID,
-		user.TreePath,
-		user.LinkedAt,
-		user.UpdatedAt,
-	)
-	if err != nil {
-		return err
-	}
-	if cmd.RowsAffected() == 0 {
-		return ErrMemberAlreadyPlaced
-	}
-	return nil
-}
-
-func (r *tenantUserRepository) FindByUserID(ctx context.Context, tenantID uuid.UUID, userID uint64) (*entity.TenantUser, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	return scanTenantUserRow(executor.QueryRow(ctx, queryTenantUserFindByUserID, tenantID, userID))
-}
-
-func (r *tenantUserRepository) FindF0ByTenant(ctx context.Context, tenantID uuid.UUID) (*entity.TenantUser, error) {
-	executor := database.ResolveExecutor(ctx, r.db, nil)
-	return scanTenantUserRow(executor.QueryRow(ctx, queryTenantUserFindF0ByTenant, tenantID))
 }
 
 func (r *tenantUserRepository) FindChildren(ctx context.Context, parentID uuid.UUID) ([]*entity.TenantUser, error) {
@@ -226,9 +165,9 @@ func (r *tenantUserRepository) FindChildrenByParentIDs(ctx context.Context, pare
 	return scanTenantUserRows(rows)
 }
 
-func (r *tenantUserRepository) FindUnlinkedByTenant(ctx context.Context, tenantID uuid.UUID) ([]*entity.TenantUser, error) {
+func (r *tenantUserRepository) FindDirectTraders(ctx context.Context, f0ID uuid.UUID) ([]*entity.TenantUser, error) {
 	executor := database.ResolveExecutor(ctx, r.db, nil)
-	rows, err := executor.Query(ctx, queryTenantUserFindUnlinked, tenantID)
+	rows, err := executor.Query(ctx, queryTenantUserFindDirectTraders, f0ID)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +182,6 @@ func scanTenantUserRow(row interface{ Scan(...any) error }) (*entity.TenantUser,
 		&user.UserID,
 		&user.ExternalUserUUID,
 		&user.Role,
-		&user.ReferralCode,
 		&user.ParentTenantUserID,
 		&user.TreePath,
 		&user.LinkedAt,
@@ -260,6 +198,10 @@ func scanTenantUserRow(row interface{ Scan(...any) error }) (*entity.TenantUser,
 			return nil, ErrTenantUserNotFound
 		}
 		return nil, err
+	}
+	// The placeholder address of a client who never signed in is nobody's to see.
+	if user.SignedIn = !contracts.IsUnclaimedEmail(user.UserEmail); !user.SignedIn {
+		user.UserEmail = ""
 	}
 	return &user, nil
 }

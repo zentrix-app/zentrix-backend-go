@@ -89,8 +89,8 @@ func (w *TradeIngestionWorker) Handle(ctx context.Context, key string, payload [
 	if rejectErr := w.reject(ctx, key, &ev, payload, err); rejectErr != nil {
 		return rejectErr
 	}
-	if errors.Is(err, service.ErrOriginalTradeNotFound) {
-		// An admin may have let the trade in just before the recall was recorded.
+	if errors.Is(err, service.ErrOriginalTradeNotFound) || errors.Is(err, service.ErrOriginalTradePending) {
+		// The trade may have come in or been split just before the recall was recorded.
 		return w.applyRecalls(ctx, key, ev.TenantID, ev.Clawback.OriginalTicket)
 	}
 	return nil
