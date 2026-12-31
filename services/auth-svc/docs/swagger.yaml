@@ -152,7 +152,11 @@ definitions:
         type: string
       status:
         type: string
+      tenant_code:
+        type: string
       tenant_id:
+        type: string
+      tenant_name:
         type: string
       tenant_user_id:
         type: string

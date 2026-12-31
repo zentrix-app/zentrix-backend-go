@@ -67,7 +67,7 @@ sequenceDiagram
 Requirements: Go toolchain, Docker, and the tools used by the selected Make targets.
 
 ```bash
-make dev          # Prepare local infrastructure, migrate/seed, and run cmd/server
+make dev          # Prepare local infrastructure, migrate, and run cmd/server (members and trades come from the broker)
 make dev-setup    # Prepare infrastructure and data without starting the server
 make compose-down # Stop local Compose services
 ```

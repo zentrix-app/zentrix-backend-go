@@ -30,6 +30,11 @@ func (p *pgEnv) account(tenant uuid.UUID, owner *uuid.UUID) uuid.UUID {
 	return id
 }
 
+// accountOf is the account number of a trade.
+func (p *pgEnv) accountOf(tenant uuid.UUID, ticket string) string {
+	return p.text(`SELECT a.account_number FROM transactions t JOIN trading_accounts a ON a.id = t.trading_account_id WHERE t.tenant_id = $1 AND t.external_transaction_id = $2`, tenant, ticket)
+}
+
 func ingestBody(tenant uuid.UUID, member string, account uuid.UUID, ticket string) string {
 	return fmt.Sprintf(`{"tenant_id":%q,"tenant_user_id":%q,"trading_account_id":%q,"external_transaction_id":%q,"symbol":"XAUUSD","lots":"1","close_time":%q,"rebate_amount":"1000","rebate_currency":"USD"}`,
 		tenant, member, account, ticket, time.Now().UTC().Format(time.RFC3339))

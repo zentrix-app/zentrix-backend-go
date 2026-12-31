@@ -325,7 +325,7 @@ func TestPG_SharesFollowThoseWhoWerePaid(t *testing.T) {
 	p.requireShare(old, "lower-rate", "F0 500-0=500 held")
 	p.requireShare(next, "next-f0", "F0 500-0=500 held")
 	equal(t, "loose next-f0", tickets(next.shares("")), "the new one only his own")
-	p.requireShare(next, "loose", "F0 0-0=0 none earlier_upline")
+	p.requireShare(next, "loose", "F2 0-0=0 none not_linked")
 	p.requireShare(a, "second-stay", "F1 420-0=420 held")
 	p.requireShare(a, "lower-rate", "F1 300-0=300 held")
 	p.requireShare(f2, "lower-rate", "F2 200-0=200 held")
@@ -467,10 +467,12 @@ func TestPG_SharesTellWhyTheyAreZero(t *testing.T) {
 		{z, "zero", "F2 0-0=0 none no_rebate"},
 		{loose, "loose", "F2 0-0=0 none not_linked"},
 		{x, "before-link", "F2 0-0=0 none no_rebate"},
-		{noR2, "unowned", "F1 0-0=0 none waiting"},
 		{y, "unowned", "F2 0-0=0 none waiting"},
 	} {
 		p.requireShare(tc.m, tc.ticket, tc.want)
+	}
+	if _, shown := noR2.shares("")["unowned"]; shown {
+		t.Fatal("a waiting trade is shown to the agent")
 	}
 	p.splitWaiting()
 	p.requireShare(noR2, "unowned", "F1 700-0=700 held")

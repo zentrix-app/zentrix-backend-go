@@ -268,6 +268,9 @@ func New(opts ...Option) (*Module, error) {
 // MaxPayoutAmount is the largest gross withdrawal payout-svc will sign right now (config clamped to the vault).
 func (m *Module) MaxPayoutAmount() decimal.Decimal { return m.limits.Current().MaxPerPayout }
 
+// RequiredConfirmations is the block depth a payout needs before it is final.
+func (m *Module) RequiredConfirmations() int64 { return m.cfg.Blockchain.RequiredConfirmations }
+
 // ScreenAddress tells whether the sanctions oracle lists address; always false while SANCTIONS_ORACLE_ADDRESS is empty.
 func (m *Module) ScreenAddress(ctx context.Context, address string) (bool, error) {
 	return m.payoutSvc.ScreenAddress(ctx, address)

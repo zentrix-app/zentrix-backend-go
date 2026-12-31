@@ -27,9 +27,11 @@ const (
 		WHERE tenant_id = $1 AND external_user_uuid = $2
 	`
 	queryTenantUserFindProfileByID = `
-		SELECT id, tenant_id, user_id, external_user_uuid, role, COALESCE(display_name, ''), parent_tenant_user_id, linked_at
-		FROM tenant_users
-		WHERE id = $1
+		SELECT tu.id, tu.tenant_id, t.code, t.name, tu.user_id, tu.external_user_uuid, tu.role, COALESCE(tu.display_name, ''),
+		       tu.parent_tenant_user_id, tu.linked_at
+		FROM tenant_users tu
+		JOIN tenants t ON t.id = tu.tenant_id
+		WHERE tu.id = $1
 	`
 	queryTenantUserCreate = `
 		INSERT INTO tenant_users (id, tenant_id, user_id, external_user_uuid, role, tree_path, status, created_at, updated_at, display_name, contact_email)
@@ -124,6 +126,8 @@ func (r *tenantUserRepository) FindProfileByID(ctx context.Context, id uuid.UUID
 	if err := row.Scan(
 		&p.ID,
 		&p.TenantID,
+		&p.TenantCode,
+		&p.TenantName,
 		&p.UserID,
 		&p.ExternalUserUUID,
 		&p.Role,

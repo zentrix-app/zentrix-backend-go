@@ -75,9 +75,10 @@ type options struct {
 	metrics *telemetry.Metrics
 	logger  logger.Logger
 
-	payoutLimit  func() decimal.Decimal
-	refundCheck  service.RefundCheckFunc
-	paymentCheck service.PaymentCheckFunc
+	payoutLimit           func() decimal.Decimal
+	requiredConfirmations int64
+	refundCheck           service.RefundCheckFunc
+	paymentCheck          service.PaymentCheckFunc
 
 	addressScreen service.AddressScreenFunc
 }
@@ -93,6 +94,13 @@ func WithAddressScreen(screen func(ctx context.Context, address string) (sanctio
 func WithPayoutLimit(current func() decimal.Decimal) Option {
 	return func(o *options) {
 		o.payoutLimit = current
+	}
+}
+
+// WithRequiredConfirmations passes on the block depth payout-svc waits for, so clients can show it.
+func WithRequiredConfirmations(blocks int64) Option {
+	return func(o *options) {
+		o.requiredConfirmations = blocks
 	}
 }
 
@@ -220,6 +228,7 @@ func New(opts ...Option) (*Module, error) {
 		service.WithApprovalThreshold(cfg.Withdrawal.Threshold()),
 		service.WithOperatorApprovalMax(cfg.Withdrawal.OperatorMax()),
 		service.WithPayoutLimit(opt.payoutLimit),
+		service.WithRequiredConfirmations(opt.requiredConfirmations),
 		service.WithRefundCheck(opt.refundCheck),
 		service.WithPaymentCheck(opt.paymentCheck))
 	m.cfg = cfg
@@ -297,7 +306,7 @@ func wire(
 	// Dispatch rebate events persisted by standalone broker-svc onto this process's bus.
 	m.brokerOutboxWorker = database.NewOutboxWorker(contracts.ServiceBroker, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, ingestFailureSvc, appLogger)
-	m.waitingWorker = worker.NewWaitingTradesWorker(service.NewWaitingTradeService(txRepo, affiliateSvc, ingestFailureSvc), waitingTradesInterval, appLogger)
+	m.waitingWorker = worker.NewWaitingTradesWorker(service.NewWaitingTradeService(treeSyncSvc, txRepo, affiliateSvc, ingestFailureSvc), waitingTradesInterval, appLogger)
 	m.treeWorker = worker.NewTreeSyncWorker(sub, treeSyncSvc, m.waitingWorker.Wake, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
 	m.autoWithdrawWorker = worker.NewAutoWithdrawWorker(

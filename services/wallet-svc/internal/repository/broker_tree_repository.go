@@ -50,6 +50,7 @@ const (
 		  AND u.id = tu.user_id AND u.email LIKE '%` + contracts.UnclaimedEmailDomain + `'
 	`
 
+	// The last column is since when an F1 has been one, under whichever F0; a move between F0s renews linked_at.
 	// The LIMIT makes the report of each member one lookup by its whole key. As a plain join the planner, which knows nothing
 	// of a tenant's first report, reads all its clients again for every member.
 	queryTreeMembers = `
@@ -58,7 +59,11 @@ const (
 		            ELSE COALESCE(GREATEST(tu.linked_at, h.until), tu.created_at) END,
 		       bc.tier,
 		       CASE WHEN tu.role = '` + entity.RoleF0 + `' THEN (
-		            SELECT MAX(effective_to) FROM tree_history WHERE parent_tenant_user_id = tu.id AND role = '` + entity.RoleF1 + `') END
+		            SELECT MAX(effective_to) FROM tree_history WHERE parent_tenant_user_id = tu.id AND role = '` + entity.RoleF1 + `') END,
+		       CASE WHEN tu.role = '` + entity.RoleF1 + `' THEN COALESCE(
+		            (SELECT MAX(effective_to) FROM tree_history WHERE tenant_user_id = tu.id AND role <> '` + entity.RoleF1 + `'),
+		            (SELECT MIN(effective_from) FROM tree_history WHERE tenant_user_id = tu.id),
+		            tu.linked_at) END
 		FROM tenant_users tu
 		CROSS JOIN LATERAL (SELECT MAX(effective_to) AS until FROM tree_history WHERE tenant_user_id = tu.id) h
 		LEFT JOIN LATERAL (
@@ -84,6 +89,16 @@ type BrokerTreeRepository struct {
 
 func NewBrokerTreeRepository(db database.DBTX) *BrokerTreeRepository {
 	return &BrokerTreeRepository{db: db}
+}
+
+// TenantsWithNew are the tenants HasNew is true for.
+func (r *BrokerTreeRepository) TenantsWithNew(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := database.ResolveExecutor(ctx, r.db, nil).Query(ctx,
+		`SELECT DISTINCT tenant_id FROM broker_clients WHERE tier_pending AND tier_problem IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
 
 // HasNew reports whether the broker placed or moved a client since the last sync; one indexed lookup.

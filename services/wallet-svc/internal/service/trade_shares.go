@@ -18,14 +18,11 @@ type tradeView struct {
 	rebate decimal.Decimal
 }
 
-// viewTrade shows a transaction in the role in which it paid the viewer, or in his current role when it did not: a former
-// upline keeps seeing his trades as they were split then.
+// viewTrade shows a transaction in the role the viewer had in it, whatever he is now: a former upline keeps seeing his trades as
+// they were split then, and one who rose learns nothing about his uplines of that time.
 func viewTrade(viewer *entity.TenantUser, tx *entity.Transaction, trade *repository.TradeSlices) tradeView {
 	own := paidTo(trade.Paid, viewer.ID)
-	view := tradeView{TradeViewDTO: dto.TradeViewDTO{ViewerRole: viewer.Role}}
-	if own != nil {
-		view.ViewerRole = own.Role
-	}
+	view := tradeView{TradeViewDTO: dto.TradeViewDTO{ViewerRole: roleInTrade(viewer, own, tx, trade)}}
 	view.mine = viewerShare(view.ViewerRole, own, trade)
 	if tx.Status == entity.TransactionStatusPending {
 		waiting := dto.ZeroWaiting
@@ -48,6 +45,21 @@ func viewTrade(viewer *entity.TenantUser, tx *entity.Transaction, trade *reposit
 		view.Split.Master = nil
 	}
 	return view
+}
+
+func roleInTrade(viewer *entity.TenantUser, own *entity.CommissionTransaction, tx *entity.Transaction, trade *repository.TradeSlices) string {
+	is := func(id *uuid.UUID) bool { return id != nil && *id == viewer.ID }
+	switch {
+	case own != nil:
+		return own.Role
+	case is(tx.F0TenantUserID):
+		return entity.RoleF0
+	case is(tx.F1TenantUserID):
+		return entity.RoleF1
+	case is(trade.OwnerID) || is(tx.TenantUserID):
+		return entity.RoleF2
+	}
+	return viewer.Role
 }
 
 func paidTo(paid []*entity.CommissionTransaction, member uuid.UUID) *entity.CommissionTransaction {

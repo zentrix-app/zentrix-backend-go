@@ -6,6 +6,8 @@
 
 > **Bổ sung 30/12/2026**, chủ sản phẩm đã chốt: **một sàn có nhiều F0**, mỗi F0 một cây riêng; lệnh của khách chưa thuộc ai thì **chờ**, chia khi sàn xếp nhánh (mục 1, 2). Các quy tắc này có nhãn **(30/12)**.
 
+> **Bổ sung 31/12/2026**, theo yêu cầu của chủ sản phẩm: tiền sàn trả phải được **Admin duyệt** rồi mới giải ngân cho F0, F1, F2 (mục 4.6). Ghi nhận tiền về và duyệt là hai bước riêng.
+
 > **Ghi chú:** Các quy tắc có nhãn **(mới)** được bổ sung ngày 24/10/2026, cần Product Owner xác nhận trước khi code.
 
 **Thuật ngữ**
@@ -40,7 +42,9 @@ Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.** **(26/12)*
 
 - Phần trăm luôn ghi rõ tính trên số nào: R1 trên **số sàn trả**, R2 trên **phần của nhánh**.
 - Mỗi lệnh ghi rõ tiền đang **Chờ đối soát**, **Đã vào ví** hay **Đã thu hồi**. Không gọi tiền Chờ đối soát là đã nhận.
-- Người từng được chia tiền của một lệnh luôn xem lại được lệnh đó, kể cả khi tuyến đã đổi hoặc F0 đã được thay. Lệnh hiện theo cách chia lúc đó.
+- Người từng được chia tiền của một lệnh luôn xem lại được lệnh đó, kể cả khi tuyến đã đổi hoặc F0 đã được thay. Lệnh hiện theo cách chia lúc đó. **(31/12)** Người lên cấp vẫn xem lệnh cũ theo vai lúc đó: F2 lên F1 hoặc F0 không thấy phần của tuyến trên cũ.
+- **(31/12)** F1 đổi F0 thì F0 mới không thấy gì của thời F0 cũ: lệnh, lot, hoa hồng của F1 và F2 đều chỉ tính từ các lệnh chia cho chính F0 đó. F1 cũng không thấy lệnh đã chia cho một F0 khác khi lệnh đó không có phần của mình.
+- **(31/12)** Lệnh đang chờ xếp nhánh chỉ trader của nó và quản trị viên thấy.
 - Volume và danh sách lệnh của nhánh hiện tại chỉ gồm lệnh F2 đóng **từ lúc liên kết**. **(26/12)** Lệnh đã chia cho F1 cũ thì F1 mới không thấy, kể cả khi sàn báo đổi tuyến trễ.
 - **(26/12)** Thành viên chưa từng đăng nhập có nhãn "Chưa đăng nhập" trong danh sách của F0 và F1; tiền của họ vẫn hiện.
 
@@ -214,7 +218,8 @@ Hoa hồng mới **chưa rút được ngay**, vì sàn chưa chắc đã trả 
 1. Lệnh đóng → phần của mỗi người vào số dư **Chờ đối soát**.
 2. `SUPER_ADMIN` tạo **kỳ đối soát** cho một sàn đến hết một ngày (UTC). Kỳ gom mọi lệnh và khoản thu hồi chưa thuộc kỳ nào, có giờ đóng lệnh tới hết ngày đó. Số sàn phải trả = tổng hoa hồng − tổng thu hồi của kỳ.
 3. Admin ghi từng lần sàn chuyển tiền, kèm mã giao dịch ngân hàng. Mỗi mã chỉ ghi được một lần.
-4. Đủ tiền → toàn bộ hoa hồng của kỳ chuyển từ **Chờ đối soát** sang **Khả dụng**. Trả thiếu thì chưa ai được giải ngân.
+4. **(31/12)** Đủ tiền → `SUPER_ADMIN` bấm **Duyệt và giải ngân**, toàn bộ hoa hồng của kỳ chuyển từ **Chờ đối soát** sang **Khả dụng**. Chưa duyệt hoặc trả thiếu thì chưa ai được giải ngân.
+5. **(31/12)** Khoản ghi nhầm hủy được khi kỳ chưa giải ngân, có ghi nhật ký. Sàn chuyển nhiều hơn số còn phải trả thì Admin xác nhận, phần dư được ghi có cho kỳ sau.
 
 - Lệnh về trễ sau khi đã tạo kỳ thì thuộc **kỳ sau**.
 - Kỳ có tổng bằng 0 hoặc âm thì chưa tạo được, chờ gộp với kỳ sau.
@@ -224,7 +229,7 @@ Hoa hồng mới **chưa rút được ngay**, vì sàn chưa chắc đã trả 
 
 > **Ví dụ:** ngày 10/10 lệnh P = 1,000 chia F0 = 300, F1 = 420, F2 = 280, cả ba ở **Chờ đối soát**.
 > Ngày 12/10 sàn thu hồi 200 của lệnh này → Chờ đối soát còn 240 / 336 / 224, sàn chỉ còn phải trả 800.
-> Ngày 15/10 sàn trả 500 → chưa giải ngân. Ngày 16/10 trả nốt 300 → cả ba khoản chuyển sang **Khả dụng**.
+> Ngày 15/10 sàn trả 500 → chưa giải ngân. Ngày 16/10 trả nốt 300 → Admin duyệt → cả ba khoản chuyển sang **Khả dụng**.
 
 ---
 

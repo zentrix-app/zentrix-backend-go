@@ -96,9 +96,6 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 	}
 
 	mt5Account, _ := s.txRepo.GetTradingAccountNumber(ctx, trade.TradingAccountID)
-	if mt5Account == "" {
-		mt5Account = viewer.AccountNumber
-	}
 	_, brokerName, err := s.txRepo.GetBroker(ctx, trade.TenantID)
 	if err != nil {
 		return nil, fmt.Errorf("find broker: %w", err)
@@ -140,7 +137,7 @@ func (s *tradeQueryService) GetTradeDetail(ctx context.Context, tenantID, viewer
 }
 
 // mayOpenTrade applies the rule of the list (user-spec §1): a trade that paid the viewer or his own, for an F0 also any split
-// under him, for an F1 also one split under him or, without any F1, closed by his current branch since linking.
+// under him, for an F1 also one split under him or, without any F1, paid to his F0 and closed by his current branch since linking.
 func (s *tradeQueryService) mayOpenTrade(ctx context.Context, viewer *entity.TenantUser, trade *entity.Transaction, paid *repository.TradeSlices) bool {
 	if trade.F0TenantUserID != nil && *trade.F0TenantUserID == viewer.ID || paidTo(paid.Paid, viewer.ID) != nil {
 		return true
@@ -160,7 +157,8 @@ func (s *tradeQueryService) mayOpenTrade(ctx context.Context, viewer *entity.Ten
 	}
 	trader, err := s.tenantUserRepo.FindByID(ctx, *owner)
 	return err == nil && trader.ParentTenantUserID != nil && *trader.ParentTenantUserID == viewer.ID &&
-		(isAdminViewer(ctx) || trade.F1TenantUserID == nil && closedSinceLink(trade, trader))
+		(isAdminViewer(ctx) || trade.F1TenantUserID == nil && closedSinceLink(trade, trader) &&
+			trade.F0TenantUserID != nil && viewer.ParentTenantUserID != nil && *trade.F0TenantUserID == *viewer.ParentTenantUserID)
 }
 
 // clawbackSummary sums up every recall of a trade; clawbacks come oldest first.
@@ -266,6 +264,7 @@ func showOwn(resp *dto.TradeDetailResponse, viewerID uuid.UUID, recipients []dto
 	resp.BalanceAfterClawback = &balance
 	if resp.Clawback != nil {
 		resp.Clawback.Amount = own.Clawback
+		resp.Clawback.RatePercent = decimal.Zero // an F2 never sees a percentage
 	}
 }
 
@@ -491,10 +490,6 @@ func (s *tradeQueryService) commissionSummary(ctx context.Context, tenantID, vie
 		total, previousTotal = total.Add(points[i].Value), previousTotal.Add(points[i].PreviousValue)
 	}
 
-	chartMax := decimal.NewFromInt(800)
-	if total.GreaterThan(decimal.NewFromInt(2000)) {
-		chartMax = decimal.NewFromInt(1000)
-	}
 	return &dto.CommissionSummaryDTO{
 		Total:     total,
 		Currency:  contracts.CurrencyUSD,
@@ -502,7 +497,6 @@ func (s *tradeQueryService) commissionSummary(ctx context.Context, tenantID, vie
 		Today:     points[days-1].Value,
 		AvgPerDay: total.Div(decimal.NewFromInt(days)).Round(2),
 		Points:    points,
-		ChartMax:  &chartMax,
 	}, nil
 }
 
@@ -594,7 +588,7 @@ func closedSinceLink(trade *entity.Transaction, trader *entity.TenantUser) bool 
 func shortName(fullName string) string {
 	parts := strings.Fields(fullName)
 	if len(parts) == 0 {
-		return "Member"
+		return ""
 	}
 	return parts[len(parts)-1]
 }

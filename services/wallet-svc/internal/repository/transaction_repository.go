@@ -60,7 +60,7 @@ const (
 		WHERE id = $1
 	`
 
-	// queryTransactionSplittable lists PENDING trades whose trader has a place in the tree by now, oldest first after ($1, $2).
+	// queryTransactionSplittable lists PENDING trades whose trader has, or had after the close, a place in the tree, oldest first after ($1, $2).
 	queryTransactionSplittable = `
 		SELECT t.id, t.tenant_id, t.external_transaction_id, t.close_time
 		FROM transactions t
@@ -70,7 +70,9 @@ const (
 				SELECT id FROM tenant_users WHERE tenant_id = t.tenant_id AND external_user_uuid = ta.external_client_id)) AS id
 		) owner
 		JOIN tenant_users o ON o.id = owner.id
-		WHERE t.status = '` + entity.TransactionStatusPending + `' AND (o.role = '` + entity.RoleF0 + `' OR o.parent_tenant_user_id IS NOT NULL)
+		WHERE t.status = '` + entity.TransactionStatusPending + `' AND (o.role = '` + entity.RoleF0 + `' OR o.parent_tenant_user_id IS NOT NULL
+		       OR EXISTS (SELECT 1 FROM tree_history h WHERE h.tenant_user_id = o.id AND h.effective_to > t.close_time
+		                  AND (h.role = '` + entity.RoleF0 + `' OR h.parent_tenant_user_id IS NOT NULL)))
 		  AND (t.close_time, t.id) > ($1, $2)
 		ORDER BY t.close_time, t.id LIMIT $3
 	`
@@ -82,15 +84,16 @@ const (
 		ORDER BY received_at, id
 	`
 
-	// branchTradeScope: the viewer's own trades, plus those of his downline that were split under him or, without any F1, closed
-	// from their link time on (user-spec section 2, same whole-second rule as calculateTradeSplit). The broker may report a move
+	// branchTradeScope: the viewer's own trades, plus those of his downline that were split under him or, without any F1, paid
+	// his F0 and closed from their link time on (user-spec section 2, same whole-second rule as calculateTradeSplit). The broker may report a move
 	// after some of the later trades were split, and a trade may have waited for its trader's place.
 	branchTradeScope = `
 		FROM transactions t
 		LEFT JOIN trading_accounts ta ON ta.id = t.trading_account_id
 		JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
 		WHERE t.tenant_id = $1 AND o.id = ANY($3)
-		  AND (o.id = $2 OR t.f1_tenant_user_id = $2 OR (t.close_time >= date_trunc('second', o.linked_at) AND t.f1_tenant_user_id IS NULL))
+		  AND (o.id = $2 OR t.f1_tenant_user_id = $2 OR (t.close_time >= date_trunc('second', o.linked_at) AND t.f1_tenant_user_id IS NULL
+		       AND t.f0_tenant_user_id = (SELECT parent_tenant_user_id FROM tenant_users WHERE id = $2)))
 	`
 
 	queryTransactionPeriodVolumeSumByUsers = `
@@ -453,7 +456,8 @@ func branchTrades(member string, beforeLink bool) string {
 	where := "(o.id = " + member + " OR o.parent_tenant_user_id = " + member + ")"
 	if !beforeLink {
 		where += ` AND (o.id = ` + member + ` OR x.f1_tenant_user_id = ` + member + `
-			OR (x.close_time >= date_trunc('second', o.linked_at) AND x.f1_tenant_user_id IS NULL))`
+			OR (x.close_time >= date_trunc('second', o.linked_at) AND x.f1_tenant_user_id IS NULL
+			    AND x.f0_tenant_user_id = (SELECT parent_tenant_user_id FROM tenant_users WHERE id = ` + member + `)))`
 	}
 	return `
 		SELECT x.id FROM tenant_users o JOIN transactions x ON x.tenant_user_id = o.id WHERE ` + where + `

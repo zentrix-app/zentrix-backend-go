@@ -171,7 +171,7 @@ Hạ tầng tích hợp sẵn bộ quy tắc cảnh báo tại `monitoring/prome
 #### ⚡ Cách 1: Một lệnh khởi chạy Local Dev đầy đủ (`make dev`)
 ```bash
 # Tự động tạo RSA keys, bật Docker infra (Postgres, Redis, Anvil, Ingress),
-# chạy migration, seed personas (F0/F1/F2), kiểm tra/deploy contract trên Anvil và chạy cmd/server (:8080)
+# chạy migration, tạo admin local (không seed F0/F1/F2: cây và lệnh chỉ đến từ sàn, dùng broker-sim), kiểm tra/deploy contract trên Anvil và chạy cmd/server (:8080)
 make dev
 
 # Hoặc chỉ chuẩn bị hạ tầng + DB + contract mà chưa chạy server:

@@ -108,8 +108,6 @@ definitions:
         type: string
       changePct:
         type: string
-      chartMax:
-        type: string
       currency:
         type: string
       points:
@@ -523,6 +521,11 @@ definitions:
     type: object
   dto.SettlementPaymentRequest:
     properties:
+      allow_overpaid:
+        description: AllowOverpaid confirms an amount above the outstanding one; the
+          excess is credit for the next settlement.
+        example: false
+        type: boolean
       amount_usd:
         example: "12500.50"
         type: string
@@ -1156,9 +1159,8 @@ definitions:
       tenant_id:
         type: string
       tenant_user_id:
-        description: |-
-          TenantUserID is the trader; nil when the trading account has no Zentrix
-          member yet (the tenant's F0 then keeps 100%).
+        description: TenantUserID is the trader; nil when the trading account has
+          no Zentrix member yet.
         type: string
       trading_account_id:
         type: string
@@ -1337,6 +1339,10 @@ definitions:
         type: string
       min_amount:
         type: string
+      required_confirmations:
+        description: RequiredConfirmations is payout-svc's block depth; 0 (omitted)
+          when it is not known here.
+        type: integer
     type: object
   response.FieldError:
     properties:
@@ -2739,8 +2745,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: The payment that completes the expected amount releases the held
-        commission in the same transaction.
+      description: Only records the bank transfer; the held commission waits for the
+        release. An amount above the outstanding one needs allow_overpaid.
       parameters:
       - description: Settlement UUID
         in: path
@@ -2794,13 +2800,61 @@ paths:
       summary: Record Broker Payment (SUPER_ADMIN)
       tags:
       - Settlements
+  /settlements/{id}/payments/{paymentId}:
+    delete:
+      description: Removes a mistyped payment while the settlement is open; the audit
+        log keeps it.
+      parameters:
+      - description: Settlement UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Payment UUID
+        in: path
+        name: paymentId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Payment voided
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.Settlement'
+              type: object
+        "400":
+          description: Invalid id
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: settlement_not_found or settlement_payment_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: settlement_not_open
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Void Broker Payment (SUPER_ADMIN)
+      tags:
+      - Settlements
   /settlements/{id}/release:
     post:
       consumes:
       - application/json
-      description: 'For a settlement covered without a further payment: clawbacks
-        lowered the expected amount to what was already paid, or credit from earlier
-        settlements covers it. No body, but Content-Type must be application/json.'
+      description: Approves the money received and makes the held commission available,
+        once payments and credit cover the expected amount. No body, but Content-Type
+        must be application/json.
       parameters:
       - description: Settlement UUID
         in: path

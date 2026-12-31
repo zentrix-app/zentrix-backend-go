@@ -838,11 +838,11 @@ func TestPG_TradesHideUplineIncome(t *testing.T) {
 	for _, tc := range []struct {
 		m    *pgMember
 		want string
-	}{{f0, "1000 1000 -500 "}, {f1, "700 700 -350 0"}, {f2, "280 280 -140 0"}} {
+	}{{f0, "1000 1000 -500 "}, {f1, "700 700 -350 "}, {f2, "280 280 -140 0"}} {
 		equal(t, tc.want, rebates(p.do(tc.m.token(), http.MethodGet, "/trades", "")))
 		equal(t, tc.want, rebates(p.do(tc.m.token(), http.MethodGet, "/trades/"+tc.m.path(), "")))
 		admin := "1000 1000 -500 1000"
-		if tc.m == f0 { // nobody was paid for the pending one yet
+		if tc.m == f0 { // nobody was paid for the pending one yet: only its trader has it
 			admin = tc.want
 		}
 		equal(t, admin, rebates(p.call(p.super, http.MethodGet, "/trades/"+tc.m.path(), "")), "admin")

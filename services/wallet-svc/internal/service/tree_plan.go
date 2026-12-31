@@ -29,8 +29,6 @@ type treePlan struct {
 type treeNode struct {
 	entity.TreeMember
 	parent *treeNode
-	// agentSince is when he became an F1, also under another F0 than now.
-	agentSince *time.Time
 	// was is where he stood before the sync.
 	wasRole   string
 	wasParent *uuid.UUID
@@ -38,7 +36,7 @@ type treeNode struct {
 
 func (n *treeNode) place(role string, parent *treeNode, at time.Time) entity.TreeMove {
 	if role == entity.RoleF1 && n.Role != entity.RoleF1 {
-		n.agentSince = &at
+		n.AgentSince = &at
 	}
 	n.Role, n.parent, n.ParentID, n.LinkedAt, n.Start = role, parent, nil, &at, &at
 	if parent != nil {
@@ -97,7 +95,7 @@ func planTree(reports []entity.TreeReport, members []entity.TreeMember) *treePla
 	}
 	byID := make(map[uuid.UUID]*treeNode, len(members))
 	for i, m := range members {
-		n := &treeNode{TreeMember: m, agentSince: m.LinkedAt, wasRole: m.Role, wasParent: m.ParentID}
+		n := &treeNode{TreeMember: m, wasRole: m.Role, wasParent: m.ParentID}
 		p.nodes[i], p.client[m.ClientID], byID[m.ID] = n, n, n
 	}
 	for _, n := range p.nodes {
@@ -260,8 +258,13 @@ func (p *treePlanner) placeAgents() {
 func (p *treePlanner) lastAgentLeft(f0 *treeNode, since time.Time) time.Time {
 	since = latest(since, f0.LastAgentLeft)
 	for _, n := range p.below[f0] {
-		if n.wasRole == entity.RoleF1 {
-			since = latest(since, n.Start)
+		if n.wasRole != entity.RoleF1 {
+			continue
+		}
+		since = latest(since, n.Start)
+		if r := p.report[n.ClientID]; r != nil && !p.stays[n] && r.Tier == entity.RoleF2 { // he leaves in this plan, after the F0
+			leaves := n.startsAt(r.Since, nil)
+			since = latest(since, &leaves)
 		}
 	}
 	return since
@@ -299,7 +302,7 @@ func (p *treePlanner) placeTraders() {
 		if r.ParentClientID != "" {
 			upline = p.client[r.ParentClientID]
 			if uplineSince = upline.Start; upline.Role == entity.RoleF1 {
-				uplineSince = upline.agentSince
+				uplineSince = upline.AgentSince
 			}
 		}
 		if n.parent != upline {

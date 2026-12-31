@@ -110,6 +110,7 @@ type IngestClawbackCommand struct {
 	RecallAmount                  decimal.Decimal // Positive amount being recalled by broker
 	Currency                      string          // "USD" or "USC"
 	Reason                        string          // broker's reason code, optional
+	AccountNumber                 string          // account the broker names; empty skips the check
 }
 
 type CommissionSplitResult struct {
@@ -657,6 +658,15 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 		}
 		if !strings.EqualFold(strings.TrimSpace(origTx.RebateCurrency), currency) {
 			return ErrClawbackCurrency
+		}
+		if cmd.AccountNumber != "" {
+			account, err := s.txRepo.GetTradingAccountNumber(txCtx, origTx.TradingAccountID)
+			if err != nil {
+				return err
+			}
+			if account != cmd.AccountNumber {
+				return fmt.Errorf("%w: the recalled trade belongs to another account", ErrTradingAccountMismatch)
+			}
 		}
 
 		same := func(t *entity.Transaction) bool {

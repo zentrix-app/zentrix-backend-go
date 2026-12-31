@@ -74,8 +74,9 @@ type TenantUserRepository interface {
 	FindChildrenByParentIDs(ctx context.Context, parentIDs []uuid.UUID) ([]*entity.TenantUser, error)
 	// FindDirectTraders lists the F2s of an F0 who have no F1.
 	FindDirectTraders(ctx context.Context, f0ID uuid.UUID) ([]*entity.TenantUser, error)
-	// LoadTotals fills TotalLots, TotalCommission and their branch views, which every other lookup leaves at zero.
-	LoadTotals(ctx context.Context, users ...*entity.TenantUser) error
+	// LoadTotals fills TotalLots, TotalCommission and their branch views, which every other lookup leaves at zero. With an f0
+	// only the trades split under him count.
+	LoadTotals(ctx context.Context, f0 *uuid.UUID, users ...*entity.TenantUser) error
 	// LoadViewerIncome fills ViewerCommission with what the F0 got from each node. On F1 nodes it also fills BranchRebate and
 	// makes TotalLots and TotalCommission cover the same trades: call it after LoadTotals.
 	LoadViewerIncome(ctx context.Context, f0 *entity.TenantUser, nodes ...*entity.TenantUser) error

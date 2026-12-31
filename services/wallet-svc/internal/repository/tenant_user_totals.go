@@ -23,36 +23,43 @@ const (
 	// total commission for in $3, and in $4 the members whose commission is also wanted for their counted trades only.
 	// Lots follow the account's owner, branch lots the trade's owner. A NULL time counts nothing.
 	// A trade belongs to the F1 it was split under, even where the broker reported a move late or the trade waited for its
-	// trader's place. Only one without an F1 goes by the time.
+	// trader's place. Only one without an F1 goes by the time, and only when it paid the F0 the owner stands under now.
+	// With $6 only trades split under that F0 count: he may not learn what his people did under another one.
 	queryOwnerTotals = `
 		WITH owner AS (
-			SELECT * FROM unnest($1::uuid[], $2::timestamptz[], $5::uuid[]) AS o(id, since, agent)
+			SELECT o.id, o.since, o.agent, CASE WHEN a.role = 'F1' THEN a.parent_tenant_user_id ELSE a.id END AS master
+			FROM unnest($1::uuid[], $2::timestamptz[], $5::uuid[]) AS o(id, since, agent)
+			LEFT JOIN tenant_users a ON a.id = o.agent
 		), account AS (
 			SELECT ta.tenant_user_id AS id, SUM(t.lots) AS lots
 			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id
-			WHERE ta.tenant_user_id = ANY($1) AND t.type = 'TRADE'
+			WHERE ta.tenant_user_id = ANY($1) AND t.type = 'TRADE' AND ($6::uuid IS NULL OR t.f0_tenant_user_id = $6)
 			GROUP BY 1
 		), unowned AS (
 			SELECT o.id, SUM(t.lots) AS lots
 			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id JOIN owner o ON o.id = ta.tenant_user_id
 			WHERE ta.tenant_user_id = ANY($1) AND t.tenant_user_id IS NULL AND t.type = 'TRADE' AND (t.f1_tenant_user_id = o.agent
-			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL))
+			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = o.master))
+			  AND ($6::uuid IS NULL OR t.f0_tenant_user_id = $6)
 			GROUP BY 1
 		), owned AS (
 			SELECT o.id, SUM(t.lots) AS lots
 			FROM transactions t JOIN owner o ON o.id = t.tenant_user_id
 			WHERE t.tenant_user_id = ANY($1) AND t.type = 'TRADE' AND (t.f1_tenant_user_id = o.agent
-			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL))
+			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = o.master))
+			  AND ($6::uuid IS NULL OR t.f0_tenant_user_id = $6)
 			GROUP BY 1
 		), earned AS (
 			SELECT beneficiary_tenant_user_id AS id, SUM(commission_amount) AS amount
-			FROM commission_transactions WHERE beneficiary_tenant_user_id = ANY($3) AND status = 'POSTED'
+			FROM commission_transactions ct WHERE beneficiary_tenant_user_id = ANY($3) AND status = 'POSTED'
+			  AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM transactions t WHERE t.id = ct.transaction_id AND t.f0_tenant_user_id = $6))
 			GROUP BY 1
 		), counted AS (
 			SELECT o.id, SUM(ct.commission_amount) AS amount
 			FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id JOIN owner o ON o.id = ct.beneficiary_tenant_user_id
 			WHERE ct.beneficiary_tenant_user_id = ANY($4) AND ct.status = 'POSTED' AND (t.f1_tenant_user_id = o.agent
-			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL))
+			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = o.master))
+			  AND ($6::uuid IS NULL OR t.f0_tenant_user_id = $6)
 			GROUP BY 1
 		)
 		SELECT o.id, COALESCE(a.lots, 0), COALESCE(u.lots, 0) + COALESCE(w.lots, 0), COALESCE(e.amount, 0), COALESCE(c.amount, 0)
@@ -64,7 +71,7 @@ const (
 		LEFT JOIN counted c ON c.id = o.id
 	`
 
-	// queryNodeIncome covers one set of trades per node in $3: those split under it and, where there was no F1, those
+	// queryNodeIncome covers one set of trades per node in $3, all paid to the F0 in $2: those split under it and, where there was no F1, those
 	// of the owners in $4, each for the node in $5 and from the time in $6 on. Clawbacks follow their trade.
 	// Trades that name an owner and those that only have an account stay apart, so each part is planned for its own index.
 	// IS NOT DISTINCT FROM keeps the tenant check from pulling in a tenant-wide index.
@@ -74,17 +81,17 @@ const (
 		), line AS (
 			SELECT t.f1_tenant_user_id AS node_id, t.id, t.lots, t.rebate_usd
 			FROM transactions t
-			WHERE t.f1_tenant_user_id = ANY($3) AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE'
+			WHERE t.f1_tenant_user_id = ANY($3) AND t.f0_tenant_user_id = $2 AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE'
 			UNION ALL
 			SELECT o.node_id, t.id, t.lots, t.rebate_usd
 			FROM transactions t JOIN owner o ON o.id = t.tenant_user_id
 			WHERE t.tenant_user_id = ANY($4) AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE' AND t.status = 'PROCESSED'
-			  AND t.close_time >= o.since AND t.f1_tenant_user_id IS NULL
+			  AND t.close_time >= o.since AND t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = $2
 			UNION ALL
 			SELECT o.node_id, t.id, t.lots, t.rebate_usd
 			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id JOIN owner o ON o.id = ta.tenant_user_id
 			WHERE ta.tenant_user_id = ANY($4) AND t.tenant_user_id IS NULL AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE'
-			  AND t.status = 'PROCESSED' AND t.close_time >= o.since AND t.f1_tenant_user_id IS NULL
+			  AND t.status = 'PROCESSED' AND t.close_time >= o.since AND t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = $2
 		), leg AS (
 			SELECT * FROM line
 			UNION ALL
@@ -136,7 +143,7 @@ func treeOwners(ctx context.Context, db database.DBTX, ids []uuid.UUID) ([]treeO
 
 type ownerTotals struct{ lots, branchLots, commission, countedCommission decimal.Decimal }
 
-func (r *tenantUserRepository) LoadTotals(ctx context.Context, users ...*entity.TenantUser) error {
+func (r *tenantUserRepository) LoadTotals(ctx context.Context, f0 *uuid.UUID, users ...*entity.TenantUser) error {
 	if len(users) == 0 {
 		return nil
 	}
@@ -179,7 +186,7 @@ func (r *tenantUserRepository) LoadTotals(ctx context.Context, users ...*entity.
 		agents = append(agents, agent)
 	}
 
-	rows, err := db.Query(ctx, queryOwnerTotals, planForArguments, ownerIDs, since, ids, f2IDs, agents)
+	rows, err := db.Query(ctx, queryOwnerTotals, planForArguments, ownerIDs, since, ids, f2IDs, agents, f0)
 	if err != nil {
 		return err
 	}

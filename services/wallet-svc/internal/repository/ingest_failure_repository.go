@@ -63,6 +63,26 @@ func (r *IngestFailureRepository) RunnableRecalls(ctx context.Context, tenantID 
 	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
 
+// MissedRecall names a trade with recorded recalls.
+type MissedRecall struct {
+	TenantID uuid.UUID
+	Ticket   string
+}
+
+// MissedRecalls lists the trades that are split while a clawback of theirs is still OPEN for the given reason.
+func (r *IngestFailureRepository) MissedRecalls(ctx context.Context, reason string) ([]MissedRecall, error) {
+	rows, err := r.exec(ctx).Query(ctx, `
+		SELECT DISTINCT f.tenant_id, t.external_transaction_id
+		FROM ingest_failures f
+		JOIN transactions t ON t.tenant_id = f.tenant_id AND t.external_transaction_id = f.payload->'clawback'->>'original_ticket'
+		WHERE f.source = '`+entity.IngestSourceWallet+`' AND f.kind = 'CLAWBACK' AND f.status = 'OPEN' AND f.reason = $1
+		  AND t.status <> '`+entity.TransactionStatusPending+`'`, reason)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[MissedRecall])
+}
+
 func (r *IngestFailureRepository) Find(ctx context.Context, id uuid.UUID) (*entity.IngestFailure, error) {
 	return r.find(ctx, queryIngestFailureFind, id)
 }

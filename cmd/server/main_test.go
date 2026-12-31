@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 )
 
 func TestGetEnv(t *testing.T) {
@@ -163,48 +164,42 @@ func TestResolveTenantBootstrap(t *testing.T) {
 		}
 	}
 
-	t.Run("staging sim defaults", func(t *testing.T) {
-		clearEnv(t)
-		cfg := resolveTenantBootstrap("staging")
-		if !cfg.Valid {
-			t.Fatal("expected valid bootstrap config")
-		}
-		if cfg.TenantID.String() != defaultSimTenantID {
-			t.Fatalf("tenantID = %s, want %s", cfg.TenantID, defaultSimTenantID)
-		}
-		if cfg.BrokerCode != "sim" || cfg.SSOIssuer != defaultSimStagIssuer || cfg.SSOClientID != defaultSimClientID {
-			t.Fatalf("unexpected staging defaults: %+v", cfg)
+	log := logger.NewNopLogger()
+	const tenantID = "00000000-0000-0000-0000-000000005101"
+
+	t.Run("an incomplete tenant is not invented", func(t *testing.T) {
+		for _, missing := range []string{"TENANT_ID", "BROKER_CODE", "BROKER_NAME"} {
+			clearEnv(t)
+			t.Setenv("TENANT_ID", tenantID)
+			t.Setenv("BROKER_CODE", "sim")
+			t.Setenv("BROKER_NAME", "Sim")
+			t.Setenv(missing, "")
+			if cfg := resolveTenantBootstrap(log); cfg.Valid {
+				t.Errorf("without %s: %+v", missing, cfg)
+			}
 		}
 	})
 
-	t.Run("local sim defaults", func(t *testing.T) {
+	t.Run("SSO stays empty when it is not set", func(t *testing.T) {
 		clearEnv(t)
-		cfg := resolveTenantBootstrap("local")
-		if !cfg.Valid || cfg.SSOIssuer != defaultSimLocalIssuer || cfg.SSOClientID != defaultSimClientID {
-			t.Fatalf("unexpected local defaults: %+v", cfg)
+		t.Setenv("TENANT_ID", tenantID)
+		t.Setenv("BROKER_CODE", "sim")
+		t.Setenv("BROKER_NAME", "Sim")
+		if cfg := resolveTenantBootstrap(log); !cfg.Valid || cfg.SSOIssuer != "" || cfg.SSOClientID != "" {
+			t.Errorf("unexpected config %+v", cfg)
 		}
 	})
 
-	t.Run("production does not apply sim SSO defaults", func(t *testing.T) {
+	t.Run("explicit env is used", func(t *testing.T) {
 		clearEnv(t)
-		cfg := resolveTenantBootstrap("production")
-		if !cfg.Valid {
-			t.Fatal("expected valid bootstrap config")
-		}
-		if cfg.SSOIssuer != "" || cfg.SSOClientID != "" {
-			t.Fatalf("production must not implicitly set sim SSO fields, got %+v", cfg)
-		}
-	})
-
-	t.Run("explicit env overrides win", func(t *testing.T) {
-		clearEnv(t)
+		t.Setenv("TENANT_ID", tenantID)
 		t.Setenv("BROKER_CODE", "EXNESS")
 		t.Setenv("BROKER_NAME", "Exness")
 		t.Setenv("SSO_ISSUER", "https://sso.exness.com")
 		t.Setenv("SSO_CLIENT_ID", "exness-client")
 		t.Setenv("SSO_CLIENT_SECRET_ENC", "enc-secret")
 
-		cfg := resolveTenantBootstrap("staging")
+		cfg := resolveTenantBootstrap(log)
 		if !cfg.Valid || cfg.BrokerCode != "exness" || cfg.BrokerName != "Exness" ||
 			cfg.SSOIssuer != "https://sso.exness.com" || cfg.SSOClientID != "exness-client" ||
 			cfg.SSOClientSecretEnc != "enc-secret" {
@@ -215,7 +210,9 @@ func TestResolveTenantBootstrap(t *testing.T) {
 	t.Run("invalid tenant UUID marks config invalid", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("TENANT_ID", "not-a-uuid")
-		if cfg := resolveTenantBootstrap("staging"); cfg.Valid {
+		t.Setenv("BROKER_CODE", "sim")
+		t.Setenv("BROKER_NAME", "Sim")
+		if cfg := resolveTenantBootstrap(log); cfg.Valid {
 			t.Fatalf("expected invalid config for bad TENANT_ID, got %+v", cfg)
 		}
 	})

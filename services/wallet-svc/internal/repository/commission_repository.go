@@ -245,10 +245,10 @@ func (r *commissionRepository) GetDailyCommissionSums(ctx context.Context, tenan
 // queryPaidFlows starts from the viewer's own slices, so it reads only trades that paid him. The F1 of a trade is the one
 // it was split under; where there was none, its owner's current branch counts from the link time on, like branchTrades. Clawbacks
 // follow their trade, so a recall too small to reach every share still leaves the parts equal to the total. Master takes
-// only the viewer's own slices: nobody may read another F0's.
+// only the viewer's own slices: nobody may read another F0's. A trade that paid him as an F2 shows him his slice alone.
 const queryPaidFlows = `
 	WITH paid AS (
-		SELECT t.id, t.lots, o.id AS owner_id, a.id AS agent_id,
+		SELECT t.id, t.lots, mine.role, o.id AS owner_id, a.id AS agent_id,
 		       CASE WHEN o.id = $2 THEN '` + entity.FlowOwn + `'
 		            WHEN mine.role = 'F0' AND mine.r1_used IS NULL THEN '` + entity.FlowUnsplit + `'
 		            WHEN mine.role = 'F0' AND a.id = o.id THEN '` + entity.FlowAgentOwn + `'
@@ -283,6 +283,7 @@ const queryPaidFlows = `
 	       COALESCE(SUM(s.commission_amount) FILTER (WHERE s.held AND s.beneficiary_tenant_user_id = $2), 0)
 	FROM leg l
 	JOIN commission_transactions s ON s.transaction_id = l.transaction_id AND s.status = 'POSTED'
+	  AND (l.role <> 'F2' OR s.beneficiary_tenant_user_id = $2)
 	GROUP BY 1, 2, 3
 `
 
@@ -357,16 +358,17 @@ func (r *commissionRepository) GetSampleTicket(ctx context.Context, viewer *enti
 			SELECT external_transaction_id FROM transactions WHERE f0_tenant_user_id = $1 AND type = 'TRADE' ORDER BY close_time DESC LIMIT 1
 		`, viewer.ID).Scan(&ticket)
 	} else {
-		// Only a trade the F1 may open: split under him or, without any F1, closed since its trader linked.
+		// Only a trade the F1 may open, see branchTradeScope.
 		err = db.QueryRow(ctx, `
 			SELECT t.external_transaction_id
 			FROM tenant_users o
 			JOIN trading_accounts ta ON ta.tenant_user_id = o.id
 			JOIN transactions t ON t.trading_account_id = ta.id AND COALESCE(t.tenant_user_id, ta.tenant_user_id) = o.id
 			WHERE t.tenant_id = $1 AND o.parent_tenant_user_id = $2 AND t.type = 'TRADE'
-			  AND (t.f1_tenant_user_id = $2 OR t.f1_tenant_user_id IS NULL AND t.close_time >= date_trunc('second', o.linked_at))
+			  AND (t.f1_tenant_user_id = $2 OR t.f1_tenant_user_id IS NULL AND t.close_time >= date_trunc('second', o.linked_at)
+			       AND t.f0_tenant_user_id = $3)
 			ORDER BY t.close_time DESC LIMIT 1
-		`, viewer.TenantID, viewer.ID).Scan(&ticket)
+		`, viewer.TenantID, viewer.ID, viewer.ParentTenantUserID).Scan(&ticket)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil

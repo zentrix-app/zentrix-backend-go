@@ -141,7 +141,7 @@ func (m *MockTenantUserRepository) LockTree(context.Context, uuid.UUID) error { 
 func (m *MockTenantUserRepository) LockTreeShared(context.Context, uuid.UUID) error { return nil }
 
 // LoadTotals keeps whatever totals the test put on its members.
-func (m *MockTenantUserRepository) LoadTotals(context.Context, ...*entity.TenantUser) error {
+func (m *MockTenantUserRepository) LoadTotals(context.Context, *uuid.UUID, ...*entity.TenantUser) error {
 	return nil
 }
 

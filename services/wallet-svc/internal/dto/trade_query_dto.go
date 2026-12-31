@@ -205,7 +205,6 @@ type CommissionSummaryDTO struct {
 	Today     decimal.Decimal      `json:"today"`
 	AvgPerDay decimal.Decimal      `json:"avgPerDay"`
 	Points    []CommissionPointDTO `json:"points"`
-	ChartMax  *decimal.Decimal     `json:"chartMax,omitempty"`
 }
 
 type TopAgentDTO struct {
