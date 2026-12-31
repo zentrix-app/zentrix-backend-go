@@ -100,6 +100,8 @@ type GetProfileResponse struct {
 	Status        string     `json:"status"`
 	Role          string     `json:"role,omitempty"`
 	TenantID      *uuid.UUID `json:"tenant_id,omitempty"`
+	TenantCode    string     `json:"tenant_code,omitempty"`
+	TenantName    string     `json:"tenant_name,omitempty"`
 	TenantUserID  *uuid.UUID `json:"tenant_user_id,omitempty"`
 	LinkedAt      *time.Time `json:"linked_at,omitempty"`
 	IsLinked      bool       `json:"is_linked"`

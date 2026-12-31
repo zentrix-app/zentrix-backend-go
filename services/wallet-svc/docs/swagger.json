@@ -10,6 +10,11 @@
     "paths": {
         "/accounts/{tenantId}/{tenantUserId}/adjust": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Signed correction, once per idempotency_key; a negative amount cannot make Available negative.",
                 "consumes": [
                     "application/json"
@@ -109,16 +114,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/accounts/{tenantId}/{tenantUserId}/freeze": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Blocks new withdrawals; commissions, clawbacks and running withdrawals are unaffected.",
                 "consumes": [
                     "application/json"
@@ -204,16 +209,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/accounts/{tenantId}/{tenantUserId}/ledger": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Newest first.",
                 "produces": [
                     "application/json"
@@ -302,16 +307,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/accounts/{tenantId}/{tenantUserId}/unfreeze": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -396,16 +401,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/agreements/history/{tenantId}/{parentTenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Every rate the parent has set (R1 for an F0, R2 for an F1), newest first.",
                 "produces": [
                     "application/json"
@@ -482,16 +487,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/agreements/mine": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "What the calling member may know about his own rates. An F2 gets no rate, only whether he earns and his recent USD per lot.",
                 "produces": [
                     "application/json"
@@ -531,16 +536,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/agreements/r1": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "F0 sets custom commission percentage for an assigned F1 partner: 0 to 100, at most 2 decimals. It replaces the current rate from now on; trades closed earlier keep the old one.",
                 "consumes": [
                     "application/json"
@@ -600,16 +605,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/agreements/r1/{tenantId}/{f0Id}/{f1Id}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Readable by that F0, that F1 and admins of the tenant.",
                 "produces": [
                     "application/json"
@@ -678,16 +683,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/agreements/r2": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "F1 sets common commission percentage for all downline F2s: 0 to 100, at most 2 decimals. It replaces the current rate from now on; trades closed earlier keep the old one.",
                 "consumes": [
                     "application/json"
@@ -747,16 +752,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/agreements/r2/{tenantId}/{f1Id}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Readable by that F1, its F0 and admins of the tenant.",
                 "produces": [
                     "application/json"
@@ -818,16 +823,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/analytics/overview": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Dashboard numbers in the caller's own scope; an admin names the member to view as. A value that cannot be computed is left out. Also served at /api/v1/analytics/overview and /api/v1/analytics/metrics.",
                 "produces": [
                     "application/json"
@@ -887,16 +892,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/analytics/overview/{tenantId}/{tenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Dashboard numbers in that member's scope; a value that cannot be computed is left out. Also served at /api/v1/analytics/overview/{tenantId}/{tenantUserId}.",
                 "produces": [
                     "application/json"
@@ -958,16 +963,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auto-withdraw": {
             "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Replaces the whole setting. threshold is at least 10 USDT and, when enabled, at most the current max_amount. Without user_wallet_id, enabling uses the default payout wallet. Saving also lets a failed attempt run again the same day.",
                 "consumes": [
                     "application/json"
@@ -1027,16 +1032,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auto-withdraw/{tenantId}/{tenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "A member who never saved one gets the default: off, threshold 100 USDT. available is false while the platform has the feature switched off; last_attempt_at and last_error describe the worker's latest attempt.",
                 "produces": [
                     "application/json"
@@ -1098,16 +1103,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/balances/{tenantId}/{tenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieves Available, Pending, Held (commission waiting for the broker's payment) and Withdrawn balances. frozen_reason is returned to admins only.",
                 "produces": [
                     "application/json"
@@ -1169,16 +1174,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/earnings/summary": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Sums the trades that paid the viewer, net of clawbacks, by close time. F0 and F1 get where the rebate went, in total and per group of trades, with `master` only for an F0. An F2 gets only his own amounts and `perLot`.",
                 "produces": [
                     "application/json"
@@ -1226,12 +1231,7 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/health": {
@@ -1268,6 +1268,11 @@
         },
         "/ingest-failures/{id}/ignore": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Closes a failure of any source without processing it.",
                 "consumes": [
                     "application/json"
@@ -1346,16 +1351,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/ingest-failures/{id}/retry": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Runs an event the commission engine refused again. Lines refused by broker-svc are retried there. No body, but Content-Type must be application/json.",
                 "consumes": [
                     "application/json"
@@ -1431,16 +1436,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/ledger": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Every movement of the member's own wallet, newest first.",
                 "produces": [
                     "application/json"
@@ -1503,16 +1508,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/members/{tenantId}/{tenantUserId}/activate": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -1597,16 +1602,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/members/{tenantId}/{tenantUserId}/suspend": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "The member cannot sign in or withdraw but still receives commission.",
                 "consumes": [
                     "application/json"
@@ -1692,16 +1697,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/payout-wallets": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Registers a new EVM wallet address and sends 15-minute OTP. Registering the same address again sends a new code. otp_code is returned only when APP_ENV is local or development.",
                 "consumes": [
                     "application/json"
@@ -1787,16 +1792,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/payout-wallets/verify-otp": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Activates a registered payout wallet after OTP verification and makes it the default. usable_at is when withdrawals to an address added after the first one open. A code is void after 5 wrong tries.",
                 "consumes": [
                     "application/json"
@@ -1862,16 +1867,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/payout-wallets/{id}": {
             "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Disables the caller's own address and any auto-withdraw that pays to it; the newest other verified address becomes the default.",
                 "produces": [
                     "application/json"
@@ -1932,16 +1937,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/payout-wallets/{tenantId}/{tenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Every address in any status, newest first.",
                 "produces": [
                     "application/json"
@@ -2006,16 +2011,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/settlements": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Takes every unsettled transaction of the tenant closed up to the end of cutoff_date (UTC).",
                 "consumes": [
                     "application/json"
@@ -2081,16 +2086,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/settlements/{id}": {
             "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Only an open settlement without payments; its transactions fall into the next one.",
                 "produces": [
                     "application/json"
@@ -2139,17 +2144,17 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/settlements/{id}/payments": {
             "post": {
-                "description": "The payment that completes the expected amount releases the held commission in the same transaction.",
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Only records the bank transfer; the held commission waits for the release. An amount above the outstanding one needs allow_overpaid.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2233,17 +2238,94 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
+                }
+            }
+        },
+        "/settlements/{id}/payments/{paymentId}": {
+            "delete": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ]
+                ],
+                "description": "Removes a mistyped payment while the settlement is open; the audit log keeps it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Void Broker Payment (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Settlement UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Payment UUID",
+                        "name": "paymentId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Payment voided",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.Settlement"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "settlement_not_found or settlement_payment_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "settlement_not_open",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
             }
         },
         "/settlements/{id}/release": {
             "post": {
-                "description": "For a settlement covered without a further payment: clawbacks lowered the expected amount to what was already paid, or credit from earlier settlements covers it. No body, but Content-Type must be application/json.",
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Approves the money received and makes the held commission available, once payments and credit cover the expected amount. No body, but Content-Type must be application/json.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2312,16 +2394,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/trades": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer (an admin names the member to view as): what paid him, his own, and his branch's since each member linked (F0: the whole tenant). `mine` is his own share and `split` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
@@ -2462,16 +2544,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/trades/clawback": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Recalls commission previously distributed for an aborted/cancelled trade, at the rates of that trade. It is taken from the held balance, or from the available balance (which may go negative) once the commission was released. close_time is optional and not stored. Sending the same recall again returns it without deducting twice.",
                 "consumes": [
                     "application/json"
@@ -2548,16 +2630,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/trades/ingest": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Ingests a closed trade to calculate and distribute multi-tier affiliate rebates. The commission stays in the held balance until the broker pays the settlement. Leave tenant_user_id empty for an account without a member: the F0 then keeps 100%. Sending the same trade again returns it without paying twice.",
                 "consumes": [
                     "application/json"
@@ -2634,16 +2716,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/trades/{tenantId}/{tenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Returns paginated and optionally filtered trade/clawback history scoped to the viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). `mine` is his own share and `split` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
@@ -2786,16 +2868,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/trades/{tenantId}/{tenantUserId}/{ticket}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "The trade as that member sees it. scope tells which fields are set: exchange (F0: commission, splitRates, recipients), branch (F1: branchAmount, traderRate, recipients without the F0) or own (F2: rebate, rebateClawback, balanceAfterClawback). clawback is null when nothing was recalled. Every amount is in USD.",
                 "produces": [
                     "application/json"
@@ -2864,16 +2946,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/trades/{ticket}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "The trade as the caller sees it; an admin names the member to view as. scope tells which fields are set: exchange (F0: commission, splitRates, recipients), branch (F1: branchAmount, traderRate, recipients without the F0) or own (F2: rebate, rebateClawback, balanceAfterClawback). clawback is null when nothing was recalled. Every amount is in USD.",
                 "produces": [
                     "application/json"
@@ -2940,16 +3022,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/tree/me": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Returns the caller's own role and link time in the tenant tree; the upline is never shown. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.",
                 "produces": [
                     "application/json"
@@ -2995,16 +3077,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/tree/register-trader": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Returns the membership of external_uuid. A member may only name their own; a super admin also creates a missing one, as an unlinked F2. Admins also get parent_tenant_user_id and tree_path.",
                 "consumes": [
                     "application/json"
@@ -3058,16 +3140,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/tree/{tenantId}/{tenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieves downline tree hierarchy (transparent downwards, hiding upline). An F0 gets its F1s and their F2s plus unlinked, its F2s without an agent; an F1 gets its F2s and no unlinked. On each downline node `flow` is where the rebate of their trades that paid the viewer went. On an F1's own node `rebate_rate` is the R2 he gives and `received_rate` the R1 he gets. Admins also get tree_path on every node.",
                 "produces": [
                     "application/json"
@@ -3146,16 +3228,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/withdrawals": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Returns paginated withdrawal history, newest first. Members always get their own. Admins name a member with tenant_id and tenant_user_id, which win over the path; without a member the list is empty. approved_by, reviewed_by and requested_by_admin are returned to admins only.",
                 "produces": [
                     "application/json"
@@ -3242,16 +3324,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/withdrawals/limits": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "max_amount is the lower of the wallet setting and what the payout vault accepts right now; approval_threshold 0 means no manual approval. Admins also get operator_approval_max. Users also get auto_approve_remaining, what they can still withdraw before the total of the last 24 hours needs an admin (null when approval is off).",
                 "produces": [
                     "application/json"
@@ -3279,16 +3361,16 @@
                             ]
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/withdrawals/request": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee 0.2 USDT). When the user's total of the last 24 hours exceeds the approval threshold it waits in PENDING_APPROVAL. Sending the same idempotency_key again returns the first withdrawal. approved_by, reviewed_by and requested_by_admin are returned to admins only.",
                 "consumes": [
                     "application/json"
@@ -3354,16 +3436,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/withdrawals/{id}/approve": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "PENDING_APPROVAL to PENDING; only now is it handed to payout. An operator may approve up to operator_approval_max. No body, but Content-Type must be application/json.",
                 "consumes": [
                     "application/json"
@@ -3439,16 +3521,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/withdrawals/{id}/cancel": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "The member takes back a withdrawal still in PENDING_APPROVAL; it becomes FAILED with failure_reason canceled_by_member and a full refund.",
                 "produces": [
                     "application/json"
@@ -3509,16 +3591,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/withdrawals/{id}/confirm": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Closes a NEEDS_REVIEW withdrawal as CONFIRMED once the chain shows that tx_hash paid it; the block read from the chain replaces block_number. override_chain_check (super admin only) skips a refusal that allows it. Repeating it on a CONFIRMED withdrawal changes nothing.",
                 "consumes": [
                     "application/json"
@@ -3603,16 +3685,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/withdrawals/{id}/fail": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Refunds a NEEDS_REVIEW withdrawal once the chain shows its transfer can never land. override_chain_check (super admin only) skips the check, but never after a transfer that succeeded.",
                 "consumes": [
                     "application/json"
@@ -3697,16 +3779,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/withdrawals/{id}/reject": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "PENDING_APPROVAL to FAILED with a full refund.",
                 "consumes": [
                     "application/json"
@@ -3785,16 +3867,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/withdrawals/{tenantId}/{tenantUserId}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Returns paginated withdrawal history, newest first. Members always get their own. Admins name a member with tenant_id and tenant_user_id, which win over the path; without a member the list is empty. approved_by, reviewed_by and requested_by_admin are returned to admins only.",
                 "produces": [
                     "application/json"
@@ -3895,12 +3977,7 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         }
     },
@@ -4062,9 +4139,6 @@
                     "type": "string"
                 },
                 "changePct": {
-                    "type": "string"
-                },
-                "chartMax": {
                     "type": "string"
                 },
                 "currency": {
@@ -4658,6 +4732,11 @@
         "dto.SettlementPaymentRequest": {
             "type": "object",
             "properties": {
+                "allow_overpaid": {
+                    "description": "AllowOverpaid confirms an amount above the outstanding one; the excess is credit for the next settlement.",
+                    "type": "boolean",
+                    "example": false
+                },
                 "amount_usd": {
                     "type": "string",
                     "example": "12500.50"
@@ -5576,7 +5655,7 @@
                     "type": "string"
                 },
                 "tenant_user_id": {
-                    "description": "TenantUserID is the trader; nil when the trading account has no Zentrix\nmember yet (the tenant's F0 then keeps 100%).",
+                    "description": "TenantUserID is the trader; nil when the trading account has no Zentrix member yet.",
                     "type": "string"
                 },
                 "trading_account_id": {
@@ -5836,6 +5915,10 @@
                 },
                 "min_amount": {
                     "type": "string"
+                },
+                "required_confirmations": {
+                    "description": "RequiredConfirmations is payout-svc's block depth; 0 (omitted) when it is not known here.",
+                    "type": "integer"
                 }
             }
         },

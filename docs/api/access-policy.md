@@ -246,8 +246,9 @@ Mọi thay đổi đều ghi nhật ký.
 | POST | `/api/v1/wallet/trades/ingest` | SUPER_ADMIN | Nhập lệnh |
 | POST | `/api/v1/wallet/trades/clawback` | SUPER_ADMIN | Nhập thu hồi |
 | POST | `/api/v1/wallet/settlements` | SUPER_ADMIN | Tạo kỳ thanh toán của sàn |
-| POST | `/api/v1/wallet/settlements/:id/payments` | SUPER_ADMIN | Ghi nhận sàn trả tiền; trả đủ thì mở khóa hoa hồng |
-| POST | `/api/v1/wallet/settlements/:id/release` | SUPER_ADMIN | Mở khóa hoa hồng khi số phải trả đã giảm |
+| POST | `/api/v1/wallet/settlements/:id/payments` | SUPER_ADMIN | Ghi nhận sàn trả tiền; chưa mở khóa hoa hồng |
+| DELETE | `/api/v1/wallet/settlements/:id/payments/:paymentId` | SUPER_ADMIN | Hủy khoản ghi nhầm khi kỳ còn mở |
+| POST | `/api/v1/wallet/settlements/:id/release` | SUPER_ADMIN | Duyệt tiền sàn trả và mở khóa hoa hồng |
 | DELETE | `/api/v1/wallet/settlements/:id` | SUPER_ADMIN | Xóa kỳ chưa nhận tiền |
 | POST | `/api/v1/wallet/accounts/:tenantId/:tenantUserId/adjust` | SUPER_ADMIN | Điều chỉnh số dư |
 | POST | `/api/v1/notifications/test-send` | SUPER_ADMIN | Gửi thử thông báo |
@@ -272,6 +273,7 @@ Phần này không nằm trong test ở trên vì là repo khác; quyền đư�
 | `GET /api/v1/brokers`, `GET /health` | Công khai |
 | `POST /api/v1/brokers/webhooks/:broker` | Sàn, bằng chữ ký HMAC và thời gian |
 | `POST /api/v1/brokers/:broker/statements/pull` | Quản trị cấp cao và nhân viên vận hành, trong phạm vi sàn |
+| `GET /api/v1/brokers/statements/schedule` | Mọi admin |
 | `POST /api/v1/brokers/:broker/statements`, `POST /api/v1/brokers/reports/csv` | Chỉ quản trị cấp cao |
 | `POST /api/v1/brokers/ingest-failures/:id/retry` | Quản trị cấp cao và nhân viên vận hành, trong phạm vi sàn |
 | `GET`, `POST /api/v1/brokers/:broker/submissions` | Mọi admin trong phạm vi sàn, kể cả tài khoản của chính sàn (TENANT) |

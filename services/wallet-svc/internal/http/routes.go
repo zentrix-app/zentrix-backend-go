@@ -74,6 +74,7 @@ func SetupRoutes(
 	if h.SettlementHandler != nil {
 		wallet.POST("/settlements", h.SettlementHandler.CreateSettlement, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
 		wallet.POST("/settlements/:id/payments", h.SettlementHandler.AddPayment, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
+		wallet.DELETE("/settlements/:id/payments/:paymentId", h.SettlementHandler.VoidPayment, mw.RequireAdmin(), adminaccess.RequireSuperAdmin())
 		wallet.POST("/settlements/:id/release", h.SettlementHandler.ReleaseSettlement, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
 		wallet.DELETE("/settlements/:id", h.SettlementHandler.DeleteSettlement, mw.RequireAdmin(), adminaccess.RequireSuperAdmin())
 	}

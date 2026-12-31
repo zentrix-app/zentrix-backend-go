@@ -81,6 +81,8 @@ type WithdrawalLimits struct {
 	MaxAmount         decimal.Decimal `json:"max_amount"`
 	ApprovalThreshold decimal.Decimal `json:"approval_threshold"` // 0 = no manual approval
 	Fee               decimal.Decimal `json:"fee"`
+	// RequiredConfirmations is payout-svc's block depth; 0 (omitted) when it is not known here.
+	RequiredConfirmations int64 `json:"required_confirmations,omitempty"`
 	// OperatorApprovalMax is shown to admins only.
 	OperatorApprovalMax decimal.Decimal `json:"-"`
 }
@@ -128,6 +130,11 @@ func WithMaxWithdrawal(max decimal.Decimal) WalletOption {
 // WithPayoutLimit lowers the cap to what payout-svc accepts right now, so nothing is held only to be refunded.
 func WithPayoutLimit(current func() decimal.Decimal) WalletOption {
 	return func(s *walletService) { s.payoutLimit = current }
+}
+
+// WithRequiredConfirmations reports the block depth payout-svc waits for before a withdrawal succeeds.
+func WithRequiredConfirmations(blocks int64) WalletOption {
+	return func(s *walletService) { s.requiredConfirmations = blocks }
 }
 
 // RefundCheckFunc tells whether a withdrawal may be refunded; an error means the chain could not be read.
@@ -188,14 +195,15 @@ func WithWalletMetrics(m *telemetry.Metrics) WalletOption {
 }
 
 type walletService struct {
-	maxWithdrawal     decimal.Decimal
-	payoutLimit       func() decimal.Decimal
-	refundCheck       RefundCheckFunc
-	paymentCheck      PaymentCheckFunc
-	approvalThreshold decimal.Decimal
-	flags             FlagFunc
-	audit             AuditFunc
-	notifier          *Notifier
+	maxWithdrawal         decimal.Decimal
+	payoutLimit           func() decimal.Decimal
+	requiredConfirmations int64
+	refundCheck           RefundCheckFunc
+	paymentCheck          PaymentCheckFunc
+	approvalThreshold     decimal.Decimal
+	flags                 FlagFunc
+	audit                 AuditFunc
+	notifier              *Notifier
 
 	operatorApprovalMax decimal.Decimal
 
@@ -255,7 +263,8 @@ func (s *walletService) WithdrawalLimits() WithdrawalLimits {
 		ApprovalThreshold: s.approvalThreshold,
 		Fee:               entity.DefaultWithdrawalFee,
 
-		OperatorApprovalMax: s.operatorApprovalMax,
+		RequiredConfirmations: s.requiredConfirmations,
+		OperatorApprovalMax:   s.operatorApprovalMax,
 	}
 }
 

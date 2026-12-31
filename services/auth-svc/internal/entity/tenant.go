@@ -64,6 +64,8 @@ type TenantUser struct {
 type TenantUserProfile struct {
 	ID                 uuid.UUID  `json:"id"`
 	TenantID           uuid.UUID  `json:"tenant_id"`
+	TenantCode         string     `json:"tenant_code"`
+	TenantName         string     `json:"tenant_name"`
 	UserID             uint64     `json:"user_id"`
 	ExternalUserUUID   string     `json:"external_user_uuid"`
 	Role               string     `json:"role"`

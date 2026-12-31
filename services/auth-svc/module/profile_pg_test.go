@@ -39,6 +39,9 @@ func TestPG_FirstSignInClaimsThePlacedMembership(t *testing.T) {
 		if str(me.data, "email") != email || str(me.data, "name") != "Name "+sub || me.data["is_linked"] != (sub != "alone") {
 			t.Errorf("%s: profile %s", sub, me.raw)
 		}
+		if str(me.data, "tenant_code") != c || str(me.data, "tenant_name") == "" {
+			t.Errorf("%s: profile without its broker: %s", sub, me.raw)
+		}
 		// Nobody is told who the upline is.
 		if strings.Contains(me.raw, "parent") || (sub != "f1" && strings.Contains(me.raw, f1.String())) {
 			t.Errorf("%s: profile reveals the upline: %s", sub, me.raw)

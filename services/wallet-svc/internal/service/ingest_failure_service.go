@@ -59,6 +59,7 @@ func ApplyRebateEvent(ctx context.Context, svc AffiliateService, ev *contracts.R
 			RecallAmount:                  c.Amount,
 			Currency:                      c.Currency,
 			Reason:                        c.Reason,
+			AccountNumber:                 c.AccountNumber,
 		})
 	}
 	return err

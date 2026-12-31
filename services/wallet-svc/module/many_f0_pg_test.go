@@ -211,7 +211,7 @@ func TestPG_WaitingTradeIsShownToItsTraderAndKeepsItsRecall(t *testing.T) {
 	code, body := p.do(f0.token(), http.MethodGet, "/trades/w", "")
 	equal(t, http.StatusForbidden, code, body)
 
-	raw := fmt.Sprintf(`{"schema_version":1,"type":"CLAWBACK","tenant_id":%q,"clawback":{"clawback_id":"cb-w","original_ticket":"w","account_number":"1","amount":"500","currency":"USD"}}`, f0.tenant)
+	raw := fmt.Sprintf(`{"schema_version":1,"type":"CLAWBACK","tenant_id":%q,"clawback":{"clawback_id":"cb-w","original_ticket":"w","account_number":%q,"amount":"500","currency":"USD"}}`, f0.tenant, p.accountOf(f0.tenant, "w"))
 	if err := p.tradeWorker().Handle(context.Background(), "k", []byte(raw)); err != nil {
 		t.Fatal(err)
 	}

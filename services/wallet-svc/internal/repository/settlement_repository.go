@@ -14,8 +14,9 @@ import (
 )
 
 var (
-	ErrSettlementNotFound = errors.New("settlement not found")
-	ErrDuplicateReference = errors.New("this payment reference was already recorded for the broker")
+	ErrSettlementNotFound        = errors.New("settlement not found")
+	ErrSettlementPaymentNotFound = errors.New("settlement payment not found")
+	ErrDuplicateReference        = errors.New("this payment reference was already recorded for the broker")
 )
 
 const (
@@ -193,10 +194,11 @@ func (r *SettlementRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+// ReferenceUsed expects a normalized reference; older rows were stored as typed.
 func (r *SettlementRepository) ReferenceUsed(ctx context.Context, tenantID uuid.UUID, reference string) (bool, error) {
 	var used bool
 	err := r.exec(ctx).QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM broker_settlement_payments WHERE tenant_id = $1 AND reference = $2)`, tenantID, reference).Scan(&used)
+		SELECT EXISTS (SELECT 1 FROM broker_settlement_payments WHERE tenant_id = $1 AND UPPER(REGEXP_REPLACE(reference, '\s', '', 'g')) = $2)`, tenantID, reference).Scan(&used)
 	return used, err
 }
 
@@ -207,6 +209,11 @@ func (r *SettlementRepository) AddPayment(ctx context.Context, s *entity.Settlem
 	if database.IsUniqueViolation(err) {
 		return ErrDuplicateReference
 	}
+	return err
+}
+
+func (r *SettlementRepository) DeletePayment(ctx context.Context, settlementID, paymentID uuid.UUID) error {
+	_, err := r.exec(ctx).Exec(ctx, `DELETE FROM broker_settlement_payments WHERE settlement_id = $1 AND id = $2`, settlementID, paymentID)
 	return err
 }
 

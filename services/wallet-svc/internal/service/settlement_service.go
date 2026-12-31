@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,9 +41,11 @@ type SettlementPaymentCommand struct {
 	Note         string
 	PaidAt       time.Time
 	AdminID      uuid.UUID
+	// AllowOverpaid accepts more than the outstanding amount; the excess becomes credit on release.
+	AllowOverpaid bool
 }
 
-// SettlementService turns the broker's payments into available commission. Lock order: tenant, settlement, wallets.
+// SettlementService records the broker's payments and, once an admin approves, makes the commission available. Lock order: tenant, settlement, wallets.
 type SettlementService struct {
 	txManager repository.TransactionManager
 	repo      *repository.SettlementRepository
@@ -99,20 +102,20 @@ func (s *SettlementService) Create(ctx context.Context, tenantID uuid.UUID, cuto
 	return created, nil
 }
 
-// AddPayment records one bank transfer and releases the commission once everything is paid.
+// AddPayment only records one bank transfer; the commission stays held until Release.
 func (s *SettlementService) AddPayment(ctx context.Context, cmd SettlementPaymentCommand) (*entity.Settlement, error) {
 	note, err := cleanNote(cmd.Note)
 	if err != nil {
 		return nil, err
 	}
-	reference := strings.TrimSpace(cmd.Reference)
+	reference := cleanReference(cmd.Reference)
 	if !cmd.Amount.IsPositive() || cmd.Amount.GreaterThanOrEqual(maxAdjustment) || !cmd.Amount.Equal(cmd.Amount.Truncate(entity.SettlementPaymentPlaces)) ||
 		reference == "" || utf8.RuneCountInString(reference) > maxPaymentReference || cmd.PaidAt.IsZero() || cmd.PaidAt.After(time.Now().Add(paidAtSkew)) {
 		return nil, ErrInvalidPayment
 	}
 
 	return s.change(ctx, cmd.SettlementID, func(txCtx context.Context, st *entity.Settlement) error {
-		// First, so that sending a payment twice says so even when it completed the settlement.
+		// First, so that sending a payment twice says so even after the release.
 		used, err := s.repo.ReferenceUsed(txCtx, st.TenantID, reference)
 		if err != nil {
 			return err
@@ -123,7 +126,7 @@ func (s *SettlementService) AddPayment(ctx context.Context, cmd SettlementPaymen
 		if st.Status != entity.SettlementStatusOpen {
 			return ErrSettlementNotOpen
 		}
-		if cmd.Amount.GreaterThan(st.OutstandingUsd) {
+		if !cmd.AllowOverpaid && cmd.Amount.GreaterThan(st.OutstandingUsd) {
 			return ErrPaymentAboveOutstanding
 		}
 		if err := s.repo.AddPayment(txCtx, st, entity.SettlementPayment{
@@ -132,22 +135,36 @@ func (s *SettlementService) AddPayment(ctx context.Context, cmd SettlementPaymen
 			return err
 		}
 		paid := st.PaidUsd.Add(cmd.Amount)
-		released := st.Covered().Add(cmd.Amount).GreaterThanOrEqual(st.ExpectedUsd)
-		if released {
-			if err := s.release(txCtx, st); err != nil {
-				return err
-			}
-		}
 		return s.audit(txCtx, settlementAudit(st, cmd.AdminID, "settlement.payment",
 			map[string]any{"paid_usd": st.PaidUsd},
 			map[string]any{
 				"paid_usd": paid, "carried_usd": st.CarriedUsd, "expected_usd": st.ExpectedUsd, "amount_usd": cmd.Amount, "reference": reference,
-				"paid_at": cmd.PaidAt.UTC(), "note": note, "released": released,
+				"paid_at": cmd.PaidAt.UTC(), "note": note, "allow_overpaid": cmd.AllowOverpaid,
 			}))
 	})
 }
 
-// Release is for a settlement covered without a further payment: clawbacks lowered it, maybe below zero, or credit pays it.
+// VoidPayment removes a mistyped payment of an open settlement; the audit log keeps it.
+func (s *SettlementService) VoidPayment(ctx context.Context, id, paymentID, adminID uuid.UUID) (*entity.Settlement, error) {
+	return s.change(ctx, id, func(txCtx context.Context, st *entity.Settlement) error {
+		if st.Status != entity.SettlementStatusOpen {
+			return ErrSettlementNotOpen
+		}
+		i := slices.IndexFunc(st.Payments, func(p entity.SettlementPayment) bool { return p.ID == paymentID })
+		if i < 0 {
+			return repository.ErrSettlementPaymentNotFound
+		}
+		if err := s.repo.DeletePayment(txCtx, id, paymentID); err != nil {
+			return err
+		}
+		p := st.Payments[i]
+		return s.audit(txCtx, settlementAudit(st, adminID, "settlement.payment_void",
+			map[string]any{"paid_usd": st.PaidUsd, "payment_id": p.ID, "amount_usd": p.AmountUsd, "reference": p.Reference, "paid_at": p.PaidAt, "note": p.Note},
+			map[string]any{"paid_usd": st.PaidUsd.Sub(p.AmountUsd)}))
+	})
+}
+
+// Release is the admin's approval of the broker's money: the only way held commission becomes available.
 // What is covered beyond the expected amount becomes credit for the next settlement (FreeCredit).
 func (s *SettlementService) Release(ctx context.Context, id, adminID uuid.UUID) (*entity.Settlement, error) {
 	return s.change(ctx, id, func(txCtx context.Context, st *entity.Settlement) error {
@@ -256,6 +273,11 @@ func settlementAudit(s *entity.Settlement, adminID uuid.UUID, action string, old
 		OldValue:   oldValue,
 		NewValue:   newValue,
 	}
+}
+
+// cleanReference makes one bank code compare equal however it was typed.
+func cleanReference(reference string) string {
+	return strings.ToUpper(strings.Join(strings.Fields(reference), ""))
 }
 
 func cleanNote(note string) (string, error) {
