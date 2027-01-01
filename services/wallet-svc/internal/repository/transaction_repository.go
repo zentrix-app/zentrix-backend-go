@@ -12,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/tradesql"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
@@ -84,15 +85,21 @@ const (
 		ORDER BY received_at, id
 	`
 
+	queryGetTradingAccountNumber = `
+		SELECT COALESCE((SELECT account_number FROM trading_accounts WHERE id = $1 LIMIT 1), '')
+	`
+)
+
+var (
 	// branchTradeScope: the viewer's own trades, plus those of his downline that were split under him or, without any F1, paid
 	// his F0 and closed from their link time on (user-spec section 2, same whole-second rule as calculateTradeSplit). The broker may report a move
 	// after some of the later trades were split, and a trade may have waited for its trader's place.
 	branchTradeScope = `
 		FROM transactions t
 		LEFT JOIN trading_accounts ta ON ta.id = t.trading_account_id
-		JOIN tenant_users o ON o.id = COALESCE(t.tenant_user_id, ta.tenant_user_id)
+		JOIN tenant_users o ON o.id = ` + tradesql.Owner("t", "ta") + `
 		WHERE t.tenant_id = $1 AND o.id = ANY($3)
-		  AND (o.id = $2 OR t.f1_tenant_user_id = $2 OR (t.close_time >= date_trunc('second', o.linked_at) AND t.f1_tenant_user_id IS NULL
+		  AND (o.id = $2 OR t.f1_tenant_user_id = $2 OR (` + tradesql.SinceLink("t", "o") + ` AND t.f1_tenant_user_id IS NULL
 		       AND t.f0_tenant_user_id = (SELECT parent_tenant_user_id FROM tenant_users WHERE id = $2)))
 	`
 
@@ -102,8 +109,7 @@ const (
 		  AND t.type = 'TRADE' AND t.close_time >= $4 AND t.close_time < $5
 	`
 
-	// tradeOwner is the member a trade belongs to, for a query that does not join trading_accounts.
-	tradeOwner = `COALESCE(t.tenant_user_id, (SELECT tenant_user_id FROM trading_accounts WHERE id = t.trading_account_id))`
+	tradeOwner = tradesql.OwnerLookup("t")
 
 	// A recall keeps the close time of its trade, so only received_at tells when it happened.
 	queryTransactionNetworkReport = `
@@ -117,10 +123,6 @@ const (
 		FROM tenant_users tu
 		WHERE tu.role = 'F2' AND tu.status = 'ACTIVE'
 		  AND (tu.parent_tenant_user_id = $1 OR tu.parent_tenant_user_id IN (SELECT id FROM tenant_users WHERE parent_tenant_user_id = $1))
-	`
-
-	queryGetTradingAccountNumber = `
-		SELECT COALESCE((SELECT account_number FROM trading_accounts WHERE id = $1 LIMIT 1), '')
 	`
 )
 
@@ -456,7 +458,7 @@ func branchTrades(member string, beforeLink bool) string {
 	where := "(o.id = " + member + " OR o.parent_tenant_user_id = " + member + ")"
 	if !beforeLink {
 		where += ` AND (o.id = ` + member + ` OR x.f1_tenant_user_id = ` + member + `
-			OR (x.close_time >= date_trunc('second', o.linked_at) AND x.f1_tenant_user_id IS NULL
+			OR (` + tradesql.SinceLink("x", "o") + ` AND x.f1_tenant_user_id IS NULL
 			    AND x.f0_tenant_user_id = (SELECT parent_tenant_user_id FROM tenant_users WHERE id = ` + member + `)))`
 	}
 	return `
@@ -502,10 +504,8 @@ func buildTransactionFilterWhere(tenantID uuid.UUID, scope TradeScope, filter Tr
 				WHERE o.tenant_id = $1 AND COALESCE(NULLIF(o.display_name, ''), o.external_user_uuid) ILIKE $%[1]d))`, len(args)))
 	}
 	if filter.TraderID != nil {
-		args = append(args, *filter.TraderID)
-		// tradeOwner spelled out so both owner indexes apply
-		clauses = append(clauses, fmt.Sprintf(`(t.tenant_user_id = $%[1]d OR (t.tenant_user_id IS NULL
-			AND t.trading_account_id IN (SELECT id FROM trading_accounts WHERE tenant_user_id = $%[1]d)))`, len(args)))
+		args = append(args, []uuid.UUID{*filter.TraderID})
+		clauses = append(clauses, tradesql.OwnedBy("t", fmt.Sprintf("$%d", len(args))))
 	}
 	if filter.AgentID != nil {
 		args = append(args, *filter.AgentID)

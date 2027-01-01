@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/tradesql"
 )
 
 // LargeWithdrawalUSDT splits withdrawals into small (<=) and large (>) buckets.
@@ -138,7 +139,7 @@ SELECT ` + sprintf(dayOf, "x.close_time") + `, t.code, ` + traderTier + `, COALE
 FROM transactions x
 JOIN tenants t ON t.id = x.tenant_id
 JOIN trading_accounts ta ON ta.id = x.trading_account_id
-LEFT JOIN tenant_users tr ON tr.id = x.tenant_user_id` + tradeF0 + `
+LEFT JOIN tenant_users tr ON tr.id = ` + tradesql.Owner("x", "ta") + tradeF0 + `
 WHERE x.type = 'TRADE' AND x.close_time >= $1 AND x.close_time < $2 AND ` + inScope("x.tenant_id", 3) + `
 GROUP BY 1, 2, 3, 4, 5, 6`
 
