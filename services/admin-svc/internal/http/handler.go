@@ -322,7 +322,7 @@ func (h *Handler) ListUnownedAccounts(c echo.Context) error {
 
 // ListTrades godoc
 // @Summary List trades and clawbacks
-// @Description Newest close first. rebate_usd of a clawback is negative.
+// @Description Newest close first. rebate_usd of a clawback is negative. shares is who was paid, empty while a trade waits for its trader's place in the tree.
 // @Tags Operations
 // @Produce json
 // @Security BearerAuth

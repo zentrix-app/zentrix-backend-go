@@ -23,6 +23,7 @@ const (
 	NoticeSilentFeed     = "silent"
 	NoticeIngestFailure  = "ingest"
 	NoticeSettlement     = "settlement"
+	NoticeRelease        = "release"
 	NoticeReconciliation = "reconciliation"
 	NoticeVault          = "vault"
 	NoticeWithdrawal     = "withdrawal"
@@ -109,7 +110,7 @@ func (r *Repository) Notices(ctx context.Context, scope []uuid.UUID, platform *P
 	}
 	var out []Notice
 	if platform != nil {
-		checks = append(checks, r.submissionNotices)
+		checks = append(checks, r.submissionNotices, r.releaseNotices)
 		if platform.Vault != nil {
 			s, err := r.Solvency(ctx, platform.Vault)
 			if err != nil {
@@ -303,11 +304,32 @@ func (r *Repository) settlementNotices(ctx context.Context, scope []uuid.UUID, n
 		n := tenantNotice(NoticeSettlement, LevelWarn, tenant, code)
 		n.Key += ":" + id.String()
 		n.Title, n.Href = "Sàn chưa thanh toán hoa hồng", "/settlements"
-		// The cutoff is exclusive, so the last covered day is the one before it.
-		n.Detail = fmt.Sprintf("Kỳ đến hết ngày %s còn thiếu %s USD.", cutoff.UTC().Add(-time.Nanosecond).Format("02/01/2006"), left.StringFixed(2))
+		n.Detail = fmt.Sprintf("Kỳ đến hết ngày %s còn thiếu %s USD.", lastDay(cutoff), left.StringFixed(2))
 		return n, err
 	})
 }
+
+// releaseNotices lists the open settlements that are fully covered: members are paid only once a super admin approves them.
+func (r *Repository) releaseNotices(ctx context.Context, scope []uuid.UUID, _ time.Time) ([]Notice, error) {
+	return collect(ctx, r, `
+		SELECT o.tenant_id, t.code, o.id, o.cutoff, o.expected
+		FROM (`+openSettlements+` AND `+inScope("s.tenant_id", 1)+`) o JOIN tenants t ON t.id = o.tenant_id
+		WHERE o.expected <= o.carried + o.paid ORDER BY o.cutoff, o.id`, []any{scope}, func(row pgx.CollectableRow) (Notice, error) {
+		var tenant, id uuid.UUID
+		var code string
+		var cutoff time.Time
+		var expected decimal.Decimal
+		err := row.Scan(&tenant, &code, &id, &cutoff, &expected)
+		n := tenantNotice(NoticeRelease, LevelWarn, tenant, code)
+		n.Key += ":" + id.String()
+		n.Title, n.Href = "Kỳ đối soát đủ tiền, chờ bạn duyệt", "/settlements?settlement="+id.String()
+		n.Detail = fmt.Sprintf("Kỳ đến hết ngày %s (%s USD) chưa giải ngân, thành viên chưa rút được.", lastDay(cutoff), expected.StringFixed(2))
+		return n, err
+	})
+}
+
+// lastDay is the last day an exclusive cutoff covers.
+func lastDay(cutoff time.Time) string { return cutoff.UTC().Add(-time.Nanosecond).Format("02/01/2006") }
 
 // reconNotices checks the days of the last week that have a statement.
 func (r *Repository) reconNotices(ctx context.Context, scope []uuid.UUID, now time.Time) ([]Notice, error) {

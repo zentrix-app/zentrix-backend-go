@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/tradesql"
 )
@@ -12,7 +13,8 @@ var queryTrades = `
 SELECT x.id, x.tenant_id, t.code, x.external_transaction_id, x.type, x.symbol, x.lots, x.open_time, x.close_time,
        x.rebate_amount, x.rebate_currency, x.rebate_usd,
        COALESCE((SELECT SUM(commission_amount) FROM commission_transactions ct WHERE ct.transaction_id = x.id), 0),
-       x.status, x.received_at, ta.account_number, tu.id, ` + memberName("tu") + `, ` + memberEmail("tu", "u") + `, tu.role
+       x.status, x.received_at, ta.account_number, tu.id, ` + memberName("tu") + `, ` + memberEmail("tu", "u") + `, tu.role,
+       (SELECT ` + memberName("f1") + ` FROM tenant_users f1 WHERE f1.id = x.f1_tenant_user_id)
 FROM transactions x
 JOIN tenants t ON t.id = x.tenant_id
 JOIN trading_accounts ta ON ta.id = x.trading_account_id
@@ -59,10 +61,47 @@ func (r *Repository) ListTrades(ctx context.Context, f Filter) ([]Trade, int64, 
 		var t Trade
 		err := row.Scan(&t.ID, &t.TenantID, &t.TenantCode, &t.Ticket, &t.Type, &t.Symbol, &t.Lots, &t.OpenTime,
 			&t.CloseTime, &t.RebateAmount, &t.RebateCurrency, &t.RebateUSD, &t.CommissionUSD, &t.Status,
-			&t.ReceivedAt, &t.AccountNumber, &t.TenantUserID, &t.UserName, &t.UserEmail, &t.Role)
+			&t.ReceivedAt, &t.AccountNumber, &t.TenantUserID, &t.UserName, &t.UserEmail, &t.Role, &t.F1Name)
 		return t, err
 	})
-	return list, total, err
+	if err != nil || len(list) == 0 {
+		return list, total, err
+	}
+	return list, total, r.addShares(ctx, list)
+}
+
+// A clawback books one negative commission per member it takes from, under its own transaction.
+var queryTradeShares = `
+SELECT ct.transaction_id, ct.beneficiary_tenant_user_id, ` + memberName("tu") + `, ct.role, ct.r1_used, ct.r2_used, ct.commission_amount, ct.held,
+       COALESCE((SELECT -SUM(rc.commission_amount) FROM transactions c JOIN commission_transactions rc ON rc.transaction_id = c.id
+                 WHERE c.original_transaction_id = ct.transaction_id AND rc.beneficiary_tenant_user_id = ct.beneficiary_tenant_user_id), 0)
+FROM commission_transactions ct
+JOIN tenant_users tu ON tu.id = ct.beneficiary_tenant_user_id
+WHERE ct.transaction_id = ANY($1)
+ORDER BY ct.role`
+
+// addShares fills in who each trade of the page paid.
+func (r *Repository) addShares(ctx context.Context, list []Trade) error {
+	ids := make([]uuid.UUID, len(list))
+	index := make(map[uuid.UUID]*Trade, len(list))
+	for i := range list {
+		list[i].Shares = []TradeShare{}
+		ids[i], index[list[i].ID] = list[i].ID, &list[i]
+	}
+	rows, err := r.db.Query(ctx, queryTradeShares, ids)
+	if err != nil {
+		return err
+	}
+	return scanEach(rows, func(row pgx.Rows) error {
+		var id uuid.UUID
+		var s TradeShare
+		if err := row.Scan(&id, &s.TenantUserID, &s.Name, &s.Role, &s.R1, &s.R2, &s.AmountUSD, &s.Held, &s.RecalledUSD); err != nil {
+			return err
+		}
+		t := index[id]
+		t.Shares = append(t.Shares, s)
+		return nil
+	})
 }
 
 var queryWithdrawals = `
