@@ -645,14 +645,41 @@ func TestSuggestSafeGasPrice_CapsExcessiveRPCPrice(t *testing.T) {
 	if _, err := client.suggestSafeGasPrice(context.Background()); err == nil {
 		t.Fatal("expected error when suggested gas price exceeds MaxGasPrice")
 	}
+}
 
-	gasPrice = big.NewInt(1_000_000_000) // 1 gwei < 3 gwei floor
-	gp, err := client.suggestSafeGasPrice(context.Background())
-	if err != nil {
-		t.Fatalf("suggestSafeGasPrice(1gwei): %v", err)
-	}
-	if gp.Cmp(minBscGasPrice) != 0 {
-		t.Fatalf("expected min floor %s, got %s", minBscGasPrice, gp)
+func TestSuggestSafeGasPrice_FloorDependsOnTheChain(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		chain     int64
+		suggested *big.Int
+		err       error
+		want      int64
+	}{
+		{"mainnet below the floor", 56, big.NewInt(50_000_000), nil, 3_000_000_000},
+		{"mainnet above the floor", 56, big.NewInt(5_000_000_000), nil, 5_000_000_000},
+		{"mainnet without an answer", 56, nil, errors.New("rpc down"), 3_000_000_000},
+		{"testnet at the floor", 97, big.NewInt(100_000_000), nil, 100_000_000},
+		{"testnet below the floor", 97, big.NewInt(1), nil, 100_000_000},
+		{"testnet above the floor", 97, big.NewInt(1_000_000_000), nil, 1_000_000_000},
+		{"testnet without an answer", 97, nil, errors.New("rpc down"), 100_000_000},
+		{"another chain", 31337, big.NewInt(1), nil, 3_000_000_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, err := NewBscChainClientWithEVM(&mockEVMClient{
+				chainIDFn:  func(context.Context) (*big.Int, error) { return big.NewInt(tc.chain), nil },
+				gasPriceFn: func(context.Context) (*big.Int, error) { return tc.suggested, tc.err },
+			}, BscConfig{
+				HotWalletPrivateKey:  "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+				USDTContractAddress:  "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+				VaultContractAddress: startupVault,
+			}, logger.NewNopLogger())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := client.suggestSafeGasPrice(context.Background()); err != nil || got.Int64() != tc.want {
+				t.Fatalf("gas price = %v, %v; want %d", got, err, tc.want)
+			}
+		})
 	}
 }
 
