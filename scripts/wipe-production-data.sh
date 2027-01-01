@@ -40,7 +40,7 @@ INSERT INTO wipe SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND
   'transactions', 'commission_agreements', 'commission_transactions',
   'wallet_accounts', 'wallet_ledgers', 'wallet_adjustments', 'user_wallets', 'wallet_otps',
   'withdrawals', 'auto_withdraw_configs', 'payout_transactions',
-  'broker_settlements', 'broker_settlement_payments', 'broker_statements', 'broker_statement_lines', 'statement_submissions',
+  'broker_settlements', 'broker_settlement_payments', 'broker_deposits', 'broker_statements', 'broker_statement_lines', 'statement_submissions',
   'ingest_failures', 'invoices', 'invoice_payments',
   'user_notifications', 'notification_preferences', 'support_tickets', 'support_messages', 'email_logs',
   'outbox_messages', 'partner_webhook_deliveries');
@@ -49,7 +49,7 @@ DECLARE found text; n bigint;
 BEGIN
   SELECT string_agg(tablename, ', ') INTO found FROM pg_tables WHERE schemaname = 'public'
     AND tablename NOT IN (SELECT name FROM wipe)
-    AND tablename NOT IN ('admins', 'admin_audit_logs', 'admin_tenant_scopes', 'tenants', 'broker_connections', 'partner_api_keys',
+    AND tablename NOT IN ('admins', 'admin_audit_logs', 'admin_tenant_scopes', 'tenants', 'broker_connections', 'settlement_rules', 'broker_wallets', 'deposit_cursors', 'partner_api_keys',
       'partner_webhook_endpoints', 'plans', 'subscriptions', 'feature_flags', 'feature_flag_overrides', 'email_settings',
       'email_templates', 'schema_migrations');
   IF found IS NOT NULL THEN

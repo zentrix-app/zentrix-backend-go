@@ -336,6 +336,17 @@ definitions:
           $ref: '#/definitions/repository.TreeProblem'
         type: array
     type: object
+  repository.BrokerWallet:
+    properties:
+      address:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      label:
+        type: string
+    type: object
   repository.CommissionFact:
     properties:
       a:
@@ -353,6 +364,39 @@ definitions:
       s:
         type: string
       t:
+        type: string
+    type: object
+  repository.Deposit:
+    properties:
+      amount_usd:
+        description: RemainingUSD pays no settlement yet.
+        type: string
+      chain_id:
+        type: integer
+      from_address:
+        type: string
+      id:
+        type: string
+      ignore_reason:
+        type: string
+      received_at:
+        type: string
+      remaining_usd:
+        type: string
+      status:
+        enum:
+        - UNKNOWN
+        - WAITING
+        - USED
+        - IGNORED
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        description: TenantID and TenantCode are null while the sender is no broker's
+          wallet.
+        type: string
+      tx_hash:
         type: string
     type: object
   repository.FactAgent:
@@ -965,6 +1009,14 @@ definitions:
         allOf:
         - $ref: '#/definitions/repository.RoleShares'
         description: Shares says who gets ExpectedUSD; the parts add up to it.
+      source:
+        description: Source is MANUAL for an admin, SCHEDULE and REALTIME for the
+          broker's settlement rule.
+        enum:
+        - MANUAL
+        - SCHEDULE
+        - REALTIME
+        type: string
       status:
         type: string
       tenant_code:
@@ -974,11 +1026,26 @@ definitions:
       trade_count:
         type: integer
     type: object
+  repository.SettlementAutomation:
+    properties:
+      tenants:
+        items:
+          $ref: '#/definitions/repository.SettlementRule'
+        type: array
+      treasury:
+        allOf:
+        - $ref: '#/definitions/repository.Treasury'
+        description: Treasury is null when the server reads no treasury.
+    type: object
   repository.SettlementPayment:
     properties:
       amount_usd:
         type: string
       created_at:
+        type: string
+      deposit_id:
+        description: DepositID is set when the server read the payment from the chain;
+          Reference is then the transaction hash in capitals.
         type: string
       id:
         type: string
@@ -988,6 +1055,32 @@ definitions:
         type: string
       reference:
         type: string
+    type: object
+  repository.SettlementRule:
+    properties:
+      blocked_date:
+        description: BlockedDate is the day (UTC) whose statement stops the realtime
+          release; null while nothing does.
+        type: string
+      mode:
+        enum:
+        - MANUAL
+        - DAILY
+        - WEEKLY
+        - MONTHLY
+        - REALTIME
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      waiting_usd:
+        description: WaitingUSD was received and pays no settlement yet.
+        type: string
+      wallets:
+        items:
+          $ref: '#/definitions/repository.BrokerWallet'
+        type: array
     type: object
   repository.SkippedTenant:
     properties:
@@ -1276,6 +1369,17 @@ definitions:
       role:
         type: string
       tenant_user_id:
+        type: string
+    type: object
+  repository.Treasury:
+    properties:
+      address:
+        type: string
+      chain_id:
+        type: integer
+      checked_at:
+        type: string
+      token:
         type: string
     type: object
   repository.TreeProblem:
@@ -1763,6 +1867,69 @@ paths:
       summary: Monthly recurring revenue and revenue share (SUPER_ADMIN)
       tags:
       - Billing
+  /admin/deposits:
+    get:
+      description: Newest first. Transfers of an unknown or ignored sender belong
+        to no tenant, so only an admin of every broker sees them.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Status, any case
+        enum:
+        - UNKNOWN
+        - WAITING
+        - USED
+        - IGNORED
+        in: query
+        name: status
+        type: string
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range
+        in: query
+        maximum: 500
+        minimum: 1
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Deposit'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List USDT received by the treasury
+      tags:
+      - Finance
   /admin/feature-flags:
     get:
       description: overrides holds only the tenants in the caller's scope.
@@ -2404,9 +2571,9 @@ paths:
       - Tenants & Members
   /admin/notices:
     get:
-      description: Critical ones first; a warning never blocks anything. Vault and
-        statement submission warnings are only for SUPER_ADMIN. Quota and reconciliation
-        warnings may be up to 10 minutes old.
+      description: Critical ones first; a warning never blocks anything. Vault, treasury,
+        release and statement submission warnings are only for SUPER_ADMIN. Quota
+        and reconciliation warnings may be up to 10 minutes old.
       parameters:
       - description: Tenant UUID
         format: uuid
@@ -2703,6 +2870,45 @@ paths:
       security:
       - BearerAuth: []
       summary: Compare a day's broker statement with recorded transactions
+      tags:
+      - Finance
+  /admin/settlement-automation:
+    get:
+      description: One row per tenant; a broker without a rule is MANUAL. treasury
+        is null when the server reads no treasury.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.SettlementAutomation'
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: How each broker is settled and where it pays
       tags:
       - Finance
   /admin/settlements:

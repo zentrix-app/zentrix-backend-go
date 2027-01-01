@@ -592,7 +592,7 @@ Mỗi sàn tối đa một dòng đang chạy (`ended_at IS NULL`). Đổi đi�
 
 ---
 
-## 14d. Đối soát, dữ liệu lỗi, đối tác, KYC (migration `000028` đến `000046`)
+## 14d. Đối soát, dữ liệu lỗi, đối tác, KYC (migration `000028` đến `000046`, `000058`)
 
 Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn chạy đúng trên schema này: cột mới có giá trị mặc định, hoa hồng server cũ ghi vẫn vào thẳng Khả dụng với `held = false`.
 
@@ -603,6 +603,10 @@ Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn
 | Bảng | Dùng để |
 | :--- | :--- |
 | `broker_settlements`, `broker_settlement_payments` | Kỳ đối soát với sàn và các lần sàn chuyển tiền. Số phải trả không lưu, luôn là tổng `transactions.rebate_usd` của kỳ |
+| `settlement_rules` | Cách đối soát của từng sàn. Không có dòng nghĩa là thủ công. `last_cutoff` là kỳ theo lịch đã xử lý cuối cùng, `blocked_date` là ngày có sao kê lệch đang chặn realtime |
+| `broker_wallets` | Ví sàn dùng để trả tiền, mỗi địa chỉ chỉ thuộc một sàn |
+| `broker_deposits` | USDT treasury đã nhận. `tenant_id` trống khi chưa rõ của ai; `remaining_usd` là phần chưa trả cho kỳ nào |
+| `deposit_cursors` | Đã đọc chain đến block nào, theo từng ví treasury |
 | `broker_statement_lines` | Lệnh và thu hồi đã nhận trong sao kê, để so với `transactions` |
 | `ingest_failures` | Dữ liệu sàn bị từ chối, kèm nội dung gốc và lý do, để sửa rồi chạy lại |
 | `statement_submissions` | Sao kê do tài khoản của sàn gửi, chờ `SUPER_ADMIN` duyệt |
@@ -626,6 +630,9 @@ Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn
 | `payout_transactions.queued_since`, `next_attempt_at`, `queue_reason` | Lệnh đang xếp hàng, chưa ký |
 | `tenants.billing_email` | Nơi nhận hóa đơn |
 | `broker_settlements.carried_usd` | Tiền sàn trả dư ở các kỳ trước, trừ vào kỳ này |
+| `broker_settlements.source` | `MANUAL`, `SCHEDULE` hoặc `REALTIME`. `created_by` trống khi hệ thống tạo |
+| `broker_settlements.settled_usd` | Số phải trả chốt lúc giải ngân |
+| `broker_settlement_payments.deposit_id` | Khoản USDT đã trả cho kỳ; trống khi admin nhập tay. `recorded_by` trống khi hệ thống ghi |
 
 ---
 

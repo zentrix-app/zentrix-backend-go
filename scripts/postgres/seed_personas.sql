@@ -33,6 +33,7 @@ DELETE FROM user_wallets;
 DELETE FROM commission_transactions;
 DELETE FROM transactions;
 DELETE FROM broker_settlement_payments;
+DELETE FROM broker_deposits;
 DELETE FROM broker_settlements;
 DELETE FROM broker_statement_lines;
 DELETE FROM statement_submissions;

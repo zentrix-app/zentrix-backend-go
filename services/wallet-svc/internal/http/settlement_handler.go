@@ -14,10 +14,10 @@ import (
 
 // SettlementHandler serves the super admin's side of what brokers owe; admin-svc serves the lists.
 type SettlementHandler struct {
-	svc *service.SettlementService
+	svc *service.SettlementAutomation
 }
 
-func NewSettlementHandler(svc *service.SettlementService) *SettlementHandler {
+func NewSettlementHandler(svc *service.SettlementAutomation) *SettlementHandler {
 	return &SettlementHandler{svc: svc}
 }
 
@@ -72,7 +72,7 @@ func (h *SettlementHandler) CreateSettlement(ctx echo.Context) error {
 // @Failure 400 {object} response.ResponseModel "Bad request, invalid_payment or invalid_note"
 // @Failure 403 {object} response.ResponseModel "Super admin access required"
 // @Failure 404 {object} response.ResponseModel "settlement_not_found"
-// @Failure 409 {object} response.ResponseModel "duplicate_reference or settlement_not_open"
+// @Failure 409 {object} response.ResponseModel "duplicate_reference, payment_from_chain or settlement_not_open"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Failure 422 {object} response.ResponseModel "payment_above_outstanding"
 // @Router /settlements/{id}/payments [post]
@@ -114,7 +114,7 @@ func (h *SettlementHandler) AddPayment(ctx echo.Context) error {
 // @Failure 400 {object} response.ResponseModel "Invalid id"
 // @Failure 403 {object} response.ResponseModel "Super admin access required"
 // @Failure 404 {object} response.ResponseModel "settlement_not_found or settlement_payment_not_found"
-// @Failure 409 {object} response.ResponseModel "settlement_not_open"
+// @Failure 409 {object} response.ResponseModel "settlement_not_open or payment_from_chain"
 // @Router /settlements/{id}/payments/{paymentId} [delete]
 func (h *SettlementHandler) VoidPayment(ctx echo.Context) error {
 	id, adminID, handled, err := adminTarget(ctx)
@@ -134,17 +134,18 @@ func (h *SettlementHandler) VoidPayment(ctx echo.Context) error {
 
 // ReleaseSettlement godoc
 // @Summary Release Settlement (SUPER_ADMIN)
-// @Description Approves the money received and makes the held commission available, once payments and credit cover the expected amount. No body, but Content-Type must be application/json.
+// @Description Approves the money received and makes the held commission available, once payments and credit cover the expected amount. When a broker statement of the settlement's days differs from the recorded trades, an override_reason is needed.
 // @Tags Settlements
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Settlement UUID"
+// @Param request body dto.ReleaseSettlementRequest false "Override"
 // @Success 200 {object} response.ResponseModel{data=entity.Settlement} "Settlement released"
-// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 400 {object} response.ResponseModel "Invalid id or invalid_note"
 // @Failure 403 {object} response.ResponseModel "Super admin access required"
 // @Failure 404 {object} response.ResponseModel "settlement_not_found"
-// @Failure 409 {object} response.ResponseModel "settlement_underpaid or settlement_not_open"
+// @Failure 409 {object} response.ResponseModel "settlement_underpaid, settlement_not_open or statement_mismatch (the message lists the days)"
 // @Failure 415 {object} response.ResponseModel "Content-Type is not application/json"
 // @Router /settlements/{id}/release [post]
 func (h *SettlementHandler) ReleaseSettlement(ctx echo.Context) error {
@@ -152,7 +153,11 @@ func (h *SettlementHandler) ReleaseSettlement(ctx echo.Context) error {
 	if handled {
 		return err
 	}
-	settlement, err := h.svc.Release(ctx.Request().Context(), id, adminID)
+	var body dto.ReleaseSettlementRequest
+	if err := ctx.Bind(&body); err != nil {
+		return response.BadRequest(ctx, "invalid request body")
+	}
+	settlement, err := h.svc.Release(ctx.Request().Context(), id, adminID, body.OverrideReason)
 	if err != nil {
 		return adminActionError(ctx, err, "failed to release settlement")
 	}

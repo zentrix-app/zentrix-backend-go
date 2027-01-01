@@ -218,8 +218,28 @@ Hoa hồng mới **chưa rút được ngay**, vì sàn chưa chắc đã trả 
 1. Lệnh đóng → phần của mỗi người vào số dư **Chờ đối soát**.
 2. `SUPER_ADMIN` tạo **kỳ đối soát** cho một sàn đến hết một ngày (UTC). Kỳ gom mọi lệnh và khoản thu hồi chưa thuộc kỳ nào, có giờ đóng lệnh tới hết ngày đó. Số sàn phải trả = tổng hoa hồng − tổng thu hồi của kỳ.
 3. Admin ghi từng lần sàn chuyển tiền, kèm mã giao dịch ngân hàng. Mỗi mã chỉ ghi được một lần.
-4. **(31/12)** Đủ tiền → `SUPER_ADMIN` bấm **Duyệt và giải ngân**, toàn bộ hoa hồng của kỳ chuyển từ **Chờ đối soát** sang **Khả dụng**. Chưa duyệt hoặc trả thiếu thì chưa ai được giải ngân.
+4. **(31/12)** Đủ tiền → `SUPER_ADMIN` bấm **Duyệt và giải ngân** (trừ sàn realtime, xem bên dưới), toàn bộ hoa hồng của kỳ chuyển từ **Chờ đối soát** sang **Khả dụng**. Chưa duyệt hoặc trả thiếu thì chưa ai được giải ngân.
 5. **(31/12)** Khoản ghi nhầm hủy được khi kỳ chưa giải ngân, có ghi nhật ký. Sàn chuyển nhiều hơn số còn phải trả thì Admin xác nhận, phần dư được ghi có cho kỳ sau.
+
+**(01/01) Tự động đối soát.** Sàn trả bằng **USDT BEP-20** về ví treasury của Zentrix, từ ví đã đăng ký cho sàn đó. Hệ thống đọc chain, chờ đủ 15 block rồi tự ghi khoản trả vào kỳ đang mở, kỳ cũ trước. Phần dư chờ kỳ sau.
+
+`SUPER_ADMIN` chọn cách đối soát cho từng sàn:
+
+| Cách | Tạo kỳ | Giải ngân |
+| :--- | :--- | :--- |
+| **Thủ công** (mặc định) | Admin tạo | Admin duyệt |
+| **Hằng ngày / tuần / tháng** | Tự tạo lúc 04:00 UTC sau khi ngày, tuần (thứ Hai đến Chủ nhật) hoặc tháng UTC kết thúc | Admin duyệt |
+| **Realtime** | Tự tạo ngay khi USDT đã nhận đủ trả cho các lệnh cũ nhất | **Tự giải ngân**, không cần duyệt |
+
+- Realtime chỉ giải ngân phần đã có tiền: lệnh cũ trước, lệnh chưa đủ tiền thì chờ. Sàn **chưa trả thì không ai rút được**, mọi cách đều như vậy.
+- Sàn trả trước thì lệnh mới được giải ngân theo lượt, cách nhau ít nhất 5 phút. Tiền vừa về thì xử lý ngay.
+- Khoản admin nhập tay luôn cần admin duyệt, kể cả với sàn realtime.
+- Sao kê của ngày nào lệch với lệnh đã ghi thì kỳ có ngày đó **không giải ngân được**. Realtime tự dừng. Admin sửa dữ liệu, hoặc duyệt kèm lý do (có ghi nhật ký).
+- Realtime giải ngân lệnh trong ngày **trước khi** có sao kê. Số giải ngân không bao giờ vượt số sàn đã trả; sai lệch phát hiện sau được thu hồi như mục 4.5.
+- USDT từ ví lạ không tính cho sàn nào cho tới khi admin gán ví hoặc bỏ qua.
+- Thành viên của sàn realtime nhận tối đa một thông báo giải ngân mỗi ngày (UTC).
+
+> **Ví dụ realtime:** ba lệnh 1,000 đóng lúc 9h, 10h, 11h. Sàn chuyển 2,500 USDT → lệnh 9h và 10h vào **Khả dụng** ngay, 500 chờ. Sàn chuyển thêm 500 → lệnh 11h vào **Khả dụng**.
 
 - Lệnh về trễ sau khi đã tạo kỳ thì thuộc **kỳ sau**.
 - Kỳ có tổng bằng 0 hoặc âm thì chưa tạo được, chờ gộp với kỳ sau.

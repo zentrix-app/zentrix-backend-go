@@ -62,6 +62,19 @@ type Reconciliation struct {
 	linesAccepted int64
 }
 
+// differences counts what a processed statement and the recorded trades do not agree on; zero when there is nothing to compare.
+func (v *Reconciliation) differences() ReconCounts {
+	if v.StatementStatus == nil || *v.StatementStatus == StatementFailed {
+		return ReconCounts{}
+	}
+	c := v.Counts
+	if v.linesAccepted > 0 && v.Statement.Trades+v.Statement.Clawbacks == 0 {
+		// Accepted lines without a stored copy: the statement predates broker_statement_lines, nothing can be compared.
+		c.NotInStatement = 0
+	}
+	return c
+}
+
 // The queries below take the days in $1.
 const (
 	// dayClawbacks reads each day's arrivals once for all tenants, because no index covers a tenant's clawbacks by arrival.

@@ -71,7 +71,7 @@ Dự án được cấu trúc theo mô hình **Go Workspaces (`go.work`)** gồm
 - `services/compliance-svc`: Hồ sơ KYC và yêu cầu hỗ trợ của thành viên.
 - `services/ai-svc`: Tóm tắt dòng tiền và chat trên số liệu của wallet (`/api/v1/ai/*`), chỉ đọc.
 - `cmd/migrate`: Công cụ CLI thực thi database migration độc lập (`bin/migrate`).
-- `migrations`: Bộ mã nguồn SQL migration có checksum (`000001_init.up.sql` với 17 bảng baseline, `000002_user_notifications.up.sql` thêm `user_notifications` — tổng cộng 18 bảng, `000003_outbox_lease.up.sql` bổ sung cột `locked_until` + index lease cho `outbox_messages`, `000004_auto_withdraw_configs.up.sql` thêm bảng cấu hình tự rút, `000005_admin_read_indexes.up.sql` thêm index cho API đọc của admin, `000006` đến `000027` thêm phần vận hành admin, và `000028` đến `000046` thêm đối soát, KYC và API đối tác, xem [mục 14c của `schema.md`](database/schema.md)).
+- `migrations`: Bộ mã nguồn SQL migration có checksum (`000001_init.up.sql` với 17 bảng baseline, `000002_user_notifications.up.sql` thêm `user_notifications` — tổng cộng 18 bảng, `000003_outbox_lease.up.sql` bổ sung cột `locked_until` + index lease cho `outbox_messages`, `000004_auto_withdraw_configs.up.sql` thêm bảng cấu hình tự rút, `000005_admin_read_indexes.up.sql` thêm index cho API đọc của admin, `000006` đến `000027` thêm phần vận hành admin, và `000028` đến `000046` thêm đối soát, KYC và API đối tác, xem [mục 14c của `schema.md`](database/schema.md)). `000058` thêm tự động đối soát.
 
 *(Ghi chú: Tầng tích hợp sàn giao dịch và giả lập trước đây — `broker-svc` và `broker-sim` — đã được tách sang repository `zentrix-broker` độc lập. Mỗi service trong `services/` vẫn giữ entrypoint `cmd/main.go` độc lập phục vụ nhu cầu debug hoặc cô lập lỗi module trong môi trường dev).*
 
@@ -163,9 +163,12 @@ Hạ tầng tích hợp sẵn bộ quy tắc cảnh báo tại `monitoring/prome
 - **Tắc nghẽn Outbox (`OutboxBacklogHigh` & `OutboxOldestMessageStale`)**: Cảnh báo khi còn trên 1,000 bản ghi pending hoặc bản ghi cũ nhất chưa dispatch quá 5 phút.
 - **Payout kẹt (`PayoutStuckPendingHigh`)**: Cảnh báo khi có payout chưa hoàn tất sau hơn 10 phút kể từ lúc phát sóng.
 - **Kỳ đối soát chờ duyệt (`BrokerSettlementAwaitingRelease`)**: Cảnh báo khi sàn đã trả đủ tiền của kỳ mà sau 1 giờ vẫn chưa ai duyệt giải ngân.
+- **Tiền sàn trả (`BrokerDepositNeedsAttention`, `RealtimeReleaseBlocked`)**: Cảnh báo khi có USDT từ ví chưa đăng ký, không đọc được chain quá 10 phút, hoặc sàn realtime bị dừng vì sao kê lệch.
 - **Giám sát bị mù (`InvariantChecksStale`, `OutboxStatsStale`, `MonitoringTargetDown`)**: Cảnh báo khi phép đối soát, số liệu outbox hoặc exporter ngừng cập nhật.
 - **Rò rỉ tài nguyên (`GoroutineLeakSuspected` & `ServiceMemoryHigh`)**: Cảnh báo khi goroutines > 5,000 hoặc RSS memory > 1 GiB.
 - **Bảo toàn dữ liệu (`NegativeWalletBalanceDetected`)**: Cảnh báo critical ngay lập tức nếu phát hiện tài khoản có số dư âm trái quy tắc.
+
+**Bật đọc tiền sàn trả:** đặt `SETTLEMENT_TREASURY_ADDRESS` (ví của Zentrix, không phải vault hay hot wallet) và `SETTLEMENT_RPC_URL`, rồi khởi động lại server. Node công khai của Binance từ chối `eth_getLogs`; `https://bsc-rpc.publicnode.com` và `https://bsc-testnet-rpc.publicnode.com` dùng được. Hệ thống đọc từ block mới nhất lúc bật, khoản chuyển trước đó phải nhập tay. Tiền về treasury **không tự vào vault**: vẫn phải nạp bằng `fund()`.
 
 ### 4.3. Hướng dẫn khởi chạy & Vận hành (Runbook)
 

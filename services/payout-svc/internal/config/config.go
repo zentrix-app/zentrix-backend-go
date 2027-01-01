@@ -76,6 +76,12 @@ type BlockchainConfig struct {
 	MaxGasPriceGwei int64 `yaml:"max_gas_price_gwei"`
 	// SanctionsOracleAddress is a contract with isSanctioned(address) on the same chain; empty turns screening off.
 	SanctionsOracleAddress string `yaml:"sanctions_oracle_address"`
+	// TreasuryAddress is where brokers pay USDT; empty turns reading their transfers off.
+	TreasuryAddress string `yaml:"settlement_treasury_address"`
+	// SettlementRPCURL reads those transfers; it must serve eth_getLogs, which Binance's public nodes refuse.
+	SettlementRPCURL string `yaml:"settlement_rpc_url"`
+	// SettlementScanBlocks is the widest eth_getLogs range that node accepts.
+	SettlementScanBlocks int64 `yaml:"settlement_scan_blocks"`
 }
 
 // Defaults match the deployed testnet vault (zentrix-contract/docs/testnet.md).
@@ -193,6 +199,15 @@ func LoadConfig() *Config {
 	config.Blockchain.USDTContractAddress = getEnv("USDT_CONTRACT_ADDRESS", defaultString(config.Blockchain.USDTContractAddress, "0x337610d27c682E347C9cD60BD4b3b107C9d34dDd"))
 	config.Blockchain.VaultContractAddress = getEnv("VAULT_CONTRACT_ADDRESS", config.Blockchain.VaultContractAddress)
 	config.Blockchain.SanctionsOracleAddress = strings.TrimSpace(getEnv("SANCTIONS_ORACLE_ADDRESS", config.Blockchain.SanctionsOracleAddress))
+	config.Blockchain.TreasuryAddress = strings.TrimSpace(getEnv("SETTLEMENT_TREASURY_ADDRESS", config.Blockchain.TreasuryAddress))
+	config.Blockchain.SettlementRPCURL = getEnv("SETTLEMENT_RPC_URL", defaultString(config.Blockchain.SettlementRPCURL, config.Blockchain.BSCRPCURL))
+	if raw := os.Getenv("SETTLEMENT_SCAN_BLOCKS"); raw != "" {
+		val, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || val <= 0 {
+			log.Fatalf("payout-svc: SETTLEMENT_SCAN_BLOCKS must be a positive number, got %q", raw)
+		}
+		config.Blockchain.SettlementScanBlocks = val
+	}
 
 	if dec := os.Getenv("USDT_DECIMALS"); dec != "" {
 		if val, err := strconv.Atoi(dec); err == nil && val > 0 {

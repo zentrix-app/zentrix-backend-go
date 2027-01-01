@@ -127,6 +127,8 @@ func main() {
 		log.Fatalf("failed to initialize payout module: %v", err)
 	}
 
+	// Set below, before any worker or request runs: admin reports on wallet, and wallet asks admin about statements.
+	var adminMod *adminModule.Module
 	walletMod, err := walletModule.New(
 		walletModule.WithDatabase(sharedPool),
 		walletModule.WithBus(sharedBus, sharedBus),
@@ -137,6 +139,10 @@ func main() {
 		walletModule.WithRefundCheck(payoutMod.CheckRefund),
 		walletModule.WithPaymentCheck(payoutMod.CheckPayment),
 		walletModule.WithAddressScreen(payoutMod.ScreenAddress),
+		walletModule.WithDeposits(payoutMod.Deposits()),
+		walletModule.WithStatementCheck(func(ctx context.Context, tenantID uuid.UUID, days []string) ([]string, error) {
+			return adminMod.StatementMismatches(ctx, tenantID, days)
+		}),
 	)
 	if err != nil {
 		log.Fatalf("failed to initialize wallet module: %v", err)
@@ -152,9 +158,10 @@ func main() {
 		log.Fatalf("failed to initialize notification module: %v", err)
 	}
 
-	adminMod, err := adminModule.New(
+	adminMod, err = adminModule.New(
 		adminModule.WithDatabase(sharedPool),
 		adminModule.WithVaultBalance(payoutMod.VaultAvailable),
+		adminModule.WithDeposits(payoutMod.Deposits()),
 		adminModule.WithSystem(func() adminModule.SystemInfo {
 			guards := walletMod.WithdrawalGuards()
 			return adminModule.SystemInfo{

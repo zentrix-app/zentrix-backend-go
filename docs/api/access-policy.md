@@ -172,6 +172,8 @@ Tài khoản của sàn (`TENANT`) chỉ đọc dữ liệu của sàn mình và
 | GET | `/api/v1/admin/activity` | ADMIN | Hoạt động |
 | GET | `/api/v1/admin/settlements` | ADMIN | Kỳ thanh toán của sàn |
 | GET | `/api/v1/admin/receivables` | ADMIN | Sàn còn phải trả |
+| GET | `/api/v1/admin/settlement-automation` | ADMIN | Cách đối soát của từng sàn, ví nhận tiền |
+| GET | `/api/v1/admin/deposits` | ADMIN | USDT ví treasury đã nhận |
 | GET | `/api/v1/admin/reconciliation` | ADMIN | Đối chiếu sao kê |
 | GET | `/api/v1/admin/ingest-failures` | ADMIN | Dữ liệu sàn bị từ chối |
 | GET | `/api/v1/admin/notices` | ADMIN | Cảnh báo đang có |
@@ -255,6 +257,11 @@ Mọi thay đổi đều ghi nhật ký.
 | DELETE | `/api/v1/wallet/settlements/:id/payments/:paymentId` | SUPER_ADMIN | Hủy khoản ghi nhầm khi kỳ còn mở |
 | POST | `/api/v1/wallet/settlements/:id/release` | SUPER_ADMIN | Duyệt tiền sàn trả và mở khóa hoa hồng |
 | DELETE | `/api/v1/wallet/settlements/:id` | SUPER_ADMIN | Xóa kỳ chưa nhận tiền |
+| PUT | `/api/v1/wallet/settlement-rules/:tenantId` | SUPER_ADMIN | Đặt cách đối soát của sàn |
+| POST | `/api/v1/wallet/broker-wallets` | SUPER_ADMIN | Đăng ký ví sàn dùng để trả tiền |
+| DELETE | `/api/v1/wallet/broker-wallets/:id` | SUPER_ADMIN | Gỡ ví của sàn |
+| POST | `/api/v1/wallet/deposits/:id/ignore` | SUPER_ADMIN | Bỏ qua khoản không phải của sàn nào |
+| POST | `/api/v1/wallet/deposits/:id/restore` | SUPER_ADMIN | Khôi phục khoản đã bỏ qua |
 | POST | `/api/v1/wallet/accounts/:tenantId/:tenantUserId/adjust` | SUPER_ADMIN | Điều chỉnh số dư |
 | POST | `/api/v1/notifications/test-send` | SUPER_ADMIN | Gửi thử thông báo |
 | GET | `/api/v1/admin/partner/:tenantId/keys` | SUPER_ADMIN | Khóa API của sàn |
