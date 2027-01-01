@@ -10,6 +10,8 @@ bin/
 
 
 # Project binaries if accidentally compiled in root or service dirs
+/cmd/server/server
+/cmd/migrate/migrate
 /migrate
 /broker-sim
 /auth-svc
