@@ -60,7 +60,7 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(pool.Close)
 	v := &env{t: t, pool: pool, e: echo.New(), keys: jwttest.NewPair(t), now: time.Now()}
-	h := NewHandler(repository.New(pool), logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "error", Stdout: true, Format: "console"})), v.vault)
+	h := NewHandler(repository.New(pool), logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "error", Stdout: true, Format: "console"})), v.vault, SystemSource{})
 	h.now = func() time.Time {
 		v.mu.Lock()
 		defer v.mu.Unlock()

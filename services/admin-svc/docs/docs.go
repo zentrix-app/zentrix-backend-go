@@ -2391,6 +2391,55 @@ const docTemplateadmin = `{
                 ]
             }
         },
+        "/admin/system": {
+            "get": {
+                "description": "Running version, payout limits, and from Prometheus: firing alerts, service probes and backups. Staging alerts are left out. Nothing here can be changed through the API.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Operations"
+                ],
+                "summary": "Show the state of the whole system (SUPER_ADMIN)",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/http.SystemStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/admin/tenants": {
             "get": {
                 "description": "Tenants in the caller's scope with member counts, feed health and withdrawal counts. The window sums cover the last N days, set by the days parameter.",
@@ -3095,6 +3144,136 @@ const docTemplateadmin = `{
         }
     },
     "definitions": {
+        "http.Monitoring": {
+            "type": "object",
+            "properties": {
+                "alerts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.SystemAlert"
+                    }
+                },
+                "backup_at": {
+                    "description": "BackupAt is the last verified database backup on the server itself.",
+                    "type": "string"
+                },
+                "offsite_backup_at": {
+                    "description": "OffsiteBackupAt is the last copy outside the server; null means there is none.",
+                    "type": "string"
+                },
+                "services": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.ServiceProbe"
+                    }
+                },
+                "state": {
+                    "enum": [
+                        "OK",
+                        "NOT_CONFIGURED",
+                        "UNREACHABLE"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/http.MonitoringState"
+                        }
+                    ]
+                }
+            }
+        },
+        "http.MonitoringState": {
+            "type": "string",
+            "enum": [
+                "OK",
+                "NOT_CONFIGURED",
+                "UNREACHABLE"
+            ],
+            "x-enum-varnames": [
+                "MonitoringOK",
+                "MonitoringNotConfigured",
+                "MonitoringUnreachable"
+            ]
+        },
+        "http.ServiceProbe": {
+            "type": "object",
+            "properties": {
+                "service": {
+                    "type": "string"
+                },
+                "up": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "http.SystemAlert": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "service": {
+                    "type": "string"
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "since": {
+                    "type": "string"
+                },
+                "summary": {
+                    "type": "string"
+                }
+            }
+        },
+        "http.SystemStatus": {
+            "type": "object",
+            "properties": {
+                "commit": {
+                    "description": "Commit is empty for a local build.",
+                    "type": "string"
+                },
+                "email_sender": {
+                    "type": "string",
+                    "enum": [
+                        "smtp",
+                        "mock"
+                    ]
+                },
+                "environment": {
+                    "type": "string"
+                },
+                "monitoring": {
+                    "$ref": "#/definitions/http.Monitoring"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "withdrawals": {
+                    "$ref": "#/definitions/http.WithdrawalPolicy"
+                }
+            }
+        },
+        "http.WithdrawalPolicy": {
+            "type": "object",
+            "properties": {
+                "approval_threshold": {
+                    "type": "string"
+                },
+                "max_amount": {
+                    "description": "MaxAmount is the lower of the configured cap and what the vault allows now.",
+                    "type": "string"
+                },
+                "operator_approval_max": {
+                    "type": "string"
+                },
+                "required_confirmations": {
+                    "type": "integer"
+                },
+                "wallet_cooldown_seconds": {
+                    "type": "integer"
+                }
+            }
+        },
         "http.enabledBody": {
             "type": "object",
             "properties": {

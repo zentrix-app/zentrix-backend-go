@@ -155,6 +155,8 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 	}
 	ssoClient, err := sso.NewClient(ticketCipher, sso.Config{
 		AllowedRedirectURIs: cfg.Auth.SSO.AllowedRedirectURIs,
+		TenantRedirectURI:   cfg.Auth.SSO.TenantRedirectURI,
+		DefaultTenant:       cfg.Auth.SSO.DefaultTenant,
 		TicketTTL:           time.Duration(cfg.Auth.SSO.TicketTTLMinute) * time.Minute,
 		HTTPTimeout:         time.Duration(cfg.Auth.SSO.HTTPTimeoutSecond) * time.Second,
 		AllowPrivateHosts:   cfg.IsLocal(),
@@ -163,7 +165,7 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		if dbOwned {
 			_ = database.CloseDatabase(db)
 		}
-		return nil, fmt.Errorf("AUTH_SSO_REDIRECT_URIS: %w", err)
+		return nil, fmt.Errorf("SSO callbacks (AUTH_SSO_REDIRECT_URIS, AUTH_SSO_TENANT_REDIRECT_URI): %w", err)
 	}
 
 	tokenStore := opt.tokenStore

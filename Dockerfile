@@ -113,6 +113,9 @@ USER 10001:10001
 # Default runner: Zentrix Monoservice
 FROM runner-base AS runner
 COPY --from=build-server --chown=zentrix:zentrix /out/zentrix-server /app/zentrix-server
+# Reported by /health; last, so a new commit reuses the layers above
+ARG GIT_COMMIT=""
+ENV GIT_COMMIT=${GIT_COMMIT}
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
     CMD wget -q -T 2 -O /dev/null http://127.0.0.1:8080/health || exit 1

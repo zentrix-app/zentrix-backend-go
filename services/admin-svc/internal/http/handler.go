@@ -33,11 +33,12 @@ type Handler struct {
 	log  logger.Logger
 	now  func() time.Time
 	// vault reads the payout vault's USDT; nil when payouts are not wired.
-	vault VaultBalance
+	vault  VaultBalance
+	system SystemSource
 }
 
-func NewHandler(repo *repository.Repository, log logger.Logger, vault VaultBalance) *Handler {
-	return &Handler{repo: repo, log: log, now: time.Now, vault: vault}
+func NewHandler(repo *repository.Repository, log logger.Logger, vault VaultBalance, system SystemSource) *Handler {
+	return &Handler{repo: repo, log: log, now: time.Now, vault: vault, system: system}
 }
 
 var (
