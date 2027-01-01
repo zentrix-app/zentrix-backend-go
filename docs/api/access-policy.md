@@ -16,7 +16,10 @@ Ai cũng gọi được. Chỉ gồm đăng nhập, kiểm tra sức khỏe và 
 | GET | `/health` | PUBLIC | Kiểm tra sức khỏe |
 | GET | `/.well-known/jwks.json` | PUBLIC | Khóa công khai để kiểm token |
 | POST | `/api/v1/auth/login` | PUBLIC | Giới hạn 20 lần/phút mỗi IP |
-| POST | `/api/v1/auth/admin/login` | PUBLIC | Mật khẩu và mã 2FA; giới hạn 5 lần/phút mỗi IP |
+| POST | `/api/v1/auth/admin/login` | PUBLIC | Mật khẩu và mã 2FA; giới hạn 5 lần/phút mỗi IP; tắt khi có `ADMIN_LOGIN_EMAILS` |
+| GET | `/api/v1/auth/admin/login/method` | PUBLIC | Cách đăng nhập admin của máy chủ: `PASSWORD` hoặc `EMAIL_CODE` |
+| POST | `/api/v1/auth/admin/login/code` | PUBLIC | Gửi mã đăng nhập tới email admin; 5 mã mỗi 15 phút cho một email |
+| POST | `/api/v1/auth/admin/login/verify` | PUBLIC | Đổi mã lấy phiên; mã sống 10 phút, dùng một lần, sai 5 lần thì hủy |
 | POST | `/api/v1/auth/sso/authorize` | PUBLIC | Bắt đầu đăng nhập qua sàn |
 | POST | `/api/v1/auth/sso/callback` | PUBLIC | Kết thúc đăng nhập qua sàn |
 | POST | `/api/v1/auth/token/refresh` | PUBLIC | Cần refresh token hợp lệ |

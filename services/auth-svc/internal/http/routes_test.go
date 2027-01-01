@@ -139,6 +139,26 @@ func TestRoutes_PublicAuthEndpointsRouting(t *testing.T) {
 			expectCode: http.StatusOK,
 		},
 		{
+			name:       "admin login method is public",
+			method:     http.MethodGet,
+			path:       "/api/v1/auth/admin/login/method",
+			expectCode: http.StatusOK,
+		},
+		{
+			name:       "admin login code is public",
+			method:     http.MethodPost,
+			path:       "/api/v1/auth/admin/login/code",
+			body:       `{"email":"admin@example.com"}`,
+			expectCode: http.StatusOK,
+		},
+		{
+			name:       "an ended admin login code is 410",
+			method:     http.MethodPost,
+			path:       "/api/v1/auth/admin/login/verify",
+			body:       `{"request_id":"r","code":"12345678"}`,
+			expectCode: http.StatusGone,
+		},
+		{
 			name:       "POST /api/v1/auth/sso/authorize route reaches handler",
 			method:     http.MethodPost,
 			path:       "/api/v1/auth/sso/authorize",

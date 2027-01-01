@@ -24,6 +24,16 @@ type mockAuthService struct {
 	getProfileFn   func(ctx context.Context, userID uint) (*dto.GetProfileResponse, error)
 }
 
+func (m *mockAuthService) AdminLoginMethod() dto.AdminLoginMethod { return dto.AdminLoginEmailCode }
+
+func (m *mockAuthService) RequestAdminLoginCode(context.Context, *dto.AdminLoginCodeRequest) (*dto.AdminLoginCodeResponse, error) {
+	return &dto.AdminLoginCodeResponse{}, nil
+}
+
+func (m *mockAuthService) VerifyAdminLoginCode(context.Context, *dto.AdminLoginVerifyRequest) (*dto.AdminLoginResponse, error) {
+	return nil, service.ErrLoginCodeEnded
+}
+
 func (m *mockAuthService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest) (*dto.AdminLoginResponse, error) {
 	if m.adminLoginFn != nil {
 		return m.adminLoginFn(ctx, req)
