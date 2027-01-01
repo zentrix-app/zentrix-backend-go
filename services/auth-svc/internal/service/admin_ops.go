@@ -45,6 +45,7 @@ var (
 	errTenantMissing = &AdminError{Kind: KindNotFound, Message: "tenant not found"}
 	errAdminMissing  = &AdminError{Kind: KindNotFound, Message: "admin not found"}
 	errNothingToDo   = &AdminError{Kind: KindInvalid, Message: "no field to update"}
+	errNotListed     = &AdminError{Kind: KindRule, Message: "this email is not in the server's admin list (ADMIN_LOGIN_EMAILS)"}
 	errNoCipher      = &AdminError{Kind: KindUnavailable, Message: "DATA_ENCRYPTION_KEY is not configured, secrets cannot be stored"}
 )
 

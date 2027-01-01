@@ -72,6 +72,7 @@ func (h *AuthHandler) Login(ctx echo.Context) error {
 // @Failure 400 {object} response.ResponseModel "Bad request"
 // @Failure 401 {object} response.ResponseModel "Wrong email, password or TOTP code"
 // @Failure 403 {object} response.ResponseModel "Account locked"
+// @Failure 410 {object} response.ResponseModel "Password sign-in is off, use an emailed code"
 // @Failure 429 {object} response.ResponseModel "Too many failed attempts, see Retry-After"
 // @Router /auth/admin/login [post]
 func (h *AuthHandler) AdminLogin(ctx echo.Context) error {
@@ -94,6 +95,72 @@ func (h *AuthHandler) AdminLogin(ctx echo.Context) error {
 		return mapAuthError(ctx, err)
 	}
 
+	return response.Success(ctx, http.StatusOK, service.SuccessMessage, result)
+}
+
+// AdminLoginMethod godoc
+// @Summary How admins sign in on this server
+// @Tags Auth
+// @Produce json
+// @Success 200 {object} response.ResponseModel{data=dto.AdminLoginMethodResponse}
+// @Router /auth/admin/login/method [get]
+func (h *AuthHandler) AdminLoginMethod(ctx echo.Context) error {
+	return response.Success(ctx, http.StatusOK, service.SuccessMessage, dto.AdminLoginMethodResponse{Method: h.authService.AdminLoginMethod()})
+}
+
+// AdminLoginCode godoc
+// @Summary Email a one-time admin sign-in code
+// @Description Answers the same for every address, and only emails the admins listed in ADMIN_LOGIN_EMAILS. Keep request_id to verify the code.
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param request body dto.AdminLoginCodeRequest true "Admin email"
+// @Success 200 {object} response.ResponseModel{data=dto.AdminLoginCodeResponse}
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 410 {object} response.ResponseModel "Email sign-in is off on this server"
+// @Failure 429 {object} response.ResponseModel "Too many codes requested, see Retry-After"
+// @Router /auth/admin/login/code [post]
+func (h *AuthHandler) AdminLoginCode(ctx echo.Context) error {
+	var req dto.AdminLoginCodeRequest
+	if err := ctx.Bind(&req); err != nil {
+		return response.BadRequest(ctx, "invalid request body")
+	}
+	if req.Email = strings.ToLower(strings.TrimSpace(req.Email)); req.Email == "" {
+		return response.BadRequest(ctx, "email is required")
+	}
+	req.IPAddress = middleware.GetIPAddress(ctx)
+	result, err := h.authService.RequestAdminLoginCode(ctx.Request().Context(), &req)
+	if err != nil {
+		return mapAuthError(ctx, err)
+	}
+	return response.Success(ctx, http.StatusOK, service.SuccessMessage, result)
+}
+
+// AdminLoginVerify godoc
+// @Summary Sign in with the emailed code
+// @Description A code works once, for 10 minutes, and ends after five wrong tries.
+// @Tags Auth
+// @Accept json
+// @Produce json
+// @Param request body dto.AdminLoginVerifyRequest true "Code and the request_id it was sent for"
+// @Success 200 {object} response.ResponseModel{data=dto.AdminLoginResponse} "Admin login success"
+// @Failure 400 {object} response.ResponseModel "Bad request"
+// @Failure 401 {object} response.ResponseModel "Wrong code"
+// @Failure 410 {object} response.ResponseModel "Code ended, request a new one"
+// @Router /auth/admin/login/verify [post]
+func (h *AuthHandler) AdminLoginVerify(ctx echo.Context) error {
+	var req dto.AdminLoginVerifyRequest
+	if err := ctx.Bind(&req); err != nil {
+		return response.BadRequest(ctx, "invalid request body")
+	}
+	if req.RequestID == "" || req.Code == "" {
+		return response.BadRequest(ctx, "request_id and code are required")
+	}
+	result, err := h.authService.VerifyAdminLoginCode(ctx.Request().Context(), &req)
+	if err != nil {
+		h.logger.WithContext(ctx.Request().Context()).Warn("admin code login failed", logger.Error(err))
+		return mapAuthError(ctx, err)
+	}
 	return response.Success(ctx, http.StatusOK, service.SuccessMessage, result)
 }
 
@@ -275,6 +342,7 @@ func mapAuthError(ctx echo.Context, err error) error {
 	}
 	switch {
 	case errors.Is(err, service.ErrInvalidCredentials),
+		errors.Is(err, service.ErrLoginCodeWrong),
 		errors.Is(err, service.ErrUserNotFound),
 		errors.Is(err, service.ErrUnauthorized),
 		errors.Is(err, service.ErrSSOFailed):
@@ -284,7 +352,10 @@ func mapAuthError(ctx echo.Context, err error) error {
 		errors.Is(err, service.ErrSSOEmailRequired),
 		errors.Is(err, service.ErrSSOEmailNotVerified):
 		return response.Error(ctx, http.StatusForbidden, err.Error(), err)
-	case errors.Is(err, service.ErrLegacyLoginDisabled):
+	case errors.Is(err, service.ErrLegacyLoginDisabled),
+		errors.Is(err, service.ErrPasswordLoginOff),
+		errors.Is(err, service.ErrEmailLoginOff),
+		errors.Is(err, service.ErrLoginCodeEnded):
 		return response.Error(ctx, http.StatusGone, err.Error(), err)
 	case errors.Is(err, service.ErrSSOConflict),
 		errors.Is(err, service.ErrSSORedirectShared):

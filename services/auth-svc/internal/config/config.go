@@ -2,8 +2,11 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"log"
+	"net/mail"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -100,8 +103,10 @@ type AuthConfig struct {
 	RefreshTokenExpireMinute int    `yaml:"refreshTokenExpireMinute"`
 	// DataEncryptionKey is a base64 32-byte AES key. It decrypts Tenant.SsoClientSecretEnc
 	// and seals SSO login tickets. Only from env DATA_ENCRYPTION_KEY, never from YAML.
-	DataEncryptionKey string    `yaml:"-"`
-	SSO               SSOConfig `yaml:"sso"`
+	DataEncryptionKey string `yaml:"-"`
+	// AdminLoginEmails, from ADMIN_LOGIN_EMAILS, are the only admins when set; they sign in with an emailed code.
+	AdminLoginEmails []string  `yaml:"-"`
+	SSO              SSOConfig `yaml:"sso"`
 }
 
 // SSOConfig holds broker OIDC login configuration
@@ -170,6 +175,9 @@ func LoadConfig() *Config {
 	config.Auth.JwtPrivateKeyPEM = privateKey
 	config.Auth.JwtKeyId = getEnv("AUTH_JWT_KEY_ID", defaultString(config.Auth.JwtKeyId, security.DefaultKeyID))
 	config.Auth.DataEncryptionKey = os.Getenv("DATA_ENCRYPTION_KEY")
+	if config.Auth.AdminLoginEmails, err = parseAdminEmails(os.Getenv("ADMIN_LOGIN_EMAILS")); err != nil {
+		log.Fatal(err)
+	}
 	if uris := os.Getenv("AUTH_SSO_REDIRECT_URIS"); uris != "" {
 		config.Auth.SSO.AllowedRedirectURIs = splitNonEmpty(uris)
 	}
@@ -189,6 +197,21 @@ func LoadConfig() *Config {
 
 	globalConfig = &config
 	return &config
+}
+
+// parseAdminEmails refuses a list with a mistake, because it decides who can release money.
+func parseAdminEmails(value string) ([]string, error) {
+	emails := splitNonEmpty(strings.ToLower(value))
+	if strings.TrimSpace(value) != "" && len(emails) == 0 {
+		return nil, errors.New("ADMIN_LOGIN_EMAILS has no address")
+	}
+	for i, email := range emails {
+		if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
+			return nil, fmt.Errorf("ADMIN_LOGIN_EMAILS: entry %d is not a valid email", i+1)
+		}
+	}
+	slices.Sort(emails)
+	return slices.Compact(emails), nil
 }
 
 var globalConfig *Config
