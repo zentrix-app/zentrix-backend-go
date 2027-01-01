@@ -34,6 +34,7 @@ func (h *AdminHandler) mount(auth *echo.Group, jwtManager *security.JWTManager) 
 	super := adminaccess.RequireSuperAdmin()
 	g.POST("/tenants", h.CreateTenant, super)
 	g.PATCH("/tenants/:id", h.UpdateTenant, super)
+	g.POST("/tenants/:id/sso/check", h.CheckSSO, super)
 	g.PUT("/tenants/:id/connection", h.UpdateConnection, super)
 	g.POST("/tenants/:id/connection/webhook-secret", h.RotateWebhookSecret, super)
 	g.GET("/admins", h.ListAdmins, super)
@@ -179,7 +180,7 @@ func (h *AdminHandler) UpdateTenant(c echo.Context) error {
 
 // GetConnection godoc
 // @Summary Broker connection of a tenant
-// @Description Secrets are never returned. Only a SUPER_ADMIN sees the full statement URL; others get it without credentials, query and fragment.
+// @Description Secrets are never returned. Only a SUPER_ADMIN sees the full statement URL and sso.redirect_shared_with; others get the URL without credentials, query and fragment, and an empty list.
 // @Tags Admin
 // @Produce json
 // @Security BearerAuth
@@ -200,6 +201,30 @@ func (h *AdminHandler) GetConnection(c echo.Context) error {
 		return response.Forbidden(c, "no access to this tenant")
 	}
 	res, err := h.ops.GetConnection(c.Request().Context(), id, access.IsSuperAdmin())
+	return respond(c, http.StatusOK, res, err)
+}
+
+// CheckSSO godoc
+// @Summary Test the saved SSO settings of a tenant (SUPER_ADMIN)
+// @Description Reads the issuer's discovery document, then sends a made-up code to its token endpoint to see whether the client id and secret are refused. Nobody is signed in and nothing is saved. It cannot tell whether the broker registered the callback.
+// @Description OK: the client was accepted. UNREACHABLE: no answer. BAD_DISCOVERY: no valid discovery document for this exact issuer. CLIENT_REJECTED: wrong client id or secret. CLIENT_UNVERIFIED: discovery works, the token endpoint gave no clear answer.
+// @Tags Admin
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Tenant ID"
+// @Success 200 {object} response.ResponseModel{data=dto.SSOCheckResponse}
+// @Failure 400 {object} response.ResponseModel
+// @Failure 401 {object} response.ResponseModel
+// @Failure 403 {object} response.ResponseModel
+// @Failure 404 {object} response.ResponseModel
+// @Failure 422 {object} response.ResponseModel "Issuer or client id is not saved yet"
+// @Router /auth/admin/tenants/{id}/sso/check [post]
+func (h *AdminHandler) CheckSSO(c echo.Context) error {
+	id, ok, err := bindID(c, nil)
+	if !ok {
+		return err
+	}
+	res, err := h.ops.CheckSSO(c.Request().Context(), id)
 	return respond(c, http.StatusOK, res, err)
 }
 

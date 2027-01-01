@@ -329,7 +329,8 @@ func TestPG_OperatorScope(t *testing.T) {
 
 	for _, r := range [][2]string{
 		{"POST", "/admin/tenants"}, {"PATCH", "/admin/tenants/" + mine}, {"PUT", "/admin/tenants/" + mine + "/connection"},
-		{"POST", "/admin/tenants/" + mine + "/connection/webhook-secret"}, {"GET", "/admin/admins"}, {"POST", "/admin/admins"},
+		{"POST", "/admin/tenants/" + mine + "/connection/webhook-secret"}, {"POST", "/admin/tenants/" + mine + "/sso/check"},
+		{"GET", "/admin/admins"}, {"POST", "/admin/admins"},
 		{"PATCH", "/admin/admins/" + op.String()}, {"POST", "/admin/admins/" + op.String() + "/reset-credentials"},
 	} {
 		p.want(403, p.call(r[0], r[1], tok, map[string]string{}))
@@ -337,6 +338,53 @@ func TestPG_OperatorScope(t *testing.T) {
 	}
 	user, _ := p.mod.jwtManager.GenerateAccessToken(security.UserTokenClaims{UserID: 1, TenantID: uuid.New(), TenantUserID: uuid.New()})
 	p.want(403, p.call("GET", "/admin/me", user, nil))
+}
+
+func TestPG_SSOSetup(t *testing.T) {
+	p := newPGEnv(t, "local")
+	reserved := code()
+	p.cfg.Auth.SSO.AllowedRedirectURIs = []string{testRedirect, reserved + "=https://own.example.com/auth/sso/callback"}
+	p.start()
+	_, super := p.admin("SUPER_ADMIN")
+	create := func(c string) string {
+		return str(p.want(201, p.call("POST", "/admin/tenants", super, map[string]string{
+			"code": c, "name": c, "sso_issuer": fakeIssuer(t), "sso_client_id": "zentrix"})).data, "id")
+	}
+	first, second := code(), code()
+	firstID, secondID, reservedID := create(first), create(second), create(reserved)
+	ssoOf := func(id, token string) (uris, shared []any) {
+		sso := p.want(200, p.call("GET", "/admin/tenants/"+id+"/connection", token, nil)).data["sso"].(map[string]any)
+		return sso["redirect_uris"].([]any), sso["redirect_shared_with"].([]any)
+	}
+
+	if uris, shared := ssoOf(secondID, super); len(uris) != 1 || uris[0] != testRedirect || len(shared) != 0 {
+		t.Fatal(uris, shared)
+	}
+	p.want(200, p.call("PATCH", "/admin/tenants/"+firstID, super, map[string]string{"status": "ACTIVE"}))
+	// What the connection announces is what activation then refuses.
+	if _, shared := ssoOf(secondID, super); len(shared) != 1 || shared[0] != first {
+		t.Fatal(shared)
+	}
+	p.want(422, p.call("PATCH", "/admin/tenants/"+secondID, super, map[string]string{"status": "ACTIVE"}))
+	if uris, shared := ssoOf(reservedID, super); uris[0] != "https://own.example.com/auth/sso/callback" || len(shared) != 0 {
+		t.Fatal(uris, shared)
+	}
+	p.want(200, p.call("PATCH", "/admin/tenants/"+reservedID, super, map[string]string{"status": "ACTIVE"}))
+
+	// An operator must not learn the name of a tenant outside its scope.
+	op, tok := p.admin("OPERATOR")
+	p.want(200, p.call("PATCH", "/admin/admins/"+op.String(), super, map[string]any{"tenant_ids": []string{secondID}}))
+	if _, shared := ssoOf(secondID, tok); len(shared) != 0 {
+		t.Fatal(shared)
+	}
+
+	// fakeIssuer answers the token endpoint with its discovery document, which says nothing about the client.
+	if r := p.want(200, p.call("POST", "/admin/tenants/"+firstID+"/sso/check", super, nil)); str(r.data, "result") != "CLIENT_UNVERIFIED" {
+		t.Fatal(r.raw)
+	}
+	bare := str(p.want(201, p.call("POST", "/admin/tenants", super, map[string]string{"code": code(), "name": "Bare"})).data, "id")
+	p.want(422, p.call("POST", "/admin/tenants/"+bare+"/sso/check", super, nil))
+	p.want(404, p.call("POST", "/admin/tenants/"+uuid.NewString()+"/sso/check", super, nil))
 }
 
 func TestPG_AdminCredentialsLifecycle(t *testing.T) {

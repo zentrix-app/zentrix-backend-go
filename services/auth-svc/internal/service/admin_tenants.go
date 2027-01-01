@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/netguard"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/dto"
 	"github.com/zentrix-app/zentrix-backend-go/services/auth-svc/internal/entity"
@@ -271,9 +272,10 @@ func deref(v *string) string {
 	return *v
 }
 
-func connectionResponse(t *entity.Tenant, c *repository.BrokerConnection) *dto.TenantConnectionResponse {
+func (s *AdminOps) connectionResponse(t *entity.Tenant, c *repository.BrokerConnection, sharedWith []string) *dto.TenantConnectionResponse {
 	res := &dto.TenantConnectionResponse{
-		SSO:     tenantSSO(t),
+		SSO: dto.ConnectionSSO{TenantSSO: tenantSSO(t), RedirectURIs: s.auth.ssoClient.Callbacks(t.Code),
+			RedirectSharedWith: append([]string{}, sharedWith...)},
 		Webhook: dto.ConnectionWebhook{URLPath: webhookPathPrefix + strings.ToLower(t.Code)},
 		Enabled: true,
 	}
@@ -286,8 +288,38 @@ func connectionResponse(t *entity.Tenant, c *repository.BrokerConnection) *dto.T
 	return res
 }
 
-// GetConnection hides credentials that may sit in the statement URL unless fullURL is set.
-func (s *AdminOps) GetConnection(ctx context.Context, id uuid.UUID, fullURL bool) (*dto.TenantConnectionResponse, error) {
+// callbackSharedWith returns the active tenants whose callback t would use as well.
+func (s *AdminOps) callbackSharedWith(ctx context.Context, t *entity.Tenant) ([]string, error) {
+	active, err := s.auth.tenantRepo.ActiveSSOCodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.auth.ssoClient.SharedWith(t.Code, active), nil
+}
+
+// CheckSSO tests the saved SSO settings against the broker's provider, without signing anybody in.
+func (s *AdminOps) CheckSSO(ctx context.Context, id uuid.UUID) (*dto.SSOCheckResponse, error) {
+	t, err := s.repo.FindTenant(ctx, id, repository.NoLock)
+	if err != nil {
+		return nil, s.fail(ctx, "find tenant", err)
+	}
+	if t.SsoIssuer == "" || t.SsoClientID == "" {
+		return nil, adminErr(KindRule, "save sso_issuer and sso_client_id before testing them")
+	}
+	client, err := s.auth.ssoClientOf(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.auth.ssoClient.Check(ctx, client)
+	if err != nil {
+		s.auth.logger.WithContext(ctx).Warn("sso check failed", logger.String("tenant", t.Code), logger.String("result", string(result)), logger.Error(err))
+	}
+	return &dto.SSOCheckResponse{Result: string(result)}, nil
+}
+
+// GetConnection gives a super admin everything; others get neither credentials that may sit in the
+// statement URL nor the names of other tenants.
+func (s *AdminOps) GetConnection(ctx context.Context, id uuid.UUID, super bool) (*dto.TenantConnectionResponse, error) {
 	t, err := s.repo.FindTenant(ctx, id, repository.NoLock)
 	if err != nil {
 		return nil, s.fail(ctx, "find tenant", err)
@@ -296,11 +328,16 @@ func (s *AdminOps) GetConnection(ctx context.Context, id uuid.UUID, fullURL bool
 	if err != nil {
 		return nil, s.fail(ctx, "find broker connection", err)
 	}
-	res := connectionResponse(t, c)
-	if !fullURL {
+	if !super {
+		res := s.connectionResponse(t, c, nil)
 		res.Statement.URL = redactURL(res.Statement.URL)
+		return res, nil
 	}
-	return res, nil
+	shared, err := s.callbackSharedWith(ctx, t)
+	if err != nil {
+		return nil, s.fail(ctx, "list active tenants", err)
+	}
+	return s.connectionResponse(t, c, shared), nil
 }
 
 // redactURL drops userinfo, query and fragment.
@@ -370,7 +407,11 @@ func (s *AdminOps) changeConnection(ctx context.Context, actor, id uuid.UUID, ac
 		}
 		after := auditConnection(c)
 		mark(&after)
-		res = connectionResponse(t, c)
+		shared, err := s.callbackSharedWith(ctx, t)
+		if err != nil {
+			return err
+		}
+		res = s.connectionResponse(t, c, shared)
 		return s.record(ctx, adminaccess.Entry{AdminID: actor, Action: action, Category: adminaccess.CategoryConnection,
 			TenantID: tenantRef(id), TargetType: "BROKER_CONNECTION", TargetID: id.String(), OldValue: before, NewValue: after})
 	})

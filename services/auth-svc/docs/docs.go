@@ -38,11 +38,6 @@ const docTemplateauth = `{
         },
         "/auth/admin/admins": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "produces": [
                     "application/json"
                 ],
@@ -84,14 +79,14 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "post": {
                 "description": "A TENANT account (a broker's own read-only login) needs all_tenants false and at least one tenant. temporary_password and totp_uri are returned only once.",
                 "consumes": [
                     "application/json"
@@ -169,16 +164,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auth/admin/admins/{id}": {
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/admins/{id}": {
+            "patch": {
                 "description": "Only the fields present change. Disabling ends the admin's sessions.",
                 "consumes": [
                     "application/json"
@@ -257,16 +252,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auth/admin/admins/{id}/reset-credentials": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/admins/{id}/reset-credentials": {
+            "post": {
                 "description": "Returned only once; every session of that admin ends.",
                 "produces": [
                     "application/json"
@@ -339,7 +334,12 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/auth/admin/login": {
@@ -579,11 +579,6 @@ const docTemplateauth = `{
         },
         "/auth/admin/me": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "produces": [
                     "application/json"
                 ],
@@ -622,16 +617,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auth/admin/me/password": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/me/password": {
+            "post": {
                 "description": "Needs the current password and an unused TOTP code (401 when wrong). Every session of the caller ends, so log in again.",
                 "consumes": [
                     "application/json"
@@ -691,16 +686,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auth/admin/tenants": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/tenants": {
+            "post": {
                 "description": "The tenant starts SUSPENDED.",
                 "consumes": [
                     "application/json"
@@ -778,16 +773,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auth/admin/tenants/{id}": {
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/tenants/{id}": {
+            "patch": {
                 "description": "Only the fields present change. ACTIVE needs sso_issuer and sso_client_id. A new sso_issuer needs sso_client_secret when one is stored.",
                 "consumes": [
                     "application/json"
@@ -878,17 +873,17 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auth/admin/tenants/{id}/connection": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Secrets are never returned. Only a SUPER_ADMIN sees the full statement URL; others get it without credentials, query and fragment.",
+                ]
+            }
+        },
+        "/auth/admin/tenants/{id}/connection": {
+            "get": {
+                "description": "Secrets are never returned. Only a SUPER_ADMIN sees the full statement URL and sso.redirect_shared_with; others get the URL without credentials, query and fragment, and an empty list.",
                 "produces": [
                     "application/json"
                 ],
@@ -948,14 +943,14 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            },
-            "put": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "put": {
                 "description": "Only the fields present change; an empty string clears the value. A new statement_url origin needs statement_token when one is stored; clearing the URL clears the token.",
                 "consumes": [
                     "application/json"
@@ -1040,16 +1035,16 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auth/admin/tenants/{id}/connection/webhook-secret": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auth/admin/tenants/{id}/connection/webhook-secret": {
+            "post": {
                 "description": "The secret is returned only once and replaces the old one at once.",
                 "produces": [
                     "application/json"
@@ -1116,7 +1111,88 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/auth/admin/tenants/{id}/sso/check": {
+            "post": {
+                "description": "Reads the issuer's discovery document, then sends a made-up code to its token endpoint to see whether the client id and secret are refused. Nobody is signed in and nothing is saved. It cannot tell whether the broker registered the callback.\nOK: the client was accepted. UNREACHABLE: no answer. BAD_DISCOVERY: no valid discovery document for this exact issuer. CLIENT_REJECTED: wrong client id or secret. CLIENT_UNVERIFIED: discovery works, the token endpoint gave no clear answer.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Admin"
+                ],
+                "summary": "Test the saved SSO settings of a tenant (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.SSOCheckResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "422": {
+                        "description": "Issuer or client id is not saved yet",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/auth/login": {
@@ -1207,11 +1283,6 @@ const docTemplateauth = `{
         },
         "/auth/me": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Retrieves profile information of the authenticated user from JWT token. Admin tokens get 401; admins use /auth/admin/me.",
                 "produces": [
                     "application/json"
@@ -1251,7 +1322,12 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/auth/sso/authorize": {
@@ -1663,6 +1739,34 @@ const docTemplateauth = `{
                 }
             }
         },
+        "dto.ConnectionSSO": {
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "type": "string"
+                },
+                "has_secret": {
+                    "type": "boolean"
+                },
+                "issuer": {
+                    "type": "string"
+                },
+                "redirect_shared_with": {
+                    "description": "RedirectSharedWith lists active tenants on the same callback, which blocks activation; only a SUPER_ADMIN gets it.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "redirect_uris": {
+                    "description": "RedirectURIs are the callbacks the broker must register for Zentrix.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "dto.ConnectionStatement": {
             "type": "object",
             "properties": {
@@ -1875,6 +1979,21 @@ const docTemplateauth = `{
                 }
             }
         },
+        "dto.SSOCheckResponse": {
+            "type": "object",
+            "properties": {
+                "result": {
+                    "type": "string",
+                    "enum": [
+                        "OK",
+                        "UNREACHABLE",
+                        "BAD_DISCOVERY",
+                        "CLIENT_REJECTED",
+                        "CLIENT_UNVERIFIED"
+                    ]
+                }
+            }
+        },
         "dto.SSOLoginRequest": {
             "type": "object",
             "required": [
@@ -1935,7 +2054,7 @@ const docTemplateauth = `{
                     "type": "boolean"
                 },
                 "sso": {
-                    "$ref": "#/definitions/dto.TenantSSO"
+                    "$ref": "#/definitions/dto.ConnectionSSO"
                 },
                 "statement": {
                     "$ref": "#/definitions/dto.ConnectionStatement"

@@ -114,7 +114,8 @@
 | :--- | :--- | :--- |
 | `POST /auth/admin/tenants` | S | `{code, name, sso_issuer?, sso_client_id?, sso_client_secret?}` → sàn mới ở `SUSPENDED`. Không cần F0: F0 xuất hiện khi sàn báo |
 | `PATCH /auth/admin/tenants/:id` | S | `{name?, status?, sso_issuer?, sso_client_id?, sso_client_secret?}` |
-| `GET /auth/admin/tenants/:id/connection` | T | `{sso: {issuer, client_id, has_secret}, webhook: {url_path, has_secret}, statement: {url, has_token}, enabled, updated_at}` |
+| `GET /auth/admin/tenants/:id/connection` | T | `{sso: {issuer, client_id, has_secret, redirect_uris, redirect_shared_with}, webhook: {url_path, has_secret}, statement: {url, has_token}, enabled, updated_at}` |
+| `POST /auth/admin/tenants/:id/sso/check` | S | Thử cấu hình SSO đã lưu, trả `{result}` |
 | `PUT /auth/admin/tenants/:id/connection` | S | `{statement_url?, statement_token?, enabled?}` |
 | `POST /auth/admin/tenants/:id/connection/webhook-secret` | S | Sinh secret mới, trả `{webhook_secret}` **một lần duy nhất** |
 
@@ -124,7 +125,9 @@
 - Đổi issuer hoặc `sso_client_id`: mọi refresh token của thành viên sàn đó hết hiệu lực, lần đăng nhập SSO đang dở phải làm lại. Access token cấp trước lúc đổi bị từ chối (401) ở request kế tiếp; khóa sàn, thành viên hoặc user trả 403 ngay (`pkg/core/useraccess`).
 - **Đổi origin (scheme, host, port) của `statement_url`** khi đang lưu token: phải gửi kèm `statement_token` (`""` = không dùng token), thiếu: `422`. Xóa URL (`""`) xóa luôn token.
 - `sso_client_secret` hoặc `statement_token` chỉ gồm khoảng trắng: `422`.
-- `GET connection` với OPERATOR: `statement.url` bị bỏ userinfo, query và fragment.
+- `GET connection` với OPERATOR: `statement.url` bị bỏ userinfo, query và fragment; `sso.redirect_shared_with` luôn rỗng.
+- `sso.redirect_uris`: các callback sàn phải đăng ký cho Zentrix. `sso.redirect_shared_with`: mã các sàn `ACTIVE` đang dùng chung callback, khác rỗng thì kích hoạt sẽ trả `422`.
+- **Thử SSO** (`sso/check`): đọc discovery, rồi gửi một mã đăng nhập giả tới token endpoint để xem sàn có từ chối client không. Không đăng nhập ai, không lưu gì, luôn `200` khi đã thử; chưa lưu issuer hoặc client id thì `422`. `result`: `OK`, `UNREACHABLE` (không kết nối được), `BAD_DISCOVERY` (không có discovery hợp lệ đúng issuer này), `CLIENT_REJECTED` (sai client id hoặc secret), `CLIENT_UNVERIFIED` (discovery đúng nhưng token endpoint không trả lời rõ). Không biết được sàn đã đăng ký callback hay chưa.
 - **Địa chỉ callback SSO**: hai sàn `ACTIVE` không được dùng chung. Từ sàn thứ hai trở đi, dành riêng callback trong `AUTH_SSO_REDIRECT_URIS` theo dạng `code=https://host/auth/sso/callback`, mỗi sàn một origin khác nhau; mục không có `code=` dành cho sàn chưa có mục riêng. Vi phạm: kích hoạt trả `422`, đăng nhập SSO trả `409`, cấu hình trùng origin thì auth-svc không khởi động. Chỉ một sàn thì không cần cấu hình thêm.
 - `POST /auth/sso/callback` nhận thêm `iss` (tham số `iss` trên URL callback). Sai: `401`. Bắt buộc khi sàn công bố `authorization_response_iss_parameter_supported`.
 - Endpoint trong discovery của sàn phải là `https` ngoài local, nếu không SSO trả `502`.
