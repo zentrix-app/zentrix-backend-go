@@ -9,6 +9,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${ROOT_DIR}"
 
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-zentrix-prod}"
+export COMPOSE_FILE="docker-compose.yml:docker-compose.production.yml"
 
 IMAGE_BASE="${IMAGE_BASE:-ghcr.io/zentrix-app/zentrix-server}"
 MIGRATE_IMAGE_BASE="${MIGRATE_IMAGE_BASE:-ghcr.io/zentrix-app/zentrix-migrate}"
