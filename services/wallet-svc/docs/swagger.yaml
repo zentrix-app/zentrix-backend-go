@@ -41,6 +41,18 @@ definitions:
         example: Suspicious login from a new country
         type: string
     type: object
+  dto.BrokerWalletRequest:
+    properties:
+      address:
+        example: 0x52908400098527886E0F7030069857D2E4169EE7
+        type: string
+      label:
+        example: Main wallet
+        type: string
+      tenant_id:
+        example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+        type: string
+    type: object
   dto.ClawbackTradeRequest:
     properties:
       close_time:
@@ -233,6 +245,12 @@ definitions:
         type: boolean
       reason:
         example: Gas price spike / onchain revert
+        type: string
+    type: object
+  dto.IgnoreDepositRequest:
+    properties:
+      reason:
+        example: Our own top-up
         type: string
     type: object
   dto.IngestTradeRequest:
@@ -471,6 +489,14 @@ definitions:
         example: 1002
         type: integer
     type: object
+  dto.ReleaseSettlementRequest:
+    properties:
+      override_reason:
+        description: OverrideReason is needed when a statement of the settlement's
+          days differs from the recorded trades.
+        example: Broker confirmed the two missing trades by email
+        type: string
+    type: object
   dto.RequestWithdrawalRequest:
     properties:
       amount:
@@ -537,6 +563,31 @@ definitions:
         type: string
       reference:
         example: FT26300123456
+        type: string
+    type: object
+  dto.SettlementRuleRequest:
+    properties:
+      mode:
+        enum:
+        - MANUAL
+        - DAILY
+        - WEEKLY
+        - MONTHLY
+        - REALTIME
+        example: REALTIME
+        type: string
+    type: object
+  dto.SettlementRuleResponse:
+    properties:
+      mode:
+        enum:
+        - MANUAL
+        - DAILY
+        - WEEKLY
+        - MONTHLY
+        - REALTIME
+        type: string
+      tenant_id:
         type: string
     type: object
   dto.SplitPartDTO:
@@ -866,6 +917,19 @@ definitions:
       user_wallet_id:
         type: string
     type: object
+  entity.BrokerWallet:
+    properties:
+      address:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      label:
+        type: string
+      tenant_id:
+        type: string
+    type: object
   entity.CommissionAgreement:
     properties:
       child_tenant_user_id:
@@ -1020,6 +1084,8 @@ definitions:
         type: array
       released_at:
         type: string
+      source:
+        type: string
       status:
         type: string
       tenant_code:
@@ -1034,6 +1100,9 @@ definitions:
       amount_usd:
         type: string
       created_at:
+        type: string
+      deposit_id:
+        description: DepositID is set when the payment comes from the chain.
         type: string
       id:
         type: string
@@ -2140,6 +2209,183 @@ paths:
       summary: Get User Wallet Balances
       tags:
       - Wallet
+  /broker-wallets:
+    post:
+      consumes:
+      - application/json
+      description: USDT this address sends to the treasury counts as the broker's
+        payment, including transfers received before.
+      parameters:
+      - description: Wallet
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.BrokerWalletRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Wallet registered
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.BrokerWallet'
+              type: object
+        "400":
+          description: Bad request or invalid_broker_wallet
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: tenant_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: broker_wallet_taken
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Register A Broker's Sending Wallet (SUPER_ADMIN)
+      tags:
+      - Settlements
+  /broker-wallets/{id}:
+    delete:
+      description: Later transfers from it are unknown again; money already received
+        stays with the broker.
+      parameters:
+      - description: Broker wallet UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Wallet removed
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Invalid id
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: broker_wallet_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Remove A Broker's Sending Wallet (SUPER_ADMIN)
+      tags:
+      - Settlements
+  /deposits/{id}/ignore:
+    post:
+      consumes:
+      - application/json
+      description: For USDT the treasury received from a wallet that is no broker's,
+        such as our own top-up.
+      parameters:
+      - description: Deposit UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Reason
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.IgnoreDepositRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Deposit ignored
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Invalid id or invalid_note
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: deposit_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: deposit_state_conflict
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Ignore An Unknown Transfer (SUPER_ADMIN)
+      tags:
+      - Settlements
+  /deposits/{id}/restore:
+    post:
+      consumes:
+      - application/json
+      description: No body, but Content-Type must be application/json.
+      parameters:
+      - description: Deposit UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Deposit restored
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Invalid id
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: deposit_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: deposit_state_conflict
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Restore An Ignored Transfer (SUPER_ADMIN)
+      tags:
+      - Settlements
   /earnings/summary:
     get:
       description: Sums the trades that paid the viewer, net of clawbacks, by close
@@ -2657,6 +2903,62 @@ paths:
       summary: Verify Payout Wallet OTP (member only)
       tags:
       - Wallet
+  /settlement-rules/{tenantId}:
+    put:
+      consumes:
+      - application/json
+      description: MANUAL, DAILY, WEEKLY, MONTHLY (a settlement is made after each
+        period, an admin releases it) or REALTIME (made and released by the server
+        once USDT read from the chain covers the trades).
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Rule
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.SettlementRuleRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Rule saved
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.SettlementRuleResponse'
+              type: object
+        "400":
+          description: Invalid id or invalid_settlement_mode
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: tenant_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: treasury_not_configured
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Set How A Broker Is Settled (SUPER_ADMIN)
+      tags:
+      - Settlements
   /settlements:
     post:
       consumes:
@@ -2784,7 +3086,7 @@ paths:
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "409":
-          description: duplicate_reference or settlement_not_open
+          description: duplicate_reference, payment_from_chain or settlement_not_open
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "415":
@@ -2840,7 +3142,7 @@ paths:
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "409":
-          description: settlement_not_open
+          description: settlement_not_open or payment_from_chain
           schema:
             $ref: '#/definitions/response.ResponseModel'
       security:
@@ -2853,14 +3155,20 @@ paths:
       consumes:
       - application/json
       description: Approves the money received and makes the held commission available,
-        once payments and credit cover the expected amount. No body, but Content-Type
-        must be application/json.
+        once payments and credit cover the expected amount. When a broker statement
+        of the settlement's days differs from the recorded trades, an override_reason
+        is needed.
       parameters:
       - description: Settlement UUID
         in: path
         name: id
         required: true
         type: string
+      - description: Override
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/dto.ReleaseSettlementRequest'
       produces:
       - application/json
       responses:
@@ -2874,7 +3182,7 @@ paths:
                   $ref: '#/definitions/entity.Settlement'
               type: object
         "400":
-          description: Invalid id
+          description: Invalid id or invalid_note
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "403":
@@ -2886,7 +3194,8 @@ paths:
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "409":
-          description: settlement_underpaid or settlement_not_open
+          description: settlement_underpaid, settlement_not_open or statement_mismatch
+            (the message lists the days)
           schema:
             $ref: '#/definitions/response.ResponseModel'
         "415":

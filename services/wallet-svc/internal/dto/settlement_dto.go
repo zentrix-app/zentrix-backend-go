@@ -25,6 +25,33 @@ type SettlementPaymentRequest struct {
 	AllowOverpaid bool `json:"allow_overpaid" example:"false"`
 }
 
+// ReleaseSettlementRequest may be empty.
+type ReleaseSettlementRequest struct {
+	// OverrideReason is needed when a statement of the settlement's days differs from the recorded trades.
+	OverrideReason string `json:"override_reason" example:"Broker confirmed the two missing trades by email"`
+}
+
+// SettlementRuleRequest sets how a broker is settled.
+type SettlementRuleRequest struct {
+	Mode string `json:"mode" enums:"MANUAL,DAILY,WEEKLY,MONTHLY,REALTIME" example:"REALTIME"`
+}
+
+type SettlementRuleResponse struct {
+	TenantID uuid.UUID `json:"tenant_id"`
+	Mode     string    `json:"mode" enums:"MANUAL,DAILY,WEEKLY,MONTHLY,REALTIME"`
+}
+
+// BrokerWalletRequest registers an address a broker pays from.
+type BrokerWalletRequest struct {
+	TenantID string `json:"tenant_id" example:"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"`
+	Address  string `json:"address" example:"0x52908400098527886E0F7030069857D2E4169EE7"`
+	Label    string `json:"label" example:"Main wallet"`
+}
+
+type IgnoreDepositRequest struct {
+	Reason string `json:"reason" example:"Our own top-up"`
+}
+
 // MemberLedgerRow is one wallet movement as its member sees it.
 type MemberLedgerRow struct {
 	ID              uuid.UUID       `json:"id"`

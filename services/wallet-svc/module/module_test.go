@@ -75,7 +75,7 @@ func TestStopWithWorkersClosesSharedBusOnce(t *testing.T) {
 }
 
 func TestDegradedModeServesNoRoutes(t *testing.T) {
-	m := wire(nil, nil, nil, nil, nil, nil, nil)
+	m := wire(nil, nil, nil, nil, nil, nil, settlementDeps{}, nil)
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

@@ -60,7 +60,7 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(pool.Close)
 	v := &env{t: t, pool: pool, e: echo.New(), keys: jwttest.NewPair(t), now: time.Now()}
-	h := NewHandler(repository.New(pool), logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "error", Stdout: true, Format: "console"})), v.vault, SystemSource{})
+	h := NewHandler(repository.New(pool), logger.NewZapLogger(logger.InitLogger(logger.LoggerConfig{Level: "error", Stdout: true, Format: "console"})), v.vault, nil, SystemSource{})
 	h.now = func() time.Time {
 		v.mu.Lock()
 		defer v.mu.Unlock()
@@ -248,6 +248,7 @@ func (v *env) fill(n tenant, plan string, now time.Time) {
 	v.exec(`INSERT INTO invoices (id, number, tenant_id, period_start, period_end, total_usd, status, issued_at, due_at) VALUES ($1, $2, $3, '2020-02-01', '2020-03-01', 5, 'SENT', $4, $4::timestamptz + INTERVAL '1 day')`, sent, "S-"+n.code, n.id, now)
 	v.exec(`INSERT INTO invoice_payments (invoice_id, amount_usd, method, reference, paid_at, recorded_by) VALUES ($1, 1, 'CARD', 'p', $2, $3)`, sent, now, by)
 	v.exec(`INSERT INTO broker_settlements (id, tenant_id, cutoff, created_by) VALUES ($1, $2, $3, $4)`, settlement, n.id, now, by)
+	v.deposit(n.id, "9", now)
 	v.exec(`INSERT INTO broker_settlement_payments (settlement_id, tenant_id, amount_usd, reference, paid_at, recorded_by) VALUES ($1, $2, 1, $3, $4, $5)`, settlement, n.id, "REF-"+n.code, now, by)
 	v.exec(`INSERT INTO ingest_failures (tenant_id, source, kind, ref, payload, reason) VALUES ($1, 'WALLET', 'TRADE', $2, '{"secret":"payload"}', 'no F0')`, n.id, "IF-"+n.code)
 }
@@ -265,7 +266,8 @@ func TestPG_ScopeOnEveryEndpoint(t *testing.T) {
 	op, all, none := v.admin("OPERATOR", false, mine.id), v.admin("OPERATOR", true), v.admin("OPERATOR", false)
 	lists := []string{"/tenants", "/members?page_size=500", "/trading-accounts/unowned?page_size=500", "/trades?page_size=500", "/withdrawals?page_size=500",
 		"/statements?page_size=500", "/statements?latest=true&page_size=500", "/analytics", "/agents", "/audit-logs?page_size=500", "/subscriptions", "/usage",
-		"/invoices?page_size=500", "/feature-flags", "/settlements?page_size=500", "/receivables", "/reconciliation", "/ingest-failures?page_size=500", "/notices"}
+		"/invoices?page_size=500", "/feature-flags", "/settlements?page_size=500", "/receivables", "/reconciliation", "/ingest-failures?page_size=500", "/notices",
+		"/settlement-automation", "/deposits?page_size=500"}
 	for _, path := range lists {
 		r := v.want(200, op, "GET", path, nil)
 		if !strings.Contains(r.raw, mine.code) && !strings.Contains(r.raw, mine.id.String()) {

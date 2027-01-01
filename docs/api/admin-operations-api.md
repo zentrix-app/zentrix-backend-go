@@ -252,10 +252,16 @@ Nghiệp vụ: mục 4.6 của [`user-spec.md`](../business/user-spec.md).
 | `GET /admin/receivables` | V | Theo sàn: chưa vào kỳ (`unsettled_usd`), kỳ đang mở, đã trả, còn thiếu, đang chờ đối soát (`held_usd`) |
 | `GET /admin/settlements` | V | Danh sách kỳ, kèm các lần trả. Lọc `tenant_id`, `status` |
 | `POST /wallet/settlements` | S | `{tenant_id, cutoff_date, note?}`; `cutoff_date` là ngày UTC đã kết thúc và được tính trọn. `422` khi tổng kỳ không dương |
-| `POST /wallet/settlements/:id/payments` | S | `{amount_usd, reference, note?, paid_at, allow_overpaid?}`. **(31/12)** Chỉ ghi nhận, không giải ngân. `reference` được bỏ khoảng trắng và viết hoa. `409` `duplicate_reference`, `settlement_not_open`; `422` `payment_above_outstanding`, trừ khi `allow_overpaid = true` |
-| `DELETE /wallet/settlements/:id/payments/:paymentId` | S | **(31/12)** Hủy khoản ghi nhầm khi kỳ còn mở. `404` `settlement_payment_not_found`; `409` `settlement_not_open` |
-| `POST /wallet/settlements/:id/release` | S | **(31/12)** Duyệt tiền và giải ngân, bắt buộc với mọi kỳ. `409` `settlement_underpaid` khi tiền trả cộng số ghi có chưa đủ, `settlement_not_open` khi đã giải ngân |
+| `POST /wallet/settlements/:id/payments` | S | `{amount_usd, reference, note?, paid_at, allow_overpaid?}`. **(31/12)** Chỉ ghi nhận, không giải ngân. `reference` được bỏ khoảng trắng và viết hoa. `409` `duplicate_reference`, `settlement_not_open`; `422` `payment_above_outstanding`, trừ khi `allow_overpaid = true`. **(01/01)** `409` `payment_from_chain` khi mã là giao dịch hệ thống đã tự đọc |
+| `DELETE /wallet/settlements/:id/payments/:paymentId` | S | **(31/12)** Hủy khoản ghi nhầm khi kỳ còn mở. `404` `settlement_payment_not_found`; `409` `settlement_not_open`, `payment_from_chain` (khoản đọc từ chain không hủy được) |
+| `POST /wallet/settlements/:id/release` | S | **(31/12)** `{override_reason?}`. Duyệt tiền và giải ngân, bắt buộc trừ kỳ realtime. `409` `settlement_underpaid` khi tiền trả cộng số ghi có chưa đủ, `settlement_not_open` khi đã giải ngân. **(01/01)** `409` `statement_mismatch` khi sao kê của ngày trong kỳ lệch với lệnh đã ghi (`message` có các ngày); gửi `override_reason` để vẫn duyệt, có ghi nhật ký |
 | `DELETE /wallet/settlements/:id` | S | Chỉ kỳ đang mở và chưa có tiền trả |
+| `GET /admin/settlement-automation` | V | **(01/01)** `{treasury, tenants}`. `treasury` là ví nhận tiền và lần đọc chain gần nhất (`checked_at`), `null` khi chưa cấu hình. Mỗi sàn: `mode`, `blocked_date` (ngày có sao kê lệch đang chặn realtime), `waiting_usd` (đã nhận, chưa dùng), `wallets` |
+| `GET /admin/deposits` | V | **(01/01)** USDT treasury đã nhận. Lọc `tenant_id`, `status`: `UNKNOWN`, `WAITING`, `USED`, `IGNORED`. Khoản chưa rõ của ai chỉ hiện với admin xem được mọi sàn |
+| `PUT /wallet/settlement-rules/:tenantId` | S | **(01/01)** `{mode}`: `MANUAL`, `DAILY`, `WEEKLY`, `MONTHLY`, `REALTIME`. `409` `treasury_not_configured` |
+| `POST /wallet/broker-wallets` | S | **(01/01)** `{tenant_id, address, label?}`. Nhận luôn các khoản ví này đã gửi trước đó. `400` `invalid_broker_wallet`; `409` `broker_wallet_taken` |
+| `DELETE /wallet/broker-wallets/:id` | S | **(01/01)** Khoản đã nhận vẫn thuộc về sàn |
+| `POST /wallet/deposits/:id/ignore`, `/restore` | S | **(01/01)** `{reason}` khi bỏ qua. Chỉ với khoản chưa thuộc sàn nào. `409` `deposit_state_conflict` |
 | `GET /admin/reconciliation?date=` | V | So sao kê với lệnh đã ghi: thiếu, lệch tiền, không có trong sao kê |
 | `GET /admin/solvency` | S | Số dư vault so với số phải chi (`payable_usd` = Khả dụng dương + Đang xử lý) |
 | `GET /admin/system` | S | Trạng thái hệ thống, chỉ xem: `commit`, `started_at`, `email_sender`, hạn mức rút (`withdrawals`), và `monitoring` đọc từ Prometheus: cảnh báo đang bật, dịch vụ, `backup_at`, `offsite_backup_at` (`null` = chưa có bản sao ngoài server). `monitoring.state` khác `OK` thì các mục đó rỗng, không có nghĩa là ổn |
@@ -305,5 +311,5 @@ Nghiệp vụ: mục 4.6 của [`user-spec.md`](../business/user-spec.md).
 - Admin (T): `/admin/kyc` (hàng chờ, hồ sơ, ảnh, `approve`, `reject`), `/admin/support/tickets` (danh sách, trả lời, đóng). Thành viên: `/kyc`, `/support/tickets`.
 - `GET /admin/support/tickets` lọc được theo `status`, `category`, `tenant_id`. Yêu cầu chờ trả lời đứng trước: rút tiền và hoa hồng đầu tiên, rồi các chủ đề khác; trong mỗi nhóm, ai chờ lâu hơn đứng trên.
 - Mỗi lần mở hồ sơ hoặc ảnh ghi nhật ký loại `KYC`. Dữ liệu giấy tờ không bao giờ nằm trong nhật ký. Mất `DATA_ENCRYPTION_KEY` là mất hồ sơ KYC.
-- `GET /admin/notices` (V): cảnh báo đang hiệu lực. Vượt hạn mức gói và quá hạn hóa đơn **chỉ cảnh báo**, không chặn gì. Kỳ đối soát đã đủ tiền mà chưa duyệt giải ngân được nhắc ngay, chỉ với `SUPER_ADMIN`.
+- `GET /admin/notices` (V): cảnh báo đang hiệu lực. Vượt hạn mức gói và quá hạn hóa đơn **chỉ cảnh báo**, không chặn gì. Kỳ đối soát đã đủ tiền mà chưa duyệt giải ngân được nhắc ngay, chỉ với `SUPER_ADMIN`. **(01/01)** Chỉ `SUPER_ADMIN` thấy cảnh báo USDT từ ví chưa đăng ký và không đọc được chain quá 10 phút; cảnh báo realtime bị chặn vì sao kê lệch hiện với mọi admin của sàn đó.
 - `POST /admin/invoices/:id/send` gửi email tới `billing_email` của sàn; kết quả có `emailed`.

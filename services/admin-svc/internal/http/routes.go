@@ -30,6 +30,8 @@ func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager, db d
 
 	g.GET("/settlements", h.ListSettlements)
 	g.GET("/receivables", h.ListReceivables)
+	g.GET("/settlement-automation", h.SettlementAutomation)
+	g.GET("/deposits", h.ListDeposits)
 	g.GET("/reconciliation", h.Reconciliation)
 	g.GET("/ingest-failures", h.ListIngestFailures)
 	g.GET("/notices", h.ListNotices)

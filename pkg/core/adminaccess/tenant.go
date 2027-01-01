@@ -27,6 +27,8 @@ var tenantRoutes = map[string]bool{
 	http.MethodGet + " /api/v1/admin/notices":                  true,
 	http.MethodGet + " /api/v1/admin/settlements":              true,
 	http.MethodGet + " /api/v1/admin/receivables":              true,
+	http.MethodGet + " /api/v1/admin/settlement-automation":    true,
+	http.MethodGet + " /api/v1/admin/deposits":                 true,
 	http.MethodGet + " /api/v1/admin/reconciliation":           true,
 	http.MethodGet + " /api/v1/admin/ingest-failures":          true,
 	http.MethodGet + " /api/v1/brokers/:broker/submissions":    true,

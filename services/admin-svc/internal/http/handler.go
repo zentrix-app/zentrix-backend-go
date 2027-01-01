@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/admin-svc/internal/repository"
@@ -35,10 +36,12 @@ type Handler struct {
 	// vault reads the payout vault's USDT; nil when payouts are not wired.
 	vault  VaultBalance
 	system SystemSource
+	// treasury is where brokers pay; nil when none is configured.
+	treasury *contracts.DepositAccount
 }
 
-func NewHandler(repo *repository.Repository, log logger.Logger, vault VaultBalance, system SystemSource) *Handler {
-	return &Handler{repo: repo, log: log, now: time.Now, vault: vault, system: system}
+func NewHandler(repo *repository.Repository, log logger.Logger, vault VaultBalance, treasury *contracts.DepositAccount, system SystemSource) *Handler {
+	return &Handler{repo: repo, log: log, now: time.Now, vault: vault, treasury: treasury, system: system}
 }
 
 var (

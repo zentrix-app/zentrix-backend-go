@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 )
 
 const (
@@ -28,6 +29,8 @@ const (
 	NoticeVault          = "vault"
 	NoticeWithdrawal     = "withdrawal"
 	NoticeSubmission     = "submission"
+	NoticeDeposit        = "deposit"
+	NoticeRealtime       = "realtime"
 
 	quotaWarnPct = 80
 	// statementDueHourUTC leaves the puller, which starts at 02:00 UTC, two hours of retries before a statement is missing.
@@ -38,6 +41,8 @@ const (
 	reconNoticeDays     = 7
 	// reconGrace is how long the commission engine gets to work through a statement before a line counts as missing.
 	reconGrace = time.Hour
+	// depositSilence is how long the chain may go unread; it is read every 10 seconds.
+	depositSilence = 10 * time.Minute
 	// scanNoticesTTL is longer than the 5 minutes between monitoring runs, which refresh the result, so requests rarely scan.
 	scanNoticesTTL = 10 * time.Minute
 )
@@ -68,8 +73,11 @@ func vnDate(date string) string {
 	return t.Format("02/01/2006")
 }
 
-// Platform is what only a super admin's notices look at; Vault is nil when the chain could not be read.
-type Platform struct{ Vault *decimal.Decimal }
+// Platform is what only a super admin's notices look at; Vault is nil when the chain could not be read, Treasury when none is configured.
+type Platform struct {
+	Vault    *decimal.Decimal
+	Treasury *contracts.DepositAccount
+}
 
 // scanNotices keeps the last result of the checks that read every trade of a week or a month, for all tenants.
 type scanNotices struct {
@@ -106,7 +114,7 @@ func (r *Repository) scanned(ctx context.Context, scope []uuid.UUID, now time.Ti
 // out the checks that concern Zentrix itself. fresh repeats the expensive checks instead of using their last result.
 func (r *Repository) Notices(ctx context.Context, scope []uuid.UUID, platform *Platform, now time.Time, fresh bool) ([]Notice, error) {
 	checks := []func(context.Context, []uuid.UUID, time.Time) ([]Notice, error){
-		r.statementNotices, r.silentNotices, r.failureNotices, r.withdrawalNotices, r.settlementNotices, r.invoiceNotices,
+		r.statementNotices, r.silentNotices, r.failureNotices, r.withdrawalNotices, r.settlementNotices, r.realtimeNotices, r.invoiceNotices,
 	}
 	var out []Notice
 	if platform != nil {
@@ -121,6 +129,13 @@ func (r *Repository) Notices(ctx context.Context, scope []uuid.UUID, platform *P
 					Detail: fmt.Sprintf("Vault có %s USDT, cần %s USDT cho số dư khả dụng và đang rút.", platform.Vault.StringFixed(2), s.PayableUSD.StringFixed(2))})
 			}
 		}
+	}
+	if platform != nil {
+		deposits, err := r.depositNotices(ctx, platform.Treasury, now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, deposits...)
 	}
 	list, err := r.scanned(ctx, scope, now, fresh)
 	if err != nil {
@@ -328,6 +343,49 @@ func (r *Repository) releaseNotices(ctx context.Context, scope []uuid.UUID, _ ti
 	})
 }
 
+// realtimeNotices lists the brokers whose automatic release waits because a statement differs from the recorded trades.
+func (r *Repository) realtimeNotices(ctx context.Context, scope []uuid.UUID, _ time.Time) ([]Notice, error) {
+	return collect(ctx, r, `
+		SELECT t.id, t.code, s.blocked_date::text FROM settlement_rules s JOIN tenants t ON t.id = s.tenant_id
+		WHERE s.mode = 'REALTIME' AND s.blocked_date IS NOT NULL AND `+inScope("t.id", 1)+` ORDER BY t.code`, []any{scope}, func(row pgx.CollectableRow) (Notice, error) {
+		var id uuid.UUID
+		var code, day string
+		err := row.Scan(&id, &code, &day)
+		n := tenantNotice(NoticeRealtime, LevelCritical, id, code)
+		n.Title, n.Href = "Giải ngân realtime đang tạm dừng", "/reconciliation?date="+day
+		n.Detail = "Sao kê ngày " + vnDate(day) + " lệch với hệ thống. Sửa dữ liệu, hoặc tạo kỳ đến ngày đó và duyệt kèm lý do."
+		return n, err
+	})
+}
+
+// depositNotices concern the treasury itself: money of an unknown sender, and a chain nobody reads.
+func (r *Repository) depositNotices(ctx context.Context, account *contracts.DepositAccount, now time.Time) ([]Notice, error) {
+	var out []Notice
+	var count int64
+	var sum decimal.Decimal
+	if err := r.q(ctx).QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(amount_usd), 0) FROM broker_deposits WHERE tenant_id IS NULL AND ignored_at IS NULL`).
+		Scan(&count, &sum); err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		out = append(out, Notice{Kind: NoticeDeposit, Key: NoticeDeposit + ":unknown", Level: LevelWarn, Href: "/settlements", Title: "USDT đến từ ví chưa đăng ký",
+			Detail: fmt.Sprintf("%d khoản, tổng %s USDT. Gán ví cho sàn hoặc bỏ qua.", count, sum.StringFixed(2))})
+	}
+	treasury, err := r.ReadTreasury(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	if treasury != nil && (treasury.CheckedAt == nil || now.Sub(*treasury.CheckedAt) > depositSilence) {
+		detail := "Chưa đọc được lần nào."
+		if treasury.CheckedAt != nil {
+			detail = "Lần cuối đọc được lúc " + vnTime(*treasury.CheckedAt) + "."
+		}
+		out = append(out, Notice{Kind: NoticeDeposit, Key: NoticeDeposit + ":silent", Level: LevelCritical, Href: "/settlements", Title: "Không đọc được USDT sàn chuyển đến",
+			Detail: detail + " Hoa hồng của sàn realtime không được giải ngân. Kiểm tra SETTLEMENT_RPC_URL."})
+	}
+	return out, nil
+}
+
 // lastDay is the last day an exclusive cutoff covers.
 func lastDay(cutoff time.Time) string { return cutoff.UTC().Add(-time.Nanosecond).Format("02/01/2006") }
 
@@ -344,14 +402,7 @@ func (r *Repository) reconNotices(ctx context.Context, scope []uuid.UUID, now ti
 	}
 	var out []Notice
 	for _, v := range list {
-		if v.StatementStatus == nil || *v.StatementStatus == StatementFailed {
-			continue
-		}
-		c := v.Counts
-		if v.linesAccepted > 0 && v.Statement.Trades+v.Statement.Clawbacks == 0 {
-			// Accepted lines without a stored copy: the statement predates broker_statement_lines, nothing can be compared.
-			c.NotInStatement = 0
-		}
+		c := v.differences()
 		if c == (ReconCounts{}) {
 			continue
 		}

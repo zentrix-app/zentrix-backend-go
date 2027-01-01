@@ -220,6 +220,24 @@ groups:
           summary: "{{ $labels.tenant }}: a paid settlement waits for approval"
           description: "{{ $value }} settlement(s) are fully paid but not released, so members cannot withdraw that commission. A super admin has to approve, see /settlements in the admin UI."
 
+      - alert: BrokerDepositNeedsAttention
+        expr: zentrix_admin_notices{kind="deposit",env!="staging"} > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "USDT of an unknown sender, or the treasury cannot be read"
+          description: "Either a transfer to the treasury came from a wallet of no broker, or the chain went unread for 10 minutes and no broker payment is booked. See /settlements in the admin UI and SETTLEMENT_RPC_URL."
+
+      - alert: RealtimeReleaseBlocked
+        expr: zentrix_admin_notices{kind="realtime",env!="staging"} > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.tenant }}: realtime release stopped by a statement"
+          description: "A broker statement differs from the recorded trades, so paid commission stays held. See /reconciliation in the admin UI."
+
       - alert: StatementReconciliationMismatch
         expr: zentrix_admin_notices{kind="reconciliation",env!="staging"} > 0
         for: 10m

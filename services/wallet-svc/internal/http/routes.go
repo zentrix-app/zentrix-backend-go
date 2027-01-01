@@ -77,6 +77,11 @@ func SetupRoutes(
 		wallet.DELETE("/settlements/:id/payments/:paymentId", h.SettlementHandler.VoidPayment, mw.RequireAdmin(), adminaccess.RequireSuperAdmin())
 		wallet.POST("/settlements/:id/release", h.SettlementHandler.ReleaseSettlement, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
 		wallet.DELETE("/settlements/:id", h.SettlementHandler.DeleteSettlement, mw.RequireAdmin(), adminaccess.RequireSuperAdmin())
+		wallet.PUT("/settlement-rules/:tenantId", h.SettlementHandler.SetSettlementRule, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
+		wallet.POST("/broker-wallets", h.SettlementHandler.AddBrokerWallet, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
+		wallet.DELETE("/broker-wallets/:id", h.SettlementHandler.RemoveBrokerWallet, mw.RequireAdmin(), adminaccess.RequireSuperAdmin())
+		wallet.POST("/deposits/:id/ignore", h.SettlementHandler.IgnoreDeposit, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
+		wallet.POST("/deposits/:id/restore", h.SettlementHandler.RestoreDeposit, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
 	}
 	if h.IngestFailureHandler != nil {
 		wallet.POST("/ingest-failures/:id/retry", h.IngestFailureHandler.RetryIngestFailure, mw.RequireAdmin(), requireJSON)

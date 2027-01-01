@@ -17,6 +17,8 @@ type SettlementPayment struct {
 	Note      string          `json:"note"`
 	PaidAt    time.Time       `json:"paid_at"`
 	CreatedAt time.Time       `json:"created_at"`
+	// DepositID is set when the server read the payment from the chain; Reference is then the transaction hash in capitals.
+	DepositID *uuid.UUID `json:"deposit_id"`
 }
 
 // Settlement is what a broker owes for the trades closed before Cutoff that no earlier settlement took.
@@ -26,6 +28,8 @@ type Settlement struct {
 	TenantCode string    `json:"tenant_code"`
 	Cutoff     time.Time `json:"cutoff"`
 	Status     string    `json:"status"`
+	// Source is MANUAL for an admin, SCHEDULE and REALTIME for the broker's settlement rule.
+	Source string `json:"source" enums:"MANUAL,SCHEDULE,REALTIME"`
 	// ExpectedUSD is the live sum of the settlement's transactions, so a clawback before payment lowers it.
 	ExpectedUSD decimal.Decimal `json:"expected_usd"`
 	// Shares says who gets ExpectedUSD; the parts add up to it.
@@ -62,7 +66,7 @@ func (r *Repository) ListSettlements(ctx context.Context, f Filter) ([]Settlemen
 	}
 	list, err := collect(ctx, r, `
 		WITH page AS (SELECT s.* FROM broker_settlements s `+w.sql()+` ORDER BY s.created_at DESC, s.id `+w.page(f)+`)
-		SELECT p.id, p.tenant_id, t.code, p.cutoff, p.status, x.expected, p.carried_usd, x.trades, x.clawbacks, p.note, p.created_at, p.released_at,
+		SELECT p.id, p.tenant_id, t.code, p.cutoff, p.status, p.source, x.expected, p.carried_usd, x.trades, x.clawbacks, p.note, p.created_at, p.released_at,
 		       c.f0, c.f1, c.f2, c.recalled,
 		       c.held + (SELECT COALESCE(SUM(l.amount), 0) FROM wallet_ledgers l
 		                 WHERE l.reference_type = 'SETTLEMENT' AND l.reference_id = p.id AND l.type = 'COMMISSION_RELEASE')
@@ -82,7 +86,7 @@ func (r *Repository) ListSettlements(ctx context.Context, f Filter) ([]Settlemen
 		  WHERE cx.settlement_id = p.id) c
 		ORDER BY p.created_at DESC, p.id`, w.args, func(row pgx.CollectableRow) (Settlement, error) {
 		s := Settlement{Payments: []SettlementPayment{}}
-		err := row.Scan(&s.ID, &s.TenantID, &s.TenantCode, &s.Cutoff, &s.Status, &s.ExpectedUSD, &s.CarriedUSD, &s.TradeCount, &s.ClawbackCount,
+		err := row.Scan(&s.ID, &s.TenantID, &s.TenantCode, &s.Cutoff, &s.Status, &s.Source, &s.ExpectedUSD, &s.CarriedUSD, &s.TradeCount, &s.ClawbackCount,
 			&s.Note, &s.CreatedAt, &s.ReleasedAt, &s.Shares.F0USD, &s.Shares.F1USD, &s.Shares.F2USD, &s.RecalledReleasedUSD, &s.ReleaseUSD)
 		s.AlreadyAvailableUSD = s.ExpectedUSD.Sub(s.ReleaseUSD).Add(s.RecalledReleasedUSD)
 		return s, err
@@ -95,7 +99,7 @@ func (r *Repository) ListSettlements(ctx context.Context, f Filter) ([]Settlemen
 	for i := range list {
 		ids[i], index[list[i].ID] = list[i].ID, &list[i]
 	}
-	rows, err := r.q(ctx).Query(ctx, `SELECT settlement_id, id, amount_usd, reference, note, paid_at, created_at
+	rows, err := r.q(ctx).Query(ctx, `SELECT settlement_id, id, amount_usd, reference, note, paid_at, created_at, deposit_id
 		FROM broker_settlement_payments WHERE settlement_id = ANY($1) ORDER BY paid_at, created_at, id`, ids)
 	if err != nil {
 		return nil, 0, err
@@ -103,7 +107,7 @@ func (r *Repository) ListSettlements(ctx context.Context, f Filter) ([]Settlemen
 	if err := scanEach(rows, func(row pgx.Rows) error {
 		var id uuid.UUID
 		var p SettlementPayment
-		if err := row.Scan(&id, &p.ID, &p.AmountUSD, &p.Reference, &p.Note, &p.PaidAt, &p.CreatedAt); err != nil {
+		if err := row.Scan(&id, &p.ID, &p.AmountUSD, &p.Reference, &p.Note, &p.PaidAt, &p.CreatedAt, &p.DepositID); err != nil {
 			return err
 		}
 		s := index[id]

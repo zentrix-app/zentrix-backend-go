@@ -4,6 +4,7 @@
     make test-e2e-full
 
 broker tree and SSO -> R1/R2 -> trades, rounding, lost webhook, clawback -> settlement -> payout wallet -> withdrawal on chain
+-> realtime settlement: the broker pays USDT on chain and its members may withdraw
 
 The services sign in with the database roles of production, so a missing grant fails here first.
 
@@ -49,6 +50,8 @@ DB = {"DB_HOST": "127.0.0.1", "DB_PORT": str(PG_PORT), "DB_USER": "e2e", "DB_PAS
 # Anvil's public development keys: vault admin, relayer, pauser
 KEYS = ["0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80", "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
         "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"]
+BROKER_KEY, BROKER_WALLET = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6", "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
+TREASURY = "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
 W2, W1 = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65", "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
 procs, results = [], []
 
@@ -177,6 +180,7 @@ def main():
     vault = send(KEYS[0], "--create", bytecode("ZentrixRebateVault") + args[2:])["contractAddress"]
     send(KEYS[0], vault, "grantRole(bytes32,address)", run(CAST, "keccak", "FUNDER_ROLE"), adr[0])
     send(KEYS[0], token, "mint(address,uint256)", adr[0], "5000000000")
+    send(KEYS[0], token, "mint(address,uint256)", BROKER_WALLET, "1000000000")
     send(KEYS[0], token, "approve(address,uint256)", vault, "5000000000")
     send(KEYS[0], vault, "fund(uint256)", "5000000000")
 
@@ -188,7 +192,7 @@ def main():
         "PORT": str(API_PORT), "AUTH_JWT_PRIVATE_KEY_FILE": f"{E}/priv.pem", "AUTH_JWT_KEY_ID": "zentrix-key", "REDIS_HOST": "127.0.0.1", "REDIS_PORT": str(REDIS_PORT),
         "REDIS_ADDRESS": f"127.0.0.1:{REDIS_PORT}", "REDIS_PASSWORD": PASSWORD, "REDIS_ENABLED": "true", "TENANT_ID": T, "BROKER_CODE": "sim", "BROKER_NAME": "Broker Simulator",
         "SSO_ISSUER": SIM, "SSO_CLIENT_ID": "zentrix-local", "AUTH_SSO_REDIRECT_URIS": REDIRECT, "CORS_ALLOWED_ORIGINS": '["http://localhost:3000"]',
-        "CHAIN_MODE": "bsc", "BSC_RPC_URL": RPC, "CHAIN_ID": "97", "HOT_WALLET_PRIVATE_KEY": KEYS[1], "USDT_CONTRACT_ADDRESS": token, "VAULT_CONTRACT_ADDRESS": vault,
+        "CHAIN_MODE": "bsc", "BSC_RPC_URL": RPC, "CHAIN_ID": "97", "HOT_WALLET_PRIVATE_KEY": KEYS[1], "USDT_CONTRACT_ADDRESS": token, "VAULT_CONTRACT_ADDRESS": vault, "SETTLEMENT_TREASURY_ADDRESS": TREASURY,
         "USDT_DECIMALS": "6", "REQUIRED_CONFIRMATIONS": "15", "EMAIL_PROVIDER": "mock", "ALERT_FALLBACK_EMAIL": "ops@example.com", "PAYOUT_LEDGER_TOKEN": ledger})
     up(API + "/health")
     start("sim", [f"{E}/broker-sim"], {
@@ -323,7 +327,34 @@ def main():
     eq("F1 confirmed", until(lambda: status(w), "CONFIRMED", 120), "CONFIRMED")
     eq("F1 receives 119.80 USDT", usdt(W1), "119800000")
 
-    print("\n# 6. submitted statement and deleting a test client")
+    print("\n# 6. realtime settlement paid on chain")
+    credit = "0.009999"  # 381.01 was paid for 381.000001
+    deposits = lambda: sql("SELECT string_agg(remaining_usd::text, ',' ORDER BY received_at) FROM broker_deposits")
+    eq("only a super admin sets the rule", http("PUT", f"{W}/settlement-rules/{T}", {"mode": "REALTIME"}, tok["sim-minh"])[0], 403)
+    eq("rule", http("PUT", f"{W}/settlement-rules/{T}", {"mode": "REALTIME"}, admin)[0], 200)
+    trade("10.00", "9")
+    trade("10.00", "7")
+    eq("two trades of 90 and 70 held", until(lambda: bal(f2), "56.680000/44.800000/0.000000", 20), "56.680000/44.800000/0.000000")
+    paid = send(BROKER_KEY, token, "transfer(address,uint256)", TREASURY, "100000000")["transactionHash"]
+    eq("transfer read after 15 blocks", until(deposits, "100.000000", 60), "100.000000")
+    time.sleep(11)
+    eq("money of an unknown wallet releases nothing", bal(f2), "56.680000/44.800000/0.000000")
+    eq("wallet registered", http("POST", W + "/broker-wallets", {"tenant_id": T, "address": BROKER_WALLET, "label": "e2e"}, admin)[0], 201)
+    eq("100 covers the older trade only: F2 +25.20", until(lambda: bal(f2), "81.880000/19.600000/0.000000", 40), "81.880000/19.600000/0.000000")
+    eq("rest of the money waits", deposits(), "10.009999")
+    send(BROKER_KEY, token, "transfer(address,uint256)", TREASURY, "59990001")
+    eq("second transfer, less the old credit, covers the rest", until(lambda: bal(f2), "101.480000/0.000000/0.000000", 60), "101.480000/0.000000/0.000000")
+    eq("no money lost or made", deposits(), "0.000000,0.000000")
+    eq("settlements", sql("SELECT string_agg(source||' '||status||' '||settled_usd||' '||carried_usd, ', ' ORDER BY created_at) FROM broker_settlements"),
+       f"MANUAL RELEASED 381.000001 0.000000, REALTIME RELEASED 90.000000 {credit}, REALTIME RELEASED 70.000000 0.000000")
+    eq("the transfer cannot be typed in as well", sql(f"SELECT count(*) FROM broker_settlement_payments WHERE LOWER(reference)='{paid}' AND deposit_id IS NOT NULL"), "2")
+    s, r = withdraw("sim-hung", f2, w2, W2, "40.000000", "wd-3")
+    d = r.get("data") or {}
+    w = d.get("id") or (d.get("withdrawal") or {}).get("id")
+    check("F2 asks for the new money", bool(w), s if w else r)
+    eq("F2 confirmed", until(lambda: status(w), "CONFIRMED", 120), "CONFIRMED")
+
+    print("\n# 7. submitted statement and deleting a test client")
     day = str(today - datetime.timedelta(days=3))
     s, r = http("GET", f"{SIM}/sim/statements?date={day}", token=simtok)
     s, r = http("POST", f"{SVC}/api/v1/brokers/sim/submissions", r, admin)
@@ -339,12 +370,12 @@ def main():
             break
         time.sleep(0.5)
     trade("2.00", "8")
-    eq("trade of the test client is booked", until(n, "5", 20), "5")
+    eq("trade of the test client is booked", until(n, "7", 20), "7")
     eq("client who withdrew cannot be deleted", http("DELETE", SIM + "/sim/clients/sim-hung", token=simtok)[0], 409)
     eq("test client is deleted", http("DELETE", SIM + "/sim/clients/sim-temp", token=simtok)[0], 200)
     eq("his trade and every share of it are gone", (n(), bal(f0), bal(f1)), before)
 
-    print("\n# 7. database roles")
+    print("\n# 8. database roles")
     denied = lambda user, q: check(f"{user} may not: {q[:70]}", "permission denied" in sql_as(user, q) or "must be owner" in sql_as(user, q), sql_as(user, q) or "allowed")
     denied("zentrix_app", "CREATE TABLE x (id int)")
     denied("zentrix_app", "DROP TABLE wallet_ledgers")
@@ -358,11 +389,11 @@ def main():
     denied("zentrix_monitor", "SELECT email FROM users")
     eq("zentrix_monitor reads statistics", sql_as("zentrix_monitor", "SELECT count(*) FROM pg_stat_activity"), "")
 
-    print("\n# 8. invariants")
-    eq("vault paid exactly 170 USDT", cast("call", vault, "availableToAllocate()(uint256)").split()[0], "4830000000")
+    print("\n# 9. invariants")
+    eq("vault paid exactly 210 USDT", cast("call", vault, "availableToAllocate()(uint256)").split()[0], "4790000000")
     time.sleep(6)
-    eq("watchdog finds both payouts, vault not paused", cast("call", vault, "paused()(bool)"), "false")
-    eq("paid in = balances + withdrawn", sql("SELECT (SELECT SUM(available_balance+held_balance+pending_balance) FROM wallet_accounts) + (SELECT SUM(amount) FROM withdrawals WHERE status='CONFIRMED') = 381.000001"), "t")
+    eq("watchdog finds all payouts, vault not paused", cast("call", vault, "paused()(bool)"), "false")
+    eq("paid in = balances + withdrawn", sql("SELECT (SELECT SUM(available_balance+held_balance+pending_balance) FROM wallet_accounts) + (SELECT SUM(amount) FROM withdrawals WHERE status='CONFIRMED') = 541.000001"), "t")
     eq("no stuck outbox message", until(lambda: sql("SELECT count(*) FROM outbox_messages WHERE status<>'PUBLISHED'"), "0", 20), "0")
     bad = subprocess.run("grep -hE '\"level\":\"(ERROR|FATAL)\"|\\bERROR\\b|panic' server.log svc.log | cut -c1-300", shell=True, cwd=E, capture_output=True, text=True).stdout.strip()
     eq("no error in the logs", bad, "")

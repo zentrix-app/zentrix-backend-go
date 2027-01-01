@@ -51,6 +51,7 @@ type Module struct {
 	jwtManager *security.JWTManager
 	payoutSvc  service.PayoutService
 	limits     *service.VaultLimits
+	deposits   contracts.DepositSource
 
 	payoutWorker *worker.PayoutWorker
 	outboxWorker *database.OutboxWorker
@@ -144,6 +145,7 @@ func New(opts ...Option) (*Module, error) {
 	configured := service.Limits{MaxPerPayout: cfg.Blockchain.MaxPayout(), Daily: cfg.Blockchain.DailyLimit()}
 	limits := service.NewVaultLimits(configured, nil, appLogger)
 	var chainClient blockchain.ChainClient
+	var deposits contracts.DepositSource
 	if opt.chainClient != nil {
 		chainClient = opt.chainClient
 		appLogger.Info("using injected ChainClient")
@@ -167,6 +169,18 @@ func New(opts ...Option) (*Module, error) {
 			return nil, err
 		}
 		chainClient = bsc
+		if cfg.Blockchain.TreasuryAddress != "" {
+			scanner, err := bsc.DepositScanner(blockchain.DepositConfig{
+				RPCURL: cfg.Blockchain.SettlementRPCURL, TreasuryAddress: cfg.Blockchain.TreasuryAddress,
+				Confirmations: cfg.Blockchain.RequiredConfirmations, ScanBlocks: cfg.Blockchain.SettlementScanBlocks,
+			})
+			if err != nil {
+				return nil, err
+			}
+			deposits = scanner
+			appLogger.Info("reading broker payments to the treasury", logger.String("treasury", cfg.Blockchain.TreasuryAddress),
+				logger.String("rpc_url", blockchain.RedactRPCURL(cfg.Blockchain.SettlementRPCURL)))
+		}
 		appLogger.Info("using real BSC Chain Client",
 			logger.String("rpc_url", blockchain.RedactRPCURL(cfg.Blockchain.BSCRPCURL)),
 			logger.String("contract", cfg.Blockchain.USDTContractAddress),
@@ -257,6 +271,7 @@ func New(opts ...Option) (*Module, error) {
 		jwtManager:   jwtManager,
 		payoutSvc:    payoutSvc,
 		limits:       limits,
+		deposits:     deposits,
 		payoutWorker: worker.NewPayoutWorker(sub, payoutSvc, cfg.Events.Topics.Request, cfg.Events.GroupID, appLogger),
 		outboxWorker: database.NewOutboxWorker(contracts.ServicePayout, outboxRepo, pub, metrics, appLogger, time.Second),
 		notifyWorker: database.NewOutboxWorker(service.NotificationOutboxService, outboxRepo, pub, metrics, appLogger, time.Second),
@@ -275,6 +290,9 @@ func (m *Module) RequiredConfirmations() int64 { return m.cfg.Blockchain.Require
 func (m *Module) ScreenAddress(ctx context.Context, address string) (bool, error) {
 	return m.payoutSvc.ScreenAddress(ctx, address)
 }
+
+// Deposits reads what brokers pay to the treasury; nil in mock mode and while SETTLEMENT_TREASURY_ADDRESS is empty.
+func (m *Module) Deposits() contracts.DepositSource { return m.deposits }
 
 // VaultAvailable is the USDT the vault can still pay.
 func (m *Module) VaultAvailable(ctx context.Context) (decimal.Decimal, error) {
