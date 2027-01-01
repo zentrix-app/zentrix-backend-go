@@ -269,6 +269,9 @@ func denyCallers(echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
+// EmailSender is "smtp" when emails really leave the server, "mock" when they are only logged.
+func (m *Module) EmailSender() string { return m.cfg.Email.Provider }
+
 func (m *Module) Name() string { return "notification" }
 
 // ServerConfig is how notification-svc serves HTTP when it runs alone.

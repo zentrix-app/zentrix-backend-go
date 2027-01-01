@@ -128,7 +128,7 @@
 - `GET connection` với OPERATOR: `statement.url` bị bỏ userinfo, query và fragment; `sso.redirect_shared_with` luôn rỗng.
 - `sso.redirect_uris`: các callback sàn phải đăng ký cho Zentrix. `sso.redirect_shared_with`: mã các sàn `ACTIVE` đang dùng chung callback, khác rỗng thì kích hoạt sẽ trả `422`.
 - **Thử SSO** (`sso/check`): đọc discovery, rồi gửi một mã đăng nhập giả tới token endpoint để xem sàn có từ chối client không. Không đăng nhập ai, không lưu gì, luôn `200` khi đã thử; chưa lưu issuer hoặc client id thì `422`. `result`: `OK`, `UNREACHABLE` (không kết nối được), `BAD_DISCOVERY` (không có discovery hợp lệ đúng issuer này), `CLIENT_REJECTED` (sai client id hoặc secret), `CLIENT_UNVERIFIED` (discovery đúng nhưng token endpoint không trả lời rõ). Không biết được sàn đã đăng ký callback hay chưa.
-- **Địa chỉ callback SSO**: hai sàn `ACTIVE` không được dùng chung. Từ sàn thứ hai trở đi, dành riêng callback trong `AUTH_SSO_REDIRECT_URIS` theo dạng `code=https://host/auth/sso/callback`, mỗi sàn một origin khác nhau; mục không có `code=` dành cho sàn chưa có mục riêng. Vi phạm: kích hoạt trả `422`, đăng nhập SSO trả `409`, cấu hình trùng origin thì auth-svc không khởi động. Chỉ một sàn thì không cần cấu hình thêm.
+- **Địa chỉ callback SSO**: hai sàn `ACTIVE` không được dùng chung. Khi server đặt `AUTH_SSO_TENANT_REDIRECT_URI` (staging và production đã đặt), mỗi sàn tự có callback trên tên miền riêng theo mã sàn, thêm sàn không phải sửa server; mục không có `code=` trong `AUTH_SSO_REDIRECT_URIS` thuộc về `AUTH_SSO_DEFAULT_TENANT`. Không đặt thì từ sàn thứ hai phải dành riêng callback trong `AUTH_SSO_REDIRECT_URIS` theo dạng `code=https://host/auth/sso/callback`, mỗi sàn một origin khác nhau. Vi phạm: kích hoạt trả `422`, đăng nhập SSO trả `409`, cấu hình trùng origin thì auth-svc không khởi động.
 - `POST /auth/sso/callback` nhận thêm `iss` (tham số `iss` trên URL callback). Sai: `401`. Bắt buộc khi sàn công bố `authorization_response_iss_parameter_supported`.
 - Endpoint trong discovery của sàn phải là `https` ngoài local, nếu không SSO trả `502`.
 - Secret mã hóa bằng `security.Cipher` (`DATA_ENCRYPTION_KEY`), AAD: `broker.webhook_secret:<tenant_uuid>` và `broker.statement_token:<tenant_uuid>`. broker-svc đọc bảng `broker_connections`; dòng trong database thắng biến env cùng sàn.
@@ -258,6 +258,7 @@ Nghiệp vụ: mục 4.6 của [`user-spec.md`](../business/user-spec.md).
 | `DELETE /wallet/settlements/:id` | S | Chỉ kỳ đang mở và chưa có tiền trả |
 | `GET /admin/reconciliation?date=` | V | So sao kê với lệnh đã ghi: thiếu, lệch tiền, không có trong sao kê |
 | `GET /admin/solvency` | S | Số dư vault so với số phải chi (`payable_usd` = Khả dụng dương + Đang xử lý) |
+| `GET /admin/system` | S | Trạng thái hệ thống, chỉ xem: `commit`, `started_at`, `email_sender`, hạn mức rút (`withdrawals`), và `monitoring` đọc từ Prometheus: cảnh báo đang bật, dịch vụ, `backup_at`, `offsite_backup_at` (`null` = chưa có bản sao ngoài server). `monitoring.state` khác `OK` thì các mục đó rỗng, không có nghĩa là ổn |
 
 - Ngày xử lý trước khi có `broker_statement_lines` sẽ hiện mọi lệnh là "không có trong sao kê"; cảnh báo tự bỏ qua các ngày đó.
 

@@ -387,6 +387,32 @@ func TestPG_SSOSetup(t *testing.T) {
 	p.want(404, p.call("POST", "/admin/tenants/"+uuid.NewString()+"/sso/check", super, nil))
 }
 
+// With a template a second broker goes live without touching the server.
+func TestPG_TenantRedirectTemplate(t *testing.T) {
+	p := newPGEnv(t, "local")
+	_, super := p.admin("SUPER_ADMIN")
+	first, second := newBroker(t), newBroker(t)
+	_, old := p.tenant(super, first)
+	p.cfg.Auth.SSO.DefaultTenant = old
+	p.cfg.Auth.SSO.TenantRedirectURI = "http://{code}.localhost:3000/auth/sso/callback"
+	p.start()
+
+	c := code()
+	id := str(p.want(201, p.call("POST", "/admin/tenants", super, map[string]string{"code": c, "name": c, "sso_issuer": second.url, "sso_client_id": "z"})).data, "id")
+	own := "http://" + c + ".localhost:3000/auth/sso/callback"
+	sso := p.want(200, p.call("GET", "/admin/tenants/"+id+"/connection", super, nil)).data["sso"].(map[string]any)
+	if uris, shared := sso["redirect_uris"].([]any), sso["redirect_shared_with"].([]any); len(uris) != 1 || uris[0] != own || len(shared) != 0 {
+		t.Fatal(uris, shared)
+	}
+	p.want(200, p.call("PATCH", "/admin/tenants/"+id, super, map[string]string{"status": "ACTIVE"}))
+
+	// Both brokers sign members in, each only through its own address.
+	p.want(200, p.finish(p.begin(second, c, own, identity("s", c+"@pg.test", ""))))
+	p.want(200, p.finish(p.begin(first, old, testRedirect, identity("s", old+"@pg.test", ""))))
+	p.want(400, p.call("POST", "/sso/authorize", "", map[string]string{"tenant_code": c, "redirect_uri": testRedirect}))
+	p.want(400, p.call("POST", "/sso/authorize", "", map[string]string{"tenant_code": old, "redirect_uri": own}))
+}
+
 func TestPG_AdminCredentialsLifecycle(t *testing.T) {
 	// staging: TOTP is mandatory, so a successful login proves the returned secret works.
 	p := newPGEnv(t, "staging")

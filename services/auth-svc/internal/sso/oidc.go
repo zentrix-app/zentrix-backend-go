@@ -60,8 +60,12 @@ type Identity struct {
 type Config struct {
 	// AllowedRedirectURIs is the exact-match allowlist of frontend callback URLs, each optionally bound as "code=url".
 	AllowedRedirectURIs []string
-	TicketTTL           time.Duration
-	HTTPTimeout         time.Duration
+	// TenantRedirectURI is a callback with "{code}" in its host, used by every tenant without its own entry; empty turns it off.
+	TenantRedirectURI string
+	// DefaultTenant owns the entries without a code while TenantRedirectURI is set.
+	DefaultTenant string
+	TicketTTL     time.Duration
+	HTTPTimeout   time.Duration
 	// AllowPrivateHosts permits http and internal brokers; only for local/development.
 	AllowPrivateHosts bool
 }
@@ -92,7 +96,7 @@ func NewClient(cipher *security.Cipher, cfg Config) (*Client, error) {
 	if cfg.HTTPTimeout <= 0 {
 		cfg.HTTPTimeout = 10 * time.Second
 	}
-	allowed, err := parseRedirects(cfg.AllowedRedirectURIs)
+	allowed, err := parseRedirects(cfg.AllowedRedirectURIs, cfg.TenantRedirectURI, cfg.DefaultTenant)
 	if err != nil {
 		return nil, err
 	}
