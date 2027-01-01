@@ -162,6 +162,7 @@ Hạ tầng tích hợp sẵn bộ quy tắc cảnh báo tại `monitoring/prome
 - **Độ trễ phản hồi P99 (`ServiceHighLatencyP99`)**: Cảnh báo khi 99% request có độ trễ vượt ngưỡng 1.0 giây.
 - **Tắc nghẽn Outbox (`OutboxBacklogHigh` & `OutboxOldestMessageStale`)**: Cảnh báo khi còn trên 1,000 bản ghi pending hoặc bản ghi cũ nhất chưa dispatch quá 5 phút.
 - **Payout kẹt (`PayoutStuckPendingHigh`)**: Cảnh báo khi có payout chưa hoàn tất sau hơn 10 phút kể từ lúc phát sóng.
+- **Kỳ đối soát chờ duyệt (`BrokerSettlementAwaitingRelease`)**: Cảnh báo khi sàn đã trả đủ tiền của kỳ mà sau 1 giờ vẫn chưa ai duyệt giải ngân.
 - **Giám sát bị mù (`InvariantChecksStale`, `OutboxStatsStale`, `MonitoringTargetDown`)**: Cảnh báo khi phép đối soát, số liệu outbox hoặc exporter ngừng cập nhật.
 - **Rò rỉ tài nguyên (`GoroutineLeakSuspected` & `ServiceMemoryHigh`)**: Cảnh báo khi goroutines > 5,000 hoặc RSS memory > 1 GiB.
 - **Bảo toàn dữ liệu (`NegativeWalletBalanceDetected`)**: Cảnh báo critical ngay lập tức nếu phát hiện tài khoản có số dư âm trái quy tắc.

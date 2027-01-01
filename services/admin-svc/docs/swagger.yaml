@@ -1021,6 +1021,10 @@ definitions:
         type: string
       f0:
         $ref: '#/definitions/repository.TenantF0'
+      f0_names:
+        items:
+          type: string
+        type: array
       id:
         type: string
       last_statement:
@@ -1099,6 +1103,10 @@ definitions:
         type: string
       commission_usd:
         type: string
+      f1_name:
+        description: F1Name is the agent whose branch the trade was split in, null
+          without one.
+        type: string
       id:
         type: string
       lots:
@@ -1115,6 +1123,12 @@ definitions:
         type: string
       role:
         type: string
+      shares:
+        description: Shares is who was paid, F0 first; empty while the trade waits
+          for its trader's place in the tree.
+        items:
+          $ref: '#/definitions/repository.TradeShare'
+        type: array
       status:
         type: string
       symbol:
@@ -1152,6 +1166,28 @@ definitions:
         type: string
       trades:
         type: integer
+    type: object
+  repository.TradeShare:
+    properties:
+      amount_usd:
+        description: AmountUSD is negative on a CLAWBACK row.
+        type: string
+      held:
+        description: Held is true until the settlement of the trade is released.
+        type: boolean
+      name:
+        type: string
+      r1:
+        type: string
+      r2:
+        type: string
+      recalled_usd:
+        description: RecalledUSD is what later clawbacks took back, positive.
+        type: string
+      role:
+        type: string
+      tenant_user_id:
+        type: string
     type: object
   repository.TreeProblem:
     properties:
@@ -3028,7 +3064,8 @@ paths:
       - Tenants & Members
   /admin/trades:
     get:
-      description: Newest close first. rebate_usd of a clawback is negative.
+      description: Newest close first. rebate_usd of a clawback is negative. shares
+        is who was paid, empty while a trade waits for its trader's place in the tree.
       parameters:
       - description: Tenant UUID
         format: uuid

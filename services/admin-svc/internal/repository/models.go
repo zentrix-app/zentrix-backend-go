@@ -160,6 +160,25 @@ type Trade struct {
 	UserName       *string         `json:"user_name"`
 	UserEmail      *string         `json:"user_email"`
 	Role           *string         `json:"role"`
+	// F1Name is the agent whose branch the trade was split in, null without one.
+	F1Name *string `json:"f1_name"`
+	// Shares is who was paid, F0 first; empty while the trade waits for its trader's place in the tree.
+	Shares []TradeShare `json:"shares"`
+}
+
+// TradeShare is one member's part of a trade, at the rates of its close time; R1 and R2 are null when no deal applied.
+type TradeShare struct {
+	TenantUserID uuid.UUID        `json:"tenant_user_id"`
+	Name         string           `json:"name"`
+	Role         string           `json:"role"`
+	R1           *decimal.Decimal `json:"r1"`
+	R2           *decimal.Decimal `json:"r2"`
+	// AmountUSD is negative on a CLAWBACK row.
+	AmountUSD decimal.Decimal `json:"amount_usd"`
+	// RecalledUSD is what later clawbacks took back, positive.
+	RecalledUSD decimal.Decimal `json:"recalled_usd"`
+	// Held is true until the settlement of the trade is released.
+	Held bool `json:"held"`
 }
 
 type PayoutState struct {

@@ -209,6 +209,22 @@ func TestPG_AdminReadsBrokerData(t *testing.T) {
 		t.Fatalf("trades: %v total=%d %+v", err, total, trades)
 	}
 	eq(t, "T1 commission", trades[1].CommissionUSD, "40")
+	// T1 paid all three, and its clawback took 2.2 from the F1 only
+	shares := trades[1].Shares
+	if len(shares) != 3 || shares[0].Role != "F0" || shares[1].TenantUserID != s.f1 || shares[1].Name != "Lan" || shares[2].Role != "F2" {
+		t.Fatalf("T1 shares = %+v", shares)
+	}
+	if trades[1].F1Name == nil || *trades[1].F1Name != "Lan" {
+		t.Errorf("T1 F1 name = %v", trades[1].F1Name)
+	}
+	eq(t, "T1 F1 share", shares[1].AmountUSD, "8.8")
+	eq(t, "T1 F1 recalled", shares[1].RecalledUSD, "2.2")
+	eq(t, "T1 F2 recalled", shares[2].RecalledUSD, "0")
+	recall, _, err := repo.ListTrades(ctx, Filter{TenantID: &s.tenant, Type: "CLAWBACK", Limit: 10})
+	if err != nil || len(recall) != 1 || len(recall[0].Shares) != 1 {
+		t.Fatalf("clawback shares: %v %+v", err, recall)
+	}
+	eq(t, "clawback share", recall[0].Shares[0].AmountUSD, "-2.2")
 
 	wds, total, err := repo.ListWithdrawals(ctx, Filter{TenantID: &s.tenant, Status: "NEEDS_REVIEW", Limit: 10})
 	if err != nil || total != 1 || wds[0].Payout == nil || wds[0].Payout.Status != "BROADCAST" || wds[0].UserName != "An" {
@@ -415,6 +431,12 @@ func TestPG_TradesFromBeforeTheAccountWasClaimed(t *testing.T) {
 	}
 
 	trade, before, lots := show()
+	if trade.Shares == nil || len(trade.Shares) != 0 {
+		t.Errorf("unpaid trade shares = %v, want an empty list", trade.Shares)
+	}
+	if trade.F1Name != nil {
+		t.Errorf("trade without a branch has F1 %q", *trade.F1Name)
+	}
 	if trade.TenantUserID != nil || trade.UserName != nil || lots[TierUnowned] != "7" || len(lots) != 1 {
 		t.Errorf("unclaimed: owner %v %v, lots %v", trade.TenantUserID, trade.UserName, lots)
 	}

@@ -223,16 +223,32 @@ func TestPG_CarriedCreditPaysLaterSettlements(t *testing.T) {
 		v.money("carried into "+expected, s["carried_usd"], want[0])
 		v.money("outstanding of "+expected, s["outstanding_usd"], want[1])
 	}
-	// Only the settlement that still needs money is reported
+	// The settlement that needs money waits for the broker, the one covered by credit for a super admin
 	v.at("2026-03-14 12:00")
-	var due []string
-	for _, x := range v.want(200, v.super, "GET", "/notices?tenant_id="+n.id.String(), nil).list() {
-		if o := x.(obj); strings.HasPrefix(o["key"].(string), "settlement:") {
-			due = append(due, o["detail"].(string))
+	found := func(token, kind string) (out []obj) {
+		for _, x := range v.want(200, token, "GET", "/notices?tenant_id="+n.id.String(), nil).list() {
+			if o := x.(obj); strings.HasPrefix(o["key"].(string), kind+":") {
+				out = append(out, o)
+			}
 		}
+		return out
 	}
-	if len(due) != 1 || !strings.Contains(due[0], "19.50") {
-		t.Errorf("settlement notices = %q", due)
+	if due := found(v.super, "settlement"); len(due) != 1 || !strings.Contains(due[0]["detail"].(string), "19.50") {
+		t.Errorf("settlement notices = %v", due)
+	}
+	covered := find(list, "expected_usd", "20")
+	ready := found(v.super, "release")
+	if len(ready) != 1 || ready[0]["href"] != "/settlements?settlement="+covered["id"].(string) || !strings.Contains(ready[0]["detail"].(string), "20.00") {
+		t.Errorf("release notices = %v", ready)
+	}
+	if got := found(v.admin("OPERATOR", false, n.id), "release"); len(got) != 0 {
+		t.Errorf("an operator cannot release, yet is told to: %v", got)
+	}
+	// One more trade recorded into it: no longer covered, so nothing to approve
+	id := uuid.MustParse(covered["id"].(string))
+	v.record(n, tx{ref: "D2", usd: "0.01", closed: day, settlement: &id})
+	if got := found(v.super, "release"); len(got) != 0 {
+		t.Errorf("an underpaid settlement is offered for release: %v", got)
 	}
 }
 
@@ -325,22 +341,22 @@ func TestPG_Notices(t *testing.T) {
 			t.Errorf("%d notices %v, want %v", len(got), got, want)
 		}
 	}
-	// The overpaid settlement needs no money and the other one is 1 day past its cutoff; the last trade came 2 hours ago
+	// The overpaid settlement only waits for approval and the other one is 1 day past its cutoff; the last trade came 2 hours ago
 	got := kinds(v.super)
-	has(got, "reconciliation")
+	has(got, "reconciliation", "release")
 	if r := got["reconciliation"]; r["level"] != "critical" || r["href"] != "/reconciliation?date=2026-03-10" {
 		t.Errorf("reconciliation notice = %v", r)
 	}
 
 	// The same facts five hours later: no new trade for more than 6 hours
 	v.exec(`UPDATE transactions SET received_at = received_at - INTERVAL '10 hours' WHERE tenant_id = $1`, n.id)
-	has(kinds(v.super), "reconciliation", "silent")
+	has(kinds(v.super), "reconciliation", "release", "silent")
 	v.at("2026-03-15 12:00") // Sunday: the market is closed, but the statement of Saturday is due
-	has(kinds(v.super), "reconciliation", "statement")
+	has(kinds(v.super), "reconciliation", "release", "statement")
 	v.at("2026-03-15 09:00") // 02:00 UTC, the puller has only started
-	has(kinds(v.super), "reconciliation")
+	has(kinds(v.super), "reconciliation", "release")
 	v.statement(n, "2026-03-14", "FAILED")
-	has(kinds(v.super), "reconciliation", "statement")
+	has(kinds(v.super), "reconciliation", "release", "statement")
 
 	v.at("2026-03-18 12:00")
 	v.statement(n, "2026-03-17", "PROCESSED")
@@ -358,7 +374,7 @@ func TestPG_Notices(t *testing.T) {
 	v.vaultUSDT = &low
 	broker := []string{"settlement", "ingest", "invoice", "quota:members", "withdrawal"}
 	got = kinds(v.super)
-	has(got, append(broker, "vault", "submission")...)
+	has(got, append(broker, "vault", "submission", "release")...)
 	if got["quota:members"]["level"] != "critical" || got["vault"]["level"] != "critical" || got["vault"]["tenant_id"] != nil {
 		t.Errorf("levels = %v", got)
 	}
