@@ -210,6 +210,16 @@ groups:
           summary: "{{ $labels.tenant }}: settlement unpaid more than 7 days after its cutoff"
           description: "{{ $value }} settlement(s) are not fully paid, so member commission stays held."
 
+      # An hour leaves time to approve right after recording the broker's payment
+      - alert: BrokerSettlementAwaitingRelease
+        expr: zentrix_admin_notices{kind="release",env!="staging"} > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.tenant }}: a paid settlement waits for approval"
+          description: "{{ $value }} settlement(s) are fully paid but not released, so members cannot withdraw that commission. A super admin has to approve, see /settlements in the admin UI."
+
       - alert: StatementReconciliationMismatch
         expr: zentrix_admin_notices{kind="reconciliation",env!="staging"} > 0
         for: 10m
