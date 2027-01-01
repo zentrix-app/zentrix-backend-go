@@ -98,6 +98,7 @@ func (i *fakeIdP) token(w http.ResponseWriter, r *http.Request) {
 		id, secret = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
 	}
 	if id != testClientID || secret != testClientSecret {
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_client"})
 		return
@@ -107,6 +108,7 @@ func (i *fakeIdP) token(w http.ResponseWriter, r *http.Request) {
 	challenge, nonce, overrides := i.challenge, i.nonce, i.claims
 	i.mu.Unlock()
 	if r.PostForm.Get("code") != testCode || base64.RawURLEncoding.EncodeToString(sum[:]) != challenge {
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
 		return

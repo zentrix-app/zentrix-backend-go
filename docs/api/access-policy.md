@@ -240,6 +240,7 @@ Mọi thay đổi đều ghi nhật ký.
 | PUT | `/api/v1/admin/emails/settings` | SUPER_ADMIN | Đổi người gửi |
 | POST | `/api/v1/auth/admin/tenants` | SUPER_ADMIN | Thêm sàn |
 | PATCH | `/api/v1/auth/admin/tenants/:id` | SUPER_ADMIN | Sửa sàn |
+| POST | `/api/v1/auth/admin/tenants/:id/sso/check` | SUPER_ADMIN | Thử cấu hình SSO đã lưu |
 | PUT | `/api/v1/auth/admin/tenants/:id/connection` | SUPER_ADMIN | Sửa kết nối sàn |
 | POST | `/api/v1/auth/admin/tenants/:id/connection/webhook-secret` | SUPER_ADMIN | Đổi khóa webhook |
 | GET | `/api/v1/auth/admin/admins` | SUPER_ADMIN | Danh sách admin |

@@ -261,8 +261,20 @@ func (c *Client) provider(ctx context.Context, issuer string) (*provider, error)
 
 	// The provider keeps this context for later JWKS refreshes, so it must not
 	// be the request context (which is cancelled when the request ends).
-	discoveryCtx := oidc.ClientContext(context.WithoutCancel(ctx), c.httpClient)
-	discovered, err := oidc.NewProvider(discoveryCtx, issuer)
+	p, err := c.discover(context.WithoutCancel(ctx), issuer)
+	if err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	c.providers[issuer] = p
+	c.mu.Unlock()
+	return p, nil
+}
+
+// discover reads the issuer's metadata without the cache; the result keeps ctx.
+func (c *Client) discover(ctx context.Context, issuer string) (*provider, error) {
+	discovered, err := oidc.NewProvider(oidc.ClientContext(ctx, c.httpClient), issuer)
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery for %s: %w", issuer, err)
 	}
@@ -281,12 +293,7 @@ func (c *Client) provider(ctx context.Context, issuer string) (*provider, error)
 			return nil, fmt.Errorf("oidc discovery for %s: %s %w", issuer, name, err)
 		}
 	}
-	p = &provider{Provider: discovered, sendsIss: meta.SendsIss}
-
-	c.mu.Lock()
-	c.providers[issuer] = p
-	c.mu.Unlock()
-	return p, nil
+	return &provider{Provider: discovered, sendsIss: meta.SendsIss}, nil
 }
 
 // Some brokers send email_verified as the string "true".
