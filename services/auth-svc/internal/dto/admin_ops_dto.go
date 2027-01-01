@@ -76,12 +76,13 @@ type WebhookSecretResponse struct {
 
 // CurrentAdminResponse reports the effective scope, so all_tenants is true for every SUPER_ADMIN.
 type CurrentAdminResponse struct {
-	ID         uuid.UUID   `json:"id"`
-	Email      string      `json:"email"`
-	Name       string      `json:"name"`
-	Role       string      `json:"role"`
-	AllTenants bool        `json:"all_tenants"`
-	TenantIDs  []uuid.UUID `json:"tenant_ids"`
+	LoginMethod AdminLoginMethod `json:"login_method"`
+	ID          uuid.UUID        `json:"id"`
+	Email       string           `json:"email"`
+	Name        string           `json:"name"`
+	Role        string           `json:"role"`
+	AllTenants  bool             `json:"all_tenants"`
+	TenantIDs   []uuid.UUID      `json:"tenant_ids"`
 }
 
 // AdminAccount is an admin as stored, without any credential.

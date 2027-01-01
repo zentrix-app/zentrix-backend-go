@@ -22,6 +22,9 @@ import (
 // AuthService defines the business operations for authentication and user accounts.
 type AuthService interface {
 	AdminLogin(ctx context.Context, req *dto.AdminLoginRequest) (*dto.AdminLoginResponse, error)
+	AdminLoginMethod() dto.AdminLoginMethod
+	RequestAdminLoginCode(ctx context.Context, req *dto.AdminLoginCodeRequest) (*dto.AdminLoginCodeResponse, error)
+	VerifyAdminLoginCode(ctx context.Context, req *dto.AdminLoginVerifyRequest) (*dto.AdminLoginResponse, error)
 	SSOAuthorize(ctx context.Context, req *dto.SSOAuthorizeRequest) (*dto.SSOAuthorizeResponse, error)
 	SSOLogin(ctx context.Context, req *dto.SSOLoginRequest) (*dto.SSOLoginResponse, error)
 	RefreshToken(ctx context.Context, req *dto.RefreshTokenRequest) (*dto.RefreshTokenResponse, error)
@@ -42,7 +45,10 @@ type authService struct {
 	logger         logger.Logger
 	// allowMissingAdminTOTP lets admins without an enrolled secret log in (local/development only).
 	allowMissingAdminTOTP bool
-	loginTotal            *prometheus.CounterVec
+	// loginEmails, when set, are the only admins and they sign in with an emailed code.
+	loginEmails []string
+	sendEmail   SendEmail
+	loginTotal  *prometheus.CounterVec
 }
 
 // Option configures optional AuthService behaviour.
@@ -158,7 +164,9 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 	if req == nil {
 		return nil, ErrBadRequest
 	}
-	now := time.Now().UTC()
+	if s.AdminLoginMethod() != dto.AdminLoginPassword {
+		return nil, ErrPasswordLoginOff
+	}
 	key := loginAttemptKey(req.Email)
 	if err := s.reserveAttempt(ctx, key); err != nil {
 		var throttled *ThrottledError
@@ -201,7 +209,12 @@ func (s *authService) AdminLogin(ctx context.Context, req *dto.AdminLoginRequest
 		return nil, ErrAccountLocked
 	}
 	s.clearAttempts(ctx, key)
+	return s.startAdminSession(ctx, admin)
+}
 
+// startAdminSession issues the tokens of an admin whose credentials were just checked.
+func (s *authService) startAdminSession(ctx context.Context, admin *entity.Admin) (*dto.AdminLoginResponse, error) {
+	now := time.Now().UTC()
 	if err := waitPastSessionCutoff(ctx, admin.SessionsRevokedAt); err != nil {
 		s.logger.WithContext(ctx).Error("admin login could not get past the session cut-off", logger.Error(err))
 		s.incLogin("admin", "error")

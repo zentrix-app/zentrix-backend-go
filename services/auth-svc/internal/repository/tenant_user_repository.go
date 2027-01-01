@@ -94,6 +94,21 @@ type TenantUserRepository interface {
 // notificationOutbox is the notice queue wallet-svc's worker publishes; auth-svc has no event bus of its own.
 const notificationOutbox = contracts.ServiceWallet + "-notifications"
 
+// QueueEmail returns a function that hands an email to notification-svc through the outbox.
+func QueueEmail(pool *pgxpool.Pool) func(ctx context.Context, event contracts.NotificationEvent) error {
+	outbox := database.NewOutboxRepository(pool)
+	return func(ctx context.Context, event contracts.NotificationEvent) error {
+		payload, err := json.Marshal(event)
+		if err != nil {
+			return err
+		}
+		return database.WithinTransaction(ctx, pool, func(txCtx context.Context) error {
+			return outbox.Save(txCtx, database.ResolveExecutor(txCtx, pool, nil), &database.OutboxMessage{Service: notificationOutbox,
+				Topic: contracts.TopicNotificationEvents, Key: event.ID, Payload: payload, CreatedAt: time.Now().UTC()})
+		})
+	}
+}
+
 type tenantUserRepository struct {
 	pool   *pgxpool.Pool
 	outbox database.OutboxRepository

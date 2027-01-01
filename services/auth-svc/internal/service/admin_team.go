@@ -61,7 +61,7 @@ func (s *AdminOps) Me(ctx context.Context, access *adminaccess.Access) (*dto.Cur
 	if err != nil {
 		return nil, s.fail(ctx, "find admin", err)
 	}
-	return &dto.CurrentAdminResponse{ID: a.ID, Email: a.Email, Name: a.Name, Role: a.Role,
+	return &dto.CurrentAdminResponse{LoginMethod: s.auth.AdminLoginMethod(), ID: a.ID, Email: a.Email, Name: a.Name, Role: a.Role,
 		AllTenants: access.SeesAllTenants(), TenantIDs: a.TenantIDs}, nil
 }
 
@@ -128,6 +128,9 @@ func (s *AdminOps) CreateAdmin(ctx context.Context, actor uuid.UUID, req *dto.Cr
 	a.Email = strings.ToLower(strings.TrimSpace(req.Email))
 	if !validEmail(a.Email) {
 		return nil, adminErr(KindInvalid, "email is not valid")
+	}
+	if !s.auth.mayBeAdmin(a.Email) {
+		return nil, errNotListed
 	}
 	var err error
 	if a.Name, err = cleanText("name", req.Name, 1, maxAdminName); err != nil {
@@ -197,6 +200,9 @@ func (s *AdminOps) UpdateAdmin(ctx context.Context, actor, id uuid.UUID, req *dt
 		var err error
 		if a, err = s.repo.FindAdmin(ctx, id); err != nil {
 			return err
+		}
+		if req.Status != nil && *req.Status == entity.AdminStatusActive && !s.auth.mayBeAdmin(a.Email) {
+			return errNotListed
 		}
 		before := auditAdmin(a)
 		if req.Name != nil {

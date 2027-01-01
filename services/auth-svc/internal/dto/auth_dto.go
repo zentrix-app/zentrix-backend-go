@@ -24,6 +24,36 @@ type AdminLoginResponse struct {
 	RefreshToken string    `json:"refresh_token"`
 }
 
+// AdminLoginMethod is how admins sign in on this server.
+type AdminLoginMethod string
+
+const (
+	AdminLoginPassword  AdminLoginMethod = "PASSWORD"
+	AdminLoginEmailCode AdminLoginMethod = "EMAIL_CODE"
+)
+
+type AdminLoginMethodResponse struct {
+	Method AdminLoginMethod `json:"method"`
+}
+
+// AdminLoginCodeRequest asks for a one-time code by email.
+type AdminLoginCodeRequest struct {
+	Email     string `json:"email" validate:"required,email"`
+	IPAddress string `json:"-"`
+}
+
+// AdminLoginCodeResponse is the same whether or not the address belongs to an admin.
+type AdminLoginCodeResponse struct {
+	RequestID string `json:"request_id"`
+	ExpiresIn int    `json:"expires_in"` // seconds
+}
+
+// AdminLoginVerifyRequest trades an emailed code for a session.
+type AdminLoginVerifyRequest struct {
+	RequestID string `json:"request_id" validate:"required"`
+	Code      string `json:"code" validate:"required"`
+}
+
 // SSOAuthorizeRequest starts a broker SSO login.
 type SSOAuthorizeRequest struct {
 	TenantCode  string `json:"tenant_code" validate:"required"`

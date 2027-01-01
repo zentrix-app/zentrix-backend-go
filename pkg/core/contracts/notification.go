@@ -15,6 +15,7 @@ const (
 type TemplateID string
 
 const (
+	TemplateLoginCode     TemplateID = "LOGIN_CODE"
 	TemplateWalletOtp     TemplateID = "WALLET_OTP"
 	TemplatePayoutReceipt TemplateID = "PAYOUT_RECEIPT"
 	TemplateAdminAlert    TemplateID = "ADMIN_ALERT"

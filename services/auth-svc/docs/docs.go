@@ -403,8 +403,173 @@ const docTemplateauth = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "410": {
+                        "description": "Password sign-in is off, use an emailed code",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "429": {
                         "description": "Too many failed attempts, see Retry-After",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/admin/login/code": {
+            "post": {
+                "description": "Answers the same for every address, and only emails the admins listed in ADMIN_LOGIN_EMAILS. Keep request_id to verify the code.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Email a one-time admin sign-in code",
+                "parameters": [
+                    {
+                        "description": "Admin email",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminLoginCodeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.AdminLoginCodeResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "410": {
+                        "description": "Email sign-in is off on this server",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "429": {
+                        "description": "Too many codes requested, see Retry-After",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/admin/login/method": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "How admins sign in on this server",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.AdminLoginMethodResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/admin/login/verify": {
+            "post": {
+                "description": "A code works once, for 10 minutes, and ends after five wrong tries.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Sign in with the emailed code",
+                "parameters": [
+                    {
+                        "description": "Code and the request_id it was sent for",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminLoginVerifyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Admin login success",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.AdminLoginResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Wrong code",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "410": {
+                        "description": "Code ended, request a new one",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -1376,6 +1541,48 @@ const docTemplateauth = `{
                 }
             }
         },
+        "dto.AdminLoginCodeRequest": {
+            "type": "object",
+            "required": [
+                "email"
+            ],
+            "properties": {
+                "email": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.AdminLoginCodeResponse": {
+            "type": "object",
+            "properties": {
+                "expires_in": {
+                    "description": "seconds",
+                    "type": "integer"
+                },
+                "request_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.AdminLoginMethod": {
+            "type": "string",
+            "enum": [
+                "PASSWORD",
+                "EMAIL_CODE"
+            ],
+            "x-enum-varnames": [
+                "AdminLoginPassword",
+                "AdminLoginEmailCode"
+            ]
+        },
+        "dto.AdminLoginMethodResponse": {
+            "type": "object",
+            "properties": {
+                "method": {
+                    "$ref": "#/definitions/dto.AdminLoginMethod"
+                }
+            }
+        },
         "dto.AdminLoginRequest": {
             "type": "object",
             "required": [
@@ -1411,6 +1618,21 @@ const docTemplateauth = `{
                 },
                 "status": {
                     "type": "boolean"
+                }
+            }
+        },
+        "dto.AdminLoginVerifyRequest": {
+            "type": "object",
+            "required": [
+                "code",
+                "request_id"
+            ],
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "type": "string"
                 }
             }
         },
@@ -1517,6 +1739,9 @@ const docTemplateauth = `{
                 },
                 "id": {
                     "type": "string"
+                },
+                "login_method": {
+                    "$ref": "#/definitions/dto.AdminLoginMethod"
                 },
                 "name": {
                     "type": "string"
