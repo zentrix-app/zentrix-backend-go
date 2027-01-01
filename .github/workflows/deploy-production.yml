@@ -10,6 +10,10 @@ on:
         description: 'Custom Production Image Tag (leave blank for auto-detected tag)'
         required: false
         default: ''
+      skip_staging_check:
+        description: 'Emergency only: deploy although this code never ran on staging'
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-production-${{ github.ref }}
@@ -58,6 +62,21 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Staging leaves this tag on the exact content it deployed; the commit itself differs after a merge.
+      - name: Require the same code on staging
+        env:
+          SKIP: ${{ inputs.skip_staging_check }}
+        run: |
+          mark="$REGISTRY/$IMAGE_NAME:staging-ok-$(git rev-parse 'HEAD^{tree}')"
+          if docker buildx imagetools inspect "$mark" >/dev/null; then
+            echo "This code ran on staging: $mark"
+          elif [ "$SKIP" = true ]; then
+            echo "::warning::Deploying code that never ran on staging, as requested"
+          else
+            echo "::error::This code was never deployed to staging. Merge it into dev, wait for Deploy Staging, then merge dev into main."
+            exit 1
+          fi
 
       - name: Compute Production Version Tag
         id: version_calc
@@ -183,7 +202,7 @@ jobs:
           port: ${{ secrets.PROD_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
           username: ${{ secrets.PROD_VPS_SSH_USER || secrets.VPS_SSH_USER || 'dev' }}
           key: ${{ secrets.PROD_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
-          source: "docker-compose.yml,docker-compose.production.yml,scripts/deploy.sh,scripts/postgres/init-databases.sh,infra/nginx/nginx.conf,monitoring/prometheus/prometheus.yml,monitoring/prometheus/production-alerts.yml,monitoring/prometheus/host-alerts.yml,monitoring/prometheus/infra-alerts.yml,monitoring/prometheus/alertmanager.yml,monitoring/prometheus/alertmanager.telegram.yml,monitoring/prometheus/alertmanager.discord.yml,monitoring/scripts/daily-ops-summary.py,monitoring/scripts/daily-telegram-summary.py,monitoring/docker-compose.observability.yml,monitoring/alloy,monitoring/blackbox,monitoring/loki,monitoring/grafana"
+          source: "docker-compose.yml,docker-compose.production.yml,scripts/deploy.sh,scripts/backup-offsite.sh,scripts/postgres/init-databases.sh,scripts/postgres/apply-roles.sh,scripts/postgres/roles.sql,infra/nginx/nginx.conf,monitoring/prometheus/prometheus.yml,monitoring/prometheus/production-alerts.yml,monitoring/prometheus/host-alerts.yml,monitoring/prometheus/infra-alerts.yml,monitoring/prometheus/alertmanager.yml,monitoring/prometheus/alertmanager.telegram.yml,monitoring/prometheus/alertmanager.discord.yml,monitoring/scripts/daily-ops-summary.py,monitoring/scripts/daily-telegram-summary.py,monitoring/docker-compose.observability.yml,monitoring/alloy,monitoring/blackbox,monitoring/loki,monitoring/grafana"
           target: ${{ env.DEPLOY_PATH }}
 
       - name: Prepare Production .env Payload
@@ -246,7 +265,7 @@ jobs:
             echo "==> Navigating to Production deploy directory: ${TARGET_DIR}"
             test -d "${TARGET_DIR}"
             cd "${TARGET_DIR}"
-            chmod +x scripts/deploy.sh scripts/postgres/init-databases.sh
+            chmod +x scripts/deploy.sh scripts/backup-offsite.sh scripts/postgres/init-databases.sh scripts/postgres/apply-roles.sh
 
             echo "==> Authenticating Docker to GitHub Container Registry..."
             trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT

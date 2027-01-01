@@ -5,6 +5,8 @@
 
 broker tree and SSO -> R1/R2 -> trades, rounding, lost webhook, clawback -> settlement -> payout wallet -> withdrawal on chain
 
+The services sign in with the database roles of production, so a missing grant fails here first.
+
 Needs Docker, Go, Foundry and the two other repositories next to this one; BROKER_DIR and CONTRACT_DIR point elsewhere.
 It uses free ports and its own containers, so a running local stack is not touched. Takes about two minutes.
 """
@@ -30,6 +32,7 @@ CAST, ANVIL, FORGE = (shutil.which(t) or os.path.join(FOUNDRY, t) for t in ("cas
 E = tempfile.mkdtemp(prefix="zentrix-e2e-")
 RUN = os.path.basename(E).lower().replace("_", "-")
 PASSWORD = secrets.token_hex(16)
+ROLES = {"DB_APP_PASSWORD": secrets.token_hex(16), "DB_BROKER_PASSWORD": secrets.token_hex(16), "DB_MONITOR_PASSWORD": secrets.token_hex(16)}
 
 
 def free_port():
@@ -78,6 +81,8 @@ def prepare():
             break
         time.sleep(0.5)
     run(f"{E}/migrate", env=os.environ | DB)
+    for _ in range(2):  # every deploy runs it again
+        run(os.path.join(ROOT, "scripts", "postgres", "apply-roles.sh"), f"{RUN}-pg", env=os.environ | ROLES)
 
 
 def bytecode(contract):
@@ -119,6 +124,13 @@ def http(method, url, body=None, token=None):
 def sql(q):
     return subprocess.run(["docker", "exec", f"{RUN}-pg", "psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-U", "e2e", "-d", "e2e", "-c", q],
                           check=True, capture_output=True, text=True).stdout.strip()
+
+
+def sql_as(user, q):
+    """Runs q as a service would and returns the error, or an empty string."""
+    done = subprocess.run(["docker", "exec", "-e", "PGPASSWORD", f"{RUN}-pg", "psql", "-X", "-At", "-h", "127.0.0.1", "-U", user, "-d", "e2e", "-c", q], capture_output=True,
+                          text=True, env=os.environ | {"PGPASSWORD": ROLES[{"zentrix_app": "DB_APP_PASSWORD", "zentrix_broker": "DB_BROKER_PASSWORD", "zentrix_monitor": "DB_MONITOR_PASSWORD"}[user]]})
+    return done.stderr.strip() if done.returncode else ""
 
 
 def cast(*a):
@@ -170,8 +182,9 @@ def main():
 
     hook, stmt, simtok, ledger = (secrets.token_hex(32) for _ in range(4))
     dek = base64.b64encode(secrets.token_bytes(32)).decode()
+    app, broker = ({"DB_USER": u, "DB_PASSWORD": ROLES[k]} for u, k in (("zentrix_app", "DB_APP_PASSWORD"), ("zentrix_broker", "DB_BROKER_PASSWORD")))
     common = DB | {"APP_ENV": "local", "DATA_ENCRYPTION_KEY": dek, "AUTH_JWT_PUBLIC_KEY_FILE": f"{E}/pub.pem"}
-    start("server", [f"{E}/server"], common | {
+    start("server", [f"{E}/server"], common | app | {
         "PORT": str(API_PORT), "AUTH_JWT_PRIVATE_KEY_FILE": f"{E}/priv.pem", "AUTH_JWT_KEY_ID": "zentrix-key", "REDIS_HOST": "127.0.0.1", "REDIS_PORT": str(REDIS_PORT),
         "REDIS_ADDRESS": f"127.0.0.1:{REDIS_PORT}", "REDIS_PASSWORD": PASSWORD, "REDIS_ENABLED": "true", "TENANT_ID": T, "BROKER_CODE": "sim", "BROKER_NAME": "Broker Simulator",
         "SSO_ISSUER": SIM, "SSO_CLIENT_ID": "zentrix-local", "AUTH_SSO_REDIRECT_URIS": REDIRECT, "CORS_ALLOWED_ORIGINS": '["http://localhost:3000"]',
@@ -183,7 +196,7 @@ def main():
         "SIM_WEBHOOK_URL": SVC + "/api/v1/brokers/webhooks/sim", "SIM_WEBHOOK_SECRET": hook, "SIM_STATEMENT_TOKEN": stmt, "SIM_ADMIN_TOKEN": simtok,
         "SIM_BROKER_CODE": "sim", "SIM_INSECURE_LOGIN": "true"})
     up(SIM + "/health")
-    start("svc", [f"{E}/broker-svc"], common | {
+    start("svc", [f"{E}/broker-svc"], common | broker | {
         "PORT": str(SVC_PORT), "BROKER_WEBHOOK_SECRETS": f"sim:{T}:{hook}", "BROKER_STATEMENT_SOURCES": f"sim|{T}|{SIM}/statements|{stmt}", "BROKER_TEST_CODES": "sim"})
     up(SVC + "/health")
     start("watchdog", [f"{E}/watchdog"], {
@@ -310,7 +323,42 @@ def main():
     eq("F1 confirmed", until(lambda: status(w), "CONFIRMED", 120), "CONFIRMED")
     eq("F1 receives 119.80 USDT", usdt(W1), "119800000")
 
-    print("\n# 6. invariants")
+    print("\n# 6. submitted statement and deleting a test client")
+    day = str(today - datetime.timedelta(days=3))
+    s, r = http("GET", f"{SIM}/sim/statements?date={day}", token=simtok)
+    s, r = http("POST", f"{SVC}/api/v1/brokers/sim/submissions", r, admin)
+    sub = (r.get("data") or {}).get("id")
+    check("statement handed in", bool(sub), s if sub else r)
+    eq("waiting statements are listed", http("GET", f"{SVC}/api/v1/brokers/sim/submissions", token=admin)[0], 200)
+    eq("super admin approves it", http("POST", f"{SVC}/api/v1/brokers/submissions/{sub}/approve", {}, admin)[0], 200)
+    before = (n(), bal(f0), bal(f1))
+    http("POST", SIM + "/sim/clients", {"client_id": "sim-temp", "email": "sim-temp@example.com", "name": "Temp", "tier": "F2", "parent_client_id": "sim-lan", "open_account": "USD"}, simtok)
+    for _ in range(40):
+        acc = sql("SELECT account_number FROM trading_accounts WHERE external_client_id='sim-temp'")
+        if acc:
+            break
+        time.sleep(0.5)
+    trade("2.00", "8")
+    eq("trade of the test client is booked", until(n, "5", 20), "5")
+    eq("client who withdrew cannot be deleted", http("DELETE", SIM + "/sim/clients/sim-hung", token=simtok)[0], 409)
+    eq("test client is deleted", http("DELETE", SIM + "/sim/clients/sim-temp", token=simtok)[0], 200)
+    eq("his trade and every share of it are gone", (n(), bal(f0), bal(f1)), before)
+
+    print("\n# 7. database roles")
+    denied = lambda user, q: check(f"{user} may not: {q[:70]}", "permission denied" in sql_as(user, q) or "must be owner" in sql_as(user, q), sql_as(user, q) or "allowed")
+    denied("zentrix_app", "CREATE TABLE x (id int)")
+    denied("zentrix_app", "DROP TABLE wallet_ledgers")
+    denied("zentrix_app", "TRUNCATE wallet_ledgers")
+    denied("zentrix_app", "DELETE FROM admin_audit_logs")
+    denied("zentrix_app", "DELETE FROM schema_migrations")
+    denied("zentrix_broker", "SELECT password_hash FROM admins")
+    denied("zentrix_broker", "UPDATE admins SET role='SUPER_ADMIN'")
+    denied("zentrix_broker", "UPDATE wallet_accounts SET available_balance=1000000")
+    denied("zentrix_broker", "INSERT INTO withdrawals DEFAULT VALUES")
+    denied("zentrix_monitor", "SELECT email FROM users")
+    eq("zentrix_monitor reads statistics", sql_as("zentrix_monitor", "SELECT count(*) FROM pg_stat_activity"), "")
+
+    print("\n# 8. invariants")
     eq("vault paid exactly 170 USDT", cast("call", vault, "availableToAllocate()(uint256)").split()[0], "4830000000")
     time.sleep(6)
     eq("watchdog finds both payouts, vault not paused", cast("call", vault, "paused()(bool)"), "false")

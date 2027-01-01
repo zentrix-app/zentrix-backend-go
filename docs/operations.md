@@ -246,6 +246,19 @@ make hawk HAWK_FLAGS="-disable=deferinloop"  # Suppress analyzer khi cần
 make hawk HAWK_FLAGS="-enable-groups=concurrency"
 ```
 
+#### 🔑 User của database
+
+Production và staging không cho service đăng nhập bằng superuser. `scripts/postgres/apply-roles.sh` tạo và cấp lại quyền sau mỗi lần migration:
+
+| User | Dùng bởi | Quyền |
+|---|---|---|
+| `admin` (`DB_USER`) | Migration, backup, người vận hành | Superuser |
+| `zentrix_app` | `zentrix-server` | Đọc và ghi dữ liệu. Không đổi schema, không `TRUNCATE`, không sửa `admin_audit_logs` và `schema_migrations` |
+| `zentrix_broker` | `broker-svc` | Ghi các bảng nạp lệnh và sao kê, xoá khách test của sàn giả lập. Không đọc mật khẩu, không đổi số dư khả dụng |
+| `zentrix_monitor` | `postgres-exporter` | Chỉ đọc số liệu thống kê |
+
+Mật khẩu nằm trong `.env` trên VPS: `DB_APP_USER`, `DB_APP_PASSWORD`, `DB_BROKER_PASSWORD`, `DB_MONITOR_USER`, `DB_MONITOR_PASSWORD`. `broker-svc` đọc `DB_USER` và `DB_PASSWORD` trong `.env` của riêng nó, nên đổi `DB_BROKER_PASSWORD` thì phải đổi cả hai nơi. Khi `broker-svc` dùng thêm bảng, thêm quyền vào `scripts/postgres/roles.sql` trước.
+
 #### 🗑️ Xoá toàn bộ dữ liệu người dùng trên Production
 Xoá thành viên, cây đại lý, lệnh, hoa hồng, ví, lệnh rút, đối soát, hoá đơn của **mọi sàn** và khách của trang sàn. **Không sao lưu, không hoàn tác được.** Giữ admin và nhật ký admin, sàn và kết nối sàn, API key, webhook, gói dịch vụ, cờ tính năng, cấu hình email. Trang ngừng phục vụ trong lúc chạy.
 
@@ -265,6 +278,6 @@ ssh <server> 'bash -s -- --yes' < scripts/wipe-production-data.sh   # xoá
 
 - **CI Pipeline (`.github/workflows/ci.yml`)**: Tự động chạy khi push/PR vào `main` và `dev` (`lint`, `build`, `hawk`, `unit-tests`, `postgres-integration-tests`). PR từ `dev` sang `main` không chạy lại vì commit đó đã được CI kiểm tra khi push lên `dev`.
 - **Auto-Deploy Staging (`.github/workflows/deploy-staging.yml`)**: Tự động build image `zentrix-server` & `zentrix-migrate` lên GHCR và triển khai lên Staging VPS (`scripts/deploy-staging.sh`) khi CI trên nhánh `dev` pass.
-- **Auto-Deploy Production Blue/Green (`.github/workflows/deploy-production.yml`)**: Tự động build image & triển khai zero-downtime Blue/Green lên Production VPS (`scripts/deploy.sh`) khi push tag `v*` hoặc chạy thủ công. Chỉ deploy khi CI của đúng commit đó đã pass; nếu CI đang chạy thì chờ tối đa 20 phút.
+- **Auto-Deploy Production Blue/Green (`.github/workflows/deploy-production.yml`)**: Tự động build image & triển khai zero-downtime Blue/Green lên Production VPS (`scripts/deploy.sh`) khi push tag `v*` hoặc chạy thủ công. Chỉ deploy khi CI của đúng commit đó đã pass; nếu CI đang chạy thì chờ tối đa 20 phút. Nội dung code phải đã chạy trên staging: mỗi lần deploy staging thành công gắn tag `staging-ok-<tree>` cho image, và workflow này dừng nếu không thấy tag đó. Trường hợp khẩn cấp thì chạy thủ công với `skip_staging_check`.
 - **Security Hygiene (`.github/workflows/security-hygiene.yml`)**: Kiểm tra bảo mật & hygiene tự động cho repository.
 - **Tech Radar (`.github/workflows/tech-radar.yml`)**: Thu thập context & phân tích kỹ thuật định kỳ qua `scripts/tech-radar/`.

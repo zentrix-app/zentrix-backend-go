@@ -9,8 +9,8 @@ x-server-env: &server-env
   PORT: 8080
   DB_HOST: postgres
   DB_PORT: 5432
-  DB_USER: ${DB_USER:-admin}
-  DB_PASSWORD: ${DB_PASSWORD:-admin123}
+  DB_USER: ${DB_APP_USER:-${DB_USER:-admin}}
+  DB_PASSWORD: ${DB_APP_PASSWORD:-${DB_PASSWORD:-admin123}}
   DB_NAME: ${DB_NAME:-zentrix}
   DB_SSLMODE: ${DB_SSLMODE:-disable}
   REDIS_HOST: redis
@@ -218,8 +218,8 @@ services:
         condition: service_healthy
     environment:
       DATA_SOURCE_URI: "postgres:5432/${DB_NAME:-zentrix}?sslmode=${DB_SSLMODE:-disable}"
-      DATA_SOURCE_USER: ${DB_USER:-admin}
-      DATA_SOURCE_PASS: ${DB_PASSWORD:-admin123}
+      DATA_SOURCE_USER: ${DB_MONITOR_USER:-${DB_USER:-admin}}
+      DATA_SOURCE_PASS: ${DB_MONITOR_PASSWORD:-${DB_PASSWORD:-admin123}}
     networks:
       - zentrix-net
 

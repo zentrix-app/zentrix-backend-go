@@ -170,7 +170,7 @@ jobs:
           port: ${{ secrets.STAG_VPS_SSH_PORT || secrets.VPS_SSH_PORT || 22 }}
           username: ${{ secrets.STAG_VPS_SSH_USER || secrets.VPS_SSH_USER || 'dev' }}
           key: ${{ secrets.STAG_VPS_SSH_KEY || secrets.VPS_SSH_KEY }}
-          source: "docker-compose.staging.yml,scripts/deploy-staging.sh,scripts/postgres/init-databases.sh,infra/nginx/nginx.staging.conf"
+          source: "docker-compose.staging.yml,scripts/deploy-staging.sh,scripts/postgres/init-databases.sh,scripts/postgres/apply-roles.sh,scripts/postgres/roles.sql,infra/nginx/nginx.staging.conf"
           target: ${{ env.DEPLOY_PATH }}
 
       - name: Prepare Staging .env Payload
@@ -234,7 +234,7 @@ jobs:
             echo "==> Navigating to Staging deploy directory: ${TARGET_DIR}"
             test -d "${TARGET_DIR}"
             cd "${TARGET_DIR}"
-            chmod +x scripts/deploy-staging.sh scripts/postgres/init-databases.sh
+            chmod +x scripts/deploy-staging.sh scripts/postgres/init-databases.sh scripts/postgres/apply-roles.sh
 
             echo "==> Authenticating Docker to GitHub Container Registry..."
             trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
@@ -244,3 +244,36 @@ jobs:
             ./scripts/deploy-staging.sh deploy "${TAG}"
 
             echo "==> Staging deployment completed successfully!"
+
+  # ----------------------------------------------------------------------------
+  # Job 3: Let this exact code go to production
+  # ----------------------------------------------------------------------------
+  mark-staging:
+    name: Mark the code as run on staging
+    needs: [build-and-push, deploy-staging]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the image with the content of the repository
+        env:
+          DEPLOY_TAG: ${{ needs.build-and-push.outputs.deploy_tag }}
+        run: docker buildx imagetools create --tag "$REGISTRY/$IMAGE_NAME:staging-ok-$(git rev-parse 'HEAD^{tree}')" "$REGISTRY/$IMAGE_NAME:$DEPLOY_TAG"
