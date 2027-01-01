@@ -84,6 +84,8 @@ cmd_deploy() {
     # 3. Run Database Migrations (fail-fast)
     log_info "Applying database migrations to staging database..."
     MIGRATE_IMAGE="${migrate_image}" docker compose -f "${COMPOSE_FILE}" run --rm migrate-staging
+    # In a subshell: nothing else here needs the values of .env, compose reads it by itself
+    (set -a; [[ ! -f .env ]] || source .env; ./scripts/postgres/apply-roles.sh zentrix-staging-postgres)
 
     # 4. Start Staging container
     log_info "Launching 'server-staging' on port ${PORT_STAGING}..."

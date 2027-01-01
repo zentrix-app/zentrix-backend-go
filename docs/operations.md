@@ -246,6 +246,19 @@ make hawk HAWK_FLAGS="-disable=deferinloop"  # Suppress analyzer khi cần
 make hawk HAWK_FLAGS="-enable-groups=concurrency"
 ```
 
+#### 🔑 User của database
+
+Production và staging không cho service đăng nhập bằng superuser. `scripts/postgres/apply-roles.sh` tạo và cấp lại quyền sau mỗi lần migration:
+
+| User | Dùng bởi | Quyền |
+|---|---|---|
+| `admin` (`DB_USER`) | Migration, backup, người vận hành | Superuser |
+| `zentrix_app` | `zentrix-server` | Đọc và ghi dữ liệu. Không đổi schema, không `TRUNCATE`, không sửa `admin_audit_logs` và `schema_migrations` |
+| `zentrix_broker` | `broker-svc` | Ghi các bảng nạp lệnh và sao kê, xoá khách test của sàn giả lập. Không đọc mật khẩu, không đổi số dư khả dụng |
+| `zentrix_monitor` | `postgres-exporter` | Chỉ đọc số liệu thống kê |
+
+Mật khẩu nằm trong `.env` trên VPS: `DB_APP_USER`, `DB_APP_PASSWORD`, `DB_BROKER_PASSWORD`, `DB_MONITOR_USER`, `DB_MONITOR_PASSWORD`. `broker-svc` đọc `DB_USER` và `DB_PASSWORD` trong `.env` của riêng nó, nên đổi `DB_BROKER_PASSWORD` thì phải đổi cả hai nơi. Khi `broker-svc` dùng thêm bảng, thêm quyền vào `scripts/postgres/roles.sql` trước.
+
 #### 🗑️ Xoá toàn bộ dữ liệu người dùng trên Production
 Xoá thành viên, cây đại lý, lệnh, hoa hồng, ví, lệnh rút, đối soát, hoá đơn của **mọi sàn** và khách của trang sàn. **Không sao lưu, không hoàn tác được.** Giữ admin và nhật ký admin, sàn và kết nối sàn, API key, webhook, gói dịch vụ, cờ tính năng, cấu hình email. Trang ngừng phục vụ trong lúc chạy.
 

@@ -552,6 +552,7 @@ cmd_deploy() {
 
     log_info "Running database migrations with ${migrate_image}..."
     MIGRATE_IMAGE="${migrate_image}" docker compose run --rm migrate
+    ./scripts/postgres/apply-roles.sh zentrix-postgres
 
     # 3. Start target slot
     log_info "Launching container 'server-${target_slot}'..."

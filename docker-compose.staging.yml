@@ -93,8 +93,8 @@ services:
       - PORT=8080
       - DB_HOST=postgres-staging
       - DB_PORT=5432
-      - DB_USER=${DB_USER:-admin}
-      - DB_PASSWORD=${DB_PASSWORD:-admin123}
+      - DB_USER=${DB_APP_USER:-${DB_USER:-admin}}
+      - DB_PASSWORD=${DB_APP_PASSWORD:-${DB_PASSWORD:-admin123}}
       - DB_NAME=${DB_NAME:-zentrix_staging}
       - DB_SSLMODE=${DB_SSLMODE:-disable}
       - REDIS_HOST=redis-staging
