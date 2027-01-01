@@ -2620,7 +2620,7 @@ const docTemplateadmin = `{
         },
         "/admin/trades": {
             "get": {
-                "description": "Newest close first. rebate_usd of a clawback is negative.",
+                "description": "Newest close first. rebate_usd of a clawback is negative. shares is who was paid, empty while a trade waits for its trader's place in the tree.",
                 "produces": [
                     "application/json"
                 ],
@@ -4622,6 +4622,12 @@ const docTemplateadmin = `{
                 "f0": {
                     "$ref": "#/definitions/repository.TenantF0"
                 },
+                "f0_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "id": {
                     "type": "string"
                 },
@@ -4738,6 +4744,10 @@ const docTemplateadmin = `{
                 "commission_usd": {
                     "type": "string"
                 },
+                "f1_name": {
+                    "description": "F1Name is the agent whose branch the trade was split in, null without one.",
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -4761,6 +4771,13 @@ const docTemplateadmin = `{
                 },
                 "role": {
                     "type": "string"
+                },
+                "shares": {
+                    "description": "Shares is who was paid, F0 first; empty while the trade waits for its trader's place in the tree.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/repository.TradeShare"
+                    }
                 },
                 "status": {
                     "type": "string"
@@ -4817,6 +4834,38 @@ const docTemplateadmin = `{
                 },
                 "trades": {
                     "type": "integer"
+                }
+            }
+        },
+        "repository.TradeShare": {
+            "type": "object",
+            "properties": {
+                "amount_usd": {
+                    "description": "AmountUSD is negative on a CLAWBACK row.",
+                    "type": "string"
+                },
+                "held": {
+                    "description": "Held is true until the settlement of the trade is released.",
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "r1": {
+                    "type": "string"
+                },
+                "r2": {
+                    "type": "string"
+                },
+                "recalled_usd": {
+                    "description": "RecalledUSD is what later clawbacks took back, positive.",
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "tenant_user_id": {
+                    "type": "string"
                 }
             }
         },
