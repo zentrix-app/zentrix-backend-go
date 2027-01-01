@@ -162,6 +162,7 @@ Hạ tầng tích hợp sẵn bộ quy tắc cảnh báo tại `monitoring/prome
 - **Độ trễ phản hồi P99 (`ServiceHighLatencyP99`)**: Cảnh báo khi 99% request có độ trễ vượt ngưỡng 1.0 giây.
 - **Tắc nghẽn Outbox (`OutboxBacklogHigh` & `OutboxOldestMessageStale`)**: Cảnh báo khi còn trên 1,000 bản ghi pending hoặc bản ghi cũ nhất chưa dispatch quá 5 phút.
 - **Payout kẹt (`PayoutStuckPendingHigh`)**: Cảnh báo khi có payout chưa hoàn tất sau hơn 10 phút kể từ lúc phát sóng.
+- **Kỳ đối soát chờ duyệt (`BrokerSettlementAwaitingRelease`)**: Cảnh báo khi sàn đã trả đủ tiền của kỳ mà sau 1 giờ vẫn chưa ai duyệt giải ngân.
 - **Giám sát bị mù (`InvariantChecksStale`, `OutboxStatsStale`, `MonitoringTargetDown`)**: Cảnh báo khi phép đối soát, số liệu outbox hoặc exporter ngừng cập nhật.
 - **Rò rỉ tài nguyên (`GoroutineLeakSuspected` & `ServiceMemoryHigh`)**: Cảnh báo khi goroutines > 5,000 hoặc RSS memory > 1 GiB.
 - **Bảo toàn dữ liệu (`NegativeWalletBalanceDetected`)**: Cảnh báo critical ngay lập tức nếu phát hiện tài khoản có số dư âm trái quy tắc.
@@ -171,7 +172,7 @@ Hạ tầng tích hợp sẵn bộ quy tắc cảnh báo tại `monitoring/prome
 #### ⚡ Cách 1: Một lệnh khởi chạy Local Dev đầy đủ (`make dev`)
 ```bash
 # Tự động tạo RSA keys, bật Docker infra (Postgres, Redis, Anvil, Ingress),
-# chạy migration, seed personas (F0/F1/F2), kiểm tra/deploy contract trên Anvil và chạy cmd/server (:8080)
+# chạy migration, tạo admin local (không seed F0/F1/F2: cây và lệnh chỉ đến từ sàn, dùng broker-sim), kiểm tra/deploy contract trên Anvil và chạy cmd/server (:8080)
 make dev
 
 # Hoặc chỉ chuẩn bị hạ tầng + DB + contract mà chưa chạy server:
@@ -194,7 +195,7 @@ make compose-ps            # Xem trạng thái các container
 make compose-logs          # Xem log realtime của toàn bộ hệ thống
 make compose-logs-server   # Xem log của server-blue và server-green
 make test-e2e              # Chạy kịch bản kiểm thử smoke/monoservice E2E
-make test-e2e-full         # Chạy kịch bản kiểm thử full flow E2E
+make test-e2e-full         # Chạy trọn luồng tiền trên stack tạm riêng (không đụng stack đang chạy)
 make compose-down          # Dừng và giải phóng toàn bộ container
 ```
 
@@ -227,7 +228,7 @@ make test                  # Chạy toàn bộ test suite của các modules (c�
 make test-server           # Chạy test suite riêng của cmd/server
 make test-pg PG_TEST_DSN="postgres://admin:adminpassword@localhost:5432/zentrix_test?sslmode=disable"
 make test-e2e              # E2E smoke test (yêu cầu server đang chạy trên :8000 hoặc :8080)
-make test-e2e-full         # E2E full flow test
+make test-e2e-full         # Trọn luồng tiền: lệnh -> đối soát -> rút on-chain. Tự dựng và tự dọn; cần Docker, Foundry, repo zentrix-broker và zentrix-contract nằm cạnh
 
 # 2. Kiểm tra chất lượng mã nguồn & Phân tích tĩnh
 make lint                  # Chạy go vet cho toàn bộ workspace
@@ -245,11 +246,24 @@ make hawk HAWK_FLAGS="-disable=deferinloop"  # Suppress analyzer khi cần
 make hawk HAWK_FLAGS="-enable-groups=concurrency"
 ```
 
+#### 🗑️ Xoá toàn bộ dữ liệu người dùng trên Production
+Xoá thành viên, cây đại lý, lệnh, hoa hồng, ví, lệnh rút, đối soát, hoá đơn của **mọi sàn** và khách của trang sàn. **Không sao lưu, không hoàn tác được.** Giữ admin và nhật ký admin, sàn và kết nối sàn, API key, webhook, gói dịch vụ, cờ tính năng, cấu hình email. Trang ngừng phục vụ trong lúc chạy.
+
+```bash
+ssh <server> 'bash -s'          < scripts/wipe-production-data.sh   # chỉ đếm
+ssh <server> 'bash -s -- --yes' < scripts/wipe-production-data.sh   # xoá
+```
+
+- Không có SSH thì chạy workflow **Wipe Production Data** từ `main`: để trống ô `confirm` là chỉ đếm, gõ `DELETE` là xoá.
+- Script dừng và không xoá gì khi còn lệnh rút hoặc lệnh trả tiền chưa xong, hoặc khi gặp bảng nó chưa biết. Thêm bảng mới thì xếp bảng đó vào một trong hai danh sách trong script.
+- Sau khi xoá, mỗi sàn cần được xếp lại F0 thì lệnh mới có người nhận hoa hồng. Sàn ngoài có thể gửi lại dữ liệu cũ qua webhook hoặc sao kê.
+- Tiền đã chuyển trên blockchain không đổi.
+
 ---
 
 ## 🔄 5. CI/CD & Tài liệu tham khảo
 
-- **CI Pipeline (`.github/workflows/ci.yml`)**: Tự động chạy khi push/PR vào `master` và `dev` (`lint`, `build`, `hawk`, `unit-tests`, `postgres-integration-tests`). PR từ `dev` sang `master` không chạy lại vì commit đó đã được CI kiểm tra khi push lên `dev`.
+- **CI Pipeline (`.github/workflows/ci.yml`)**: Tự động chạy khi push/PR vào `main` và `dev` (`lint`, `build`, `hawk`, `unit-tests`, `postgres-integration-tests`). PR từ `dev` sang `main` không chạy lại vì commit đó đã được CI kiểm tra khi push lên `dev`.
 - **Auto-Deploy Staging (`.github/workflows/deploy-staging.yml`)**: Tự động build image `zentrix-server` & `zentrix-migrate` lên GHCR và triển khai lên Staging VPS (`scripts/deploy-staging.sh`) khi CI trên nhánh `dev` pass.
 - **Auto-Deploy Production Blue/Green (`.github/workflows/deploy-production.yml`)**: Tự động build image & triển khai zero-downtime Blue/Green lên Production VPS (`scripts/deploy.sh`) khi push tag `v*` hoặc chạy thủ công. Chỉ deploy khi CI của đúng commit đó đã pass; nếu CI đang chạy thì chờ tối đa 20 phút.
 - **Security Hygiene (`.github/workflows/security-hygiene.yml`)**: Kiểm tra bảo mật & hygiene tự động cho repository.

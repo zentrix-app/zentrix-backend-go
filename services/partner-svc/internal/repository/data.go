@@ -59,13 +59,12 @@ func (r *Repository) Trades(ctx context.Context, w Window) ([]Trade, int64, erro
 		})
 }
 
-// Member is one of the broker's clients in the referral tree. Contact details stay out: the broker already has them.
+// Member is one of the broker's clients in the tree. Contact details stay out: the broker already has them.
 type Member struct {
 	MemberID       uuid.UUID  `json:"member_id"`
 	ExternalUUID   string     `json:"external_uuid"`
 	Role           string     `json:"role"`
 	ParentMemberID *uuid.UUID `json:"parent_member_id"`
-	ReferralCode   *string    `json:"referral_code"`
 	Status         string     `json:"status"`
 	LinkedAt       *time.Time `json:"linked_at"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -73,10 +72,10 @@ type Member struct {
 
 // Members is windowed by created_at.
 func (r *Repository) Members(ctx context.Context, w Window) ([]Member, int64, error) {
-	return read(ctx, r, w, `u.id, u.external_user_uuid, u.role, u.parent_tenant_user_id, u.referral_code, u.status, u.linked_at, u.created_at`,
+	return read(ctx, r, w, `u.id, u.external_user_uuid, u.role, u.parent_tenant_user_id, u.status, u.linked_at, u.created_at`,
 		`tenant_users u`, `u.tenant_id`, `u.created_at`, `u.id`, func(row pgx.CollectableRow) (Member, error) {
 			var m Member
-			err := row.Scan(&m.MemberID, &m.ExternalUUID, &m.Role, &m.ParentMemberID, &m.ReferralCode, &m.Status, &m.LinkedAt, &m.CreatedAt)
+			err := row.Scan(&m.MemberID, &m.ExternalUUID, &m.Role, &m.ParentMemberID, &m.Status, &m.LinkedAt, &m.CreatedAt)
 			return m, err
 		})
 }

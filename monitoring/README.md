@@ -1,7 +1,7 @@
 # Zentrix Monitoring & Logging Runbook
 
 Stack chạy trên VPS `zentrix`:
-- **Core stack** (`/opt/zentrix-backend-go/production/docker-compose.yml`): `zentrix-prometheus` (`127.0.0.1:9090`), `zentrix-alertmanager` (`127.0.0.1:9093`), `zentrix-postgres-exporter`, `zentrix-redis-exporter`.
+- **Core stack** (`/opt/zentrix-backend-go/production/docker-compose.yml` + `docker-compose.production.yml`, ghép qua `COMPOSE_FILE` trong `.env`): `zentrix-prometheus` (`127.0.0.1:9090`), `zentrix-alertmanager` (`127.0.0.1:9093`), `zentrix-postgres-exporter`, `zentrix-redis-exporter`.
 - **Observability stack** (`/opt/zentrix-backend-go/production/monitoring/docker-compose.observability.yml`): `zentrix-node-exporter`, `zentrix-cadvisor`, `zentrix-blackbox-exporter`, `zentrix-loki` (retention `14d`), `zentrix-alloy` (logs + staging metrics), `zentrix-grafana`.
 
 ## Truy cập Grafana (không expose public)

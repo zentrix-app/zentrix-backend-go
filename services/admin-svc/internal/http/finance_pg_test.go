@@ -129,6 +129,70 @@ func TestPG_ReceivablesFollowSettlementsAndClawbacks(t *testing.T) {
 	v.want(400, v.super, "GET", "/settlements?status=PAID", nil)
 }
 
+// Trades are split as wallet-svc does: each cut is truncated to 6 places and the role above keeps the rest.
+func TestPG_SettlementSaysWhoGetsTheMoney(t *testing.T) {
+	v := newEnv(t)
+	n := v.tenant()
+	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	dec := decimal.RequireFromString
+	add := func(settlement *uuid.UUID, original *uuid.UUID, usd, r1, r2 string, held bool) *uuid.UUID {
+		t.Helper()
+		id, p, kind := uuid.New(), dec(usd), "TRADE"
+		if original != nil {
+			kind = "CLAWBACK"
+		}
+		v.exec(`INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, original_transaction_id, symbol, lots, close_time,
+			rebate_amount, rebate_usd, status, settlement_id) VALUES ($1, $2, $3, $4, $5, $6, $7, 'EURUSD', 1, $8, $9, $9, 'PROCESSED', $10)`,
+			id, n.id, n.member, n.account, id.String(), kind, original, day.AddDate(0, 0, -1), usd, settlement)
+		branch := p.Mul(dec(r1)).Shift(-2).Truncate(6)
+		trader := branch.Mul(dec(r2)).Shift(-2).Truncate(6)
+		for role, amount := range map[string]decimal.Decimal{"F0": p.Sub(branch), "F1": branch.Sub(trader), "F2": trader} {
+			if !amount.IsZero() {
+				v.exec(`INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, base_amount, commission_amount, held)
+					VALUES ($1, $2, $3, $4, $5, $6, $7)`, n.id, id, n.member, role, usd, amount, held)
+			}
+		}
+		return &id
+	}
+	check := func(id *uuid.UUID, want map[string]string) {
+		t.Helper()
+		s := find(v.want(200, v.super, "GET", "/settlements?tenant_id="+n.id.String(), nil).data, "id", id.String())
+		shares, sum := s["shares"].(obj), decimal.Zero
+		for _, role := range []string{"f0_usd", "f1_usd", "f2_usd"} {
+			v.money(role, shares[role], want[role])
+			sum = sum.Add(dec(shares[role].(string)))
+		}
+		v.money("the three parts", s["expected_usd"], sum.String())
+		for _, key := range []string{"expected_usd", "release_usd", "already_available_usd", "recalled_released_usd"} {
+			v.money(key, s[key], want[key])
+		}
+	}
+
+	open := v.settlement(n, day, "OPEN")
+	split := add(open, nil, "100", "70", "40", true)
+	add(open, nil, "0.333333", "70", "40", true) // 0.1 + 0.14 + 0.093333
+	add(open, nil, "50", "0", "0", true)         // nobody above the trader but the F0
+	add(open, split, "-20", "70", "40", true)
+	check(open, map[string]string{"f0_usd": "74.1", "f1_usd": "33.74", "f2_usd": "22.493333", "expected_usd": "130.333333",
+		"release_usd": "130.333333", "already_available_usd": "0", "recalled_released_usd": "0"})
+
+	// The next settlement nets a recall of money the released one had paid out, and takes a trade from before the holding step
+	done := v.settlement(n, day.AddDate(0, 0, 1), "RELEASED", "100")
+	paid := add(done, nil, "100", "70", "40", false)
+	wallet := uuid.New()
+	v.exec(`INSERT INTO wallet_accounts (id, tenant_id, tenant_user_id, available_balance) VALUES ($1, $2, $3, 100)`, wallet, n.id, n.member)
+	v.exec(`INSERT INTO wallet_ledgers (tenant_id, wallet_account_id, type, amount, available_before, available_after, pending_before, pending_after, held_before, held_after, reference_type, reference_id)
+		VALUES ($1, $2, 'COMMISSION_RELEASE', 100, 0, 100, 0, 0, 100, 0, 'SETTLEMENT', $3)`, n.id, wallet, done)
+	next := v.settlement(n, day.AddDate(0, 0, 2), "OPEN")
+	add(next, paid, "-20", "70", "40", false)
+	add(next, nil, "100", "70", "40", true)
+	add(next, nil, "10", "70", "40", false)
+	check(done, map[string]string{"f0_usd": "30", "f1_usd": "42", "f2_usd": "28", "expected_usd": "100",
+		"release_usd": "100", "already_available_usd": "0", "recalled_released_usd": "0"})
+	check(next, map[string]string{"f0_usd": "27", "f1_usd": "37.8", "f2_usd": "25.2", "expected_usd": "90",
+		"release_usd": "100", "already_available_usd": "10", "recalled_released_usd": "20"})
+}
+
 func TestPG_CarriedCreditPaysLaterSettlements(t *testing.T) {
 	v := newEnv(t)
 	n := v.tenant()
@@ -159,16 +223,32 @@ func TestPG_CarriedCreditPaysLaterSettlements(t *testing.T) {
 		v.money("carried into "+expected, s["carried_usd"], want[0])
 		v.money("outstanding of "+expected, s["outstanding_usd"], want[1])
 	}
-	// Only the settlement that still needs money is reported
+	// The settlement that needs money waits for the broker, the one covered by credit for a super admin
 	v.at("2026-03-14 12:00")
-	var due []string
-	for _, x := range v.want(200, v.super, "GET", "/notices?tenant_id="+n.id.String(), nil).list() {
-		if o := x.(obj); strings.HasPrefix(o["key"].(string), "settlement:") {
-			due = append(due, o["detail"].(string))
+	found := func(token, kind string) (out []obj) {
+		for _, x := range v.want(200, token, "GET", "/notices?tenant_id="+n.id.String(), nil).list() {
+			if o := x.(obj); strings.HasPrefix(o["key"].(string), kind+":") {
+				out = append(out, o)
+			}
 		}
+		return out
 	}
-	if len(due) != 1 || !strings.Contains(due[0], "19.50") {
-		t.Errorf("settlement notices = %q", due)
+	if due := found(v.super, "settlement"); len(due) != 1 || !strings.Contains(due[0]["detail"].(string), "19.50") {
+		t.Errorf("settlement notices = %v", due)
+	}
+	covered := find(list, "expected_usd", "20")
+	ready := found(v.super, "release")
+	if len(ready) != 1 || ready[0]["href"] != "/settlements?settlement="+covered["id"].(string) || !strings.Contains(ready[0]["detail"].(string), "20.00") {
+		t.Errorf("release notices = %v", ready)
+	}
+	if got := found(v.admin("OPERATOR", false, n.id), "release"); len(got) != 0 {
+		t.Errorf("an operator cannot release, yet is told to: %v", got)
+	}
+	// One more trade recorded into it: no longer covered, so nothing to approve
+	id := uuid.MustParse(covered["id"].(string))
+	v.record(n, tx{ref: "D2", usd: "0.01", closed: day, settlement: &id})
+	if got := found(v.super, "release"); len(got) != 0 {
+		t.Errorf("an underpaid settlement is offered for release: %v", got)
 	}
 }
 
@@ -190,14 +270,14 @@ func TestPG_ReconciliationFindsEveryDifference(t *testing.T) {
 	}
 	r := get("2026-03-10")
 	sums(r["statement"], 4, 1, "43", "4")
-	sums(r["recorded"], 4, 2, "38.5", "5.5") // OK, WRONG, LATE, EXTRA; CB1, CB2
-	if refs(r["missing"]) != "TRADE GONE" || refs(r["mismatched"]) != "TRADE WRONG" || refs(r["not_in_statement"]) != "TRADE EXTRA, CLAWBACK CB2" {
+	sums(r["recorded"], 5, 2, "115.5", "5.5") // OK, WRONG, LATE, EXTRA and PENDING, which waits for its trader's place; CB1, CB2
+	if refs(r["missing"]) != "TRADE GONE" || refs(r["mismatched"]) != "TRADE WRONG" || refs(r["not_in_statement"]) != "TRADE PENDING, TRADE EXTRA, CLAWBACK CB2" {
 		t.Errorf("differences: missing %q, mismatched %q, not in statement %q", refs(r["missing"]), refs(r["mismatched"]), refs(r["not_in_statement"]))
 	}
 	m := r["mismatched"].([]any)[0].(obj)
 	v.money("statement side", m["statement_usd"], "20")
 	v.money("recorded side", m["recorded_usd"], "19.5")
-	if c := r["counts"].(obj); c["missing"] != 1.0 || c["mismatched"] != 1.0 || c["not_in_statement"] != 2.0 || r["ok"] != false || r["statement_status"] != "PROCESSED" {
+	if c := r["counts"].(obj); c["missing"] != 1.0 || c["mismatched"] != 1.0 || c["not_in_statement"] != 3.0 || r["ok"] != false || r["statement_status"] != "PROCESSED" {
 		t.Errorf("report = %v", r)
 	}
 
@@ -209,7 +289,7 @@ func TestPG_ReconciliationFindsEveryDifference(t *testing.T) {
 	// Everything explained: the day balances
 	v.exec(`UPDATE transactions SET rebate_usd = 20 WHERE tenant_id = $1 AND external_transaction_id = 'WRONG'`, n.id)
 	v.record(n, tx{ref: "GONE", usd: "7", closed: time.Date(2026, 3, 10, 4, 0, 0, 0, time.UTC)})
-	for _, l := range [][3]string{{"TRADE", "EXTRA", "3"}, {"CLAWBACK", "CB2", "1.5"}} {
+	for _, l := range [][3]string{{"TRADE", "EXTRA", "3"}, {"TRADE", "PENDING", "77"}, {"CLAWBACK", "CB2", "1.5"}} {
 		v.exec(`INSERT INTO broker_statement_lines (tenant_id, kind, ref, statement_date, amount_usd) VALUES ($1, $2, $3, '2026-03-10', $4)`, n.id, l[0], l[1], l[2])
 	}
 	if r := get("2026-03-10"); r["ok"] != true || fmt.Sprint(r["statement"]) != fmt.Sprint(r["recorded"]) {
@@ -261,22 +341,22 @@ func TestPG_Notices(t *testing.T) {
 			t.Errorf("%d notices %v, want %v", len(got), got, want)
 		}
 	}
-	// The overpaid settlement needs no money and the other one is 1 day past its cutoff; the last trade came 2 hours ago
+	// The overpaid settlement only waits for approval and the other one is 1 day past its cutoff; the last trade came 2 hours ago
 	got := kinds(v.super)
-	has(got, "reconciliation")
+	has(got, "reconciliation", "release")
 	if r := got["reconciliation"]; r["level"] != "critical" || r["href"] != "/reconciliation?date=2026-03-10" {
 		t.Errorf("reconciliation notice = %v", r)
 	}
 
 	// The same facts five hours later: no new trade for more than 6 hours
 	v.exec(`UPDATE transactions SET received_at = received_at - INTERVAL '10 hours' WHERE tenant_id = $1`, n.id)
-	has(kinds(v.super), "reconciliation", "silent")
+	has(kinds(v.super), "reconciliation", "release", "silent")
 	v.at("2026-03-15 12:00") // Sunday: the market is closed, but the statement of Saturday is due
-	has(kinds(v.super), "reconciliation", "statement")
+	has(kinds(v.super), "reconciliation", "release", "statement")
 	v.at("2026-03-15 09:00") // 02:00 UTC, the puller has only started
-	has(kinds(v.super), "reconciliation")
+	has(kinds(v.super), "reconciliation", "release")
 	v.statement(n, "2026-03-14", "FAILED")
-	has(kinds(v.super), "reconciliation", "statement")
+	has(kinds(v.super), "reconciliation", "release", "statement")
 
 	v.at("2026-03-18 12:00")
 	v.statement(n, "2026-03-17", "PROCESSED")
@@ -294,7 +374,7 @@ func TestPG_Notices(t *testing.T) {
 	v.vaultUSDT = &low
 	broker := []string{"settlement", "ingest", "invoice", "quota:members", "withdrawal"}
 	got = kinds(v.super)
-	has(got, append(broker, "vault", "submission")...)
+	has(got, append(broker, "vault", "submission", "release")...)
 	if got["quota:members"]["level"] != "critical" || got["vault"]["level"] != "critical" || got["vault"]["tenant_id"] != nil {
 		t.Errorf("levels = %v", got)
 	}
@@ -349,7 +429,7 @@ func TestPG_TenantAccountSeesOnlyItsBroker(t *testing.T) {
 	const base = "/api/v1/admin"
 	lists := []string{"/tenants", "/members", "/trading-accounts/unowned", "/trades", "/withdrawals", "/statements", "/analytics", "/agents", "/subscriptions",
 		"/usage", "/invoices", "/settlements", "/receivables", "/reconciliation", "/ingest-failures", "/notices"}
-	allowed := map[string]bool{"/tenants/:id": true, "/invoices/:id": true, "/withdrawals/summary": true, "/activity": true, "/plans": true}
+	allowed := map[string]bool{"/tenants/:id": true, "/tenants/:id/broker-tree": true, "/invoices/:id": true, "/withdrawals/summary": true, "/activity": true, "/plans": true}
 	hidden := []string{other.id.String(), other.code, other.member.String(), v.someAdmin().String(), "internal note", "payload"}
 	for _, path := range lists {
 		allowed[path] = true

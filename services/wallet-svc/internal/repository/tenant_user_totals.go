@@ -19,70 +19,92 @@ const (
 		FROM tenant_users WHERE id = ANY($1) OR parent_tenant_user_id = ANY($1)
 	`
 
-	// queryOwnerTotals takes owners with the time their trades count from in $1 and $2, members to total commission for in $3,
-	// and in $4 the members whose commission is also wanted for their counted trades only.
+	// queryOwnerTotals takes owners with the time their trades count from in $1 and $2 and the F1 above them in $5, members to
+	// total commission for in $3, and in $4 the members whose commission is also wanted for their counted trades only.
 	// Lots follow the account's owner, branch lots the trade's owner. A NULL time counts nothing.
+	// A trade belongs to the F1 it was split under, even where the broker reported a move late or the trade waited for its
+	// trader's place. Only one without an F1 goes by the time, and only when it paid the F0 the owner stands under now.
+	// With $6 only trades split under that F0 count: he may not learn what his people did under another one.
 	queryOwnerTotals = `
 		WITH owner AS (
-			SELECT * FROM unnest($1::uuid[], $2::timestamptz[]) AS o(id, since)
+			SELECT o.id, o.since, o.agent, CASE WHEN a.role = 'F1' THEN a.parent_tenant_user_id ELSE a.id END AS master
+			FROM unnest($1::uuid[], $2::timestamptz[], $5::uuid[]) AS o(id, since, agent)
+			LEFT JOIN tenant_users a ON a.id = o.agent
 		), account AS (
-			SELECT o.id, SUM(t.lots) AS lots, SUM(t.lots) FILTER (WHERE t.tenant_user_id IS NULL AND t.close_time >= o.since) AS unowned
+			SELECT ta.tenant_user_id AS id, SUM(t.lots) AS lots
+			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id
+			WHERE ta.tenant_user_id = ANY($1) AND t.type = 'TRADE' AND ($6::uuid IS NULL OR t.f0_tenant_user_id = $6)
+			GROUP BY 1
+		), unowned AS (
+			SELECT o.id, SUM(t.lots) AS lots
 			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id JOIN owner o ON o.id = ta.tenant_user_id
-			WHERE ta.tenant_user_id = ANY($1) AND t.type = 'TRADE'
+			WHERE ta.tenant_user_id = ANY($1) AND t.tenant_user_id IS NULL AND t.type = 'TRADE' AND (t.f1_tenant_user_id = o.agent
+			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = o.master))
+			  AND ($6::uuid IS NULL OR t.f0_tenant_user_id = $6)
 			GROUP BY 1
 		), owned AS (
-			SELECT o.id, SUM(t.lots) FILTER (WHERE t.close_time >= o.since) AS lots
+			SELECT o.id, SUM(t.lots) AS lots
 			FROM transactions t JOIN owner o ON o.id = t.tenant_user_id
-			WHERE t.tenant_user_id = ANY($1) AND t.type = 'TRADE'
+			WHERE t.tenant_user_id = ANY($1) AND t.type = 'TRADE' AND (t.f1_tenant_user_id = o.agent
+			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = o.master))
+			  AND ($6::uuid IS NULL OR t.f0_tenant_user_id = $6)
 			GROUP BY 1
 		), earned AS (
 			SELECT beneficiary_tenant_user_id AS id, SUM(commission_amount) AS amount
-			FROM commission_transactions WHERE beneficiary_tenant_user_id = ANY($3) AND status = 'POSTED'
+			FROM commission_transactions ct WHERE beneficiary_tenant_user_id = ANY($3) AND status = 'POSTED'
+			  AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM transactions t WHERE t.id = ct.transaction_id AND t.f0_tenant_user_id = $6))
 			GROUP BY 1
 		), counted AS (
-			SELECT o.id, SUM(ct.commission_amount) FILTER (WHERE t.close_time >= o.since) AS amount
+			SELECT o.id, SUM(ct.commission_amount) AS amount
 			FROM commission_transactions ct JOIN transactions t ON t.id = ct.transaction_id JOIN owner o ON o.id = ct.beneficiary_tenant_user_id
-			WHERE ct.beneficiary_tenant_user_id = ANY($4) AND ct.status = 'POSTED'
+			WHERE ct.beneficiary_tenant_user_id = ANY($4) AND ct.status = 'POSTED' AND (t.f1_tenant_user_id = o.agent
+			       OR t.close_time >= o.since AND (o.agent IS NULL OR t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = o.master))
+			  AND ($6::uuid IS NULL OR t.f0_tenant_user_id = $6)
 			GROUP BY 1
 		)
-		SELECT o.id, COALESCE(a.lots, 0), COALESCE(a.unowned, 0) + COALESCE(w.lots, 0), COALESCE(e.amount, 0), COALESCE(c.amount, 0)
+		SELECT o.id, COALESCE(a.lots, 0), COALESCE(u.lots, 0) + COALESCE(w.lots, 0), COALESCE(e.amount, 0), COALESCE(c.amount, 0)
 		FROM owner o
 		LEFT JOIN account a ON a.id = o.id
+		LEFT JOIN unowned u ON u.id = o.id
 		LEFT JOIN owned w ON w.id = o.id
 		LEFT JOIN earned e ON e.id = o.id
 		LEFT JOIN counted c ON c.id = o.id
 	`
 
-	// queryOwnerIncome totals, per owner in $3 and from the time in $4 on, the broker's rebate and what member $2 earned from it.
-	// A clawback keeps the close time of its trade, so both count or neither does.
-	// Trades that name an owner and those that only have an account stay apart, and the time bound is a FILTER: as one source with
-	// a join condition the planner expects few rows and looks commission up trade by trade.
+	// queryNodeIncome covers one set of trades per node in $3, all paid to the F0 in $2: those split under it and, where there was no F1, those
+	// of the owners in $4, each for the node in $5 and from the time in $6 on. Clawbacks follow their trade.
+	// Trades that name an owner and those that only have an account stay apart, so each part is planned for its own index.
 	// IS NOT DISTINCT FROM keeps the tenant check from pulling in a tenant-wide index.
-	queryOwnerIncome = `
+	queryNodeIncome = `
 		WITH owner AS (
-			SELECT * FROM unnest($3::uuid[], $4::timestamptz[]) AS o(id, since)
-		)
-		SELECT id, COALESCE(SUM(rebate), 0), COALESCE(SUM(commission), 0)
-		FROM (
-			SELECT o.id, SUM(t.rebate_usd) FILTER (WHERE t.close_time >= o.since) AS rebate, NULL::numeric AS commission
+			SELECT * FROM unnest($4::uuid[], $5::uuid[], $6::timestamptz[]) AS o(id, node_id, since)
+		), line AS (
+			SELECT t.f1_tenant_user_id AS node_id, t.id, t.lots, t.rebate_usd
+			FROM transactions t
+			WHERE t.f1_tenant_user_id = ANY($3) AND t.f0_tenant_user_id = $2 AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE'
+			UNION ALL
+			SELECT o.node_id, t.id, t.lots, t.rebate_usd
 			FROM transactions t JOIN owner o ON o.id = t.tenant_user_id
-			WHERE t.tenant_user_id = ANY($3) AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.status = 'PROCESSED'
-			GROUP BY 1
+			WHERE t.tenant_user_id = ANY($4) AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE' AND t.status = 'PROCESSED'
+			  AND t.close_time >= o.since AND t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = $2
 			UNION ALL
-			SELECT o.id, SUM(t.rebate_usd) FILTER (WHERE t.close_time >= o.since), NULL
+			SELECT o.node_id, t.id, t.lots, t.rebate_usd
 			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id JOIN owner o ON o.id = ta.tenant_user_id
-			WHERE ta.tenant_user_id = ANY($3) AND t.tenant_user_id IS NULL AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.status = 'PROCESSED'
-			GROUP BY 1
+			WHERE ta.tenant_user_id = ANY($4) AND t.tenant_user_id IS NULL AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE'
+			  AND t.status = 'PROCESSED' AND t.close_time >= o.since AND t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = $2
+		), leg AS (
+			SELECT * FROM line
 			UNION ALL
-			SELECT o.id, NULL, SUM(ct.commission_amount) FILTER (WHERE t.close_time >= o.since)
-			FROM transactions t JOIN owner o ON o.id = t.tenant_user_id JOIN commission_transactions ct ON ct.transaction_id = t.id
-			WHERE t.tenant_user_id = ANY($3) AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.status = 'PROCESSED' AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED'
-			GROUP BY 1
+			SELECT l.node_id, c.id, 0, c.rebate_usd FROM line l JOIN transactions c ON c.original_transaction_id = l.id AND c.type = 'CLAWBACK'
+		)
+		SELECT node_id, COALESCE(SUM(lots), 0), COALESCE(SUM(rebate), 0), COALESCE(SUM(agent), 0), COALESCE(SUM(viewer), 0)
+		FROM (
+			SELECT node_id, SUM(lots) AS lots, SUM(rebate_usd) AS rebate, NULL::numeric AS agent, NULL::numeric AS viewer
+			FROM leg GROUP BY 1
 			UNION ALL
-			SELECT o.id, NULL, SUM(ct.commission_amount) FILTER (WHERE t.close_time >= o.since)
-			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id JOIN owner o ON o.id = ta.tenant_user_id
-			JOIN commission_transactions ct ON ct.transaction_id = t.id
-			WHERE ta.tenant_user_id = ANY($3) AND t.tenant_user_id IS NULL AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.status = 'PROCESSED' AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED'
+			SELECT l.node_id, NULL, NULL, SUM(ct.commission_amount) FILTER (WHERE ct.role = 'F1'),
+			       SUM(ct.commission_amount) FILTER (WHERE ct.beneficiary_tenant_user_id = $2)
+			FROM leg l JOIN commission_transactions ct ON ct.transaction_id = l.id AND ct.status = 'POSTED'
 			GROUP BY 1
 		) x
 		GROUP BY 1
@@ -121,7 +143,7 @@ func treeOwners(ctx context.Context, db database.DBTX, ids []uuid.UUID) ([]treeO
 
 type ownerTotals struct{ lots, branchLots, commission, countedCommission decimal.Decimal }
 
-func (r *tenantUserRepository) LoadTotals(ctx context.Context, users ...*entity.TenantUser) error {
+func (r *tenantUserRepository) LoadTotals(ctx context.Context, f0 *uuid.UUID, users ...*entity.TenantUser) error {
 	if len(users) == 0 {
 		return nil
 	}
@@ -148,21 +170,23 @@ func (r *tenantUserRepository) LoadTotals(ctx context.Context, users ...*entity.
 	var owners []treeOwner
 	var ownerIDs, f2IDs []uuid.UUID
 	var since []*time.Time
+	var agents []*uuid.UUID
 	for _, o := range found {
 		if !wanted[o.id] && !f1s[*o.parentID] { // only an F1's totals include the members below
 			continue
 		}
-		from := o.linkedAt
+		from, agent := o.linkedAt, o.parentID
 		if o.role == entity.RoleF1 { // an F1's own trades count from the start
-			from = &always
+			from, agent = &always, nil
 		}
 		if wanted[o.id] && o.role == entity.RoleF2 {
 			f2IDs = append(f2IDs, o.id)
 		}
 		owners, ownerIDs, since = append(owners, o), append(ownerIDs, o.id), append(since, from)
+		agents = append(agents, agent)
 	}
 
-	rows, err := db.Query(ctx, queryOwnerTotals, planForArguments, ownerIDs, since, ids, f2IDs)
+	rows, err := db.Query(ctx, queryOwnerTotals, planForArguments, ownerIDs, since, ids, f2IDs, agents, f0)
 	if err != nil {
 		return err
 	}
@@ -207,68 +231,97 @@ func (r *tenantUserRepository) LoadTotals(ctx context.Context, users ...*entity.
 	return nil
 }
 
-// LoadViewerIncome covers, per node, its own trades and those of its downline, each owner from its link time on;
-// a node that never linked keeps all of its own.
+// LoadViewerIncome covers, for an F1, the trades that paid him as the F1 and, where no F1 was paid, his own and his current
+// downline's since each linked. For anyone else it covers his own such trades; a node that never linked keeps all of them.
 func (r *tenantUserRepository) LoadViewerIncome(ctx context.Context, f0 *entity.TenantUser, nodes ...*entity.TenantUser) error {
 	if len(nodes) == 0 {
 		return nil
 	}
 	db := database.ResolveExecutor(ctx, r.db, nil)
-	ids := make([]uuid.UUID, len(nodes))
-	for i, n := range nodes {
-		ids[i] = n.ID
+	wanted := make(map[uuid.UUID]bool, len(nodes))
+	ids := make([]uuid.UUID, 0, len(nodes))
+	for _, n := range nodes {
+		if !wanted[n.ID] {
+			wanted[n.ID] = true
+			ids = append(ids, n.ID)
+		}
 	}
 	found, err := treeOwners(ctx, db, ids)
 	if err != nil {
 		return err
 	}
-	var owners []treeOwner
-	var ownerIDs []uuid.UUID
+	var ownerIDs, nodeIDs []uuid.UUID
 	var since []*time.Time
+	count := func(o treeOwner, node uuid.UUID, from *time.Time) {
+		ownerIDs, nodeIDs, since = append(ownerIDs, o.id), append(nodeIDs, node), append(since, from)
+	}
 	for _, o := range found {
 		if o.tenantID != f0.TenantID {
 			continue
 		}
-		from := o.linkedAt
-		if from == nil {
-			from = &always
+		if wanted[o.id] {
+			from := o.linkedAt
+			if from == nil {
+				from = &always
+			}
+			count(o, o.id, from)
 		}
-		owners, ownerIDs, since = append(owners, o), append(ownerIDs, o.id), append(since, from)
+		if o.parentID != nil && wanted[*o.parentID] && o.under(*o.parentID) {
+			count(o, *o.parentID, o.linkedAt)
+		}
 	}
 
-	rows, err := db.Query(ctx, queryOwnerIncome, planForArguments, f0.TenantID, f0.ID, ownerIDs, since)
+	rows, err := db.Query(ctx, queryNodeIncome, planForArguments, f0.TenantID, f0.ID, ids, ownerIDs, nodeIDs, since)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	type income struct{ rebate, commission decimal.Decimal }
-	byOwner := make(map[uuid.UUID]income, len(owners))
+	type income struct{ lots, rebate, agent, commission decimal.Decimal }
+	byID := make(map[uuid.UUID]income, len(ids))
 	for rows.Next() {
 		var id uuid.UUID
 		var in income
-		if err := rows.Scan(&id, &in.rebate, &in.commission); err != nil {
+		if err := rows.Scan(&id, &in.lots, &in.rebate, &in.agent, &in.commission); err != nil {
 			return err
 		}
-		byOwner[id] = in
+		byID[id] = in
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-
-	below := make(map[uuid.UUID]income)
-	for _, o := range owners {
-		if o.parentID == nil || o.linkedAt == nil || !o.under(*o.parentID) {
-			continue
-		}
-		in, own := below[*o.parentID], byOwner[o.id]
-		below[*o.parentID] = income{in.rebate.Add(own.rebate), in.commission.Add(own.commission)}
-	}
 	for _, n := range nodes {
-		own, rest := byOwner[n.ID], below[n.ID] // no trades is a real zero
-		commission, rebate := own.commission.Add(rest.commission), own.rebate.Add(rest.rebate)
-		n.ViewerCommission = &commission
+		in := byID[n.ID] // no trades is a real zero
+		n.ViewerCommission = &in.commission
 		if n.Role == entity.RoleF1 {
-			n.BranchRebate = &rebate
+			n.BranchRebate, n.TotalLots, n.TotalCommission = &in.rebate, in.lots, in.agent
+		}
+	}
+	return nil
+}
+
+func (r *tenantUserRepository) LoadFlows(ctx context.Context, viewer *entity.TenantUser, nodes ...*entity.TenantUser) error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	flows, err := listPaidFlows(ctx, database.ResolveExecutor(ctx, r.db, nil), viewer.TenantID, viewer.ID, nil, true)
+	if err != nil {
+		return err
+	}
+	byID := make(map[uuid.UUID]*entity.TenantUser, len(nodes))
+	for _, n := range nodes {
+		n.Flow = &entity.TradeFlow{}
+		if viewer.Role == entity.RoleF0 {
+			n.Flow.Master = &decimal.Zero
+		}
+		byID[n.ID] = n
+	}
+	for _, f := range flows {
+		if f.AgentID != nil && byID[*f.AgentID] != nil {
+			byID[*f.AgentID].Flow.Add(f.TradeFlow)
+		}
+		// An F1 is counted above, his own trades included.
+		if f.OwnerID != nil && byID[*f.OwnerID] != nil && byID[*f.OwnerID].Role != entity.RoleF1 {
+			byID[*f.OwnerID].Flow.Add(f.TradeFlow)
 		}
 	}
 	return nil

@@ -9,6 +9,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${ROOT_DIR}"
 
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-zentrix-prod}"
+export COMPOSE_FILE="docker-compose.yml:docker-compose.production.yml"
 
 IMAGE_BASE="${IMAGE_BASE:-ghcr.io/zentrix-app/zentrix-server}"
 MIGRATE_IMAGE_BASE="${MIGRATE_IMAGE_BASE:-ghcr.io/zentrix-app/zentrix-migrate}"
@@ -370,11 +371,11 @@ backup_database() {
     write_backup_metrics 0 "${size_bytes}"
     log_succ "PostgreSQL backup saved & verified: ${dump_file} ($(du -h "${dump_file}" | cut -f1))."
 
-    # Retain the 10 most recent dumps
-    mapfile -t old_dumps < <(ls -1t "${BACKUP_DIR}"/*.dump 2>/dev/null | tail -n +11)
+    # Retain the 10 most recent dumps of each kind, so a day with many deploys does not push out the daily ones
+    mapfile -t old_dumps < <(ls -1t "${BACKUP_DIR}/${prefix}"_*.dump 2>/dev/null | tail -n +11)
     if (( ${#old_dumps[@]} > 0 )); then
         rm -f "${old_dumps[@]}"
-        log_info "Pruned ${#old_dumps[@]} old backup dump(s) (keeping latest 10)."
+        log_info "Pruned ${#old_dumps[@]} old '${prefix}' backup dump(s) (keeping latest 10)."
     fi
 
     upload_backup_offsite "${dump_file}"

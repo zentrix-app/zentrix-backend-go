@@ -101,8 +101,6 @@ definitions:
         type: string
       rebate_usd:
         type: string
-      referral_code:
-        type: string
       tenant_code:
         type: string
       tenant_id:
@@ -228,6 +226,25 @@ definitions:
       segments:
         items:
           $ref: '#/definitions/repository.MRRSegment'
+        type: array
+    type: object
+  repository.BrokerTree:
+    properties:
+      clients_total:
+        description: ClientsTotal counts clients reported with a tier; InTree those
+          already applied, NotSignedIn the ones among them who never signed in.
+        type: integer
+      in_tree:
+        type: integer
+      last_reported_at:
+        description: LastReportedAt is nil while the broker has never sent a tier.
+        type: string
+      not_signed_in:
+        type: integer
+      problems:
+        description: Problems lists the newest reports that cannot be applied yet.
+        items:
+          $ref: '#/definitions/repository.TreeProblem'
         type: array
     type: object
   repository.CommissionFact:
@@ -463,7 +480,13 @@ definitions:
         type: array
       available_balance:
         type: string
+      client_id:
+        description: ClientID is the broker's own id of the member.
+        type: string
+      commission_recalled_usd:
+        type: string
       commission_usd:
+        description: CommissionUSD is net of CommissionRecalledUSD and includes HeldBalance.
         type: string
       created_at:
         type: string
@@ -492,10 +515,12 @@ definitions:
         type: string
       rebate_usd:
         type: string
-      referral_code:
-        type: string
       role:
         type: string
+      signed_in:
+        description: SignedIn is false for a client the broker placed in the tree
+          who never opened Zentrix.
+        type: boolean
       status:
         type: string
       status_reason:
@@ -528,8 +553,7 @@ definitions:
       total:
         type: integer
       unlinked:
-        description: Unlinked counts F2 rows with no parent yet (first SSO login,
-          no referral code).
+        description: 'Unlinked counts F2 rows with no agent: the broker reported none.'
         type: integer
     type: object
   repository.MemberFact:
@@ -749,6 +773,15 @@ definitions:
       mismatch:
         type: boolean
     type: object
+  repository.RoleShares:
+    properties:
+      f0_usd:
+        type: string
+      f1_usd:
+        type: string
+      f2_usd:
+        type: string
+    type: object
   repository.SentInvoice:
     properties:
       created_at:
@@ -798,6 +831,10 @@ definitions:
     type: object
   repository.Settlement:
     properties:
+      already_available_usd:
+        description: AlreadyAvailableUSD is commission from before the holding step,
+          which members could withdraw from the start.
+        type: string
       carried_usd:
         description: CarriedUSD is credit from earlier overpaid settlements that pays
           part of this one.
@@ -824,8 +861,21 @@ definitions:
         items:
           $ref: '#/definitions/repository.SettlementPayment'
         type: array
+      recalled_released_usd:
+        description: RecalledReleasedUSD was recalled from an earlier settlement's
+          released money, so members already lost it.
+        type: string
+      release_usd:
+        description: |-
+          ReleaseUSD moves from held to available when the settlement is released, or did so. It is
+          ExpectedUSD - AlreadyAvailableUSD + RecalledReleasedUSD.
+        type: string
       released_at:
         type: string
+      shares:
+        allOf:
+        - $ref: '#/definitions/repository.RoleShares'
+        description: Shares says who gets ExpectedUSD; the parts add up to it.
       status:
         type: string
       tenant_code:
@@ -971,6 +1021,10 @@ definitions:
         type: string
       f0:
         $ref: '#/definitions/repository.TenantF0'
+      f0_names:
+        items:
+          type: string
+        type: array
       id:
         type: string
       last_statement:
@@ -1013,8 +1067,6 @@ definitions:
         type: string
       name:
         type: string
-      referral_code:
-        type: string
       since:
         type: string
       tenant_user_id:
@@ -1036,6 +1088,10 @@ definitions:
         type: string
       rebate_usd:
         type: string
+      shares:
+        allOf:
+        - $ref: '#/definitions/repository.RoleShares'
+        description: Shares says who gets CommissionUSD; the parts add up to it.
       trades:
         type: integer
     type: object
@@ -1046,6 +1102,10 @@ definitions:
       close_time:
         type: string
       commission_usd:
+        type: string
+      f1_name:
+        description: F1Name is the agent whose branch the trade was split in, null
+          without one.
         type: string
       id:
         type: string
@@ -1063,6 +1123,12 @@ definitions:
         type: string
       role:
         type: string
+      shares:
+        description: Shares is who was paid, F0 first; empty while the trade waits
+          for its trader's place in the tree.
+        items:
+          $ref: '#/definitions/repository.TradeShare'
+        type: array
       status:
         type: string
       symbol:
@@ -1100,6 +1166,43 @@ definitions:
         type: string
       trades:
         type: integer
+    type: object
+  repository.TradeShare:
+    properties:
+      amount_usd:
+        description: AmountUSD is negative on a CLAWBACK row.
+        type: string
+      held:
+        description: Held is true until the settlement of the trade is released.
+        type: boolean
+      name:
+        type: string
+      r1:
+        type: string
+      r2:
+        type: string
+      recalled_usd:
+        description: RecalledUSD is what later clawbacks took back, positive.
+        type: string
+      role:
+        type: string
+      tenant_user_id:
+        type: string
+    type: object
+  repository.TreeProblem:
+    properties:
+      client_id:
+        type: string
+      name:
+        type: string
+      parent_client_id:
+        type: string
+      problem:
+        type: string
+      reported_at:
+        type: string
+      tier:
+        type: string
     type: object
   repository.UnownedAccount:
     properties:
@@ -2162,7 +2265,7 @@ paths:
         in: query
         name: status
         type: string
-      - description: Part of the name, email, referral code or account number
+      - description: Part of the name, email or account number
         in: query
         name: search
         type: string
@@ -2914,9 +3017,55 @@ paths:
       summary: Get a tenant
       tags:
       - Tenants & Members
+  /admin/tenants/{id}/broker-tree:
+    get:
+      description: 'What the broker''s own F0/F1/F2 data says about the tenant: counts
+        and the clients that could not be placed (at most 100, newest report first).
+        last_reported_at is null while the broker does not send the tree.'
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.BrokerTree'
+              type: object
+        "400":
+          description: Invalid id
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Tenant not found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Broker tree status
+      tags:
+      - Tenants & Members
   /admin/trades:
     get:
-      description: Newest close first. rebate_usd of a clawback is negative.
+      description: Newest close first. rebate_usd of a clawback is negative. shares
+        is who was paid, empty while a trade waits for its trader's place in the tree.
       parameters:
       - description: Tenant UUID
         format: uuid

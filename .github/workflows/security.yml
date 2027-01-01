@@ -9,7 +9,7 @@ on:
       - '**.drawio'
   push:
     branches:
-      - master
+      - main
       - dev
     paths-ignore:
       - '**.md'

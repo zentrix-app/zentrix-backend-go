@@ -36,6 +36,7 @@ func AddViewerFlows(branches []Branch, flows []ProductFlow) {
 			continue
 		}
 		b.ViewerRecent7d, b.ViewerPrior7d = b.ViewerRecent7d.Add(p.Recent7d), b.ViewerPrior7d.Add(p.Prior7d)
+		b.ViewerCommission = b.ViewerCommission.Add(p.Gross).Sub(p.Clawback)
 		b.ViewerClawback = b.ViewerClawback.Add(p.Clawback)
 		b.ViewerClawbacks += p.Clawbacks
 	}

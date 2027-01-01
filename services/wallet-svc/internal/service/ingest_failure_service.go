@@ -59,6 +59,7 @@ func ApplyRebateEvent(ctx context.Context, svc AffiliateService, ev *contracts.R
 			RecallAmount:                  c.Amount,
 			Currency:                      c.Currency,
 			Reason:                        c.Reason,
+			AccountNumber:                 c.AccountNumber,
 		})
 	}
 	return err
@@ -132,6 +133,19 @@ func (s *IngestFailureService) ApplyRecalls(ctx context.Context, tenantID uuid.U
 	return nil
 }
 
+// ApplyMissedRecalls runs the recalls that still wait for a trade which was split meanwhile.
+func (s *IngestFailureService) ApplyMissedRecalls(ctx context.Context) error {
+	missed, err := s.repo.MissedRecalls(ctx, failureReason(ErrOriginalTradePending))
+	if err != nil {
+		return fmt.Errorf("find missed recalls: %w", err)
+	}
+	failed := make([]error, len(missed))
+	for i, m := range missed {
+		failed[i] = s.ApplyRecalls(ctx, m.TenantID, m.Ticket)
+	}
+	return errors.Join(failed...)
+}
+
 func (s *IngestFailureService) Get(ctx context.Context, id uuid.UUID) (*entity.IngestFailure, error) {
 	return s.repo.Find(ctx, id)
 }
@@ -176,7 +190,7 @@ func (s *IngestFailureService) run(ctx context.Context, id uuid.UUID, accepted f
 			return refused
 		}
 		if err := ApplyRebateEvent(txCtx, s.affiliate, &ev); err != nil {
-			if IsPermanent(err) || errors.Is(err, ErrParentNotFound) || errors.Is(err, ErrF0NotFound) {
+			if IsPermanent(err) {
 				refused = err
 			}
 			return err

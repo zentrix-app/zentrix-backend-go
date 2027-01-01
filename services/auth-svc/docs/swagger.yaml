@@ -32,6 +32,34 @@ definitions:
       totp_uri:
         type: string
     type: object
+  dto.AdminLoginCodeRequest:
+    properties:
+      email:
+        type: string
+    required:
+    - email
+    type: object
+  dto.AdminLoginCodeResponse:
+    properties:
+      expires_in:
+        description: seconds
+        type: integer
+      request_id:
+        type: string
+    type: object
+  dto.AdminLoginMethod:
+    enum:
+    - PASSWORD
+    - EMAIL_CODE
+    type: string
+    x-enum-varnames:
+    - AdminLoginPassword
+    - AdminLoginEmailCode
+  dto.AdminLoginMethodResponse:
+    properties:
+      method:
+        $ref: '#/definitions/dto.AdminLoginMethod'
+    type: object
   dto.AdminLoginRequest:
     properties:
       email:
@@ -56,6 +84,16 @@ definitions:
         type: string
       status:
         type: boolean
+    type: object
+  dto.AdminLoginVerifyRequest:
+    properties:
+      code:
+        type: string
+      request_id:
+        type: string
+    required:
+    - code
+    - request_id
     type: object
   dto.AuthHealthResponse:
     properties:
@@ -125,6 +163,8 @@ definitions:
         type: string
       id:
         type: string
+      login_method:
+        $ref: '#/definitions/dto.AdminLoginMethod'
       name:
         type: string
       role:
@@ -148,15 +188,15 @@ definitions:
         type: string
       name:
         type: string
-      parent_referral_code:
-        type: string
-      referral_code:
-        type: string
       role:
         type: string
       status:
         type: string
+      tenant_code:
+        type: string
       tenant_id:
+        type: string
+      tenant_name:
         type: string
       tenant_user_id:
         type: string
@@ -608,11 +648,111 @@ paths:
           description: Account locked
           schema:
             $ref: '#/definitions/response.ResponseModel'
+        "410":
+          description: Password sign-in is off, use an emailed code
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
         "429":
           description: Too many failed attempts, see Retry-After
           schema:
             $ref: '#/definitions/response.ResponseModel'
       summary: Internal Admin Login with 2FA
+      tags:
+      - Auth
+  /auth/admin/login/code:
+    post:
+      consumes:
+      - application/json
+      description: Answers the same for every address, and only emails the admins
+        listed in ADMIN_LOGIN_EMAILS. Keep request_id to verify the code.
+      parameters:
+      - description: Admin email
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AdminLoginCodeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.AdminLoginCodeResponse'
+              type: object
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "410":
+          description: Email sign-in is off on this server
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "429":
+          description: Too many codes requested, see Retry-After
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Email a one-time admin sign-in code
+      tags:
+      - Auth
+  /auth/admin/login/method:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.AdminLoginMethodResponse'
+              type: object
+      summary: How admins sign in on this server
+      tags:
+      - Auth
+  /auth/admin/login/verify:
+    post:
+      consumes:
+      - application/json
+      description: A code works once, for 10 minutes, and ends after five wrong tries.
+      parameters:
+      - description: Code and the request_id it was sent for
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AdminLoginVerifyRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Admin login success
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.AdminLoginResponse'
+              type: object
+        "400":
+          description: Bad request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Wrong code
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "410":
+          description: Code ended, request a new one
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      summary: Sign in with the emailed code
       tags:
       - Auth
   /auth/admin/me:
@@ -1085,8 +1225,9 @@ paths:
       consumes:
       - application/json
       description: Exchanges the authorization code returned by the broker. The user
-        is identified from the verified id_token only. A first login creates an unlinked
-        F2 member.
+        is identified from the verified id_token only. A first login takes over the
+        membership the broker already reported, with its balance and history; without
+        one it creates an unlinked F2 member.
       parameters:
       - description: Code, state and login ticket from the SSO redirect
         in: body

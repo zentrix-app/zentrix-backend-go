@@ -101,12 +101,24 @@ scrape_configs:
           - https://broker-origin.zentrix.cash/health
         labels:
           service: "zentrix-broker-sim"
+          env: "production"
+          layer: "external"
+      - targets:
+          - https://staging-broker-origin.zentrix.cash/health
+        labels:
+          service: "zentrix-broker-sim-staging"
           env: "staging"
           layer: "external"
       - targets:
           - https://broker.zentrix.cash/.well-known/openid-configuration
         labels:
           service: "zentrix-broker-oidc"
+          env: "production"
+          layer: "external"
+      - targets:
+          - https://staging-broker.zentrix.cash/.well-known/openid-configuration
+        labels:
+          service: "zentrix-broker-oidc-staging"
           env: "staging"
           layer: "external"
       - targets:

@@ -93,7 +93,7 @@ func main() {
 		logger.String("dbname", dbConfig.DBName),
 	)
 
-	bootstrapTenant(initCtx, sharedPool, resolveTenantBootstrap(appEnv), appLogger)
+	bootstrapTenant(initCtx, sharedPool, resolveTenantBootstrap(appLogger), appLogger)
 
 	sharedBus := messaging.NewMemoryBus(appLogger).WithOptions(
 		messaging.WithSyncDispatch(true),
@@ -131,6 +131,7 @@ func main() {
 		walletModule.WithMetrics(sharedMetrics),
 		walletModule.WithLogger(appLogger),
 		walletModule.WithPayoutLimit(payoutMod.MaxPayoutAmount),
+		walletModule.WithRequiredConfirmations(payoutMod.RequiredConfirmations()),
 		walletModule.WithRefundCheck(payoutMod.CheckRefund),
 		walletModule.WithPaymentCheck(payoutMod.CheckPayment),
 		walletModule.WithAddressScreen(payoutMod.ScreenAddress),
@@ -414,15 +415,6 @@ func (s *swaggerPortalModuleWrapper) Mount(e *echo.Echo) {
 func (s *swaggerPortalModuleWrapper) Start(context.Context) error { return nil }
 func (s *swaggerPortalModuleWrapper) Stop(context.Context) error  { return nil }
 
-const (
-	defaultSimTenantID    = "00000000-0000-0000-0000-000000005101"
-	defaultSimBrokerCode  = "sim"
-	defaultSimBrokerName  = "Zentrix Exchange"
-	defaultSimLocalIssuer = "http://localhost:9100"
-	defaultSimStagIssuer  = "https://broker.zentrix.cash"
-	defaultSimClientID    = "zentrix-local"
-)
-
 type tenantBootstrapConfig struct {
 	TenantID           uuid.UUID
 	BrokerCode         string
@@ -433,45 +425,24 @@ type tenantBootstrapConfig struct {
 	Valid              bool
 }
 
-// resolveTenantBootstrap resolves the active tenant and OIDC SSO settings from ENV.
-// In non-production environments using the simulator broker ("sim"), it fills safe
-// defaults when SSO_ISSUER / SSO_CLIENT_ID are omitted so fresh staging/local DBs
-// can complete SSO without manual SQL seeding.
-func resolveTenantBootstrap(appEnv string) tenantBootstrapConfig {
-	tenantIDStr := strings.TrimSpace(getEnv("TENANT_ID", defaultSimTenantID))
-	tenantID, err := uuid.Parse(tenantIDStr)
-	if err != nil {
+// resolveTenantBootstrap reads the tenant to create on first start; without a complete one nothing is created.
+func resolveTenantBootstrap(log logger.Logger) tenantBootstrapConfig {
+	env := func(key string) string { return strings.TrimSpace(getEnv(key, "")) }
+
+	cfg := tenantBootstrapConfig{
+		BrokerCode:         strings.ToLower(env("BROKER_CODE")),
+		BrokerName:         env("BROKER_NAME"),
+		SSOIssuer:          env("SSO_ISSUER"),
+		SSOClientID:        env("SSO_CLIENT_ID"),
+		SSOClientSecretEnc: env("SSO_CLIENT_SECRET_ENC"),
+	}
+	tenantID, err := uuid.Parse(env("TENANT_ID"))
+	if err != nil || cfg.BrokerCode == "" || cfg.BrokerName == "" {
+		log.Warn("tenant bootstrap skipped: set TENANT_ID (a UUID), BROKER_CODE and BROKER_NAME to create the tenant from ENV")
 		return tenantBootstrapConfig{}
 	}
-
-	brokerCode := strings.ToLower(strings.TrimSpace(getEnv("BROKER_CODE", defaultSimBrokerCode)))
-	brokerName := strings.TrimSpace(getEnv("BROKER_NAME", defaultSimBrokerName))
-	ssoIssuer := strings.TrimSpace(getEnv("SSO_ISSUER", ""))
-	ssoClientID := strings.TrimSpace(getEnv("SSO_CLIENT_ID", ""))
-	ssoClientSecretEnc := strings.TrimSpace(getEnv("SSO_CLIENT_SECRET_ENC", ""))
-
-	if brokerCode == defaultSimBrokerCode && !strings.EqualFold(appEnv, "production") {
-		if ssoIssuer == "" {
-			if strings.EqualFold(appEnv, "staging") {
-				ssoIssuer = defaultSimStagIssuer
-			} else {
-				ssoIssuer = defaultSimLocalIssuer
-			}
-		}
-		if ssoClientID == "" {
-			ssoClientID = defaultSimClientID
-		}
-	}
-
-	return tenantBootstrapConfig{
-		TenantID:           tenantID,
-		BrokerCode:         brokerCode,
-		BrokerName:         brokerName,
-		SSOIssuer:          ssoIssuer,
-		SSOClientID:        ssoClientID,
-		SSOClientSecretEnc: ssoClientSecretEnc,
-		Valid:              true,
-	}
+	cfg.TenantID, cfg.Valid = tenantID, true
+	return cfg
 }
 
 // bootstrapTenant creates the env tenant on first start; later it fills SSO only as one unit while issuer,

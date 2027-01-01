@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 )
 
 // ReportTimeZone buckets daily figures by the operators' calendar day.
@@ -55,6 +56,11 @@ func memberName(alias string) string {
 // memberEmail is the address this tenant's provider reported last, else the one the person signed up with.
 func memberEmail(member, user string) string {
 	return fmt.Sprintf("COALESCE(NULLIF(%s.contact_email, ''), %s.email)", member, user)
+}
+
+// signedIn is false while the member still has the placeholder address of a client the broker placed.
+func signedIn(user string) string {
+	return user + ".email NOT LIKE '%" + contracts.UnclaimedEmailDomain + "'"
 }
 
 // where collects SQL conditions and their positional args.

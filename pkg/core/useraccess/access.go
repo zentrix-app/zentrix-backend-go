@@ -27,7 +27,7 @@ var (
 	ErrRevoked = errors.New("session was revoked")
 )
 
-// Check reads the member's live state; it does not look at the referral link, so an unlinked member passes.
+// Check reads the member's live state; it does not look at the tree, so an unlinked member passes.
 func Check(ctx context.Context, db database.DBTX, caller *security.CallerClaims) error {
 	var member, user, tenant string
 	var revokedAt *time.Time

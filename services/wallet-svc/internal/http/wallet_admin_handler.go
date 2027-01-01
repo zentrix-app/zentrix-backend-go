@@ -229,6 +229,7 @@ var adminRefusals = []struct {
 	{service.ErrInvalidNote, http.StatusBadRequest, "invalid_note"},
 	{service.ErrInvalidPayment, http.StatusBadRequest, "invalid_payment"},
 	{repository.ErrSettlementNotFound, http.StatusNotFound, "settlement_not_found"},
+	{repository.ErrSettlementPaymentNotFound, http.StatusNotFound, "settlement_payment_not_found"},
 	{repository.ErrDuplicateReference, http.StatusConflict, "duplicate_reference"},
 	{service.ErrSettlementNotOpen, http.StatusConflict, "settlement_not_open"},
 	{service.ErrSettlementHasPayments, http.StatusConflict, "settlement_has_payments"},

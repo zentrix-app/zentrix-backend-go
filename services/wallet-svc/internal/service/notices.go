@@ -58,16 +58,33 @@ func (n *Notifier) Members(ctx context.Context, notices []contracts.MemberNotice
 
 // Partner queues one event for the broker's webhooks, filling in ID and OccurredAt when they are empty.
 func (n *Notifier) Partner(ctx context.Context, event contracts.PartnerEvent) error {
-	if n == nil || n.outbox == nil {
+	return n.Partners(ctx, []contracts.PartnerEvent{event})
+}
+
+// Partners queues many events in one round trip.
+func (n *Notifier) Partners(ctx context.Context, events []contracts.PartnerEvent) error {
+	if n == nil || n.outbox == nil || len(events) == 0 {
 		return nil
 	}
-	if event.ID == uuid.Nil {
-		event.ID = uuid.New()
+	now := time.Now().UTC()
+	msgs := make([]*database.OutboxMessage, len(events))
+	for i, event := range events {
+		if event.ID == uuid.Nil {
+			event.ID = uuid.New()
+		}
+		if event.OccurredAt.IsZero() {
+			event.OccurredAt = now
+		}
+		msg, err := outboxMessage(PartnerOutboxService, contracts.TopicPartnerEvents, event.ID.String(), event)
+		if err != nil {
+			return err
+		}
+		msgs[i] = msg
 	}
-	if event.OccurredAt.IsZero() {
-		event.OccurredAt = time.Now().UTC()
+	if err := n.outbox.SaveBatch(ctx, nil, msgs); err != nil {
+		return fmt.Errorf("queue partner events: %w", err)
 	}
-	return saveOutbox(ctx, n.outbox, PartnerOutboxService, contracts.TopicPartnerEvents, event.ID.String(), event)
+	return nil
 }
 
 // saveOutbox queues one event on the transaction in ctx; without an outbox it does nothing.

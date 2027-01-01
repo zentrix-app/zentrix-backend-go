@@ -60,3 +60,18 @@ func TestEnvironmentPredicates(t *testing.T) {
 		t.Error("IsProduction must ignore case")
 	}
 }
+
+func TestParseAdminEmails(t *testing.T) {
+	got, err := parseAdminEmails(" B@x.test, a@x.test ,,b@x.test")
+	if err != nil || len(got) != 2 || got[0] != "a@x.test" || got[1] != "b@x.test" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if got, err := parseAdminEmails(" "); err != nil || len(got) != 0 {
+		t.Fatalf("an empty list must keep password sign-in: %v, %v", got, err)
+	}
+	for _, bad := range []string{",", "a@x.test;b@x.test", "Ann <a@x.test>", "nope"} {
+		if _, err := parseAdminEmails(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

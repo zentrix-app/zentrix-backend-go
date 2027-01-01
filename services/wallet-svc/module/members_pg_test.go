@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/repository"
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/service"
 )
 
@@ -85,7 +86,7 @@ func (p *pgEnv) requireTree(tenant uuid.UUID) {
 	p.t.Helper()
 	equal(p.t, 0, p.count(`
 		SELECT COUNT(*) FROM tenant_users c JOIN tenant_users p ON p.id = c.parent_tenant_user_id
-		WHERE c.tenant_id = $1 AND (c.tree_path <> p.tree_path || '/' || c.id OR (p.role, c.role) NOT IN (('F0', 'F1'), ('F1', 'F2')))`, tenant), "tree path")
+		WHERE c.tenant_id = $1 AND (c.tree_path <> p.tree_path || '/' || c.id OR (p.role, c.role) NOT IN (('F0', 'F1'), ('F0', 'F2'), ('F1', 'F2')))`, tenant), "tree path")
 	equal(p.t, 0, p.count(`
 		SELECT COUNT(*) FROM tree_history a JOIN tree_history b ON b.tenant_user_id = a.tenant_user_id AND b.id <> a.id
 		WHERE a.tenant_id = $1 AND a.effective_from < b.effective_to AND b.effective_from < a.effective_to`, tenant), "overlapping history")
@@ -97,15 +98,7 @@ func (p *pgEnv) notices(m *pgMember, kind string) int {
 		m.id.String(), kind)
 }
 
-func moveBody(from, to *pgMember) string {
-	return fmt.Sprintf(`{"tenant_id":%q,"from_f1_id":%q,"to_f1_id":%q,"reason":"left"}`, from.tenant, from.id, to.id)
-}
-
-func replaceBody(m *pgMember, code string) string {
-	return fmt.Sprintf(`{"tenant_id":%q,"new_user_id":%d,"referral_code":%q,"reason":"contract ended"}`, m.tenant, m.userID, code)
-}
-
-func TestPG_MoveBranchSplitsByTheTreeAtCloseTime(t *testing.T) {
+func TestPG_MovedMemberIsSplitByTheTreeAtCloseTime(t *testing.T) {
 	p := newPgEnv(t)
 	f0, a, f2 := p.branch() // 70 / 40
 	p.exec(`UPDATE tenant_users SET tree_path = id::text WHERE id = $1`, f0.id)
@@ -114,36 +107,23 @@ func TestPG_MoveBranchSplitsByTheTreeAtCloseTime(t *testing.T) {
 	p.agree(f0, b, "50", "10", linked)
 	before := time.Now().UTC().Add(-time.Hour)
 
-	op := p.admin("OPERATOR", f0.tenant)
-	code, _ := p.call(op, http.MethodPost, "/tree/move-branch", moveBody(a, b))
-	equal(t, http.StatusForbidden, code)
-	for name, body := range map[string]string{
-		"same F1": moveBody(a, a), "an F2": moveBody(a, f2), "the F0": moveBody(f0, b), "another tenant": moveBody(a, p.member("1").child("F1", linked)),
-	} {
-		equal(t, http.StatusUnprocessableEntity, p.superPost("/tree/move-branch", body), name)
-	}
-	equal(t, http.StatusBadRequest, p.superPost("/tree/move-branch", strings.Replace(moveBody(a, b), "left", " ", 1)))
-
-	code, body := p.call(p.super, http.MethodPost, "/tree/move-branch", moveBody(a, b))
-	equal(t, http.StatusOK, code, body)
-	contains(t, body, `"moved":1`)
+	f2.becomes("F2", b, time.Now())
 	p.requireTree(f0.tenant)
 	equal(t, 1, p.notices(f2, "BRANCH_MOVED"))
-	equal(t, 1, p.notices(b, "BRANCH_MOVED"))
-	equal(t, 1, p.count(`SELECT COUNT(*) FROM admin_audit_logs WHERE tenant_id = $1 AND action = 'tree.move_branch'`, f0.tenant))
+	equal(t, 1, p.notices(b, "MEMBER_LINKED"))
 
 	// The old branch's rates change after the move: the late trade still uses the ones at its close time.
 	equal(t, http.StatusOK, p.superPost("/agreements/r2", fmt.Sprintf(`{"tenant_id":%q,"f1_tenant_user_id":%q,"rate":"90"}`, a.tenant, a.id)))
 	f2.trade("before-link", "1", linked.Add(-time.Hour))
 	f2.trade("before-move", "1", before)
 	f2.trade("after-move", "1", time.Now().Add(2*time.Second))
-	p.requireShares(f0.tenant, "before-link", map[*pgMember]string{f0: "1000"})
+	p.requireShares(f0.tenant, "before-link", map[*pgMember]string{f0: "300", a: "420", f2: "280"}) // as if closed when A got him
 	p.requireShares(f0.tenant, "before-move", map[*pgMember]string{f0: "300", a: "420", f2: "280"})
 	p.requireShares(f0.tenant, "after-move", map[*pgMember]string{f0: "500", b: "450", f2: "50"})
 
 	time.Sleep(1100 * time.Millisecond) // two moves in one second leave no stay in between
 	// Moving back must not make the first stay look like the second one.
-	equal(t, http.StatusOK, p.superPost("/tree/move-branch", moveBody(b, a)))
+	f2.becomes("F2", a, time.Now())
 	p.requireTree(f0.tenant)
 	equal(t, 2, p.count(`SELECT COUNT(*) FROM tree_history WHERE tenant_user_id = $1`, f2.id))
 	between := p.text(`SELECT to_char(effective_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') FROM tree_history WHERE tenant_user_id = $1 ORDER BY effective_from DESC LIMIT 1`, f2.id)
@@ -152,7 +132,7 @@ func TestPG_MoveBranchSplitsByTheTreeAtCloseTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	f2.trade("before-both", "1", before.Add(time.Minute))
-	code, body = p.call(p.super, http.MethodPost, "/trades/ingest", fmt.Sprintf(
+	code, body := p.call(p.super, http.MethodPost, "/trades/ingest", fmt.Sprintf(
 		`{"tenant_id":%q,"tenant_user_id":%q,"trading_account_id":%q,"external_transaction_id":"between","symbol":"XAUUSD","lots":"1","close_time":%q,"rebate_amount":"1000","rebate_currency":"USD"}`,
 		f2.tenant, f2.id, f2.id, at.Format(time.RFC3339Nano)))
 	equal(t, http.StatusOK, code, body)
@@ -171,7 +151,7 @@ func TestPG_MovedMemberShowsOnlyTheNewBranch(t *testing.T) {
 
 	at := time.Now().UTC().Truncate(time.Second)
 	f2.trade("paid-first", "5", at)
-	equal(t, http.StatusOK, p.superPost("/tree/move-branch", moveBody(a, b)))
+	f2.becomes("F2", b, time.Now())
 	f2.trade("arrived-late", "7", at)
 	for _, ticket := range []string{"paid-first", "arrived-late"} {
 		p.requireShares(f0.tenant, ticket, map[*pgMember]string{f0: "300", a: "420", f2: "280"})
@@ -225,79 +205,6 @@ func TestPG_MovedMemberShowsOnlyTheNewBranch(t *testing.T) {
 	equal(t, "17 lots, 610", node(f0))
 }
 
-func TestPG_ReplaceF0SplitsByTheTreeAtCloseTime(t *testing.T) {
-	p := newPgEnv(t)
-	old, f1, f2 := p.branch()
-	p.exec(`UPDATE tenant_users SET tree_path = id::text, referral_code = 'MASTER' WHERE id = $1`, old.id)
-	p.exec(`UPDATE tenant_users SET tree_path = $2 || '/' || $3 || '/' || $1 WHERE id::text = $1`, f2.id.String(), old.id.String(), f1.id.String())
-	p.exec(`INSERT INTO trading_accounts (id, tenant_id, tenant_user_id, account_number) VALUES ($1, $2, $1, 'old-f0')`, old.id, old.tenant)
-	next, unowned := old.outsider(), p.account(old.tenant, nil)
-	before := time.Now().UTC().Add(-time.Hour)
-	balance := old.balance()
-
-	code, _ := p.call(p.admin("OPERATOR", old.tenant), http.MethodPost, "/tree/replace-f0", replaceBody(next, ""))
-	equal(t, http.StatusForbidden, code)
-	equal(t, http.StatusBadRequest, p.superPost("/tree/replace-f0", replaceBody(f2, "")), "a linked member")
-	equal(t, http.StatusBadRequest, p.superPost("/tree/replace-f0", replaceBody(old, "")), "the F0 himself")
-
-	code, body := p.call(p.super, http.MethodPost, "/tree/replace-f0", replaceBody(next, ""))
-	equal(t, http.StatusOK, code, body)
-	contains(t, body, `"referral_code":"MASTER"`)
-	contains(t, body, next.id.String())
-	p.requireTree(old.tenant)
-	equal(t, next.id.String()+"/"+f1.id.String()+"/"+f2.id.String(), p.text(`SELECT tree_path FROM tenant_users WHERE id = $1`, f2.id))
-	equal(t, 1, p.count(`SELECT COUNT(*) FROM tenant_users WHERE id = $1 AND role = 'F2' AND referral_code IS NULL AND parent_tenant_user_id IS NULL AND linked_at IS NULL`, old.id))
-	equal(t, balance, old.balance())
-	equal(t, 1, p.count(`SELECT COUNT(*) FROM commission_agreements a JOIN commission_agreements b
-		ON b.child_tenant_user_id = a.child_tenant_user_id AND b.rate = a.rate AND b.effective_from = a.effective_to
-		WHERE a.parent_tenant_user_id = $1 AND b.parent_tenant_user_id = $2 AND b.effective_to IS NULL`, old.id, next.id))
-
-	after := time.Now().Add(2 * time.Second)
-	f2.trade("f2-before", "1", before)
-	f2.trade("f2-after", "1", after)
-	f1.trade("f1-before", "1", before)
-	f1.trade("f1-after", "1", after)
-	f1.trade("f1-before-link", "1", before.Add(-72*time.Hour))
-	next.trade("next-before", "1", before)
-	next.trade("next-after", "1", after)
-	old.trade("old-before", "1", before)
-	old.trade("old-after", "1", after)
-	p.unownedTrade(old.tenant, unowned, "unowned-before", before)
-	p.unownedTrade(old.tenant, unowned, "unowned-after", after)
-	for ticket, want := range map[string]map[*pgMember]string{
-		"f2-before":      {old: "300", f1: "420", f2: "280"},
-		"f2-after":       {next: "300", f1: "420", f2: "280"},
-		"f1-before":      {old: "300", f1: "700"},
-		"f1-after":       {next: "300", f1: "700"},
-		"f1-before-link": {old: "1000"},
-		"next-before":    {old: "1000"},
-		"next-after":     {next: "1000"},
-		"old-before":     {old: "1000"},
-		"old-after":      {next: "1000"},
-		"unowned-before": {old: "1000"},
-		"unowned-after":  {next: "1000"},
-	} {
-		p.requireShares(old.tenant, ticket, want)
-	}
-
-	// The first F0 comes back: his two terms stay apart and the trades of the first one stay his.
-	equal(t, http.StatusOK, p.superPost("/tree/replace-f0", replaceBody(old, "BACK1")))
-	p.requireTree(old.tenant)
-	f2.trade("f2-before-both", "1", before.Add(time.Minute))
-	f2.trade("f2-again", "1", time.Now().Add(2*time.Second))
-	p.requireShares(old.tenant, "f2-before-both", map[*pgMember]string{old: "300", f1: "420", f2: "280"})
-	p.requireShares(old.tenant, "f2-again", map[*pgMember]string{old: "300", f1: "420", f2: "280"})
-
-	// Someone who never signed in can be appointed, but only with his broker identity.
-	var userID int64
-	p.scan(&userID, `INSERT INTO users (email) VALUES ($1) RETURNING id`, uuid.NewString()+"@pg.test")
-	fresh := fmt.Sprintf(`{"tenant_id":%q,"new_user_id":%d,"reason":"new"%%s}`, old.tenant, userID)
-	equal(t, http.StatusBadRequest, p.superPost("/tree/replace-f0", fmt.Sprintf(fresh, "")))
-	equal(t, http.StatusOK, p.superPost("/tree/replace-f0", fmt.Sprintf(fresh, `,"external_uuid":"fresh"`)))
-	p.requireTree(old.tenant)
-	equal(t, "BACK1", p.text(`SELECT referral_code FROM tenant_users WHERE tenant_id = $1 AND role = 'F0'`, old.tenant))
-}
-
 // listed maps the caller's trades to the rebate shown for each, reading every page.
 func (m *pgMember) listed(pageSize int) map[string]string {
 	m.p.t.Helper()
@@ -327,27 +234,32 @@ func TestPG_FormerF0SeesWhatHeWasPaid(t *testing.T) {
 	p := newPgEnv(t)
 	for _, role := range []string{"F2", "F1"} {
 		old, f1, f2 := p.branch()
-		p.exec(`UPDATE tenant_users SET tree_path = id::text, referral_code = 'MASTER' WHERE id = $1`, old.id)
-		p.exec(`UPDATE tenant_users SET tree_path = $2 || '/' || id, referral_code = 'BRANCH' WHERE id = $1`, f1.id, old.id.String())
+		p.exec(`UPDATE tenant_users SET tree_path = id::text WHERE id = $1`, old.id)
+		p.exec(`UPDATE tenant_users SET tree_path = $2 || '/' || id WHERE id = $1`, f1.id, old.id.String())
 		p.exec(`INSERT INTO trading_accounts (id, tenant_id, tenant_user_id, account_number) VALUES ($1, $2, $1, 'old-f0')`, old.id, old.tenant)
 		old.trade("own", "1", yesterday())
 		f2.trade("split", "1", yesterday())
-		equal(t, http.StatusOK, p.superPost("/tree/replace-f0", replaceBody(old.outsider(), "")))
-		equal(t, "1000", old.listed(20)["own"], "unlinked")
+		next := old.outsider()
+		next.becomes("F0", nil, time.Now())
+		f1.becomes("F1", next, time.Now())
+		equal(t, "1000", old.listed(20)["own"], "without an F1")
 
-		code := map[string]string{"F1": "MASTER", "F2": "BRANCH"}[role]
-		status, body := old.link(code)
-		equal(t, http.StatusOK, status, body)
+		if role == "F2" {
+			old.becomes("F2", f1, time.Now())
+		} else {
+			old.becomes("F1", next, time.Now())
+		}
 		equal(t, "1000", old.listed(20)["own"], role)
-		status, body = p.do(old.token(), http.MethodGet, "/trades/own", "")
+		status, body := p.do(old.token(), http.MethodGet, "/trades/own", "")
 		equal(t, http.StatusOK, status, body)
-		contains(t, body, map[string]string{"F1": `"branchAmount":"1000"`, "F2": `"rebate":"1000"`}[role])
+		contains(t, body, `"commission":"1000"`)
+		contains(t, body, `"viewerRole":"F0"`)
 		// The former F0 may now belong to the branch, but his cut is still not the F1's to see.
 		equal(t, "700", f1.listed(20)["split"], role)
 	}
 }
 
-func TestPG_TopAgentsCountABranchFromTheMove(t *testing.T) {
+func TestPG_TopAgentsKeepWhatTheirBranchPaid(t *testing.T) {
 	p := newPgEnv(t)
 	f0, a, f2 := p.branch() // 70 / 40
 	linked := time.Now().UTC().Add(-48 * time.Hour)
@@ -363,10 +275,64 @@ func TestPG_TopAgentsCountABranchFromTheMove(t *testing.T) {
 		return "A " + got[a.id.String()] + "; B " + got[b.id.String()]
 	}
 	equal(t, "A 3 lots, keep 300; B 0 lots, keep 0", show())
-	equal(t, http.StatusOK, p.superPost("/tree/move-branch", moveBody(a, b)))
-	equal(t, "A 0 lots, keep 0; B 0 lots, keep 0", show(), "B did not bring the old trade")
+	f2.becomes("F2", b, time.Now())
+	equal(t, "A 3 lots, keep 300; B 0 lots, keep 0", show(), "B did not bring the old trade")
 	f2.trade("new", "2", time.Now().Add(3*time.Second))
-	equal(t, "A 0 lots, keep 0; B 2 lots, keep 500", show())
+	equal(t, "A 3 lots, keep 300; B 2 lots, keep 500", show())
+}
+
+// The tree reads every rate at once: an ended deal, one that starts later and another F1's deal must not slip in.
+func TestPG_TreeShowsTheRatesInForce(t *testing.T) {
+	p := newPgEnv(t)
+	now := time.Now().UTC()
+	f0 := p.member("1")
+	a, b := f0.child("F1", now.AddDate(0, 0, -20)), f0.child("F1", now.AddDate(0, 0, -20))
+	a2, b2 := a.child("F2", now.AddDate(0, 0, -10)), b.child("F2", now.AddDate(0, 0, -10))
+	p.deal(f0, &a.id, "60", now.AddDate(0, 0, -20))
+	p.exec(`UPDATE commission_agreements SET effective_to = $2 WHERE child_tenant_user_id = $1`, a.id, now.AddDate(0, 0, -5))
+	p.deal(f0, &a.id, "70", now.AddDate(0, 0, -5))
+	p.deal(f0, &a.id, "90", now.AddDate(0, 0, 1))
+	p.deal(a, nil, "0", now.AddDate(0, 0, -5)) // a deal of 0% is a deal
+	p.deal(b, nil, "35", now.AddDate(0, 0, -20))
+	p.exec(`UPDATE commission_agreements SET effective_to = $2 WHERE parent_tenant_user_id = $1`, b.id, now.AddDate(0, 0, -5))
+
+	repo := repository.NewAgreementRepository(p.db)
+	rates, err := repo.RatesInForce(context.Background(), f0.tenant, []uuid.UUID{f0.id, a.id, b.id}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, 1, len(rates.R1), "R1 deals in force")
+	equal(t, "70", rates.R1[a.id].String())
+	equal(t, 1, len(rates.R2), "R2 deals in force")
+	equal(t, "0", rates.R2[a.id].String())
+
+	downline := func(m *pgMember) map[string]string {
+		t.Helper()
+		code, body := p.do(m.token(), http.MethodGet, "/tree/"+m.path(), "")
+		equal(t, http.StatusOK, code, body)
+		var res struct {
+			Data struct {
+				Downlines []struct {
+					ID   uuid.UUID `json:"id"`
+					Rate *string   `json:"rebate_rate"`
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &res); err != nil {
+			t.Fatal(err, body)
+		}
+		got := map[string]string{}
+		for _, n := range res.Data.Downlines {
+			got[n.ID.String()] = "none"
+			if n.Rate != nil {
+				got[n.ID.String()] = *n.Rate
+			}
+		}
+		return got
+	}
+	got := downline(f0)
+	equal(t, "70 none 0 none", got[a.id.String()]+" "+got[b.id.String()]+" "+got[a2.id.String()]+" "+got[b2.id.String()], "F0's tree")
+	equal(t, "0", downline(a)[a2.id.String()], "F1's tree")
 }
 
 // Close times are whole seconds, so many trades share one: no page may repeat or skip them.
@@ -379,64 +345,6 @@ func TestPG_PagesNeverSkipTradesOfTheSameSecond(t *testing.T) {
 	// Without a total order the database may answer each page in another one, e.g. after a settlement took the trades.
 	_, body := p.do(m.token(), http.MethodGet, "/trades?page=1&page_size=1", "")
 	contains(t, body, p.text(`SELECT '"ticket":"' || external_transaction_id || '"' FROM transactions WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1`, m.tenant))
-}
-
-func TestPG_TreeChangesTakeTurns(t *testing.T) {
-	p := newPgEnv(t)
-	for range 10 {
-		f0, a, _ := p.branch()
-		p.exec(`UPDATE tenant_users SET tree_path = id::text, referral_code = 'MASTER' WHERE id = $1`, f0.id)
-		p.exec(`UPDATE tenant_users SET tree_path = $2 || '/' || id, referral_code = 'BRANCHA' WHERE id = $1`, a.id, f0.id.String())
-		p.exec(`UPDATE tenant_users SET tree_path = $2 || '/' || id WHERE parent_tenant_user_id = $1`, a.id, f0.id.String()+"/"+a.id.String())
-		b := f0.child("F1", time.Now().UTC().Add(-48*time.Hour))
-		joining, next := f0.outsider(), f0.outsider()
-		link := func() int {
-			code, _ := p.do(joining.token(), http.MethodPost, "/tree/link", fmt.Sprintf(`{"tenant_id":%q,"tenant_user_id":%q,"referral_code":"BRANCHA"}`, f0.tenant, joining.id))
-			return code
-		}
-		rate := func() int {
-			return p.superPost("/agreements/r1", fmt.Sprintf(`{"tenant_id":%q,"f0_tenant_user_id":%q,"f1_tenant_user_id":%q,"rate":"60"}`, f0.tenant, f0.id, a.id))
-		}
-		codes := parallel(link,
-			func() int { return p.superPost("/tree/move-branch", moveBody(a, b)) },
-			func() int { return p.superPost("/tree/replace-f0", replaceBody(next, "")) },
-			rate, rate, rate)
-		equal(t, 3, tally(codes[:3], http.StatusOK), codes)
-		p.requireTree(f0.tenant)
-
-		parent := p.text(`SELECT parent_tenant_user_id::text FROM tenant_users WHERE id = $1`, joining.id)
-		if parent == b.id.String() {
-			equal(t, a.id.String(), p.text(`SELECT parent_tenant_user_id::text FROM tree_history WHERE tenant_user_id = $1`, joining.id))
-		} else {
-			equal(t, a.id.String(), parent)
-			equal(t, 0, p.count(`SELECT COUNT(*) FROM tree_history WHERE tenant_user_id = $1`, joining.id))
-		}
-		equal(t, 1, p.notices(a, "MEMBER_LINKED"))
-		equal(t, 1, p.count(`SELECT COUNT(*) FROM outbox_messages WHERE topic = 'partner-events' AND convert_from(payload, 'UTF8')::jsonb->>'type' = 'member.linked' AND convert_from(payload, 'UTF8')::jsonb->>'tenant_id' = $1`, f0.tenant.String()))
-		equal(t, next.id.String(), p.text(`SELECT string_agg(parent_tenant_user_id::text, ',') FROM commission_agreements WHERE child_tenant_user_id = $1 AND effective_to IS NULL`, a.id))
-	}
-}
-
-func TestPG_RateNotices(t *testing.T) {
-	p := newPgEnv(t)
-	f0, f1, f2 := p.branch()
-	set := func(route, rate string) {
-		t.Helper()
-		code, body := p.call(p.super, http.MethodPost, "/agreements/"+route, fmt.Sprintf(
-			`{"tenant_id":%q,"f0_tenant_user_id":%q,"f1_tenant_user_id":%q,"rate":%q}`, f0.tenant, f0.id, f1.id, rate))
-		equal(t, http.StatusOK, code, body)
-	}
-	set("r1", "70") // unchanged
-	set("r2", "40")
-	equal(t, 0, p.notices(f1, "RATE_CHANGED")+p.notices(f2, "RATE_CHANGED"))
-	set("r1", "61.5")
-	equal(t, "1/0", fmt.Sprint(p.notices(f1, "RATE_CHANGED"), "/", p.notices(f2, "RATE_CHANGED")))
-	set("r2", "33")
-	equal(t, "1/1", fmt.Sprint(p.notices(f1, "RATE_CHANGED"), "/", p.notices(f2, "RATE_CHANGED")))
-	text := p.text(`SELECT convert_from(payload, 'UTF8')::jsonb->'data'->>'message' FROM outbox_messages WHERE service = 'wallet-svc-notices' AND convert_from(payload, 'UTF8')::jsonb->'data'->>'tenant_user_id' = $1`, f2.id.String())
-	if strings.Contains(text, "33") {
-		t.Fatal("an F2 may not read the R2 of his F1:", text)
-	}
 }
 
 func TestPG_SuspendedMemberStillEarns(t *testing.T) {
@@ -485,11 +393,6 @@ func TestPG_SuspendedMemberStillEarns(t *testing.T) {
 	equal(t, 1, p.notices(f2, "MEMBER_REACTIVATED"))
 	code, body = f2.withdraw("10", "own")
 	equal(t, http.StatusCreated, code, body)
-
-	// Suspended members cannot be made F0, or the tenant would have an F0 nobody can suspend.
-	next := f0.outsider()
-	equal(t, http.StatusOK, p.superPost(member(next, "suspend"), reason))
-	equal(t, http.StatusUnprocessableEntity, p.superPost("/tree/replace-f0", replaceBody(next, "NEWCODE")))
 }
 
 type payoutWallet struct {

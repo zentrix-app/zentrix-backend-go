@@ -2,7 +2,7 @@
         dev dev-setup run-server migrate \
         compose-up compose-down compose-logs compose-logs-server compose-ps run-infra stop-infra \
         test test-server test-e2e test-e2e-full test-pg lint hawk hawk-install lint-all vulncheck monitoring-check \
-        jwt-keys seed-personas swagger tidy hooks clean
+        jwt-keys seed-admin seed-personas swagger tidy hooks clean
 
 # ------------------------------------------------------------------------------
 # Config & Variables
@@ -63,9 +63,15 @@ dev:
 dev-setup:
 	@./scripts/dev.sh --setup-only
 
+# The local tenant is the broker-sim of zentrix-broker; the server itself has no default broker.
 run-server: jwt-keys
 	@AUTH_JWT_PRIVATE_KEY_FILE="$$(pwd)/.keys/jwt_private.pem" \
 	 AUTH_JWT_PUBLIC_KEY_FILE="$$(pwd)/.keys/jwt_public.pem" \
+	 TENANT_ID="$${TENANT_ID:-00000000-0000-0000-0000-000000005101}" \
+	 BROKER_CODE="$${BROKER_CODE:-sim}" \
+	 BROKER_NAME="$${BROKER_NAME:-Zentrix Exchange}" \
+	 SSO_ISSUER="$${SSO_ISSUER:-http://localhost:9100}" \
+	 SSO_CLIENT_ID="$${SSO_CLIENT_ID:-zentrix-local}" \
 	 go run ./cmd/server
 
 migrate:
@@ -101,7 +107,7 @@ test-e2e:
 	@./scripts/test-e2e-monoservice.sh $${TARGET_URL:-http://127.0.0.1:8000}
 
 test-e2e-full:
-	@./scripts/test-e2e-full-flow.sh
+	@python3 scripts/test-e2e-full-flow.py
 
 # Finds every pgintegration package and DSN variable, so a new one cannot be left out.
 # Packages run one at a time because they share a database.
@@ -160,6 +166,10 @@ jwt-keys:
 	@chmod 600 .keys/jwt_private.pem
 	@chmod 644 .keys/jwt_public.pem
 
+seed-admin:
+	@docker exec -i zentrix-postgres psql -q -U admin -d zentrix -v ON_ERROR_STOP=1 < scripts/postgres/seed_local_admin.sql
+
+# Demo data only: DELETES every member, trade and balance, then writes three made-up personas.
 seed-personas:
 	@docker exec -i zentrix-postgres psql -q -U admin -d zentrix -v ON_ERROR_STOP=1 < scripts/postgres/seed_personas.sql \
 		&& echo "==> Seeded 3 demo personas (F0, F1, F2) in Postgres and purged redundant data" \

@@ -61,7 +61,7 @@ func (h *SettlementHandler) CreateSettlement(ctx echo.Context) error {
 
 // AddPayment godoc
 // @Summary Record Broker Payment (SUPER_ADMIN)
-// @Description The payment that completes the expected amount releases the held commission in the same transaction.
+// @Description Only records the bank transfer; the held commission waits for the release. An amount above the outstanding one needs allow_overpaid.
 // @Tags Settlements
 // @Accept json
 // @Produce json
@@ -94,7 +94,7 @@ func (h *SettlementHandler) AddPayment(ctx echo.Context) error {
 		return response.BadRequest(ctx, "paid_at must be an RFC3339 time or YYYY-MM-DD")
 	}
 	settlement, err := h.svc.AddPayment(ctx.Request().Context(), service.SettlementPaymentCommand{
-		SettlementID: id, Amount: amount, Reference: body.Reference, Note: body.Note, PaidAt: *paidAt, AdminID: adminID,
+		SettlementID: id, Amount: amount, Reference: body.Reference, Note: body.Note, PaidAt: *paidAt, AdminID: adminID, AllowOverpaid: body.AllowOverpaid,
 	})
 	if err != nil {
 		return adminActionError(ctx, err, "failed to record payment")
@@ -102,9 +102,39 @@ func (h *SettlementHandler) AddPayment(ctx echo.Context) error {
 	return response.Success(ctx, http.StatusOK, "payment recorded", settlement)
 }
 
+// VoidPayment godoc
+// @Summary Void Broker Payment (SUPER_ADMIN)
+// @Description Removes a mistyped payment while the settlement is open; the audit log keeps it.
+// @Tags Settlements
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Settlement UUID"
+// @Param paymentId path string true "Payment UUID"
+// @Success 200 {object} response.ResponseModel{data=entity.Settlement} "Payment voided"
+// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 403 {object} response.ResponseModel "Super admin access required"
+// @Failure 404 {object} response.ResponseModel "settlement_not_found or settlement_payment_not_found"
+// @Failure 409 {object} response.ResponseModel "settlement_not_open"
+// @Router /settlements/{id}/payments/{paymentId} [delete]
+func (h *SettlementHandler) VoidPayment(ctx echo.Context) error {
+	id, adminID, handled, err := adminTarget(ctx)
+	if handled {
+		return err
+	}
+	paymentID, err := uuid.Parse(ctx.Param("paymentId"))
+	if err != nil {
+		return response.BadRequest(ctx, "invalid payment id")
+	}
+	settlement, err := h.svc.VoidPayment(ctx.Request().Context(), id, paymentID, adminID)
+	if err != nil {
+		return adminActionError(ctx, err, "failed to void payment")
+	}
+	return response.Success(ctx, http.StatusOK, "payment voided", settlement)
+}
+
 // ReleaseSettlement godoc
 // @Summary Release Settlement (SUPER_ADMIN)
-// @Description For a settlement covered without a further payment: clawbacks lowered the expected amount to what was already paid, or credit from earlier settlements covers it. No body, but Content-Type must be application/json.
+// @Description Approves the money received and makes the held commission available, once payments and credit cover the expected amount. No body, but Content-Type must be application/json.
 // @Tags Settlements
 // @Accept json
 // @Produce json

@@ -57,7 +57,7 @@ type settlement struct {
 	OutstandingUsd string `json:"outstanding_usd"`
 	TradeCount     int    `json:"trade_count"`
 	ClawbackCount  int    `json:"clawback_count"`
-	Payments       []struct{ Reference string }
+	Payments       []struct{ ID, Reference string }
 }
 
 func (p *pgEnv) decodeSettlement(body string) settlement {
@@ -90,13 +90,22 @@ func (p *pgEnv) release(id string) (int, string) {
 	return p.call(p.super, http.MethodPost, "/settlements/"+id+"/release", "{}")
 }
 
-// settleAll settles and pays everything up to yesterday, so the commission becomes available.
+// approve pays the settlement and then releases it.
+func (p *pgEnv) approve(id, amount, reference string) settlement {
+	p.t.Helper()
+	code, body := p.pay(id, amount, reference)
+	equal(p.t, http.StatusOK, code, body)
+	equal(p.t, "OPEN", p.decodeSettlement(body).Status, "a payment alone never releases")
+	code, body = p.release(id)
+	equal(p.t, http.StatusOK, code, body)
+	return p.decodeSettlement(body)
+}
+
+// settleAll settles, pays and approves everything up to yesterday, so the commission becomes available.
 func (m *pgMember) settleAll(amount string) {
 	m.p.t.Helper()
 	s := m.settlement()
-	code, body := m.p.pay(s.ID, amount, "ref-"+s.ID)
-	equal(m.p.t, http.StatusOK, code, body)
-	equal(m.p.t, "RELEASED", m.p.decodeSettlement(body).Status)
+	equal(m.p.t, "RELEASED", m.p.approve(s.ID, amount, "ref-"+s.ID).Status)
 }
 
 func (p *pgEnv) notificationRows(topic, where string, args ...any) int {
@@ -136,6 +145,12 @@ func TestPG_CommissionWaitsForTheBrokersPayment(t *testing.T) {
 		codes := parallel(pay("600", "a"), pay("400", "b"), pay("600", "a"), pay("400", "b"), pay("600", "a"))
 		equal(t, 2, tally(codes, http.StatusOK), i, codes)
 		equal(t, 3, tally(codes, http.StatusConflict), i, codes)
+		f0.requireMoney("paid, not approved", all, "1/300", "0/420", "0/280")
+		equal(t, 0, f2.noticeCount(contracts.NoticeCommissionReleased))
+		approve := func() int { code, _ := p.release(s.ID); return code }
+		codes = parallel(approve, approve, approve)
+		equal(t, 1, tally(codes, http.StatusOK), i, codes)
+		equal(t, 2, tally(codes, http.StatusConflict), i, codes)
 		f0.requireMoney("released", all, "301/0", "420/0", "280/0")
 		f0.requireBalances("301", "0")
 		for _, m := range all {
@@ -160,7 +175,7 @@ func TestPG_CommissionWaitsForTheBrokersPayment(t *testing.T) {
 	}
 }
 
-func TestPG_ParallelFullPaymentsReleaseOnce(t *testing.T) {
+func TestPG_ParallelFullPaymentsAreTakenOnce(t *testing.T) {
 	p := newPgEnv(t)
 	for i := range 5 {
 		f0, f1, f2 := p.branch()
@@ -172,7 +187,9 @@ func TestPG_ParallelFullPaymentsReleaseOnce(t *testing.T) {
 		}
 		codes := parallel(fns...)
 		equal(t, 1, tally(codes, http.StatusOK), i, codes)
-		equal(t, 5, tally(codes, http.StatusConflict), i, codes)
+		equal(t, 5, tally(codes, http.StatusUnprocessableEntity), i, codes)
+		code, body := p.release(s.ID)
+		equal(t, http.StatusOK, code, body)
 		f0.requireMoney("released once", []*pgMember{f0, f1, f2}, "301/0", "420/0", "280/0")
 	}
 }
@@ -221,8 +238,7 @@ func TestPG_ClawbackBeforeAndAfterRelease(t *testing.T) {
 	f2.trade("t2", "1", yesterday())
 	next := f0.settlement()
 	equal(t, "300", next.ExpectedUsd)
-	code, body = p.pay(next.ID, "300", "rest")
-	equal(t, http.StatusOK, code, body)
+	p.approve(next.ID, "300", "rest")
 	f0.requireMoney("netted", all, "201/0", "420/0", "280/0")
 }
 
@@ -254,6 +270,8 @@ func TestPG_ClawbackRacingSettlement(t *testing.T) {
 			code, body := p.pay(id, "1900", "rest")
 			equal(t, http.StatusOK, code, body)
 		}
+		code, body := p.release(id)
+		equal(t, http.StatusOK, code, body)
 		// 4000 - 1000 - 500 - 1 - 500 - 9 - 90 = 1900, whichever side each recall landed on.
 		f0.requireMoney("settled", []*pgMember{f0, f1, f2}, "571/0", "798/0", "532/0")
 	}
@@ -301,15 +319,16 @@ func TestPG_SubCentSettlementCanBePaid(t *testing.T) {
 	code, body = p.pay(s.ID, "100", "short")
 	equal(t, http.StatusOK, code, body)
 	equal(t, "OPEN 0.01", p.decodeSettlement(body).Status+" "+p.decodeSettlement(body).OutstandingUsd)
-	code, body = p.pay(s.ID, "0.01", "last cent")
-	equal(t, http.StatusOK, code, body)
-	equal(t, "RELEASED", p.decodeSettlement(body).Status)
+	equal(t, "RELEASED", p.approve(s.ID, "0.01", "last cent").Status)
 	p.requireHeldInvariant(f0.tenant)
 
 	op := p.admin("OPERATOR", f0.tenant)
-	for method, path := range map[string]string{http.MethodPost: "/settlements/" + s.ID + "/release", http.MethodDelete: "/settlements/" + s.ID} {
-		code, body = p.call(op, method, path, "{}")
-		equal(t, http.StatusForbidden, code, path, body)
+	for _, r := range [][2]string{
+		{http.MethodPost, "/settlements"}, {http.MethodPost, "/settlements/" + s.ID + "/payments"}, {http.MethodPost, "/settlements/" + s.ID + "/release"},
+		{http.MethodDelete, "/settlements/" + s.ID}, {http.MethodDelete, "/settlements/" + s.ID + "/payments/" + uuid.NewString()},
+	} {
+		code, body = p.call(op, r[0], r[1], "{}")
+		equal(t, http.StatusForbidden, code, r[1], body)
 	}
 }
 
@@ -427,11 +446,11 @@ func TestPG_RefusedEventsAreKeptAndRetried(t *testing.T) {
 			TenantUserID: &f1.id, TradingAccountID: account, AccountNumber: "1", Ticket: ticket, Symbol: "XAUUSD",
 			Lots: decimal.NewFromInt(1), CloseTime: yesterday(), RebateAmount: decimal.NewFromInt(100), RebateCurrency: "USD"}}
 	}
+	account := p.account(f0.tenant, nil) // the event names f1, the account has no owner yet
 	recall := contracts.RebateEvent{Type: contracts.RebateEventClawback, Clawback: &contracts.RebateClawback{
-		ClawbackID: "cb", OriginalTicket: "lost", AccountNumber: "1", Amount: decimal.NewFromInt(40), Currency: "USD",
+		ClawbackID: "cb", OriginalTicket: "lost", AccountNumber: account.String()[:12], Amount: decimal.NewFromInt(40), Currency: "USD",
 		Reason: "SCALPING", StatementDate: yesterday().Format(time.DateOnly)}}
 
-	account := p.account(f0.tenant, nil) // the event names f1, the account has no owner yet
 	for range 2 {
 		if err := deliver(trade("lost", account)); err != nil {
 			t.Fatal("a refused event must not block the account:", err)
@@ -511,7 +530,7 @@ func TestPG_RecallBeforeItsTrade(t *testing.T) {
 	recall := func(id string, amount int64) {
 		t.Helper()
 		deliver(contracts.RebateEvent{Type: contracts.RebateEventClawback, Clawback: &contracts.RebateClawback{
-			ClawbackID: id, OriginalTicket: "missing", AccountNumber: "1", Amount: decimal.NewFromInt(amount), Currency: "USD", Reason: "OTHER"}})
+			ClawbackID: id, OriginalTicket: "missing", AccountNumber: account.String()[:12], Amount: decimal.NewFromInt(amount), Currency: "USD", Reason: "OTHER"}})
 	}
 	rows := func() string {
 		return p.text(`SELECT string_agg(ref || ' ' || status || ' ' || attempts, ', ' ORDER BY ref) FROM ingest_failures WHERE tenant_id = $1`, f0.tenant)
@@ -542,7 +561,7 @@ func TestPG_RecallBeforeItsTrade(t *testing.T) {
 	for i := range 10 {
 		ticket, id := fmt.Sprint("race", i), fmt.Sprint("race-cb", i)
 		event := contracts.RebateEvent{SchemaVersion: contracts.CurrentSchemaVersion, TenantID: f0.tenant, Type: contracts.RebateEventClawback,
-			Clawback: &contracts.RebateClawback{ClawbackID: id, OriginalTicket: ticket, AccountNumber: "1", Amount: decimal.NewFromInt(10), Currency: "USD"}}
+			Clawback: &contracts.RebateClawback{ClawbackID: id, OriginalTicket: ticket, AccountNumber: account.String()[:12], Amount: decimal.NewFromInt(10), Currency: "USD"}}
 		raw, err := json.Marshal(event)
 		if err != nil {
 			t.Fatal(err)
@@ -616,7 +635,7 @@ func TestPG_OverpaidSettlementsCreditTheNextOnce(t *testing.T) {
 		id := p.text(`SELECT id::text FROM broker_settlements WHERE tenant_id = $1 AND carried_usd > 0`, f0.tenant)
 		code, body = p.pay(id, "800.01", "above")
 		equal(t, "422 payment_above_outstanding", codeOf(t, code, body))
-		p.requireSettlement(pay(id, "800", "x"), "RELEASED expected 1000 carried 200 paid 800 outstanding 0")
+		p.requireSettlement(p.approve(id, "800", "x"), "RELEASED expected 1000 carried 200 paid 800 outstanding 0")
 		f2.trade("t5", "1", yesterday())
 		p.requireSettlement(f0.settlement(), "OPEN expected 1000 carried 0 paid 0 outstanding 1000")
 		p.requireHeldInvariant(f0.tenant)
@@ -645,15 +664,92 @@ func TestPG_OverpaidSettlementsCreditTheNextOnce(t *testing.T) {
 	})
 }
 
+func TestPG_MistypedPaymentIsVoided(t *testing.T) {
+	p := newPgEnv(t)
+	f0, f1, f2 := p.branch()
+	f2.trade("t", "1", yesterday())
+	s := f0.settlement()
+	code, body := p.pay(s.ID, "1000", "ft 001")
+	equal(t, http.StatusOK, code, body)
+	payment := p.decodeSettlement(body).Payments[0]
+	equal(t, "FT001", payment.Reference)
+	void := func(settlement, payment string) string {
+		code, body := p.call(p.super, http.MethodDelete, "/settlements/"+settlement+"/payments/"+payment, "")
+		return codeOf(t, code, body)
+	}
+	equal(t, "404 settlement_payment_not_found", void(s.ID, uuid.NewString()))
+	equal(t, "200 ", void(s.ID, payment.ID))
+	equal(t, "404 settlement_payment_not_found", void(s.ID, payment.ID))
+	code, body = p.release(s.ID)
+	equal(t, "409 settlement_underpaid", codeOf(t, code, body))
+	contains(t, p.text(`SELECT old_value::text FROM admin_audit_logs WHERE target_id = $1 AND action = 'settlement.payment_void'`, s.ID), "FT001")
+
+	// The reference is free again, but not twice in another spelling.
+	code, body = p.pay(s.ID, "100", "FT001")
+	equal(t, http.StatusOK, code, body)
+	code, body = p.pay(s.ID, "900", " ft0 01 ")
+	equal(t, "409 duplicate_reference", codeOf(t, code, body))
+	p.approve(s.ID, "900", "FT002")
+	f0.requireMoney("released", []*pgMember{f0, f1, f2}, "301/0", "420/0", "280/0")
+	equal(t, "409 settlement_not_open", void(s.ID, payment.ID))
+}
+
+func TestPG_ConfirmedOverpaymentBecomesCredit(t *testing.T) {
+	p := newPgEnv(t)
+	f0, f1, f2 := p.branch()
+	f2.trade("t1", "1", yesterday())
+	s := f0.settlement()
+	code, body := f0.clawback("cb", "t1", "200", "USD") // the broker had already sent 1000
+	equal(t, http.StatusOK, code, body)
+	code, body = p.pay(s.ID, "1000", "wire")
+	equal(t, "422 payment_above_outstanding", codeOf(t, code, body))
+	code, body = p.call(p.super, http.MethodPost, "/settlements/"+s.ID+"/payments", fmt.Sprintf(
+		`{"amount_usd":"1000","reference":"wire","paid_at":%q,"allow_overpaid":true}`, time.Now().UTC().Format(time.RFC3339)))
+	equal(t, http.StatusOK, code, body)
+	code, body = p.release(s.ID)
+	equal(t, http.StatusOK, code, body)
+	f0.requireMoney("only the owed amount is released", []*pgMember{f0, f1, f2}, "241/0", "336/0", "224/0")
+	f2.trade("t2", "1", yesterday())
+	p.requireSettlement(f0.settlement(), "OPEN expected 1000 carried 200 paid 0 outstanding 800")
+	p.requireHeldInvariant(f0.tenant)
+}
+
+func TestPG_RecallMustNameTheTradesAccount(t *testing.T) {
+	p := newPgEnv(t)
+	f0 := p.member("1")
+	account := p.account(f0.tenant, &f0.id)
+	code, body := f0.ingestOn(account, "t")
+	equal(t, http.StatusOK, code, body)
+	w := p.tradeWorker()
+	deliver := func(id, number string) {
+		t.Helper()
+		raw, err := json.Marshal(contracts.RebateEvent{SchemaVersion: contracts.CurrentSchemaVersion, TenantID: f0.tenant, Type: contracts.RebateEventClawback,
+			Clawback: &contracts.RebateClawback{ClawbackID: id, OriginalTicket: "t", AccountNumber: number, Amount: decimal.NewFromInt(10), Currency: "USD", Reason: "OTHER"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Handle(context.Background(), "k", raw); err != nil {
+			t.Fatal("the account's queue is blocked:", err)
+		}
+	}
+	before := f0.held()
+	deliver("wrong", "someone-else")
+	equal(t, before, f0.held())
+	equal(t, 1, p.count(`SELECT COUNT(*) FROM ingest_failures WHERE tenant_id = $1 AND ref = 'wrong' AND status = 'OPEN'`, f0.tenant))
+	deliver("right", account.String()[:12])
+	equal(t, 1, p.count(`SELECT COUNT(*) FROM transactions WHERE tenant_id = $1 AND external_transaction_id = 'right'`, f0.tenant))
+	p.requireHeldInvariant(f0.tenant)
+}
+
 type overview struct {
 	Metrics struct {
 		ActualProfit          string
 		AccumulatedCommission string `json:"accumulatedCommissionF0"`
 	}
 	Split struct {
-		Total, SampleTicket string
-		You                 struct{ Amount string }
-		Traders, F1, F2     *struct {
+		Total, SampleTicket, OwnAmount string
+		You                            struct{ Amount string }
+		Traders, F1, F2                *struct {
 			Amount string
 			Count  int
 		}
@@ -683,10 +779,10 @@ func TestPG_NewF1SeesNothingOfTheOldBranch(t *testing.T) {
 	f2.trade("old", "3", time.Now().Add(-time.Hour))
 	code, body := f0.clawback("cb-old", "old", "100", "USD")
 	equal(t, http.StatusOK, code, body)
-	equal(t, http.StatusOK, p.superPost("/tree/move-branch", moveBody(a, b)))
+	f2.becomes("F2", b, time.Now())
 
 	o, raw := b.overview()
-	equal(t, "you 500, traders 0 of 0, total 500", fmt.Sprintf("you %s, traders %s of %d, total %s", o.Split.You.Amount, o.Split.Traders.Amount, o.Split.Traders.Count, o.Split.Total))
+	equal(t, "you 0, traders 0 of 0, total 0, own 500", fmt.Sprintf("you %s, traders %s of %d, total %s, own %s", o.Split.You.Amount, o.Split.Traders.Amount, o.Split.Traders.Count, o.Split.Total, o.Split.OwnAmount))
 	equal(t, "500 500", o.Metrics.AccumulatedCommission+" "+o.Metrics.ActualProfit)
 	equal(t, "0 lots, trader 0, keep 0", fmt.Sprintf("%s lots, trader %s, keep %s", o.TopTraders[0].Lots, o.TopTraders[0].TraderAmount, o.TopTraders[0].KeepAmount))
 	_, list := p.do(b.token(), http.MethodGet, "/trades", "")
@@ -703,26 +799,29 @@ func TestPG_NewF1SeesNothingOfTheOldBranch(t *testing.T) {
 
 	f2.trade("new", "2", time.Now().Add(3*time.Second))
 	o, _ = b.overview()
-	equal(t, "you 950, traders 50 of 1; 2 lots, trader 50, keep 450", fmt.Sprintf("you %s, traders %s of %d; %s lots, trader %s, keep %s",
+	equal(t, "you 450, traders 50 of 1; 2 lots, trader 50, keep 450", fmt.Sprintf("you %s, traders %s of %d; %s lots, trader %s, keep %s",
 		o.Split.You.Amount, o.Split.Traders.Amount, o.Split.Traders.Count, o.TopTraders[0].Lots, o.TopTraders[0].TraderAmount, o.TopTraders[0].KeepAmount))
 	o, _ = a.overview()
-	equal(t, "you 378, traders 0", "you "+o.Split.You.Amount+", traders "+o.Split.Traders.Amount, "A keeps what he earned")
+	equal(t, "you 378, traders 252; 3 lots, trader 252, keep 378", fmt.Sprintf("you %s, traders %s; %s lots, trader %s, keep %s",
+		o.Split.You.Amount, o.Split.Traders.Amount, o.TopTraders[0].Lots, o.TopTraders[0].TraderAmount, o.TopTraders[0].KeepAmount), "A keeps what he earned")
 }
 
 func TestPG_NewF0SplitLeavesOutTheOldF0(t *testing.T) {
 	p := newPgEnv(t)
-	old, _, f2 := p.branch()
-	p.exec(`UPDATE tenant_users SET tree_path = id::text, referral_code = $2 WHERE id = $1`, old.id, "M"+old.id.String()[:8])
+	old, f1, f2 := p.branch()
+	p.exec(`UPDATE tenant_users SET tree_path = id::text WHERE id = $1`, old.id)
 	next := old.outsider()
 	f2.trade("before", "1", yesterday())
-	equal(t, http.StatusOK, p.superPost("/tree/replace-f0", replaceBody(next, "")))
+	next.becomes("F0", nil, time.Now())
+	f1.becomes("F1", next, time.Now())
+	p.deal(next, &f1.id, "70", time.Now())
 	show := func() string {
 		o, _ := next.overview()
 		return fmt.Sprintf("you %s, F1 %s, F2 %s, accumulated %s", o.Split.You.Amount, o.Split.F1.Amount, o.Split.F2.Amount, o.Metrics.AccumulatedCommission)
 	}
-	equal(t, "you 0, F1 420, F2 280, accumulated 0", show())
+	equal(t, "you 0, F1 0, F2 0, accumulated 0", show())
 	f2.trade("after", "1", time.Now().Add(3*time.Second))
-	equal(t, "you 300, F1 840, F2 560, accumulated 300", show())
+	equal(t, "you 300, F1 420, F2 280, accumulated 300", show())
 }
 
 // The old F0 is an F2 now but still holds F0 slices: a release and a recall must take the same wallets in the same order.
@@ -730,12 +829,14 @@ func TestPG_ReleaseAndRecallAfterReplacingTheF0DoNotDeadlock(t *testing.T) {
 	p := newPgEnv(t)
 	for i := range 6 {
 		old, f1, f2 := p.branch()
-		p.exec(`UPDATE tenant_users SET tree_path = id::text, referral_code = $2 WHERE id = $1`, old.id, "M"+old.id.String()[:8])
+		p.exec(`UPDATE tenant_users SET tree_path = id::text WHERE id = $1`, old.id)
 		next := old.outsider()
 		f2.trade("paid", "1", yesterday())
 		s := old.settlement()
+		code, body := p.pay(s.ID, "1000", "all")
+		equal(t, http.StatusOK, code, body)
 		f2.trade("recalled", "1", yesterday())
-		equal(t, http.StatusOK, p.superPost("/tree/replace-f0", replaceBody(next, "")))
+		next.becomes("F0", nil, time.Now())
 
 		// All three wait for their first wallet and then go for the next one together.
 		tx, err := p.db.Begin(context.Background())
@@ -747,7 +848,7 @@ func TestPG_ReleaseAndRecallAfterReplacingTheF0DoNotDeadlock(t *testing.T) {
 		}
 		time.AfterFunc(300*time.Millisecond, func() { _ = tx.Commit(context.Background()) })
 		codes := parallel(
-			func() int { code, _ := p.pay(s.ID, "1000", "all"); return code },
+			func() int { code, _ := p.release(s.ID); return code },
 			func() int { code, _ := old.clawback("cb", "recalled", "500", "USD"); return code },
 			func() int {
 				code, _ := p.call(p.super, http.MethodPost, "/trades/ingest", strings.Replace(ingestBody(f2.tenant, f2.id.String(), f2.id, "late"),

@@ -7,7 +7,58 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
+
+// States of a member's share of a trade.
+const (
+	ShareHeld     = "held"
+	ShareReleased = "released"
+	ShareRecalled = "recalled" // taken back whole
+	ShareNone     = "none"
+)
+
+// Reasons why a trade paid the viewer nothing.
+const (
+	ZeroNoDealR1      = "no_deal_r1"
+	ZeroRate          = "zero_rate"
+	ZeroNotLinked     = "not_linked"
+	ZeroEarlierUpline = "earlier_upline"
+	ZeroWaiting       = "waiting"   // the broker has not given the trader a place in the tree yet
+	ZeroNoRebate      = "no_rebate" // all an F2 is told about rates; also a trade the broker paid nothing for
+)
+
+// TradeMineDTO is the viewer's own share. On a CLAWBACK row amount is negative and recalled 0.
+type TradeMineDTO struct {
+	Amount     decimal.Decimal `json:"amount"`
+	Recalled   decimal.Decimal `json:"recalled"`
+	Net        decimal.Decimal `json:"net"`
+	State      string          `json:"state" enums:"held,released,recalled,none"`
+	ZeroReason *string         `json:"zeroReason" enums:"no_deal_r1,no_deal_r2,zero_rate,not_linked,earlier_upline,waiting,no_rebate"`
+}
+
+type TradeDetailMineDTO struct {
+	TradeMineDTO
+	ReleasedAt *time.Time `json:"releasedAt"` // null while held
+}
+
+// TradeSplitDTO is how a trade was split, before clawbacks and at the rates of its close time. An F2 never gets it.
+type TradeSplitDTO struct {
+	Total  decimal.Decimal  `json:"total"`
+	R1     *decimal.Decimal `json:"r1"` // of the total
+	Branch decimal.Decimal  `json:"branch"`
+	R2     *decimal.Decimal `json:"r2"` // of the branch
+	Agent  decimal.Decimal  `json:"agent"`
+	Trader decimal.Decimal  `json:"trader"`
+	Master *decimal.Decimal `json:"master,omitempty"` // only for the F0
+}
+
+// TradeViewDTO is a trade as its viewer sees it: in the role in which it paid him, else in his current one.
+type TradeViewDTO struct {
+	ViewerRole string           `json:"viewerRole" enums:"F0,F1,F2"`
+	Split      *TradeSplitDTO   `json:"split,omitempty"`
+	PerLot     *decimal.Decimal `json:"perLot"` // only for an F2
+}
 
 type TradeRecipientDTO struct {
 	ID           string          `json:"id"`
@@ -28,7 +79,7 @@ type TradeClawbackDTO struct {
 	Amount      decimal.Decimal `json:"amount"`
 	Reference   string          `json:"reference"`
 	Reason      string          `json:"reason"` // broker's code, "" for a recall from before it was stored
-	At          time.Time       `json:"at"`
+	At          time.Time       `json:"at"`     // when Zentrix recorded it
 }
 
 // SplitRatesDTO omits a rate that was not used for the trade.
@@ -38,6 +89,8 @@ type SplitRatesDTO struct {
 }
 
 type TradeDetailResponse struct {
+	TradeViewDTO
+	Mine                 TradeDetailMineDTO  `json:"mine"`
 	Scope                string              `json:"scope"` // "exchange", "branch", "own"
 	Ticket               string              `json:"ticket"`
 	Symbol               string              `json:"symbol"`
@@ -47,7 +100,7 @@ type TradeDetailResponse struct {
 	Currency             string              `json:"currency"`
 	Status               string              `json:"status"` // "settled", "partialClawback", "fullClawback"
 	ClosedAt             time.Time           `json:"closedAt"`
-	StatementAt          time.Time           `json:"statementAt"`
+	StatementAt          time.Time           `json:"statementAt"` // when Zentrix recorded the trade
 	Commission           *decimal.Decimal    `json:"commission,omitempty"`
 	SplitRates           *SplitRatesDTO      `json:"splitRates,omitempty"`
 	BranchAmount         *decimal.Decimal    `json:"branchAmount,omitempty"`
@@ -77,6 +130,8 @@ type TradeListQuery struct {
 }
 
 type TradeListItem struct {
+	TradeViewDTO
+	Mine                 TradeMineDTO    `json:"mine"`
 	Ticket               string          `json:"ticket"`
 	Symbol               string          `json:"symbol"`
 	Lots                 decimal.Decimal `json:"lots"`
@@ -86,6 +141,31 @@ type TradeListItem struct {
 	CloseTime            time.Time       `json:"closeTime"`
 	TradingAccountNumber string          `json:"tradingAccountNumber"`
 	TenantUserID         *uuid.UUID      `json:"tenant_user_id,omitempty"`
+}
+
+type EarningsMineDTO struct {
+	Earned   decimal.Decimal `json:"earned"`
+	Recalled decimal.Decimal `json:"recalled"`
+	Net      decimal.Decimal `json:"net"` // earned - recalled = held + released
+	Held     decimal.Decimal `json:"held"`
+	Released decimal.Decimal `json:"released"`
+}
+
+type EarningsGroupDTO struct {
+	Kind string `json:"kind" enums:"downline,agent_own,own,unsplit"`
+	entity.TradeFlow
+}
+
+// EarningsSummaryResponse covers only trades that paid the viewer, net of clawbacks. An F2 gets perLot instead of sum and groups.
+type EarningsSummaryResponse struct {
+	Role   string             `json:"role" enums:"F0,F1,F2"`
+	Days   int                `json:"days"` // 0 = all time
+	Mine   EarningsMineDTO    `json:"mine"`
+	Trades int                `json:"trades"`
+	Lots   decimal.Decimal    `json:"lots"`
+	PerLot *decimal.Decimal   `json:"perLot"`
+	Sum    *entity.TradeFlow  `json:"sum,omitempty"`
+	Groups []EarningsGroupDTO `json:"groups,omitzero"`
 }
 
 type ExchangeMetricItem struct {
@@ -125,7 +205,6 @@ type CommissionSummaryDTO struct {
 	Today     decimal.Decimal      `json:"today"`
 	AvgPerDay decimal.Decimal      `json:"avgPerDay"`
 	Points    []CommissionPointDTO `json:"points"`
-	ChartMax  *decimal.Decimal     `json:"chartMax,omitempty"`
 }
 
 type TopAgentDTO struct {
@@ -155,11 +234,13 @@ type SplitPartDTO struct {
 	Count  int             `json:"count,omitempty"`
 }
 
+// CommissionSplitDTO splits the trades that paid the viewer, except his own ones: those are in OwnAmount.
 type CommissionSplitDTO struct {
 	Total        decimal.Decimal  `json:"total"`
 	Currency     string           `json:"currency"`
 	SampleTicket string           `json:"sampleTicket,omitempty"`
 	R2Rate       *decimal.Decimal `json:"r2Rate,omitempty"` // omitted without a deal
+	OwnAmount    decimal.Decimal  `json:"ownAmount"`
 	You          SplitPartDTO     `json:"you"`
 	F1           *SplitPartDTO    `json:"f1,omitempty"`
 	F2           *SplitPartDTO    `json:"f2,omitempty"`
@@ -177,8 +258,6 @@ type ActionItemDTO struct {
 	Asset                 string           `json:"asset,omitempty"`
 	Confirmations         int              `json:"confirmations,omitempty"`
 	RequiredConfirmations int              `json:"requiredConfirmations,omitempty"`
-	Code                  string           `json:"code,omitempty"`
-	LinkedThisMonth       *int             `json:"linkedThisMonth,omitempty"`
 }
 
 // NetworkReportDTO covers the last 30 days of the whole tenant. Only an F0 viewer gets it.

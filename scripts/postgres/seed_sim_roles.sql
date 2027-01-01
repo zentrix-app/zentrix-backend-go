@@ -5,8 +5,8 @@
 -- clients inside tenant_id = '00000000-0000-0000-0000-000000005101'.
 -- Also moves accounts created with old @sim.local emails to real inboxes: auth-svc
 -- keeps the email of the first login, so changing it in broker-sim is not enough.
--- Prerequisite: `sim-minh` and `sim-lan` have already logged in once via
--- broker-sim OIDC so their `users` and `tenant_users` rows exist.
+-- Prerequisite: the `users` and `tenant_users` rows of `sim-minh` and `sim-lan` exist,
+-- because broker-sim reported them with a tier or they signed in once via OIDC.
 -- =============================================================================
 
 BEGIN;
@@ -24,7 +24,7 @@ BEGIN
     WHERE tenant_id = v_tenant_id AND external_user_uuid = 'sim-lan';
 
     IF v_f0_id IS NULL OR v_f1_id IS NULL THEN
-        RAISE EXCEPTION 'sim-minh or sim-lan not found in tenant %; log in via OIDC first', v_tenant_id;
+        RAISE EXCEPTION 'sim-minh or sim-lan not found in tenant %; report them from broker-sim or log in via OIDC first', v_tenant_id;
     END IF;
 
     -- Real inboxes, name = the part before @; fails on ux_users_email if another user already owns the address
@@ -51,7 +51,6 @@ BEGIN
     -- Promote sim-minh -> F0
     UPDATE tenant_users
     SET role = 'F0',
-        referral_code = 'MINHF0',
         parent_tenant_user_id = NULL,
         tree_path = v_f0_id::text,
         linked_at = COALESCE(linked_at, NOW()),
@@ -61,7 +60,6 @@ BEGIN
     -- Promote sim-lan -> F1 under F0
     UPDATE tenant_users
     SET role = 'F1',
-        referral_code = 'LANF1',
         parent_tenant_user_id = v_f0_id,
         tree_path = v_f0_id::text || '/' || v_f1_id::text,
         linked_at = COALESCE(linked_at, NOW()),
@@ -71,13 +69,28 @@ BEGIN
     -- Attach sim-hung and sim-mai as F2 traders under F1
     UPDATE tenant_users tu
     SET role = 'F2',
-        referral_code = NULL,
         parent_tenant_user_id = v_f1_id,
         tree_path = v_f0_id::text || '/' || v_f1_id::text || '/' || tu.id::text,
         linked_at = COALESCE(linked_at, NOW()),
         updated_at = NOW()
     WHERE tu.tenant_id = v_tenant_id
       AND tu.external_user_uuid IN ('sim-hung', 'sim-mai');
+
+    -- The same tree as the broker would report it, already applied
+    INSERT INTO broker_clients (tenant_id, external_client_id, reported_at, display_name, tier, parent_client_id, tier_since, tier_reported_at)
+    SELECT tu.tenant_id, tu.external_user_uuid, NOW(), tu.display_name, tu.role, p.external_user_uuid, tu.linked_at, NOW()
+    FROM tenant_users tu
+    LEFT JOIN tenant_users p ON p.id = tu.parent_tenant_user_id
+    WHERE tu.tenant_id = v_tenant_id
+      AND tu.external_user_uuid IN ('sim-minh', 'sim-lan', 'sim-hung', 'sim-mai')
+    ON CONFLICT (tenant_id, external_client_id) DO UPDATE SET
+        display_name = EXCLUDED.display_name,
+        tier = EXCLUDED.tier,
+        parent_client_id = EXCLUDED.parent_client_id,
+        tier_since = EXCLUDED.tier_since,
+        tier_reported_at = EXCLUDED.tier_reported_at,
+        tier_pending = FALSE,
+        tier_problem = NULL;
 
     -- Ensure active R1 (70.00%) between F0 -> F1
     IF NOT EXISTS (

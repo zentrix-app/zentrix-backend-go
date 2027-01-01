@@ -65,6 +65,32 @@ tests:
           - labels: '{alertname="OutboxStatsStale",exported_service="wallet"}'
             value: 1
 
+  - name: a paid settlement is reported after an hour, on production only, until it is released
+    interval: 15s
+    input_series:
+      - series: 'zentrix_admin_notices{kind="release",level="warn",tenant="demo",env="production"}'
+        values: "2x320 stale"
+      - series: 'zentrix_admin_notices{kind="release",level="warn",tenant="demo",env="staging"}'
+        values: "1x400"
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="BrokerSettlementAwaitingRelease",alertstate="firing"})
+        eval_time: 55m
+        exp_samples: []
+      - expr: count by (tenant, env) (ALERTS{alertname="BrokerSettlementAwaitingRelease",alertstate="firing"})
+        eval_time: 65m
+        exp_samples: [{ labels: '{tenant="demo",env="production"}', value: 1 }]
+      - expr: count(ALERTS{alertname="BrokerSettlementAwaitingRelease",alertstate="firing"})
+        eval_time: 85m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: BrokerSettlementAwaitingRelease
+        exp_alerts:
+          - exp_labels: { severity: warning, kind: release, level: warn, tenant: demo, env: production }
+            exp_annotations:
+              summary: "demo: a paid settlement waits for approval"
+              description: "2 settlement(s) are fully paid but not released, so members cannot withdraw that commission. A super admin has to approve, see /settlements in the admin UI."
+
   - name: the heartbeat always fires
     interval: 15s
     input_series: []
@@ -148,5 +174,18 @@ tests:
         values: "0+20x120"
     promql_expr_test:
       - expr: count(ALERTS{alertname=~"Ingress.+"})
+        eval_time: 25m
+        exp_samples: []
+
+  # A deploy restarts Prometheus, so the series of the stopped slot get no staleness marker and linger for 5 minutes.
+  - name: the slot stopped by a deploy does not look stale
+    interval: 15s
+    input_series:
+      - series: 'outbox_stats_last_success_timestamp_seconds{exported_service="wallet",env="production",slot="green"}'
+        values: "-10+15x40 _x80"
+      - series: 'zentrix_invariant_check_last_success_timestamp_seconds{check="reconciliation_mismatch_count",env="production",slot="green"}'
+        values: "-10+15x40 _x80"
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname=~"OutboxStatsStale|InvariantChecksStale",alertstate="firing"}[25m])
         eval_time: 25m
         exp_samples: []

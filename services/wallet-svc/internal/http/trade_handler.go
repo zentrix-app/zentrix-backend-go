@@ -62,7 +62,7 @@ func (h *TradeHandler) IngestTrade(ctx echo.Context) error {
 	if denied, err := denyOutOfScope(ctx, tID); denied {
 		return err
 	}
-	// tenant_user_id may be empty: an account without a Zentrix member, the F0 keeps 100%.
+	// tenant_user_id may be empty: an account without a Zentrix member, whose trades wait until he has a place in the tree.
 	var tuID *uuid.UUID
 	if body.TenantUserID != "" {
 		id, err := uuid.Parse(body.TenantUserID)

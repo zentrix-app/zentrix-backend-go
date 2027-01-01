@@ -237,6 +237,34 @@ func (h *Handler) GetTenant(c echo.Context) error {
 	return response.Success(c, http.StatusOK, "ok", t)
 }
 
+// BrokerTree godoc
+// @Summary Broker tree status
+// @Description What the broker's own F0/F1/F2 data says about the tenant: counts and the clients that could not be placed (at most 100, newest report first). last_reported_at is null while the broker does not send the tree.
+// @Tags Tenants & Members
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Tenant UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel{data=repository.BrokerTree}
+// @Failure 400 {object} response.ResponseModel "Invalid id"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Failure 404 {object} response.ResponseModel "Tenant not found"
+// @Router /admin/tenants/{id}/broker-tree [get]
+func (h *Handler) BrokerTree(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return h.fail(c, badParam("id", c.Param("id")))
+	}
+	if err := inScope(c, id); err != nil {
+		return h.fail(c, err)
+	}
+	b, err := h.repo.BrokerTree(c.Request().Context(), id)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	return response.Success(c, http.StatusOK, "ok", b)
+}
+
 // ListMembers godoc
 // @Summary List members
 // @Description Members with their MT accounts, earnings and wallet. frozen_reason and status_reason are null for a TENANT account.
@@ -246,7 +274,7 @@ func (h *Handler) GetTenant(c echo.Context) error {
 // @Param tenant_id query string false "Tenant UUID" Format(uuid)
 // @Param role query string false "Role, any case" Enums(F0, F1, F2)
 // @Param status query string false "Status, any case" Enums(ACTIVE, SUSPENDED, DISABLED)
-// @Param search query string false "Part of the name, email, referral code or account number"
+// @Param search query string false "Part of the name, email or account number"
 // @Param page query int false "Page" default(1) minimum(1)
 // @Param page_size query int false "Rows per page; clamped to the range" default(50) minimum(1) maximum(500)
 // @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Member}
@@ -294,7 +322,7 @@ func (h *Handler) ListUnownedAccounts(c echo.Context) error {
 
 // ListTrades godoc
 // @Summary List trades and clawbacks
-// @Description Newest close first. rebate_usd of a clawback is negative.
+// @Description Newest close first. rebate_usd of a clawback is negative. shares is who was paid, empty while a trade waits for its trader's place in the tree.
 // @Tags Operations
 // @Produce json
 // @Security BearerAuth

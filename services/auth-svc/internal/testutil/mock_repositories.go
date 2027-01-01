@@ -584,3 +584,16 @@ func (m *MockTenantUserRepository) Update(ctx context.Context, tu *entity.Tenant
 	}
 	return repository.ErrTenantUserNotFound
 }
+
+func (m *MockTenantUserRepository) ClaimMembership(_ context.Context, _ *entity.Tenant, user *entity.User, membership *entity.TenantUser) error {
+	if user.ID == 0 {
+		user.ID = membership.UserID
+	}
+	for _, r := range m.Rows {
+		if r.ID == membership.ID {
+			r.UserID, r.DisplayName, r.ContactEmail = user.ID, membership.DisplayName, membership.ContactEmail
+		}
+	}
+	membership.UserID = user.ID
+	return nil
+}

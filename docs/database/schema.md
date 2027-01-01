@@ -47,7 +47,7 @@ Một người đăng nhập qua SSO của một sàn. Không có mật khẩu.
 
 ## 3. Admin – Quản trị viên
 
-Người vận hành Zentrix. Đăng nhập riêng (email + mật khẩu + 2FA), **không** qua SSO của sàn. Dùng để tạo F0 và xử lý lệnh rút cần duyệt tay.
+Người vận hành Zentrix. Đăng nhập riêng (email + mật khẩu + 2FA), **không** qua SSO của sàn. Dùng để quản lý sàn và xử lý lệnh rút cần duyệt tay.
 
 | Field         | Kiểu         | Ý nghĩa                                  | Ví dụ                 |
 | :------------ | :----------- | :--------------------------------------- | :-------------------- |
@@ -88,21 +88,21 @@ Bảng trung tâm. Một dòng = một người trên một sàn, cho biết ng�
 | ExternalUserUuid   | VARCHAR(100) | Mã của user **bên sàn** (`sub` trong SSO). Dùng để nhận diện khi đăng nhập. Duy nhất trong 1 sàn | `exn-8f3a21`     |
 | DisplayName        | VARCHAR(200) | Tên do SSO của **chính sàn này** cung cấp. `users.name` dùng chung giữa các sàn, không hiển thị cho sàn khác | `Trần Văn Hùng` |
 | Role               | VARCHAR(4)   | `F0` / `F1` / `F2`                                                                            | `F2`                |
-| ReferralCode       | VARCHAR(20)  | Mã giới thiệu để người khác nhập. **Chỉ F0 và F1 có**, F2 để trống                            | `null`              |
-| ParentTenantUserId | UUID         | Tuyến trên trực tiếp. F0 để trống. F2 chưa liên kết cũng để trống                             | `tu-lan`            |
-| LinkedAt           | TIMESTAMPTZ  | Lúc nhập mã giới thiệu. Chỉ lệnh **đóng sau** giờ này mới chia hoa hồng                       | `2026-10-05 10:00`  |
+| ReferralCode       | VARCHAR(20)  | **(26/12) Không còn dùng.** Giữ lại để deploy an toàn, không code nào đọc hay ghi              | `null`              |
+| ParentTenantUserId | UUID         | Tuyến trên trực tiếp. F1 trỏ tới F0. F2 trỏ tới F1, hoặc tới F0 khi không có đại lý. F0 và F2 chưa thuộc ai để trống | `tu-lan`            |
+| LinkedAt           | TIMESTAMPTZ  | **(26/12)** Vị trí hiện tại bắt đầu từ lúc nào theo sàn. Chỉ lệnh **đóng từ** mốc này mới chia cho tuyến này. F2 chưa liên kết để trống | `2026-10-05 10:00`  |
 | Status             | VARCHAR(24)  | `ACTIVE` / `SUSPENDED` / `DISABLED`                                                           | `ACTIVE`            |
 | CreatedAt          | TIMESTAMPTZ  | Lúc tạo                                                                                       | `2026-10-05 09:50`  |
 
-> **(28/10/2026)** Lần đầu đăng nhập SSO, hệ thống tạo dòng ở trạng thái **chưa liên kết** (`Role = F2`, `ParentTenantUserId` trống). Admin tạo F0 sẽ **nâng cấp chính dòng này** thay vì tạo dòng mới. Mỗi sàn chỉ có **một F0** (unique index `ux_tenant_users_one_f0`).
+> **(28/10/2026)** Lần đầu đăng nhập SSO, hệ thống tạo dòng ở trạng thái **chưa liên kết** (`Role = F2`, `ParentTenantUserId` trống). **(26/12)** Khách sàn đã báo tuyến mà chưa từng đăng nhập cũng có dòng này; `users.email` của họ là `client.<Id>@unclaimed.invalid` cho đến lần đăng nhập đầu tiên, và không email nào được gửi tới đó. Vị trí trong cây chỉ đổi theo `broker_clients` (mục 13b). **(30/12)** Một sàn có nhiều F0.
 
 **Cả cây trong ví dụ:**
 
-| Id        | Người | Role | ReferralCode | ParentTenantUserId | LinkedAt           |
-| :-------- | :---- | :--- | :----------- | :----------------- | :----------------- |
-| `tu-minh` | Minh  | F0   | `MINH888`    | `null`             | `null`             |
-| `tu-lan`  | Lan   | F1   | `LAN2025`    | `tu-minh`          | `2026-10-03 14:00` |
-| `tu-hung` | Hùng  | F2   | `null`       | `tu-lan`           | `2026-10-05 10:00` |
+| Id        | Người | Role | ParentTenantUserId | LinkedAt           |
+| :-------- | :---- | :--- | :----------------- | :----------------- |
+| `tu-minh` | Minh  | F0   | `null`             | `2026-10-01 09:00` |
+| `tu-lan`  | Lan   | F1   | `tu-minh`          | `2026-10-03 14:00` |
+| `tu-hung` | Hùng  | F2   | `tu-lan`           | `2026-10-05 10:00` |
 
 ---
 
@@ -114,7 +114,7 @@ Một trader có thể có nhiều tài khoản trên cùng một sàn. Hoa hồ
 | :------------ | :---------- | :--------------------------------------------------------- | :----------------- |
 | Id            | UUID        | Mã tài khoản trong hệ thống                                | `ta-hung-1`        |
 | TenantId      | UUID        | Thuộc sàn nào                                              | `t-exness`         |
-| TenantUserId  | UUID        | Của ai. **Trống** khi khách chưa có membership trên Zentrix (lệnh của tài khoản này: F0 giữ 100%) | `tu-hung` |
+| TenantUserId  | UUID        | Của ai. **Trống** khi khách chưa có membership trên Zentrix (lệnh của tài khoản này chờ) | `tu-hung` |
 | ExternalClientId | VARCHAR(100) | **(mới)** `client_id` của sàn (= `sub` SSO). Khách đăng nhập sau thì tài khoản tự gán vào membership | `exn-8f3a21` |
 | AccountNumber | VARCHAR(50) | Số tài khoản MT (login). Duy nhất trong 1 sàn              | `51234567`         |
 | Platform      | VARCHAR(8)  | `MT4` / `MT5`. **Trống** khi tài khoản được tạo từ một lệnh trước khi sàn mô tả nó | `MT5` |
@@ -163,7 +163,7 @@ Mỗi dòng là một lệnh đã đóng mà sàn trả hoa hồng, hoặc một
 | :-------------------- | :------------ | :--------------------------------------------------------------------------------- | :------------------ | :------------------ |
 | Id                    | UUID          | Mã trong hệ thống                                                                  | `tx-001`            | `tx-002`            |
 | TenantId              | UUID          | Sàn                                                                                | `t-exness`          | `t-exness`          |
-| TenantUserId          | UUID          | Trader đặt lệnh. **Trống** khi tài khoản chưa có chủ (F0 giữ 100%)                 | `tu-hung`           | `tu-hung`           |
+| TenantUserId          | UUID          | Trader đặt lệnh. **Trống** khi lúc nhận lệnh tài khoản chưa có chủ; về sau lệnh tính cho chủ của tài khoản (`pkg/core/tradesql`) | `tu-hung`           | `tu-hung`           |
 | TradingAccountId      | UUID          | Tài khoản MT đặt lệnh                                                              | `ta-hung-1`         | `ta-hung-1`         |
 | ExternalTransactionId | VARCHAR(120)  | Mã của sàn (ticket). Duy nhất trong 1 sàn, chống nhận trùng                        | `88812345`          | `CB-88812345`       |
 | Type                  | VARCHAR(16)   | `TRADE` (lệnh) / `CLAWBACK` (sàn thu hồi)                                          | `TRADE`             | `CLAWBACK`          |
@@ -175,8 +175,9 @@ Mỗi dòng là một lệnh đã đóng mà sàn trả hoa hồng, hoặc một
 | RebateAmount          | NUMERIC(20,6) | Hoa hồng sàn báo, theo đơn vị gốc. Thu hồi ghi số âm                               | `1000.000000`       | `-200.000000`       |
 | RebateCurrency        | VARCHAR(8)    | `USD` / `USC`                                                                      | `USD`               | `USD`               |
 | RebateUsd             | NUMERIC(20,6) | Hoa hồng quy ra USD = **P** (USC thì chia 100)                                     | `1000.000000`       | `-200.000000`       |
-| Status                | VARCHAR(16)   | `PENDING` (chưa chia) / `PROCESSED` (đã chia) / `FAILED`                           | `PROCESSED`         | `PROCESSED`         |
+| Status                | VARCHAR(16)   | `PENDING` (**(30/12)** chờ sàn xếp nhánh, chưa ai được ghi tiền) / `PROCESSED` (đã chia) / `FAILED` | `PROCESSED`         | `PROCESSED`         |
 | ReceivedAt            | TIMESTAMPTZ   | Lúc sàn gửi dữ liệu về (**không** dùng để tra %)                                   | `2026-10-10 15:00`  | `2026-10-22 11:00`  |
+| F0TenantUserId        | UUID          | **(30/12)** F0 của lệnh lúc chia. Trống khi còn `PENDING`                         | `tu-minh`           | `tu-minh`           |
 
 > Với `CLAWBACK`, `CloseTime` lấy theo lệnh gốc để tra đúng % lúc đầu.
 > Tài khoản cent: `RebateAmount = 100000`, `RebateCurrency = USC` → `RebateUsd = 1000`.
@@ -372,7 +373,7 @@ Lệnh tự động dùng `IdempotencyKey` = `auto:<tenant_user_id>:<YYYYMMDD>`,
 
 ## 13b. BrokerClient – Thông tin khách do sàn báo (mới)
 
-Từ `CLIENT_UPSERT`. Chỉ là **gợi ý** cho Admin chọn F0, không tự đổi cây.
+Từ `CLIENT_UPSERT` và `clients` của sao kê. **(26/12) Nguồn duy nhất của cây F0/F1/F2**: broker-svc ghi, wallet-svc áp dụng các dòng `TierPending` trước khi chia lệnh và khi nhận sự kiện `broker.tree-events`.
 
 | Field            | Kiểu         | Ý nghĩa                                         | Ví dụ              |
 | :--------------- | :----------- | :---------------------------------------------- | :----------------- |
@@ -381,6 +382,15 @@ Từ `CLIENT_UPSERT`. Chỉ là **gợi ý** cho Admin chọn F0, không tự đ
 | IsPartner        | BOOLEAN      | Sàn báo là partner/IB                           | `true`             |
 | PartnerCode      | VARCHAR(100) | Mã partner bên sàn                              | `P-12345`          |
 | ReportedAt       | TIMESTAMPTZ  | Thời điểm của báo cáo; báo cáo cũ không ghi đè báo cáo mới | `2026-10-22 00:00` |
+| DisplayName      | VARCHAR(200) | Tên sàn gửi, dùng đến khi khách đăng nhập       | `Minh`             |
+| Tier             | VARCHAR(4)   | `F0` / `F1` / `F2`. Trống: sàn chưa nói gì về vị trí | `F1`          |
+| ParentClientId   | VARCHAR(100) | `client_id` của tuyến trên                      | `exn-minh`         |
+| TierSince        | TIMESTAMPTZ  | Vị trí có hiệu lực từ lúc nào                   | `2026-12-26 09:00` |
+| TierReportedAt   | TIMESTAMPTZ  | Thứ hạng của báo cáo tuyến: mốc muộn hơn giữa giờ báo cáo và `tier_since` được gửi kèm | `2026-12-26 09:00` |
+| TierPending      | BOOLEAN      | Có thay đổi chưa áp dụng vào cây                | `false`            |
+| TierProblem      | VARCHAR(40)  | Vì sao chưa áp dụng được: `parent_unknown`, `parent_not_f1`, `parent_not_f0`, `has_agents` | `null` |
+
+Migration `000054`; nhiều F0 cần `000057`. Thứ tự deploy: migration, server, rồi broker-svc.
 
 ## 13c. BrokerStatement – Sao kê ngày đã nhận (mới)
 
@@ -586,7 +596,7 @@ Mỗi sàn tối đa một dòng đang chạy (`ended_at IS NULL`). Đổi đi�
 
 Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn chạy đúng trên schema này: cột mới có giá trị mặc định, hoa hồng server cũ ghi vẫn vào thẳng Khả dụng với `held = false`.
 
-**Khi deploy blue/green:** không chuyển nhánh và không thay F0 cho tới khi slot cũ đã dừng hẳn. Server cũ không đọc `tree_history`, nên lệnh về trễ trong lúc hai slot cùng chạy sẽ chia sai tuyến. Server cũ cũng chưa kiểm thời gian chờ ví mới, KYC và giới hạn duyệt của OPERATOR.
+**Khi deploy blue/green:** sàn chưa được báo đổi tuyến cho tới khi slot cũ đã dừng hẳn, nên bật broker-svc bản mới sau cùng. Server cũ không đọc `tree_history`, nên lệnh về trễ trong lúc hai slot cùng chạy sẽ chia sai tuyến. Server cũ cũng chưa kiểm thời gian chờ ví mới, KYC và giới hạn duyệt của OPERATOR.
 
 **Bảng mới**
 
@@ -596,7 +606,7 @@ Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn
 | `broker_statement_lines` | Lệnh và thu hồi đã nhận trong sao kê, để so với `transactions` |
 | `ingest_failures` | Dữ liệu sàn bị từ chối, kèm nội dung gốc và lý do, để sửa rồi chạy lại |
 | `statement_submissions` | Sao kê do tài khoản của sàn gửi, chờ `SUPER_ADMIN` duyệt |
-| `tree_history` | Vị trí cũ trong cây. Lệnh chia theo vị trí tại giờ đóng lệnh |
+| `tree_history` | Vị trí cũ trong cây. Lệnh chia theo vị trí tại giờ đóng lệnh. `changed_by` trống nghĩa là sàn đổi (từ 26/12 mọi thay đổi đều như vậy) |
 | `notification_preferences` | User tắt email; không có dòng nghĩa là nhận hết |
 | `partner_api_keys`, `partner_webhook_endpoints`, `partner_webhook_deliveries` | API và webhook cho đối tác. Khóa API chỉ lưu bản băm SHA-256. `partner_webhook_deliveries.request_id` là request tạo ra sự kiện, để tra log. Lượt gửi đã xong tự xóa sau **30 ngày** |
 | `kyc_profiles`, `kyc_documents` | Hồ sơ KYC, mã hóa bằng `DATA_ENCRYPTION_KEY` |
@@ -623,10 +633,10 @@ Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn
 
 Toàn bộ các ví dụ ở trên ghép lại thành một câu chuyện:
 
-1. **01/10** – Admin tạo sàn **Exness** (`t-exness`) và F0 **Minh** (`tu-minh`, mã `MINH888`).
-2. **03/10 14:00** – **Lan** đăng nhập bằng SSO Exness, nhập mã `MINH888` → thành F1 (`tu-lan`). Minh đặt R1 = 70% cho Lan (`ag-r1-1`).
+1. **01/10** – Admin tạo sàn **Exness** (`t-exness`). Sàn báo **Minh** là F0 (`tu-minh`).
+2. **03/10 14:00** – Sàn báo **Lan** là F1 của Minh (`tu-lan`); Lan đăng nhập bằng SSO Exness. Minh đặt R1 = 70% cho Lan (`ag-r1-1`).
 3. **03/10 14:30** – Lan đặt R2 = 40% cho mọi F2 của mình (`ag-r2-1`).
-4. **05/10 10:00** – **Hùng** đăng nhập, nhập mã `LAN2025` → thành F2 (`tu-hung`, `LinkedAt = 05/10 10:00`), thêm tài khoản MT5 `51234567` (`ta-hung-1`).
+4. **05/10 10:00** – Sàn báo **Hùng** là F2 của Lan (`tu-hung`, `LinkedAt = 05/10 10:00`), thêm tài khoản MT5 `51234567` (`ta-hung-1`).
 5. **10/10** – Hùng giao dịch 125 lot XAUUSD, đóng lệnh 09:00. Sàn gửi dữ liệu lúc 15:00: P = 1,000 USD (`tx-001`).
    → Tra % theo giờ đóng lệnh: R1 = 70%, R2 = 40%.
    → Chia: **Minh 300, Lan 420, Hùng 280** (`ct-001`…`ct-003`), cộng vào ví từng người.

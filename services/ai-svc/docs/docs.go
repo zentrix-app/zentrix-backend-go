@@ -196,9 +196,6 @@ const docTemplateai = `{
                 "clawback_usd": {
                     "type": "string"
                 },
-                "code": {
-                    "type": "string"
-                },
                 "commission_usd": {
                     "type": "string"
                 },
@@ -224,6 +221,7 @@ const docTemplateai = `{
                     "type": "string"
                 },
                 "share_percent": {
+                    "description": "SharePercent is the part of what the whole downline received; ViewerSharePercent the part of the viewer's own income.",
                     "type": "string"
                 },
                 "spread_margin_pct": {
@@ -231,6 +229,12 @@ const docTemplateai = `{
                 },
                 "sub_member_count": {
                     "type": "integer"
+                },
+                "viewer_commission_usd": {
+                    "type": "string"
+                },
+                "viewer_share_percent": {
+                    "type": "string"
                 },
                 "volume_lots": {
                     "type": "string"
@@ -649,7 +653,7 @@ const docTemplateai = `{
                     "type": "string"
                 },
                 "held_balance": {
-                    "description": "HeldBalance is earned commission waiting for the broker's payment; NetCashflow leaves it out.",
+                    "description": "HeldBalance is earned commission waiting for the broker's payment. NetCashflow leaves it out, the projection does not.",
                     "type": "string"
                 },
                 "momentum_pct": {

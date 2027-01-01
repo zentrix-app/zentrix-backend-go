@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Zentrix Backend - Complete One-Command Local Development Environment
-# Starts Infra (Postgres, Redis, Anvil, Ingress) -> Migrates DB -> Seeds Personas
+# Starts Infra (Postgres, Redis, Anvil, Ingress) -> Migrates DB -> Local Admin
 # -> Deploys Contracts on Anvil -> Launches Broker Simulator (:9100) & Server (:8080)
 # ==============================================================================
 set -euo pipefail
@@ -49,9 +49,9 @@ done
 echo -e "\n${YELLOW}[4/6] Running Database Migrations...${NC}"
 make migrate
 
-# 5. Seed Personas (F0, F1, F2)
-echo -e "\n${YELLOW}[5/6] Seeding Demo Personas (F0, F1, F2)...${NC}"
-make seed-personas
+# 5. Local admin login; F0/F1/F2, trades and balances come only from the broker
+echo -e "\n${YELLOW}[5/6] Ensuring the local admin account...${NC}"
+make seed-admin
 
 # 6. Deploy Smart Contracts on Anvil (if needed)
 echo -e "\n${YELLOW}[6/6] Checking Smart Contract Vault on Anvil (:8545)...${NC}"
@@ -92,6 +92,4 @@ echo -e "  - Nginx Ingress:     ${GREEN}http://127.0.0.1:8000${NC}"
 echo -e "  - Press ${RED}Ctrl+C${NC} to terminate gracefully.\n"
 
 # Start Monoservice in foreground
-AUTH_JWT_PRIVATE_KEY_FILE="${ROOT_DIR}/.keys/jwt_private.pem" \
-AUTH_JWT_PUBLIC_KEY_FILE="${ROOT_DIR}/.keys/jwt_public.pem" \
-go run ./cmd/server
+exec make run-server

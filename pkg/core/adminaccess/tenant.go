@@ -9,6 +9,7 @@ var tenantRoutes = map[string]bool{
 	http.MethodPost + " /api/v1/auth/admin/me/password":        true,
 	http.MethodGet + " /api/v1/admin/tenants":                  true,
 	http.MethodGet + " /api/v1/admin/tenants/:id":              true,
+	http.MethodGet + " /api/v1/admin/tenants/:id/broker-tree":  true,
 	http.MethodGet + " /api/v1/admin/members":                  true,
 	http.MethodGet + " /api/v1/admin/trading-accounts/unowned": true,
 	http.MethodGet + " /api/v1/admin/trades":                   true,

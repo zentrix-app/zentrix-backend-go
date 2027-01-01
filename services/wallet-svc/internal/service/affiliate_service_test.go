@@ -105,6 +105,13 @@ func (m memAccounts) FindOwner(_ context.Context, id uuid.UUID) (*repository.Tra
 	return &repository.TradingAccountOwner{TenantID: exnessID}, nil
 }
 
+func (m memAccounts) BindOwner(context.Context, uuid.UUID, uuid.UUID) error { return nil }
+
+// noReports is a broker that reported nothing about its tree.
+type noReports struct{}
+
+func (noReports) SyncNew(context.Context, uuid.UUID) error { return nil }
+
 type affiliateFixture struct {
 	svc             *affiliateService
 	txs             *memTxs
@@ -134,6 +141,7 @@ func newAffiliateFixture() *affiliateFixture {
 		commRepo:       &memComms{},
 		walletRepo:     wallets,
 		accountRepo:    memAccounts{},
+		tree:           noReports{},
 	}
 	return &affiliateFixture{svc, txs, wallets, minh, lan, hung, unlinked, uuid.New()}
 }
@@ -190,49 +198,6 @@ func TestThreeTierSplitAndClawbackMatchSpec(t *testing.T) {
 	}
 	if f.balance(f.minh) != "240" || f.balance(f.lan) != "336" || f.balance(f.hung) != "224" {
 		t.Fatalf("after clawback = %s / %s / %s", f.balance(f.minh), f.balance(f.lan), f.balance(f.hung))
-	}
-}
-
-func TestTradeOfAccountWithoutMemberGoesToTenantF0(t *testing.T) {
-	f := newAffiliateFixture()
-	if err := f.trade(nil, "T-1", oct10); err != nil {
-		t.Fatal(err)
-	}
-	if f.balance(f.minh) != "1000" {
-		t.Fatalf("F0 got %s, want 1000", f.balance(f.minh))
-	}
-	if f.txs.rows[0].TenantUserID != nil {
-		t.Fatal("transaction must record that no trader owned the account")
-	}
-}
-
-func TestTradeOfUnlinkedTraderGoesToTenantF0(t *testing.T) {
-	f := newAffiliateFixture()
-	// Before this fix the unlinked trader (no upline) failed with ErrF0NotFound.
-	if err := f.trade(f.unlinked, "T-2", oct10); err != nil {
-		t.Fatal(err)
-	}
-	if f.balance(f.minh) != "1000" || f.balance(f.unlinked) != "0" {
-		t.Fatalf("F0 %s, trader %s", f.balance(f.minh), f.balance(f.unlinked))
-	}
-}
-
-func TestTradeClosedBeforeLinkGoesToTenantF0(t *testing.T) {
-	f := newAffiliateFixture()
-	if err := f.trade(f.hung, "T-3", time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)); err != nil {
-		t.Fatal(err)
-	}
-	if f.balance(f.minh) != "1000" || f.balance(f.hung) != "0" {
-		t.Fatalf("F0 %s, F2 %s", f.balance(f.minh), f.balance(f.hung))
-	}
-}
-
-func TestTradeWithoutTenantF0IsRetried(t *testing.T) {
-	f := newAffiliateFixture()
-	f.minh.Role = entity.RoleF1 // the tenant has no F0 yet
-	err := f.trade(nil, "T-4", oct10)
-	if !errors.Is(err, ErrF0NotFound) || IsPermanent(err) {
-		t.Fatalf("want transient ErrF0NotFound, got %v", err)
 	}
 }
 

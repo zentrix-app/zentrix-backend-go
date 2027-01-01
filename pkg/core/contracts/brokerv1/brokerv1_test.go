@@ -157,6 +157,39 @@ func TestAccountUpsertValidate(t *testing.T) {
 	}
 }
 
+func TestClientUpsertTier(t *testing.T) {
+	now := time.Now()
+	at := func(d time.Duration) *time.Time { v := now.Add(d); return &v }
+	for name, tc := range map[string]struct {
+		c  ClientUpsert
+		ok bool
+	}{
+		"no tier":                  {ClientUpsert{}, true},
+		"F0":                       {ClientUpsert{Tier: TierF0, TierSince: at(-time.Hour)}, true},
+		"F0 with parent":           {ClientUpsert{Tier: TierF0, ParentClientID: "p"}, false},
+		"F1":                       {ClientUpsert{Tier: TierF1, ParentClientID: "p"}, true},
+		"F1 without parent":        {ClientUpsert{Tier: TierF1}, false},
+		"F2":                       {ClientUpsert{Tier: TierF2, ParentClientID: "p"}, true},
+		"F2 without agent":         {ClientUpsert{Tier: TierF2}, true},
+		"blank parent":             {ClientUpsert{Tier: TierF2, ParentClientID: " "}, false},
+		"own parent":               {ClientUpsert{Tier: TierF2, ParentClientID: "c"}, false},
+		"unknown tier":             {ClientUpsert{Tier: "F3"}, false},
+		"parent without tier":      {ClientUpsert{ParentClientID: "p"}, false},
+		"since without tier":       {ClientUpsert{TierSince: at(0)}, false},
+		"clock slightly ahead":     {ClientUpsert{Tier: TierF2, TierSince: at(4 * time.Minute)}, true},
+		"future":                   {ClientUpsert{Tier: TierF2, TierSince: at(6 * time.Minute)}, false},
+		"zero date":                {ClientUpsert{Tier: TierF2, TierSince: &time.Time{}}, false},
+		"longest name, characters": {ClientUpsert{Name: strings.Repeat("é", 200)}, true},
+		"name too long":            {ClientUpsert{Name: strings.Repeat("x", 201)}, false},
+		"parent too long":          {ClientUpsert{Tier: TierF2, ParentClientID: strings.Repeat("x", 101)}, false},
+	} {
+		tc.c.ClientID = "c"
+		if err := tc.c.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestTradeLineValidate(t *testing.T) {
 	now := time.Now().UTC()
 	valid := TradeLine{

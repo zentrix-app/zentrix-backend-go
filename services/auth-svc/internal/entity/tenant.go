@@ -42,8 +42,9 @@ type Tenant struct {
 }
 
 // TenantUser maps a broker identity (tenant + OIDC "sub") to a Zentrix user.
-// auth-svc only reads it to identify logins and creates the unlinked F2
-// membership on first login; the tree itself is managed by wallet-svc.
+// auth-svc reads it to identify logins, creates an unlinked F2 on the first login
+// of a client the broker has not placed, and hands a placed one to the person who
+// signs in; the tree itself is managed by wallet-svc.
 type TenantUser struct {
 	ID               uuid.UUID `json:"id"`
 	TenantID         uuid.UUID `json:"tenant_id"`
@@ -59,17 +60,16 @@ type TenantUser struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-// TenantUserProfile contains detailed membership and upline referral information.
+// TenantUserProfile contains a membership and whether it has an upline.
 type TenantUserProfile struct {
 	ID                 uuid.UUID  `json:"id"`
 	TenantID           uuid.UUID  `json:"tenant_id"`
+	TenantCode         string     `json:"tenant_code"`
+	TenantName         string     `json:"tenant_name"`
 	UserID             uint64     `json:"user_id"`
 	ExternalUserUUID   string     `json:"external_user_uuid"`
 	Role               string     `json:"role"`
 	DisplayName        string     `json:"-"`
-	ReferralCode       *string    `json:"referral_code,omitempty"`
 	ParentTenantUserID *uuid.UUID `json:"parent_tenant_user_id,omitempty"`
-	// ParentReferralCode is the code the member typed to join, nil once an admin changed their upline.
-	ParentReferralCode *string    `json:"parent_referral_code,omitempty"`
 	LinkedAt           *time.Time `json:"linked_at,omitempty"`
 }

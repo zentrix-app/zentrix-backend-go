@@ -31,6 +31,11 @@
         },
         "/auth/admin/admins": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -72,14 +77,14 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
+                }
+            },
+            "post": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ]
-            },
-            "post": {
+                ],
                 "description": "A TENANT account (a broker's own read-only login) needs all_tenants false and at least one tenant. temporary_password and totp_uri are returned only once.",
                 "consumes": [
                     "application/json"
@@ -157,16 +162,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/admins/{id}": {
             "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Only the fields present change. Disabling ends the admin's sessions.",
                 "consumes": [
                     "application/json"
@@ -245,16 +250,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/admins/{id}/reset-credentials": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Returned only once; every session of that admin ends.",
                 "produces": [
                     "application/json"
@@ -327,12 +332,7 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/login": {
@@ -396,6 +396,12 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     },
+                    "410": {
+                        "description": "Password sign-in is off, use an emailed code",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
                     "429": {
                         "description": "Too many failed attempts, see Retry-After",
                         "schema": {
@@ -405,8 +411,172 @@
                 }
             }
         },
+        "/auth/admin/login/code": {
+            "post": {
+                "description": "Answers the same for every address, and only emails the admins listed in ADMIN_LOGIN_EMAILS. Keep request_id to verify the code.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Email a one-time admin sign-in code",
+                "parameters": [
+                    {
+                        "description": "Admin email",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminLoginCodeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.AdminLoginCodeResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "410": {
+                        "description": "Email sign-in is off on this server",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "429": {
+                        "description": "Too many codes requested, see Retry-After",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/admin/login/method": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "How admins sign in on this server",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.AdminLoginMethodResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/admin/login/verify": {
+            "post": {
+                "description": "A code works once, for 10 minutes, and ends after five wrong tries.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Sign in with the emailed code",
+                "parameters": [
+                    {
+                        "description": "Code and the request_id it was sent for",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminLoginVerifyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Admin login success",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.AdminLoginResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Wrong code",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "410": {
+                        "description": "Code ended, request a new one",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/admin/me": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -445,16 +615,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/me/password": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Needs the current password and an unused TOTP code (401 when wrong). Every session of the caller ends, so log in again.",
                 "consumes": [
                     "application/json"
@@ -514,16 +684,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/tenants": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "The tenant starts SUSPENDED.",
                 "consumes": [
                     "application/json"
@@ -601,16 +771,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/tenants/{id}": {
             "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Only the fields present change. ACTIVE needs sso_issuer and sso_client_id. A new sso_issuer needs sso_client_secret when one is stored.",
                 "consumes": [
                     "application/json"
@@ -701,16 +871,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/tenants/{id}/connection": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Secrets are never returned. Only a SUPER_ADMIN sees the full statement URL; others get it without credentials, query and fragment.",
                 "produces": [
                     "application/json"
@@ -771,14 +941,14 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
+                }
+            },
+            "put": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ]
-            },
-            "put": {
+                ],
                 "description": "Only the fields present change; an empty string clears the value. A new statement_url origin needs statement_token when one is stored; clearing the URL clears the token.",
                 "consumes": [
                     "application/json"
@@ -863,16 +1033,16 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/admin/tenants/{id}/connection/webhook-secret": {
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "The secret is returned only once and replaces the old one at once.",
                 "produces": [
                     "application/json"
@@ -939,12 +1109,7 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/login": {
@@ -1035,6 +1200,11 @@
         },
         "/auth/me": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieves profile information of the authenticated user from JWT token. Admin tokens get 401; admins use /auth/admin/me.",
                 "produces": [
                     "application/json"
@@ -1074,12 +1244,7 @@
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/auth/sso/authorize": {
@@ -1148,7 +1313,7 @@
         },
         "/auth/sso/callback": {
             "post": {
-                "description": "Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only. A first login creates an unlinked F2 member.",
+                "description": "Exchanges the authorization code returned by the broker. The user is identified from the verified id_token only. A first login takes over the membership the broker already reported, with its balance and history; without one it creates an unlinked F2 member.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1369,6 +1534,48 @@
                 }
             }
         },
+        "dto.AdminLoginCodeRequest": {
+            "type": "object",
+            "required": [
+                "email"
+            ],
+            "properties": {
+                "email": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.AdminLoginCodeResponse": {
+            "type": "object",
+            "properties": {
+                "expires_in": {
+                    "description": "seconds",
+                    "type": "integer"
+                },
+                "request_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.AdminLoginMethod": {
+            "type": "string",
+            "enum": [
+                "PASSWORD",
+                "EMAIL_CODE"
+            ],
+            "x-enum-varnames": [
+                "AdminLoginPassword",
+                "AdminLoginEmailCode"
+            ]
+        },
+        "dto.AdminLoginMethodResponse": {
+            "type": "object",
+            "properties": {
+                "method": {
+                    "$ref": "#/definitions/dto.AdminLoginMethod"
+                }
+            }
+        },
         "dto.AdminLoginRequest": {
             "type": "object",
             "required": [
@@ -1404,6 +1611,21 @@
                 },
                 "status": {
                     "type": "boolean"
+                }
+            }
+        },
+        "dto.AdminLoginVerifyRequest": {
+            "type": "object",
+            "required": [
+                "code",
+                "request_id"
+            ],
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "type": "string"
                 }
             }
         },
@@ -1511,6 +1733,9 @@
                 "id": {
                     "type": "string"
                 },
+                "login_method": {
+                    "$ref": "#/definitions/dto.AdminLoginMethod"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -1546,19 +1771,19 @@
                 "name": {
                     "type": "string"
                 },
-                "parent_referral_code": {
-                    "type": "string"
-                },
-                "referral_code": {
-                    "type": "string"
-                },
                 "role": {
                     "type": "string"
                 },
                 "status": {
                     "type": "string"
                 },
+                "tenant_code": {
+                    "type": "string"
+                },
                 "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_name": {
                     "type": "string"
                 },
                 "tenant_user_id": {

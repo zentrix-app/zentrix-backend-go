@@ -188,6 +188,28 @@ func (r *AdminOpsRepository) CreateAdmin(ctx context.Context, a *dto.AdminAccoun
 	return err
 }
 
+// SyncAdmins makes emails the only active admins: it creates the missing ones as SUPER_ADMIN and disables everyone else.
+// A listed admin that was disabled by hand stays disabled.
+func (r *AdminOpsRepository) SyncAdmins(ctx context.Context, emails []string) (created, disabled int64, err error) {
+	err = r.InTx(ctx, func(ctx context.Context) error {
+		// '!' is no bcrypt hash, so no password ever matches it.
+		tag, err := r.db(ctx).Exec(ctx, `
+			INSERT INTO admins (id, email, name, password_hash, role, status, all_tenants)
+			SELECT gen_random_uuid(), e, split_part(e, '@', 1), '!', 'SUPER_ADMIN', 'ACTIVE', TRUE FROM unnest($1::text[]) e
+			ON CONFLICT (LOWER(email)) DO NOTHING`, emails)
+		if err != nil {
+			return err
+		}
+		created = tag.RowsAffected()
+		tag, err = r.db(ctx).Exec(ctx, `
+			UPDATE admins SET status = 'DISABLED', sessions_revoked_at = GREATEST(sessions_revoked_at, NOW()), updated_at = NOW()
+			WHERE status = 'ACTIVE' AND LOWER(email) <> ALL($1::text[])`, emails)
+		disabled = tag.RowsAffected()
+		return err
+	})
+	return created, disabled, err
+}
+
 func (r *AdminOpsRepository) UpdateAdmin(ctx context.Context, a *dto.AdminAccount) error {
 	_, err := r.db(ctx).Exec(ctx, `
 		UPDATE admins SET name = $2, role = $3, status = $4, all_tenants = $5, updated_at = NOW() WHERE id = $1`,

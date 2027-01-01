@@ -25,7 +25,9 @@ func TestCheckComparesSignAndValue(t *testing.T) {
 		"Số dư khả dụng là 7.77 USD.":                    false,
 		"Your balance is 8 USD.":                         false,
 		"Your balance is $8.":                            false,
-		"Clawbacks took 12.30 USD.":                      true,
+		"The broker took back 12.30 USD.":                true,
+		"Clawbacks took 12.30 USD.":                      false,
+		"Bạn chia R2 cho trader.":                        false,
 		"You earned -12.30 USD.":                         false,
 		"Income is down 75% this week.":                  true,
 		"Income grew 75% this week.":                     false,
@@ -81,8 +83,8 @@ func TestCheckWithRealReportText(t *testing.T) {
 				if role != repository.RoleF2 {
 					in.Unlinked = 13
 					in.Branches = []repository.Branch{
-						{ID: uuid.New(), Name: "Branch-1", ReferralCode: "Branch-1", R1: &rate, Lots: dec("29.3"), Commission: dec("711.9"), Clawback: dec("33.21"), ViewerRecent7d: dec("11.5"), ViewerPrior7d: dec("88.8")},
-						{ID: uuid.New(), Name: "Branch-2", ReferralCode: "Branch-2", R1: &rate}}
+						{ID: uuid.New(), Name: "Branch-1", R1: &rate, Lots: dec("29.3"), Commission: dec("711.9"), Clawback: dec("33.21"), ViewerCommission: dec("1101.7"), ViewerRecent7d: dec("11.5"), ViewerPrior7d: dec("88.8")},
+						{ID: uuid.New(), Name: "Branch-2", R1: &rate}}
 				}
 				r := insight.Build(in)
 				texts := []string{r.Briefing.Headline}
@@ -104,7 +106,7 @@ func TestCheckWithRealReportText(t *testing.T) {
 						}
 					}
 				}
-				if balance == "-7.77" && flipped < 3 {
+				if balance == "-7.77" && flipped < 2 {
 					t.Errorf("%s: only %d texts show the negative balance", role, flipped)
 				}
 				for i := range r.AllBranches {

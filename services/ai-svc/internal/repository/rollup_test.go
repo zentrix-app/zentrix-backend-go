@@ -31,7 +31,7 @@ func TestViewerFlowsRollUp(t *testing.T) {
 
 	branches := []Branch{{ID: hoa}, {ID: lan}, {ID: uuid.New()}}
 	AddViewerFlows(branches, flows)
-	if b := branches[1]; !b.ViewerClawback.Equal(d(9)) || b.ViewerClawbacks != 3 || !b.ViewerRecent7d.Equal(d(3)) || !b.ViewerPrior7d.Equal(d(7)) {
+	if b := branches[1]; !b.ViewerCommission.Equal(d(1)) || !b.ViewerClawback.Equal(d(9)) || b.ViewerClawbacks != 3 || !b.ViewerRecent7d.Equal(d(3)) || !b.ViewerPrior7d.Equal(d(7)) {
 		t.Errorf("Lan = %+v", b)
 	}
 	if b := branches[0]; !b.ViewerPrior7d.Equal(d(20)) || b.ViewerClawbacks != 0 {
