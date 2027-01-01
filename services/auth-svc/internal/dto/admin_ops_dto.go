@@ -44,6 +44,20 @@ type TenantResponse struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
+// ConnectionSSO adds what the broker and the admin need before the first login.
+type ConnectionSSO struct {
+	TenantSSO
+	// RedirectURIs are the callbacks the broker must register for Zentrix.
+	RedirectURIs []string `json:"redirect_uris"`
+	// RedirectSharedWith lists active tenants on the same callback, which blocks activation; only a SUPER_ADMIN gets it.
+	RedirectSharedWith []string `json:"redirect_shared_with"`
+}
+
+// SSOCheckResponse is the outcome of one SSO test.
+type SSOCheckResponse struct {
+	Result string `json:"result" enums:"OK,UNREACHABLE,BAD_DISCOVERY,CLIENT_REJECTED,CLIENT_UNVERIFIED"`
+}
+
 type ConnectionWebhook struct {
 	URLPath   string `json:"url_path"`
 	HasSecret bool   `json:"has_secret"`
@@ -56,7 +70,7 @@ type ConnectionStatement struct {
 
 // TenantConnectionResponse has a null updated_at until the connection is first saved.
 type TenantConnectionResponse struct {
-	SSO       TenantSSO           `json:"sso"`
+	SSO       ConnectionSSO       `json:"sso"`
 	Webhook   ConnectionWebhook   `json:"webhook"`
 	Statement ConnectionStatement `json:"statement"`
 	Enabled   bool                `json:"enabled"`

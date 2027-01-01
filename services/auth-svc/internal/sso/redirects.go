@@ -54,6 +54,11 @@ func (r redirects) owner(code string) string {
 	return code
 }
 
+// Callbacks returns the callback URLs code may use, which its provider has to register. Never nil.
+func (c *Client) Callbacks(code string) []string {
+	return append([]string{}, c.redirects[c.redirects.owner(code)]...)
+}
+
 // SharedWith returns the active tenants that would use the same callback as code.
 func (c *Client) SharedWith(code string, active []string) []string {
 	if c.redirects.owner(code) != "" {
