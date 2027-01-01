@@ -48,8 +48,12 @@ var (
 	isPaidMethodID = methodID("isPaid(bytes32)")
 	paidOutTopic   = crypto.Keccak256Hash([]byte("PaidOut(bytes32,address,uint256,uint256,uint256,uint256)"))
 
-	// minBscGasPrice is 3 gwei (standard minimum gas price on BSC)
+	// minBscGasPrice is the least we pay per gas, 3 gwei, also when the node suggests less or nothing.
 	minBscGasPrice = big.NewInt(3000000000)
+
+	// minBscTestnetGasPrice is 0.1 gwei, what BSC testnet asks for: faucets give little tBNB, and the floor above spends it 30 times faster.
+	minBscTestnetGasPrice = big.NewInt(100000000)
+	bscTestnetChainID     = big.NewInt(97)
 
 	// defaultMaxBscGasPrice caps suggested gas price at 50 gwei unless overridden.
 	defaultMaxBscGasPrice = big.NewInt(50000000000)
@@ -106,6 +110,7 @@ type BscChainClient struct {
 	chainID     *big.Int
 	decimals    int32
 	gasLimit    uint64
+	minGasPrice *big.Int
 	maxGasPrice *big.Int
 	logger      logger.Logger
 	mu          sync.Mutex
@@ -241,6 +246,10 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		gasLimit = defaultVaultGasLimit
 	}
 
+	minGasPrice := minBscGasPrice
+	if chainID.Cmp(bscTestnetChainID) == 0 {
+		minGasPrice = minBscTestnetGasPrice
+	}
 	maxGasPrice := cfg.MaxGasPrice
 	if maxGasPrice == nil || maxGasPrice.Sign() <= 0 {
 		maxGasPrice = new(big.Int).Set(defaultMaxBscGasPrice)
@@ -264,6 +273,7 @@ func NewBscChainClientWithEVM(client EVMClient, cfg BscConfig, log logger.Logger
 		chainID:     chainID,
 		decimals:    decimals,
 		gasLimit:    gasLimit,
+		minGasPrice: minGasPrice,
 		maxGasPrice: maxGasPrice,
 		logger:      log,
 	}, nil
@@ -542,11 +552,11 @@ func (c *BscChainClient) SignTransfer(ctx context.Context, toAddress string, amo
 func (c *BscChainClient) suggestSafeGasPrice(ctx context.Context) (*big.Int, error) {
 	gasPrice, err := c.client.SuggestGasPrice(ctx)
 	if err != nil {
-		c.logger.WithContext(ctx).Warn("suggest gas price failed, using min 3 gwei", logger.Error(err))
-		return new(big.Int).Set(minBscGasPrice), nil
+		c.logger.WithContext(ctx).Warn("suggest gas price failed, using the minimum", logger.String("min_wei", c.minGasPrice.String()), logger.Error(err))
+		return new(big.Int).Set(c.minGasPrice), nil
 	}
-	if gasPrice == nil || gasPrice.Cmp(minBscGasPrice) < 0 {
-		return new(big.Int).Set(minBscGasPrice), nil
+	if gasPrice == nil || gasPrice.Cmp(c.minGasPrice) < 0 {
+		return new(big.Int).Set(c.minGasPrice), nil
 	}
 	if c.maxGasPrice != nil && c.maxGasPrice.Sign() > 0 && gasPrice.Cmp(c.maxGasPrice) > 0 {
 		return nil, fmt.Errorf("suggested gas price %s exceeds max allowed %s", gasPrice.String(), c.maxGasPrice.String())
