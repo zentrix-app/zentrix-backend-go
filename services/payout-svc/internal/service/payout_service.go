@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -124,8 +125,8 @@ func WithMetrics(m *telemetry.Metrics) Option {
 		}, []string{"method"})
 		s.hotWalletBal = m.GetOrCreateGaugeVec(prometheus.GaugeOpts{
 			Name: "zentrix_payout_hot_wallet_balance",
-			Help: "Current hot wallet balance partitioned by asset (BNB, USDT).",
-		}, []string{"asset"})
+			Help: "Current hot wallet balance partitioned by asset (BNB, USDT) and chain.",
+		}, []string{"asset", "chain_id"})
 	}
 }
 
@@ -354,8 +355,9 @@ func (s *payoutService) CheckPendingConfirmations(ctx context.Context) {
 		cancel()
 		s.observeRPC("get_balance", bStart, berr)
 		if berr == nil {
-			s.hotWalletBal.WithLabelValues("BNB").Set(bnb.InexactFloat64())
-			s.hotWalletBal.WithLabelValues("USDT").Set(usdt.InexactFloat64())
+			chainID := strconv.FormatInt(s.chain.Vault().ChainID, 10)
+			s.hotWalletBal.WithLabelValues("BNB", chainID).Set(bnb.InexactFloat64())
+			s.hotWalletBal.WithLabelValues("USDT", chainID).Set(usdt.InexactFloat64())
 		}
 	}
 	for ctx.Err() == nil {
