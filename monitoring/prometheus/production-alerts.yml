@@ -120,13 +120,17 @@ groups:
           description: "{{ $value }} payout transactions are still not final more than 10 minutes after broadcast."
 
       - alert: HotWalletGasLow
-        expr: zentrix_payout_hot_wallet_balance{asset="BNB",env!="staging"} < 0.05
+        # BSC testnet (chain 97) gas is 30 times cheaper and comes from faucets: 0.0003 tBNB still sends about 15 payouts.
+        expr: |
+          zentrix_payout_hot_wallet_balance{asset="BNB",env!="staging",chain_id!="97"} < 0.05
+          or
+          zentrix_payout_hot_wallet_balance{asset="BNB",env!="staging",chain_id="97"} < 0.0003
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "Hot wallet BNB gas balance is low"
-          description: "Payout hot wallet BNB balance is {{ $value | printf \"%.4f\" }} BNB (< 0.05 BNB)."
+          description: "Payout hot wallet has {{ $value | printf \"%.5f\" }} BNB left for gas on chain {{ $labels.chain_id }}. Withdrawals stop when it runs out."
 
       - alert: HotWalletUSDTLow
         expr: zentrix_payout_hot_wallet_balance{asset="USDT",env!="staging"} < 100

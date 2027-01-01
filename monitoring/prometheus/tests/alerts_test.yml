@@ -33,6 +33,29 @@ tests:
         eval_time: 15m
         exp_samples: [{ labels: '{job="postgres-exporter"}', value: 1 }]
 
+  - name: the gas alert has its own threshold on testnet
+    interval: 15s
+    input_series:
+      - series: 'zentrix_payout_hot_wallet_balance{asset="BNB",env="production",chain_id="97",slot="enough"}'
+        values: "0.0006x60"
+      - series: 'zentrix_payout_hot_wallet_balance{asset="BNB",env="production",chain_id="97",slot="low"}'
+        values: "0.00029x60"
+      - series: 'zentrix_payout_hot_wallet_balance{asset="BNB",env="production",chain_id="56",slot="mainnet-low"}'
+        values: "0.049x60"
+      - series: 'zentrix_payout_hot_wallet_balance{asset="BNB",env="production",chain_id="56",slot="mainnet-enough"}'
+        values: "0.05x60"
+      - series: 'zentrix_payout_hot_wallet_balance{asset="BNB",env="production",slot="release-without-the-label"}'
+        values: "0.0006x60"
+      - series: 'zentrix_payout_hot_wallet_balance{asset="BNB",env="staging",chain_id="97",slot="staging"}'
+        values: "0x60"
+    promql_expr_test:
+      - expr: count by (slot) (ALERTS{alertname="HotWalletGasLow",alertstate="firing"})
+        eval_time: 12m
+        exp_samples:
+          - { labels: '{slot="low"}', value: 1 }
+          - { labels: '{slot="mainnet-low"}', value: 1 }
+          - { labels: '{slot="release-without-the-label"}', value: 1 }
+
   - name: one stuck payout is enough, on production only
     interval: 15s
     input_series:
