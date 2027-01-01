@@ -247,9 +247,7 @@ services:
     image: prom/alertmanager:v0.28.0
     container_name: zentrix-alertmanager
     restart: unless-stopped
-    env_file:
-      - path: .env
-        required: false
+    # No env_file: it would hand the hot wallet key and every other secret to this container.
     environment:
       TZ: ICT-7
       ALERT_DISCORD_WEBHOOK_URL: ${ALERT_DISCORD_WEBHOOK_URL:-}
