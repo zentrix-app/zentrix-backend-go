@@ -25,6 +25,7 @@ var errNoRepository = errors.New("notifications need a database")
 
 // inboxExcludedTemplates never reach a user inbox: OTPs are secrets and admin alerts are not user-facing.
 var inboxExcludedTemplates = map[contracts.TemplateID]struct{}{
+	contracts.TemplateLoginCode:    {},
 	contracts.TemplateWalletOtp:    {},
 	contracts.TemplateAdminAlert:   {},
 	template.TemplateInvoiceIssued: {},

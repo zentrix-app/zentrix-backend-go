@@ -2,8 +2,8 @@ package template
 
 import "github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 
-// TemplateLoginCode is sent by the broker's sign-in page, which reads its text from this service.
-const TemplateLoginCode contracts.TemplateID = "LOGIN_CODE"
+// TemplateLoginCode is also sent by the broker's sign-in page, which reads its text from this service.
+const TemplateLoginCode = contracts.TemplateLoginCode
 
 // TemplateInvoiceIssued is sent to a broker's billing address when an admin sends an invoice.
 const TemplateInvoiceIssued contracts.TemplateID = "INVOICE_ISSUED"

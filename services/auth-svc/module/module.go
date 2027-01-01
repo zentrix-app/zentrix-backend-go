@@ -184,9 +184,16 @@ func newModule(cfg *config.Config, opt options) (*Module, error) {
 		service.WithTokenStore(tokenStore),
 		service.WithAllowMissingAdminTOTP(cfg.IsLocal()),
 		service.WithMetrics(metrics),
+		service.WithAdminEmailLogin(cfg.Auth.AdminLoginEmails, repository.QueueEmail(db)),
 	)
 	adminOps, err := service.NewAdminOps(authService, db, cfg.IsLocal())
 	if err != nil {
+		if dbOwned {
+			_ = database.CloseDatabase(db)
+		}
+		return nil, err
+	}
+	if err := adminOps.SyncLoginEmails(context.Background()); err != nil {
 		if dbOwned {
 			_ = database.CloseDatabase(db)
 		}
