@@ -90,7 +90,7 @@ make test-server    # cmd/server tests
 make lint           # go vet across workspace modules
 ```
 
-`make test-pg PG_TEST_DSN=...` runs PostgreSQL integration tests against a migrated test database. `make test-e2e` and `make test-e2e-full` require a running local service stack.
+`make test-pg PG_TEST_DSN=...` runs PostgreSQL integration tests against a migrated test database. `make test-e2e` requires a running local service stack. `make test-e2e-full` starts its own throwaway stack and runs the whole money flow, from a broker trade to a withdrawal on chain; it needs Docker, Foundry and the `zentrix-broker` and `zentrix-contract` repositories next to this one.
 
 ## Canonical references
 

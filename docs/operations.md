@@ -195,7 +195,7 @@ make compose-ps            # Xem trạng thái các container
 make compose-logs          # Xem log realtime của toàn bộ hệ thống
 make compose-logs-server   # Xem log của server-blue và server-green
 make test-e2e              # Chạy kịch bản kiểm thử smoke/monoservice E2E
-make test-e2e-full         # Chạy kịch bản kiểm thử full flow E2E
+make test-e2e-full         # Chạy trọn luồng tiền trên stack tạm riêng (không đụng stack đang chạy)
 make compose-down          # Dừng và giải phóng toàn bộ container
 ```
 
@@ -228,7 +228,7 @@ make test                  # Chạy toàn bộ test suite của các modules (c�
 make test-server           # Chạy test suite riêng của cmd/server
 make test-pg PG_TEST_DSN="postgres://admin:adminpassword@localhost:5432/zentrix_test?sslmode=disable"
 make test-e2e              # E2E smoke test (yêu cầu server đang chạy trên :8000 hoặc :8080)
-make test-e2e-full         # E2E full flow test
+make test-e2e-full         # Trọn luồng tiền: lệnh -> đối soát -> rút on-chain. Tự dựng và tự dọn; cần Docker, Foundry, repo zentrix-broker và zentrix-contract nằm cạnh
 
 # 2. Kiểm tra chất lượng mã nguồn & Phân tích tĩnh
 make lint                  # Chạy go vet cho toàn bộ workspace
