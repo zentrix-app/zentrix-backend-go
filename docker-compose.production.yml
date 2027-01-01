@@ -1,5 +1,17 @@
 # Production only, merged over docker-compose.yml through COMPOSE_FILE (scripts/deploy.sh and .env on the server).
 #
+# Every broker without its own entry in AUTH_SSO_REDIRECT_URIS signs in on <code>-portal.zentrix.cash, so a new one needs no change
+# here. The frontend Worker answers on those addresses; its TENANT_APP_ORIGIN must match. "sim" keeps app.zentrix.cash.
+x-tenant-portals: &tenant-portals
+  AUTH_SSO_TENANT_REDIRECT_URI: https://{code}-portal.zentrix.cash/auth/sso/callback
+  AUTH_SSO_DEFAULT_TENANT: sim
+
+services:
+  server-blue:
+    environment: *tenant-portals
+  server-green:
+    environment: *tenant-portals
+
 # "dev" is the compose project name of the first deployment; these volumes hold the live data.
 # External: a wrong project name stops the deploy instead of starting on an empty database, and "down -v" cannot delete them.
 # On a new server create them once: docker volume create dev_postgres_data && docker volume create dev_redis_data

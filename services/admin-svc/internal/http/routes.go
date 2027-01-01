@@ -43,6 +43,7 @@ func SetupRoutes(e *echo.Echo, h *Handler, jwtManager *security.JWTManager, db d
 	g.GET("/feature-flags", h.ListFlags)
 
 	super := adminaccess.RequireSuperAdmin()
+	g.GET("/system", h.System, super)
 	g.GET("/solvency", h.Solvency, super)
 	g.POST("/plans", h.CreatePlan, super)
 	g.PATCH("/plans/:id", h.UpdatePlan, super)

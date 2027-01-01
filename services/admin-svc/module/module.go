@@ -31,7 +31,14 @@ type options struct {
 	db     database.DBTX
 	logger logger.Logger
 	vault  http.VaultBalance
+	system http.SystemSource
 }
+
+// SystemInfo and WithdrawalPolicy are what cmd/server tells the system page.
+type (
+	SystemInfo       = http.SystemInfo
+	WithdrawalPolicy = http.WithdrawalPolicy
+)
 
 // WithDatabase injects the shared pool; it must be able to open transactions, as *pgxpool.Pool can.
 func WithDatabase(db database.DBTX) Option {
@@ -45,6 +52,11 @@ func WithLogger(log logger.Logger) Option {
 // WithVaultBalance supplies the USDT the payout vault can pay now; without it solvency reports no vault figure.
 func WithVaultBalance(fn func(ctx context.Context) (decimal.Decimal, error)) Option {
 	return func(o *options) { o.vault = fn }
+}
+
+// WithSystem supplies the system page; prometheusURL is empty when this environment has no Prometheus.
+func WithSystem(info func() SystemInfo, prometheusURL string) Option {
+	return func(o *options) { o.system = http.SystemSource{Info: info, PrometheusURL: prometheusURL} }
 }
 
 func New(opts ...Option) (*Module, error) {
@@ -66,7 +78,7 @@ func New(opts ...Option) (*Module, error) {
 	if err != nil {
 		return nil, fmt.Errorf("init jwt verifier: %w", err)
 	}
-	return &Module{handler: http.NewHandler(repository.New(db), o.logger, o.vault), jwtManager: jwtManager, db: db}, nil
+	return &Module{handler: http.NewHandler(repository.New(db), o.logger, o.vault, o.system), jwtManager: jwtManager, db: db}, nil
 }
 
 // NoticeCount is how many live warnings of one kind a tenant has; TenantCode is "" for the platform itself.

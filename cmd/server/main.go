@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 	"github.com/labstack/echo/v4"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/config"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
@@ -36,6 +37,7 @@ import (
 )
 
 func main() {
+	startedAt := time.Now().UTC()
 	appEnv := getEnv("APP_ENV", "development")
 	if strings.EqualFold(appEnv, "local") || strings.EqualFold(appEnv, "development") {
 		if err := godotenv.Load(); err != nil {
@@ -153,6 +155,22 @@ func main() {
 	adminMod, err := adminModule.New(
 		adminModule.WithDatabase(sharedPool),
 		adminModule.WithVaultBalance(payoutMod.VaultAvailable),
+		adminModule.WithSystem(func() adminModule.SystemInfo {
+			guards := walletMod.WithdrawalGuards()
+			return adminModule.SystemInfo{
+				Environment: appEnv,
+				Commit:      os.Getenv(commitEnv),
+				StartedAt:   startedAt,
+				EmailSender: notifMod.EmailSender(),
+				Withdrawals: adminModule.WithdrawalPolicy{
+					MaxAmount:             decimal.Min(guards.MaxAmount, payoutMod.MaxPayoutAmount()),
+					ApprovalThreshold:     guards.ApprovalThreshold,
+					OperatorApprovalMax:   guards.OperatorApprovalMax,
+					WalletCooldownSeconds: int64(guards.WalletCooldown.Seconds()),
+					RequiredConfirmations: payoutMod.RequiredConfirmations(),
+				},
+			}
+		}, os.Getenv("PROMETHEUS_URL")),
 		adminModule.WithLogger(appLogger),
 	)
 	if err != nil {
@@ -247,6 +265,9 @@ func main() {
 	appLogger.Info("Zentrix Monoservice gracefully stopped")
 }
 
+// commitEnv is set when the image is built. The admin console is deployed only after this commit, see its REQUIRED_BACKEND.
+const commitEnv = "GIT_COMMIT"
+
 // healthModuleWrapper provides an authoritative health endpoint for the monolith.
 type healthModuleWrapper struct {
 	pool *pgxpool.Pool
@@ -282,6 +303,7 @@ func (h *healthModuleWrapper) Mount(e *echo.Echo) {
 			"status":   "UP",
 			"database": "UP",
 			"mode":     "monoservice",
+			"commit":   os.Getenv(commitEnv),
 			"modules":  []string{"auth", "wallet", "payout", "notification", "admin", "ai", "partner", "compliance"},
 			"time":     time.Now().UTC().Format(time.RFC3339),
 		})

@@ -248,7 +248,7 @@ func TestExchangeRejections(t *testing.T) {
 		{
 			name: "ticket for a callback now reserved for another tenant",
 			mutate: func(_ *fakeIdP, client *Client, _ *Tenant, _, _ *string) {
-				client.redirects, _ = parseRedirects([]string{"xm=" + testRedirect})
+				client.redirects, _ = parseRedirects([]string{"xm=" + testRedirect}, "", "")
 			},
 			wantErr: ErrInvalidTicket,
 		},
@@ -368,7 +368,7 @@ func TestExchangeChecksResponseIssuer(t *testing.T) {
 }
 
 func TestRedirectBinding(t *testing.T) {
-	r, err := parseRedirects([]string{"https://app.example/cb", "http://localhost:3000/cb", "XM=https://xm.example/cb?a=b"})
+	r, err := parseRedirects([]string{"https://app.example/cb", "http://localhost:3000/cb", "XM=https://xm.example/cb?a=b"}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,8 +400,59 @@ func TestRedirectBinding(t *testing.T) {
 		{"xm=javascript:alert(1)"},
 		{"not a url"},
 	} {
-		if _, err := parseRedirects(bad); err == nil {
+		if _, err := parseRedirects(bad, "", ""); err == nil {
 			t.Errorf("%v accepted", bad)
+		}
+	}
+}
+
+func TestTenantRedirectTemplate(t *testing.T) {
+	const template = "https://{code}-portal.example/cb"
+	r, err := parseRedirects([]string{"https://app.example/cb", "http://localhost:3000/cb", "xm=https://xm.example/cb"}, template, "Sim")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		code, uri string
+		want      bool
+	}{
+		{"sim", "https://app.example/cb", true},
+		{"SIM", "http://localhost:3000/cb", true},
+		{"sim", "https://sim-portal.example/cb", false},
+		{"xm", "https://xm.example/cb", true},
+		{"xm", "https://xm-portal.example/cb", false},
+		{"new-one", "https://new-one-portal.example/cb", true},
+		{"New-One", "https://new-one-portal.example/cb", true},
+		{"new-one", "https://app.example/cb", false},
+		{"new-one", "https://other-portal.example/cb", false},
+		{"new-one", "https://new-one-portal.example/cb/", false},
+	} {
+		if got := r.allows(tc.code, tc.uri); got != tc.want {
+			t.Errorf("%s at %s = %v", tc.code, tc.uri, got)
+		}
+	}
+	c := &Client{redirects: r}
+	if got := c.SharedWith("new-one", []string{"new-one", "sim", "other", "xm"}); got != nil {
+		t.Errorf("new-one shares with %v", got)
+	}
+	// An own entry may sit on the origin the template would give the same tenant.
+	if _, err := parseRedirects([]string{"xm=https://xm-portal.example/other"}, template, ""); err != nil {
+		t.Error(err)
+	}
+
+	for name, bad := range map[string]struct {
+		entries         []string
+		template, owner string
+	}{
+		"entry without an owner":         {[]string{"https://app.example/cb"}, template, ""},
+		"entry on another tenant's host": {[]string{"xm=https://sim-portal.example/cb"}, template, ""},
+		"no placeholder":                 {nil, "https://app.example/cb", "sim"},
+		"two placeholders":               {nil, "https://{code}.{code}.example/cb", "sim"},
+		"code only in the path":          {nil, "https://app.example/{code}/cb", "sim"},
+		"not http":                       {nil, "ftp://{code}.example/cb", "sim"},
+	} {
+		if _, err := parseRedirects(bad.entries, bad.template, bad.owner); err == nil {
+			t.Errorf("%s accepted", name)
 		}
 	}
 }

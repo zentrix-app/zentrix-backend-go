@@ -315,6 +315,18 @@ func wire(
 	return m
 }
 
+// WithdrawalGuards are the configured limits on payouts; the vault may lower MaxAmount further.
+type WithdrawalGuards struct {
+	MaxAmount, ApprovalThreshold, OperatorApprovalMax decimal.Decimal
+	WalletCooldown                                    time.Duration
+}
+
+func (m *Module) WithdrawalGuards() WithdrawalGuards {
+	w := m.cfg.Withdrawal
+	return WithdrawalGuards{MaxAmount: w.Max(), ApprovalThreshold: w.Threshold(), OperatorApprovalMax: w.OperatorMax(),
+		WalletCooldown: m.cfg.PayoutWalletCooldown}
+}
+
 func (m *Module) Name() string { return "wallet" }
 
 // ServerConfig is how wallet-svc serves HTTP when it runs alone.

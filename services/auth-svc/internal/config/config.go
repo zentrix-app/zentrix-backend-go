@@ -113,8 +113,12 @@ type AuthConfig struct {
 type SSOConfig struct {
 	// AllowedRedirectURIs is the exact-match allowlist of frontend SSO callback URLs; "code=url" reserves one for a tenant.
 	AllowedRedirectURIs []string `yaml:"allowedRedirectURIs"`
-	TicketTTLMinute     int      `yaml:"ticketTTLMinute"`
-	HTTPTimeoutSecond   int      `yaml:"httpTimeoutSecond"`
+	// TenantRedirectURI, from AUTH_SSO_TENANT_REDIRECT_URI, gives each tenant without its own entry a callback on its own host.
+	TenantRedirectURI string `yaml:"-"`
+	// DefaultTenant, from AUTH_SSO_DEFAULT_TENANT, owns the entries without a code while TenantRedirectURI is set.
+	DefaultTenant     string `yaml:"-"`
+	TicketTTLMinute   int    `yaml:"ticketTTLMinute"`
+	HTTPTimeoutSecond int    `yaml:"httpTimeoutSecond"`
 }
 
 // LoadConfig loads configuration from YAML file with fallback to environment variables
@@ -181,6 +185,8 @@ func LoadConfig() *Config {
 	if uris := os.Getenv("AUTH_SSO_REDIRECT_URIS"); uris != "" {
 		config.Auth.SSO.AllowedRedirectURIs = splitNonEmpty(uris)
 	}
+	config.Auth.SSO.TenantRedirectURI = os.Getenv("AUTH_SSO_TENANT_REDIRECT_URI")
+	config.Auth.SSO.DefaultTenant = os.Getenv("AUTH_SSO_DEFAULT_TENANT")
 	if len(config.Auth.SSO.AllowedRedirectURIs) == 0 {
 		config.Auth.SSO.AllowedRedirectURIs = []string{
 			"http://localhost:3000/auth/sso/callback",

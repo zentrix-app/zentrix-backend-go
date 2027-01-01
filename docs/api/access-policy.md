@@ -214,6 +214,7 @@ Mọi thay đổi đều ghi nhật ký.
 
 | Method | Path | Quyền | Ghi chú |
 | --- | --- | --- | --- |
+| GET | `/api/v1/admin/system` | SUPER_ADMIN | Phiên bản, hạn mức rút, cảnh báo và sao lưu; chỉ xem |
 | GET | `/api/v1/admin/solvency` | SUPER_ADMIN | Vault so với số phải trả |
 | POST | `/api/v1/admin/plans` | SUPER_ADMIN | Tạo gói |
 | PATCH | `/api/v1/admin/plans/:id` | SUPER_ADMIN | Sửa gói |
