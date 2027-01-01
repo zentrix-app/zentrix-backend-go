@@ -30,8 +30,9 @@ func TestPG_EmailLoginKeepsOnlyListedAdmins(t *testing.T) {
 		t.Helper()
 		id := str(p.want(200, p.call("POST", "/admin/login/code", "", map[string]any{"email": email})).data, "request_id")
 		var code string
+		// Matched on bytes: other tests leave payloads that are not JSON.
 		p.scan(&code, `SELECT convert_from(payload, 'UTF8')::jsonb->'data'->>'code' FROM outbox_messages
-			WHERE topic = 'notification-events' AND convert_from(payload, 'UTF8')::jsonb->>'recipient' = $1 ORDER BY created_at DESC LIMIT 1`, strings.ToLower(email))
+			WHERE topic = 'notification-events' AND position(convert_to('"recipient":"' || $1 || '"', 'UTF8') IN payload) > 0 ORDER BY created_at DESC LIMIT 1`, strings.ToLower(email))
 		r := p.want(200, p.call("POST", "/admin/login/verify", "", map[string]any{"request_id": id, "code": code}))
 		p.want(410, p.call("POST", "/admin/login/verify", "", map[string]any{"request_id": id, "code": code}))
 		return str(r.data, "access_token")
@@ -52,7 +53,7 @@ func TestPG_EmailLoginKeepsOnlyListedAdmins(t *testing.T) {
 	p.start()
 	p.want(200, p.call("POST", "/admin/login/code", "", map[string]any{"email": gone}))
 	var mails int
-	p.scan(&mails, `SELECT count(*) FROM outbox_messages WHERE convert_from(payload, 'UTF8')::jsonb->>'recipient' = $1`, gone)
+	p.scan(&mails, `SELECT count(*) FROM outbox_messages WHERE position(convert_to('"recipient":"' || $1 || '"', 'UTF8') IN payload) > 0`, gone)
 	p.scan(&status, `SELECT status FROM admins WHERE id = $1`, goneID)
 	if mails != 0 || status != "DISABLED" {
 		t.Fatalf("disabled admin: %d emails, status %s", mails, status)
