@@ -107,7 +107,7 @@ test-e2e:
 	@./scripts/test-e2e-monoservice.sh $${TARGET_URL:-http://127.0.0.1:8000}
 
 test-e2e-full:
-	@./scripts/test-e2e-full-flow.sh
+	@python3 scripts/test-e2e-full-flow.py
 
 # Finds every pgintegration package and DSN variable, so a new one cannot be left out.
 # Packages run one at a time because they share a database.

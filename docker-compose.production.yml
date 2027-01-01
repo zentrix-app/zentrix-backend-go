@@ -1,0 +1,12 @@
+# Production only, merged over docker-compose.yml through COMPOSE_FILE (scripts/deploy.sh and .env on the server).
+#
+# "dev" is the compose project name of the first deployment; these volumes hold the live data.
+# External: a wrong project name stops the deploy instead of starting on an empty database, and "down -v" cannot delete them.
+# On a new server create them once: docker volume create dev_postgres_data && docker volume create dev_redis_data
+volumes:
+  postgres_data:
+    external: true
+    name: dev_postgres_data
+  redis_data:
+    external: true
+    name: dev_redis_data

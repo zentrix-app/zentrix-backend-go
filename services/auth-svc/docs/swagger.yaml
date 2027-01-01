@@ -113,6 +113,26 @@ definitions:
       totp_code:
         type: string
     type: object
+  dto.ConnectionSSO:
+    properties:
+      client_id:
+        type: string
+      has_secret:
+        type: boolean
+      issuer:
+        type: string
+      redirect_shared_with:
+        description: RedirectSharedWith lists active tenants on the same callback,
+          which blocks activation; only a SUPER_ADMIN gets it.
+        items:
+          type: string
+        type: array
+      redirect_uris:
+        description: RedirectURIs are the callbacks the broker must register for Zentrix.
+        items:
+          type: string
+        type: array
+    type: object
   dto.ConnectionStatement:
     properties:
       has_token:
@@ -251,6 +271,17 @@ definitions:
       login_ticket:
         type: string
     type: object
+  dto.SSOCheckResponse:
+    properties:
+      result:
+        enum:
+        - OK
+        - UNREACHABLE
+        - BAD_DISCOVERY
+        - CLIENT_REJECTED
+        - CLIENT_UNVERIFIED
+        type: string
+    type: object
   dto.SSOLoginRequest:
     properties:
       code:
@@ -293,7 +324,7 @@ definitions:
       enabled:
         type: boolean
       sso:
-        $ref: '#/definitions/dto.TenantSSO'
+        $ref: '#/definitions/dto.ConnectionSSO'
       statement:
         $ref: '#/definitions/dto.ConnectionStatement'
       updated_at:
@@ -946,7 +977,8 @@ paths:
   /auth/admin/tenants/{id}/connection:
     get:
       description: Secrets are never returned. Only a SUPER_ADMIN sees the full statement
-        URL; others get it without credentials, query and fragment.
+        URL and sso.redirect_shared_with; others get the URL without credentials,
+        query and fragment, and an empty list.
       parameters:
       - description: Tenant ID
         in: path
@@ -1089,6 +1121,54 @@ paths:
       security:
       - BearerAuth: []
       summary: Generate a new webhook secret (SUPER_ADMIN)
+      tags:
+      - Admin
+  /auth/admin/tenants/{id}/sso/check:
+    post:
+      description: |-
+        Reads the issuer's discovery document, then sends a made-up code to its token endpoint to see whether the client id and secret are refused. Nobody is signed in and nothing is saved. It cannot tell whether the broker registered the callback.
+        OK: the client was accepted. UNREACHABLE: no answer. BAD_DISCOVERY: no valid discovery document for this exact issuer. CLIENT_REJECTED: wrong client id or secret. CLIENT_UNVERIFIED: discovery works, the token endpoint gave no clear answer.
+      parameters:
+      - description: Tenant ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.SSOCheckResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "422":
+          description: Issuer or client id is not saved yet
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Test the saved SSO settings of a tenant (SUPER_ADMIN)
       tags:
       - Admin
   /auth/login:

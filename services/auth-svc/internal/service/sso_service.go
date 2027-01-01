@@ -143,22 +143,30 @@ func (s *authService) loadSSOTenant(ctx context.Context, code string) (*entity.T
 		return nil, sso.Tenant{}, ErrSSOTenantNotFound
 	}
 
-	// An empty secret is allowed for brokers that register Zentrix as a public (PKCE-only) client.
+	client, err := s.ssoClientOf(ctx, tenant)
+	if err != nil {
+		return nil, sso.Tenant{}, err
+	}
+	return tenant, client, nil
+}
+
+// ssoClientOf decrypts the tenant's client secret, which is empty for brokers that register Zentrix as a public (PKCE-only) client.
+func (s *authService) ssoClientOf(ctx context.Context, tenant *entity.Tenant) (sso.Tenant, error) {
 	var clientSecret string
 	if tenant.SsoClientSecretEnc != "" {
 		if s.secretCipher == nil {
 			s.logger.WithContext(ctx).Error("tenant has an encrypted SSO secret but DATA_ENCRYPTION_KEY is not set", logger.String("tenant", tenant.Code))
-			return nil, sso.Tenant{}, ErrInternal
+			return sso.Tenant{}, ErrInternal
 		}
 		plain, err := s.secretCipher.DecryptWithAAD(tenant.SsoClientSecretEnc, sso.ClientSecretAAD)
 		if err != nil {
 			s.logger.WithContext(ctx).Error("decrypt tenant SSO secret failed", logger.String("tenant", tenant.Code), logger.Error(err))
-			return nil, sso.Tenant{}, ErrInternal
+			return sso.Tenant{}, ErrInternal
 		}
 		clientSecret = string(plain)
 	}
 
-	return tenant, sso.Tenant{
+	return sso.Tenant{
 		Code:         tenant.Code,
 		ID:           tenant.ID.String(),
 		Issuer:       tenant.SsoIssuer,
