@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
@@ -19,6 +20,7 @@ const vaultTimeout = 5 * time.Second
 
 var (
 	settlementStatuses = []string{"OPEN", "RELEASED"}
+	depositStatuses    = []string{repository.DepositUnknown, repository.DepositWaiting, repository.DepositUsed, repository.DepositIgnored}
 	failureStatuses    = []string{"OPEN", "RESOLVED", "IGNORED"}
 	failureSources     = []string{"STATEMENT", "WEBHOOK", "WALLET"}
 )
@@ -72,7 +74,7 @@ func hideInvoiceInternals(v *repository.Invoice) {
 
 // ListSettlements godoc
 // @Summary List broker settlements
-// @Description Newest first, with their payments. expected_usd is the live sum of the settlement's transactions.
+// @Description Newest first, with their payments. expected_usd is the live sum of the settlement's transactions. platform_fee_usd is returned only to a SUPER_ADMIN.
 // @Tags Finance
 // @Produce json
 // @Security BearerAuth
@@ -116,6 +118,54 @@ func (h *Handler) ListReceivables(c echo.Context) error {
 	}
 	list, err := h.repo.ListReceivables(c.Request().Context(), f.Scope())
 	return respond(c, h, http.StatusOK, list, err)
+}
+
+// SettlementAutomation godoc
+// @Summary How each broker is settled and where it pays
+// @Description One row per tenant; a broker without a rule is MANUAL. treasury is null when the server reads no treasury.
+// @Tags Finance
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Success 200 {object} response.ResponseModel{data=repository.SettlementAutomation}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/settlement-automation [get]
+func (h *Handler) SettlementAutomation(c echo.Context) error {
+	f, _, err := h.filter(c)
+	if err != nil {
+		return h.fail(c, err)
+	}
+	v, err := h.repo.SettlementAutomation(c.Request().Context(), f.Scope(), h.treasury)
+	return respond(c, h, http.StatusOK, v, err)
+}
+
+// ListDeposits godoc
+// @Summary List USDT received by the treasury
+// @Description Newest first. Transfers of an unknown or ignored sender belong to no tenant, so only an admin of every broker sees them.
+// @Tags Finance
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id query string false "Tenant UUID" Format(uuid)
+// @Param status query string false "Status, any case" Enums(UNKNOWN, WAITING, USED, IGNORED)
+// @Param page query int false "Page" default(1) minimum(1)
+// @Param page_size query int false "Rows per page; clamped to the range" default(50) minimum(1) maximum(500)
+// @Success 200 {object} response.ResponsePaginationModel{data=[]repository.Deposit}
+// @Failure 400 {object} response.ResponseModel "Invalid parameter"
+// @Failure 401 {object} response.ResponseModel "Unauthorized"
+// @Failure 403 {object} response.ResponseModel "Not an admin, or the tenant is outside your scope"
+// @Router /admin/deposits [get]
+func (h *Handler) ListDeposits(c echo.Context) error {
+	f, page, err := h.filter(c)
+	if err == nil {
+		err = oneOf("status", f.Status, depositStatuses)
+	}
+	if err != nil {
+		return h.fail(c, err)
+	}
+	list, total, err := h.repo.ListDeposits(c.Request().Context(), f)
+	return paged(c, list, total, page, f, err, h)
 }
 
 // Reconciliation godoc
@@ -203,7 +253,7 @@ func (h *Handler) ListIngestFailures(c echo.Context) error {
 
 // ListNotices godoc
 // @Summary List live warnings
-// @Description Critical ones first; a warning never blocks anything. Vault and statement submission warnings are only for SUPER_ADMIN. Quota and reconciliation warnings may be up to 10 minutes old.
+// @Description Critical ones first; a warning never blocks anything. Vault, treasury, release and statement submission warnings are only for SUPER_ADMIN. Quota and reconciliation warnings may be up to 10 minutes old.
 // @Tags Operations
 // @Produce json
 // @Security BearerAuth
@@ -221,13 +271,27 @@ func (h *Handler) ListNotices(c echo.Context) error {
 	ctx := c.Request().Context()
 	var platform *repository.Platform
 	if adminaccess.From(c).IsSuperAdmin() {
-		platform = &repository.Platform{Vault: h.vaultBalance(ctx)}
+		platform = h.platform(ctx)
 	}
 	list, err := h.repo.Notices(ctx, f.Scope(), platform, h.clock(), false)
 	return respond(c, h, http.StatusOK, nonNil(list), err)
 }
 
-// PlatformNotices returns every live warning, for monitoring.
+func (h *Handler) platform(ctx context.Context) *repository.Platform {
+	return &repository.Platform{Vault: h.vaultBalance(ctx), Treasury: h.treasury}
+}
+
+// PlatformNotices returns every live warning and the broken fee invariants, for monitoring.
 func (h *Handler) PlatformNotices(ctx context.Context) ([]repository.Notice, error) {
-	return h.repo.Notices(ctx, nil, &repository.Platform{Vault: h.vaultBalance(ctx)}, h.clock(), true)
+	list, err := h.repo.Notices(ctx, nil, h.platform(ctx), h.clock(), true)
+	if err != nil {
+		return nil, err
+	}
+	fee, err := h.platformFeeNotices(ctx)
+	return append(list, fee...), err
+}
+
+// StatementMismatches serves wallet-svc's releases; see repository.StatementMismatches.
+func (h *Handler) StatementMismatches(ctx context.Context, tenantID uuid.UUID, days []string) ([]string, error) {
+	return h.repo.StatementMismatches(ctx, tenantID, days, h.clock())
 }

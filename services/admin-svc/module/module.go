@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/app"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/database"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/security"
@@ -32,6 +34,8 @@ type options struct {
 	logger logger.Logger
 	vault  http.VaultBalance
 	system http.SystemSource
+
+	treasury *contracts.DepositAccount
 }
 
 // SystemInfo and WithdrawalPolicy are what cmd/server tells the system page.
@@ -59,6 +63,16 @@ func WithSystem(info func() SystemInfo, prometheusURL string) Option {
 	return func(o *options) { o.system = http.SystemSource{Info: info, PrometheusURL: prometheusURL} }
 }
 
+// WithDeposits names the treasury brokers pay to; a nil source means the server reads none.
+func WithDeposits(source contracts.DepositSource) Option {
+	return func(o *options) {
+		if source != nil {
+			account := source.Account()
+			o.treasury = &account
+		}
+	}
+}
+
 func New(opts ...Option) (*Module, error) {
 	var o options
 	for _, fn := range opts {
@@ -78,7 +92,7 @@ func New(opts ...Option) (*Module, error) {
 	if err != nil {
 		return nil, fmt.Errorf("init jwt verifier: %w", err)
 	}
-	return &Module{handler: http.NewHandler(repository.New(db), o.logger, o.vault, o.system), jwtManager: jwtManager, db: db}, nil
+	return &Module{handler: http.NewHandler(repository.New(db), o.logger, o.vault, o.treasury, o.system), jwtManager: jwtManager, db: db}, nil
 }
 
 // NoticeCount is how many live warnings of one kind a tenant has; TenantCode is "" for the platform itself.
@@ -107,6 +121,11 @@ func (m *Module) NoticeCounts(ctx context.Context) ([]NoticeCount, error) {
 		out = append(out, k)
 	}
 	return out, nil
+}
+
+// StatementMismatches returns those of days (YYYY-MM-DD, UTC) whose broker statement differs from the recorded trades, oldest first.
+func (m *Module) StatementMismatches(ctx context.Context, tenantID uuid.UUID, days []string) ([]string, error) {
+	return m.handler.StatementMismatches(ctx, tenantID, days)
 }
 
 func (m *Module) Name() string { return "admin" }

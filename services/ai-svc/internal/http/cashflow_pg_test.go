@@ -931,3 +931,53 @@ func TestPG_HeldCommissionIsNotCash(t *testing.T) {
 		t.Errorf("reply = %q", r.Content)
 	}
 }
+
+// The broker pays 997.43 for a trade and 126.12 of it is the platform fee: neither the briefing nor the model may tell.
+func TestPG_ThePlatformFeeStaysHidden(t *testing.T) {
+	f := newFixture(t)
+	net, recalled := splitOf("871.31", "53", "47"), splitOf("87.13", "53", "47")
+	var account uuid.UUID
+	if err := f.pool.QueryRow(context.Background(), `SELECT id FROM trading_accounts WHERE tenant_user_id = $1`, f.binh).Scan(&account); err != nil {
+		t.Fatal(err)
+	}
+	id := f.trade(t, "TRADE", "GBPJPY", "63.06", 1, net, f.minh, f.hoa, f.binh, account, nil, f.now.Add(-46*time.Hour))
+	cb := f.trade(t, "CLAWBACK", "GBPJPY", "0", -1, recalled, f.minh, f.hoa, f.binh, account, &id, f.now.Add(-20*time.Hour))
+	f.exec(t, `UPDATE transactions SET rebate_usd = 997.43, rebate_amount = 997.43, platform_fee_usd = 126.12, platform_fee_per_lot = 2, platform_fee_held = TRUE WHERE id = $1`, id)
+	f.exec(t, `UPDATE transactions SET rebate_usd = -99.74, rebate_amount = -99.74, platform_fee_usd = -12.61, platform_fee_held = TRUE WHERE id = $1`, cb)
+	n, bodies := fakeClaude(t, func(w http.ResponseWriter, _ map[string]any) {
+		message(w, map[string]any{"answer": "All is well.", "headline": "All is well.", "summaries": map[string]string{}})
+	})
+	hidden := []decimal.Decimal{dec("997.43"), dec("126.12"), dec("99.74"), dec("12.61"), dec("113.51"), dec("897.69"),
+		dec("997.43").Add(f.binhTrade.base), dec("897.69").Add(f.binhTrade.base)}
+	for _, tc := range []struct {
+		member uuid.UUID
+		role   string
+		want   decimal.Decimal
+	}{
+		{f.minh, "F0", net.f0.Sub(recalled.f0).Add(f.binhTrade.f0).Add(f.anTrade.f0).Sub(f.anClawback.f0)},
+		{f.hoa, "F1", net.f1.Sub(recalled.f1).Add(f.binhTrade.f1)},
+		{f.binh, "F2", net.f2.Sub(recalled.f2).Add(f.binhTrade.f2)},
+	} {
+		token := f.token(t, f.tenant, tc.member, tc.role)
+		code, body := post(f.server(nil, 1000, 0), "briefing", token, map[string]any{"period": "30d", "locale": "en"})
+		b := ok[insight.Briefing](t, code, body)
+		equal(t, tc.role+" commission", b.Summary.TotalCommission, tc.want)
+		if tc.role == "F0" {
+			total := decimal.Zero
+			for _, branch := range b.Branches {
+				if branch.ID == f.hoa.String() {
+					total = branch.CommissionUSD.Add(branch.ViewerCommissionUSD)
+				}
+			}
+			equal(t, "all of Hoa's branch", total, net.base.Sub(recalled.base).Add(f.binhTrade.base))
+		}
+		texts := []string{"platform_fee", "platform fee", "phí Zentrix", "sàn trả", "what the broker pays"}
+		assertHidden(t, everything(t, f.server(nil, 1000, 0), tc.role+"-fee", token), texts, hidden)
+		everything(t, f.server(n, 1000, 1000), tc.role+"-fee-model", token)
+		sent := bodies()
+		if len(sent) == 0 {
+			t.Fatal("the model was not asked")
+		}
+		assertHidden(t, strings.Join(sent, "\n"), texts, hidden)
+	}
+}

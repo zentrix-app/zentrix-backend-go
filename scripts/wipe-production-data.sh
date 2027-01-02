@@ -5,8 +5,8 @@
 #   ssh <server> 'bash -s'          < scripts/wipe-production-data.sh   # only counts what would go
 #   ssh <server> 'bash -s -- --yes' < scripts/wipe-production-data.sh   # deletes
 #
-# Stays: admins and their audit log, brokers and their connections, API keys, webhooks, plans, subscriptions, feature flags,
-# email settings. The site is down while it runs. Nothing runs this script by itself.
+# Stays: admins and their audit log, brokers and their connections, Zentrix's fee rates, API keys, webhooks, plans,
+# subscriptions, feature flags, email settings. The site is down while it runs. Nothing runs this script by itself.
 set -euo pipefail
 
 POSTGRES=zentrix-postgres
@@ -40,7 +40,8 @@ INSERT INTO wipe SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND
   'transactions', 'commission_agreements', 'commission_transactions',
   'wallet_accounts', 'wallet_ledgers', 'wallet_adjustments', 'user_wallets', 'wallet_otps',
   'withdrawals', 'auto_withdraw_configs', 'payout_transactions',
-  'broker_settlements', 'broker_settlement_payments', 'broker_statements', 'broker_statement_lines', 'statement_submissions',
+  'broker_settlements', 'broker_settlement_payments', 'broker_deposits', 'broker_statements', 'broker_statement_lines', 'statement_submissions',
+  'platform_ledgers', 'platform_transfers',
   'ingest_failures', 'invoices', 'invoice_payments',
   'user_notifications', 'notification_preferences', 'support_tickets', 'support_messages', 'email_logs',
   'outbox_messages', 'partner_webhook_deliveries');
@@ -49,7 +50,7 @@ DECLARE found text; n bigint;
 BEGIN
   SELECT string_agg(tablename, ', ') INTO found FROM pg_tables WHERE schemaname = 'public'
     AND tablename NOT IN (SELECT name FROM wipe)
-    AND tablename NOT IN ('admins', 'admin_audit_logs', 'admin_tenant_scopes', 'tenants', 'broker_connections', 'partner_api_keys',
+    AND tablename NOT IN ('admins', 'admin_audit_logs', 'admin_tenant_scopes', 'tenants', 'broker_connections', 'settlement_rules', 'broker_wallets', 'deposit_cursors', 'platform_fee_rates', 'platform_wallet', 'partner_api_keys',
       'partner_webhook_endpoints', 'plans', 'subscriptions', 'feature_flags', 'feature_flag_overrides', 'email_settings',
       'email_templates', 'schema_migrations');
   IF found IS NOT NULL THEN
@@ -109,6 +110,8 @@ BEGIN;
 SET LOCAL lock_timeout = '30s';
 $CHECKS
 DO \$\$ BEGIN EXECUTE (SELECT 'TRUNCATE ' || string_agg(format('%I', name), ', ') FROM wipe); END \$\$;
+-- The one row of the wallet has to stay; its ledger is gone, so its balance is zero.
+UPDATE platform_wallet SET balance_usd = 0, updated_at = NOW();
 COMMIT;
 SQL
 echo "Database: deleted."

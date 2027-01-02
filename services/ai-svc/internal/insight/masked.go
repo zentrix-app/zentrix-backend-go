@@ -251,7 +251,7 @@ type BranchFact struct {
 	Share      decimal.Decimal  `json:"share_percent"`
 	Own        decimal.Decimal  `json:"viewer_commission_usd"`
 	OwnShare   decimal.Decimal  `json:"viewer_income_share_percent"`
-	R1         *decimal.Decimal `json:"split_rate_percent_of_broker_payment,omitempty"`
+	R1         *decimal.Decimal `json:"split_rate_percent_of_commission_to_split,omitempty"`
 }
 
 type SymbolFact struct {

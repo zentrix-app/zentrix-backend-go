@@ -25,7 +25,7 @@ const (
 	ZeroNotLinked     = "not_linked"
 	ZeroEarlierUpline = "earlier_upline"
 	ZeroWaiting       = "waiting"   // the broker has not given the trader a place in the tree yet
-	ZeroNoRebate      = "no_rebate" // all an F2 is told about rates; also a trade the broker paid nothing for
+	ZeroNoRebate      = "no_rebate" // all an F2 is told about rates; also a trade that left nothing to split
 )
 
 // TradeMineDTO is the viewer's own share. On a CLAWBACK row amount is negative and recalled 0.
@@ -265,7 +265,7 @@ type NetworkReportDTO struct {
 	// Traders counts active F2s, linked or not; ActiveTraders are those with a trade closed in the period.
 	Traders       int `json:"traders"`
 	ActiveTraders int `json:"activeTraders"`
-	// ClawbackAmount is the gross rebate the broker recalled in the period, whenever the trade closed; never negative.
+	// ClawbackAmount is what recalls took from everyone together in the period, whenever the trade closed; never negative.
 	ClawbackAmount decimal.Decimal `json:"clawbackAmount"`
 }
 

@@ -91,6 +91,57 @@ tests:
               summary: "demo: a paid settlement waits for approval"
               description: "2 settlement(s) are fully paid but not released, so members cannot withdraw that commission. A super admin has to approve, see /settlements in the admin UI."
 
+  - name: broker payments that need a person are reported, on production only
+    interval: 15s
+    input_series:
+      - series: 'zentrix_admin_notices{kind="deposit",level="warn",tenant="",env="production"}'
+        values: "1x100"
+      - series: 'zentrix_admin_notices{kind="realtime",level="critical",tenant="demo",env="production"}'
+        values: "1x100"
+      - series: 'zentrix_admin_notices{kind="realtime",level="critical",tenant="demo",env="staging"}'
+        values: "1x100"
+    promql_expr_test:
+      - expr: count(ALERTS{alertname=~"BrokerDepositNeedsAttention|RealtimeReleaseBlocked",alertstate="firing"})
+        eval_time: 9m
+        exp_samples: []
+      - expr: count by (alertname, tenant, env) (ALERTS{alertname=~"BrokerDepositNeedsAttention|RealtimeReleaseBlocked",alertstate="firing"})
+        eval_time: 11m
+        exp_samples:
+          - labels: '{alertname="BrokerDepositNeedsAttention",env="production"}'
+            value: 1
+          - labels: '{alertname="RealtimeReleaseBlocked",tenant="demo",env="production"}'
+            value: 1
+
+  - name: broken platform fee figures are reported, a negative balance only after an hour, on production only
+    interval: 15s
+    input_series:
+      - series: 'zentrix_admin_notices{kind="platform_wallet",level="critical",tenant="",env="production"}'
+        values: "1x120 stale"
+      - series: 'zentrix_admin_notices{kind="platform_wallet",level="warn",tenant="",env="production"}'
+        values: "1x400"
+      - series: 'zentrix_admin_notices{kind="split",level="critical",tenant="demo",env="production"}'
+        values: "1x400"
+      - series: 'zentrix_admin_notices{kind="split",level="critical",tenant="demo",env="staging"}'
+        values: "1x400"
+    promql_expr_test:
+      - expr: count(ALERTS{alertname=~"PlatformWallet.+|TradeSplitMismatch",alertstate="firing"})
+        eval_time: 9m
+        exp_samples: []
+      - expr: count by (alertname, severity, tenant, env) (ALERTS{alertname=~"PlatformWallet.+|TradeSplitMismatch",alertstate="firing"})
+        eval_time: 12m
+        exp_samples:
+          - labels: '{alertname="PlatformWalletMismatch",severity="critical",env="production"}'
+            value: 1
+          - labels: '{alertname="TradeSplitMismatch",severity="critical",tenant="demo",env="production"}'
+            value: 1
+      - expr: count by (alertname, severity, tenant, env) (ALERTS{alertname=~"PlatformWallet.+|TradeSplitMismatch",alertstate="firing"})
+        eval_time: 65m
+        exp_samples:
+          - labels: '{alertname="PlatformWalletNegative",severity="warning",env="production"}'
+            value: 1
+          - labels: '{alertname="TradeSplitMismatch",severity="critical",tenant="demo",env="production"}'
+            value: 1
+
   - name: the heartbeat always fires
     interval: 15s
     input_series: []

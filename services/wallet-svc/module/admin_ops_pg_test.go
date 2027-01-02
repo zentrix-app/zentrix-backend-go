@@ -51,6 +51,10 @@ type pgEnv struct {
 	paymentCheck service.PaymentCheckFunc
 	// screen stands in for payout-svc's sanctions lookup; nil accepts every address.
 	screen service.AddressScreenFunc
+	// chain stands in for payout-svc's reader of broker payments.
+	chain *fakeChain
+	// differing are the days whose statement differs from the recorded trades, per tenant.
+	differing map[uuid.UUID][]string
 }
 
 // pgKeys is shared because generating an RSA key for every test is slow under -race.
@@ -72,7 +76,7 @@ func newPgEnv(t *testing.T) *pgEnv {
 	if pgKeys == nil {
 		pgKeys = jwttest.NewPair(t)
 	}
-	p := &pgEnv{t: t, db: db, keys: pgKeys, e: echo.New()}
+	p := &pgEnv{t: t, db: db, keys: pgKeys, e: echo.New(), chain: newFakeChain(), differing: map[uuid.UUID][]string{}}
 	p.e.Use(middleware.RequestID())
 	p.vaultMax.Store(200)
 	p.super = p.admin(adminaccess.RoleSuperAdmin)
@@ -81,7 +85,7 @@ func newPgEnv(t *testing.T) *pgEnv {
 
 	log := logger.NewNopLogger()
 	bus := messaging.NewMemoryBus(log)
-	m := wire(db, log, telemetry.NewMetrics("wallet_pg_test"), p.keys.Verifier, bus, bus, p.payoutWalletOptions(), p.options()...)
+	m := wire(db, log, telemetry.NewMetrics("wallet_pg_test"), p.keys.Verifier, bus, bus, settlementDeps{deposits: p.chain, statements: p.statements}, p.payoutWalletOptions(), p.options()...)
 	m.Mount(p.e)
 	return p
 }

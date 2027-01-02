@@ -505,6 +505,23 @@ deploy_observability() {
     log_succ "Observability stack is up to date."
 }
 
+# A server older than migration 000059 ignores the platform fee: trades would go uncharged and recalls would fail.
+require_platform_fee_support() {
+    local migrate_image="$1" has_table rates
+    if docker run --rm --entrypoint grep "${migrate_image}" -q "000059_platform_fee" /app/migrate; then
+        return 0
+    fi
+    docker compose up -d --wait postgres
+    fee_sql() { docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "${DB_USER:-admin}" -d "${DB_NAME:-zentrix}" -tAc "$1" </dev/null; }
+    has_table="$(fee_sql "SELECT to_regclass('platform_fee_rates') IS NOT NULL")" || exit 1
+    [[ "${has_table}" == "f" ]] && return 0
+    rates="$(fee_sql "SELECT COUNT(*) FROM platform_fee_rates")" || exit 1
+    if [[ "${rates}" != "0" ]]; then
+        log_error "This version does not know the platform fee, and fees are already set. Deploy a newer version instead."
+        exit 1
+    fi
+}
+
 cmd_deploy() {
     local tag="${1:-}"
     if [[ -z "${tag}" ]]; then
@@ -543,6 +560,7 @@ cmd_deploy() {
     log_info "Pulling images ${target_image} and ${migrate_image}..."
     docker pull "${target_image}"
     docker pull "${migrate_image}"
+    require_platform_fee_support "${migrate_image}"
 
     # 2. Ensure core infra, take pre-migrate DB backup, and run database migrations (fail-fast)
     log_info "Ensuring Postgres and Redis are running..."

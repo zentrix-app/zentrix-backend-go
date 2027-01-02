@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +25,8 @@ var (
 	ErrSettlementUnderpaid     = errors.New("the broker has not paid the whole expected amount")
 	ErrPaymentAboveOutstanding = errors.New("payment is larger than the outstanding amount")
 	ErrInvalidPayment          = errors.New("payment needs a positive amount with at most 2 decimals, a reference of at most 120 characters and a payment time that is not in the future")
+	ErrPaymentFromChain        = errors.New("the server reads this transfer from the chain and books it by itself")
+	ErrStatementMismatch       = errors.New("broker statements differ from the recorded trades")
 	ErrInvalidNote             = errors.New("note must be at most 500 characters")
 )
 
@@ -45,16 +48,21 @@ type SettlementPaymentCommand struct {
 	AllowOverpaid bool
 }
 
+// StatementCheck returns those of days (YYYY-MM-DD, UTC) whose statement differs from the recorded trades, oldest first.
+type StatementCheck func(ctx context.Context, tenantID uuid.UUID, days []string) ([]string, error)
+
 // SettlementService records the broker's payments and, once an admin approves, makes the commission available. Lock order: tenant, settlement, wallets.
 type SettlementService struct {
 	txManager repository.TransactionManager
 	repo      *repository.SettlementRepository
 	notifier  *Notifier
 	audit     AuditFunc
+	// statements is nil when wallet-svc runs without admin-svc; releases are then not checked against statements.
+	statements StatementCheck
 }
 
-func NewSettlementService(txManager repository.TransactionManager, repo *repository.SettlementRepository, notifier *Notifier, audit AuditFunc) *SettlementService {
-	return &SettlementService{txManager: txManager, repo: repo, notifier: notifier, audit: audit}
+func NewSettlementService(txManager repository.TransactionManager, repo *repository.SettlementRepository, notifier *Notifier, audit AuditFunc, statements StatementCheck) *SettlementService {
+	return &SettlementService{txManager: txManager, repo: repo, notifier: notifier, audit: audit, statements: statements}
 }
 
 // Create settles every unsettled transaction closed up to the end of the UTC day cutoffDate, or closed until now when it is nil.
@@ -73,26 +81,11 @@ func (s *SettlementService) Create(ctx context.Context, tenantID uuid.UUID, cuto
 	}
 
 	var created *entity.Settlement
-	err = s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+	err = s.txManager.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
 		if err := s.repo.LockTenant(txCtx, tenantID); err != nil {
 			return err
 		}
-		id := uuid.New()
-		expected, err := s.repo.TakeTransactions(txCtx, tenantID, id, cutoff)
-		if err != nil {
-			return err
-		}
-		if !expected.IsPositive() {
-			return ErrNothingToSettle
-		}
-		credit, err := s.repo.FreeCredit(txCtx, tenantID)
-		if err != nil {
-			return err
-		}
-		if err := s.repo.Create(txCtx, id, tenantID, cutoff, decimal.Min(credit, expected), note, adminID); err != nil {
-			return err
-		}
-		if created, err = s.repo.Find(txCtx, id); err != nil {
+		if created, err = s.open(txCtx, tenantID, cutoff, entity.SettlementSourceManual, note, &adminID); err != nil {
 			return err
 		}
 		return s.audit(txCtx, settlementAudit(created, adminID, "settlement.create", nil, map[string]any{
@@ -104,6 +97,28 @@ func (s *SettlementService) Create(ctx context.Context, tenantID uuid.UUID, cuto
 		return nil, err
 	}
 	return created, nil
+}
+
+// open makes the settlement of everything unsettled before cutoff. The caller holds LockTenant and rolls back on an error.
+func (s *SettlementService) open(ctx context.Context, tenantID uuid.UUID, cutoff time.Time, source, note string, adminID *uuid.UUID) (*entity.Settlement, error) {
+	id := uuid.New()
+	expected, err := s.repo.TakeTransactions(ctx, tenantID, id, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	if !expected.IsPositive() {
+		return nil, ErrNothingToSettle
+	}
+	credit, err := s.repo.FreeCredit(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.Create(ctx, &entity.Settlement{
+		ID: id, TenantID: tenantID, Cutoff: cutoff, Source: source, CarriedUsd: decimal.Min(credit, expected), Note: note,
+	}, adminID); err != nil {
+		return nil, err
+	}
+	return s.repo.Find(ctx, id)
 }
 
 // AddPayment only records one bank transfer; the commission stays held until Release.
@@ -127,6 +142,13 @@ func (s *SettlementService) AddPayment(ctx context.Context, cmd SettlementPaymen
 		if used {
 			return repository.ErrDuplicateReference
 		}
+		onChain, err := s.repo.IsDeposit(txCtx, reference)
+		if err != nil {
+			return err
+		}
+		if onChain {
+			return ErrPaymentFromChain
+		}
 		if st.Status != entity.SettlementStatusOpen {
 			return ErrSettlementNotOpen
 		}
@@ -135,7 +157,7 @@ func (s *SettlementService) AddPayment(ctx context.Context, cmd SettlementPaymen
 		}
 		if err := s.repo.AddPayment(txCtx, st, entity.SettlementPayment{
 			AmountUsd: cmd.Amount, Reference: reference, Note: note, PaidAt: cmd.PaidAt.UTC(),
-		}, cmd.AdminID); err != nil {
+		}, &cmd.AdminID); err != nil {
 			return err
 		}
 		paid := st.PaidUsd.Add(cmd.Amount)
@@ -158,6 +180,9 @@ func (s *SettlementService) VoidPayment(ctx context.Context, id, paymentID, admi
 		if i < 0 {
 			return repository.ErrSettlementPaymentNotFound
 		}
+		if st.Payments[i].DepositID != nil {
+			return ErrPaymentFromChain
+		}
 		if err := s.repo.DeletePayment(txCtx, id, paymentID); err != nil {
 			return err
 		}
@@ -168,9 +193,14 @@ func (s *SettlementService) VoidPayment(ctx context.Context, id, paymentID, admi
 	})
 }
 
-// Release is the admin's approval of the broker's money: the only way held commission becomes available.
+// Release is the admin's approval of the broker's money. Only it and the realtime rule make held commission available.
 // What is covered beyond the expected amount becomes credit for the next settlement (FreeCredit).
-func (s *SettlementService) Release(ctx context.Context, id, adminID uuid.UUID) (*entity.Settlement, error) {
+// overrideReason is needed when a statement of the settlement's days differs from the recorded trades.
+func (s *SettlementService) Release(ctx context.Context, id, adminID uuid.UUID, overrideReason string) (*entity.Settlement, error) {
+	overrideReason, err := cleanNote(overrideReason)
+	if err != nil {
+		return nil, err
+	}
 	return s.change(ctx, id, func(txCtx context.Context, st *entity.Settlement) error {
 		if st.Status != entity.SettlementStatusOpen {
 			return ErrSettlementNotOpen
@@ -178,13 +208,38 @@ func (s *SettlementService) Release(ctx context.Context, id, adminID uuid.UUID) 
 		if st.Covered().LessThan(st.ExpectedUsd) {
 			return ErrSettlementUnderpaid
 		}
-		if err := s.release(txCtx, st); err != nil {
+		days, err := s.repo.SettlementDays(txCtx, id)
+		if err != nil {
 			return err
 		}
-		return s.audit(txCtx, settlementAudit(st, adminID, "settlement.release",
-			map[string]any{"status": st.Status},
-			map[string]any{"status": entity.SettlementStatusReleased, "paid_usd": st.PaidUsd, "carried_usd": st.CarriedUsd, "expected_usd": st.ExpectedUsd}))
+		differ, err := s.differingDays(txCtx, st.TenantID, days)
+		if err != nil {
+			return err
+		}
+		if len(differ) > 0 && overrideReason == "" {
+			return fmt.Errorf("%w on %s", ErrStatementMismatch, strings.Join(differ, ", "))
+		}
+		fee, err := s.release(txCtx, st, false)
+		if err != nil {
+			return err
+		}
+		released := map[string]any{"status": entity.SettlementStatusReleased, "paid_usd": st.PaidUsd, "carried_usd": st.CarriedUsd, "expected_usd": st.ExpectedUsd}
+		if len(differ) > 0 {
+			released["differing_statements"], released["override_reason"] = differ, overrideReason
+		}
+		if err := s.audit(txCtx, settlementAudit(st, adminID, "settlement.release", map[string]any{"status": st.Status}, released)); err != nil || fee.IsZero() {
+			return err
+		}
+		// An entry of its own: the operators of the broker read the one above.
+		return s.audit(txCtx, platformAudit(adminID, "platform_fee.release", "settlement", id, nil, map[string]any{"platform_fee_usd": fee}))
 	})
+}
+
+func (s *SettlementService) differingDays(ctx context.Context, tenantID uuid.UUID, days []string) ([]string, error) {
+	if s.statements == nil || len(days) == 0 {
+		return nil, nil
+	}
+	return s.statements(ctx, tenantID, days)
 }
 
 // Delete undoes a settlement nobody paid for; its transactions wait for the next one.
@@ -221,10 +276,18 @@ func (s *SettlementService) Delete(ctx context.Context, id, adminID uuid.UUID) e
 	})
 }
 
-// change runs fn on the locked settlement and returns its new state.
+// change runs fn on the locked settlement and returns its new state. The tenant lock keeps the automation out, so a transfer
+// is never booked twice.
 func (s *SettlementService) change(ctx context.Context, id uuid.UUID, fn func(ctx context.Context, st *entity.Settlement) error) (*entity.Settlement, error) {
 	var updated *entity.Settlement
-	err := s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+	st, err := s.repo.Find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	err = s.txManager.WithinTransaction(ctx, func(txCtx context.Context) error {
+		if err := s.repo.LockTenant(txCtx, st.TenantID); err != nil {
+			return err
+		}
 		if err := s.repo.Lock(txCtx, id); err != nil {
 			return err
 		}
@@ -244,23 +307,40 @@ func (s *SettlementService) change(ctx context.Context, id uuid.UUID, fn func(ct
 	return updated, nil
 }
 
-func (s *SettlementService) release(ctx context.Context, st *entity.Settlement) error {
-	members, err := s.repo.Release(ctx, st, contracts.CurrencyUSD)
+// release moves the commission, tells the members and returns the platform fee, which nobody outside Zentrix may learn. A
+// realtime broker is released many times a day, so its members hear of the first time only.
+func (s *SettlementService) release(ctx context.Context, st *entity.Settlement, realtime bool) (decimal.Decimal, error) {
+	members, fee, err := s.repo.Release(ctx, st, contracts.CurrencyUSD)
 	if err != nil {
-		return err
+		return fee, err
 	}
-	notices := make([]contracts.MemberNotice, len(members))
-	for i, m := range members {
-		notices[i] = contracts.MemberNotice{
+	var told map[uuid.UUID]bool
+	text := " USD hoa hồng đã chuyển vào số dư khả dụng của bạn."
+	if realtime {
+		ids := make([]uuid.UUID, len(members))
+		for i, m := range members {
+			ids[i] = m.TenantUserID
+		}
+		if told, err = s.repo.ReleasedToday(ctx, st.ID, ids); err != nil {
+			return fee, err
+		}
+		text += " Các khoản tiếp theo trong ngày sẽ tự vào ví, không báo thêm."
+	}
+	notices := make([]contracts.MemberNotice, 0, len(members))
+	for _, m := range members {
+		if told[m.TenantUserID] {
+			continue
+		}
+		notices = append(notices, contracts.MemberNotice{
 			TenantID: st.TenantID, TenantUserID: m.TenantUserID, Kind: contracts.NoticeCommissionReleased,
 			Title:   "Hoa hồng đã được đối soát",
-			Message: moneyText(m.Amount) + " USD hoa hồng đã chuyển vào số dư khả dụng của bạn.",
-		}
+			Message: moneyText(m.Amount) + text,
+		})
 	}
 	if err := s.notifier.Members(ctx, notices); err != nil {
-		return err
+		return fee, err
 	}
-	return s.notifier.Partner(ctx, contracts.PartnerEvent{
+	return fee, s.notifier.Partner(ctx, contracts.PartnerEvent{
 		Type: contracts.PartnerCommissionSettled, TenantID: st.TenantID,
 		Data: map[string]any{"settlement_id": st.ID, "amount_usd": st.ExpectedUsd, "cutoff": st.Cutoff.UTC()},
 	})

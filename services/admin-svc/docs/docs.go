@@ -433,6 +433,102 @@ const docTemplateadmin = `{
                 ]
             }
         },
+        "/admin/deposits": {
+            "get": {
+                "description": "Newest first. Transfers of an unknown or ignored sender belong to no tenant, so only an admin of every broker sees them.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Finance"
+                ],
+                "summary": "List USDT received by the treasury",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "tenant_id",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "UNKNOWN",
+                            "WAITING",
+                            "USED",
+                            "IGNORED"
+                        ],
+                        "type": "string",
+                        "description": "Status, any case",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 500,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Rows per page; clamped to the range",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponsePaginationModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/repository.Deposit"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid parameter",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an admin, or the tenant is outside your scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/admin/feature-flags": {
             "get": {
                 "description": "overrides holds only the tenants in the caller's scope.",
@@ -1440,7 +1536,7 @@ const docTemplateadmin = `{
         },
         "/admin/notices": {
             "get": {
-                "description": "Critical ones first; a warning never blocks anything. Vault and statement submission warnings are only for SUPER_ADMIN. Quota and reconciliation warnings may be up to 10 minutes old.",
+                "description": "Critical ones first; a warning never blocks anything. Vault, treasury, release and statement submission warnings are only for SUPER_ADMIN. Quota and reconciliation warnings may be up to 10 minutes old.",
                 "produces": [
                     "application/json"
                 ],
@@ -1781,6 +1877,293 @@ const docTemplateadmin = `{
                 ]
             }
         },
+        "/admin/platform-fees": {
+            "get": {
+                "description": "rates lists the current ones first, then the ended ones, newest first; \"*\" is the broker's default. symbols are the ones traded in the last 30 days with the rate in force now, null when there is none.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform fee"
+                ],
+                "summary": "Zentrix's fee per lot of one broker (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "tenant_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/repository.PlatformFees"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "tenant_id is missing or invalid",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/platform-wallet": {
+            "get": {
+                "description": "balance_usd = earned_usd - transferred_usd and may be negative after a recall. held_usd is the fee of trades whose settlement is not released yet; the balance does not include it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform fee"
+                ],
+                "summary": "Zentrix's own balance (SUPER_ADMIN)",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/repository.PlatformWallet"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/platform-wallet/ledger": {
+            "get": {
+                "description": "Newest first. amount_usd is signed. Transfers belong to no tenant, so tenant_id leaves them out.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform fee"
+                ],
+                "summary": "List the changes of Zentrix's balance (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "tenant_id",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "FEE",
+                            "CLAWBACK",
+                            "TRANSFER",
+                            "TRANSFER_VOID"
+                        ],
+                        "type": "string",
+                        "description": "Type, any case",
+                        "name": "type",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 500,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Rows per page; clamped to the range. page_size works too",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponsePaginationModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/repository.PlatformLedgerEntry"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid parameter",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/admin/platform-wallet/transfers": {
+            "get": {
+                "description": "Newest first, voided ones included. A person sends the money; the server only records it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform fee"
+                ],
+                "summary": "List the transfers to Zentrix's own wallet (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 500,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Rows per page; clamped to the range. page_size works too",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponsePaginationModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/repository.PlatformTransfer"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid parameter",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/admin/receivables": {
             "get": {
                 "description": "Covers trades in no settlement yet and open settlements, one row per tenant.",
@@ -1922,9 +2305,73 @@ const docTemplateadmin = `{
                 ]
             }
         },
+        "/admin/settlement-automation": {
+            "get": {
+                "description": "One row per tenant; a broker without a rule is MANUAL. treasury is null when the server reads no treasury.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Finance"
+                ],
+                "summary": "How each broker is settled and where it pays",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Tenant UUID",
+                        "name": "tenant_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/repository.SettlementAutomation"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid parameter",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Not an admin, or the tenant is outside your scope",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/admin/settlements": {
             "get": {
-                "description": "Newest first, with their payments. expected_usd is the live sum of the settlement's transactions.",
+                "description": "Newest first, with their payments. expected_usd is the live sum of the settlement's transactions. platform_fee_usd is returned only to a SUPER_ADMIN.",
                 "produces": [
                     "application/json"
                 ],
@@ -2669,7 +3116,7 @@ const docTemplateadmin = `{
         },
         "/admin/trades": {
             "get": {
-                "description": "Newest close first. rebate_usd of a clawback is negative. shares is who was paid, empty while a trade waits for its trader's place in the tree.",
+                "description": "Newest close first. rebate_usd of a clawback is negative. shares is who was paid, empty while a trade waits for its trader's place in the tree. platform_fee_usd is returned only to a SUPER_ADMIN.",
                 "produces": [
                     "application/json"
                 ],
@@ -3644,6 +4091,23 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "repository.BrokerWallet": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                }
+            }
+        },
         "repository.CommissionFact": {
             "type": "object",
             "properties": {
@@ -3669,6 +4133,52 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "t": {
+                    "type": "string"
+                }
+            }
+        },
+        "repository.Deposit": {
+            "type": "object",
+            "properties": {
+                "amount_usd": {
+                    "description": "RemainingUSD pays no settlement yet.",
+                    "type": "string"
+                },
+                "chain_id": {
+                    "type": "integer"
+                },
+                "from_address": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "ignore_reason": {
+                    "type": "string"
+                },
+                "received_at": {
+                    "type": "string"
+                },
+                "remaining_usd": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "UNKNOWN",
+                        "WAITING",
+                        "USED",
+                        "IGNORED"
+                    ]
+                },
+                "tenant_code": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "description": "TenantID and TenantCode are null while the sender is no broker's wallet.",
+                    "type": "string"
+                },
+                "tx_hash": {
                     "type": "string"
                 }
             }
@@ -4245,6 +4755,178 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "repository.PlatformFeeRate": {
+            "type": "object",
+            "properties": {
+                "created_by": {
+                    "description": "CreatedBy is the email of the admin who set it.",
+                    "type": "string"
+                },
+                "effective_from": {
+                    "type": "string"
+                },
+                "effective_to": {
+                    "description": "EffectiveTo is null while the rate is current.",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "description": "Symbol is \"*\" for the broker's default.",
+                    "type": "string"
+                },
+                "usd_per_lot": {
+                    "type": "string"
+                }
+            }
+        },
+        "repository.PlatformFees": {
+            "type": "object",
+            "properties": {
+                "rates": {
+                    "description": "Rates lists the current ones first, the default before the symbols, then the ended ones, newest first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/repository.PlatformFeeRate"
+                    }
+                },
+                "symbols": {
+                    "description": "Symbols are the ones traded in the last 30 days, most lots first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/repository.SymbolVolume"
+                    }
+                }
+            }
+        },
+        "repository.PlatformLedgerEntry": {
+            "type": "object",
+            "properties": {
+                "amount_usd": {
+                    "type": "string"
+                },
+                "balance_after": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer"
+                },
+                "settlement_id": {
+                    "description": "SettlementID is set for FEE, Ticket (the recall's own, as in /admin/trades) for CLAWBACK, TxHash for both transfer types.",
+                    "type": "string"
+                },
+                "tenant_code": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "description": "TenantID and TenantCode are null for a transfer.",
+                    "type": "string"
+                },
+                "ticket": {
+                    "type": "string"
+                },
+                "tx_hash": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "FEE",
+                        "CLAWBACK",
+                        "TRANSFER",
+                        "TRANSFER_VOID"
+                    ]
+                }
+            }
+        },
+        "repository.PlatformTenantFee": {
+            "type": "object",
+            "properties": {
+                "earned_usd": {
+                    "type": "string"
+                },
+                "held_usd": {
+                    "type": "string"
+                },
+                "tenant_code": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tenant_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "repository.PlatformTransfer": {
+            "type": "object",
+            "properties": {
+                "amount_usd": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "recorded_by": {
+                    "description": "RecordedBy is the email of the admin who recorded it.",
+                    "type": "string"
+                },
+                "to_address": {
+                    "type": "string"
+                },
+                "transferred_at": {
+                    "type": "string"
+                },
+                "tx_hash": {
+                    "type": "string"
+                },
+                "void_reason": {
+                    "type": "string"
+                },
+                "voided_at": {
+                    "description": "VoidedAt is null unless the transfer was recorded by mistake.",
+                    "type": "string"
+                }
+            }
+        },
+        "repository.PlatformWallet": {
+            "type": "object",
+            "properties": {
+                "balance_usd": {
+                    "type": "string"
+                },
+                "earned_usd": {
+                    "description": "EarnedUSD is the released fee less what recalls gave back.",
+                    "type": "string"
+                },
+                "held_usd": {
+                    "description": "HeldUSD is the fee of trades whose settlement is not released; BalanceUSD does not include it.",
+                    "type": "string"
+                },
+                "tenants": {
+                    "description": "Tenants lists the brokers with a fee, the most earned first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/repository.PlatformTenantFee"
+                    }
+                },
+                "transferred_usd": {
+                    "description": "TransferredUSD leaves out the voided transfers.",
+                    "type": "string"
+                }
+            }
+        },
         "repository.Receivable": {
             "type": "object",
             "properties": {
@@ -4565,23 +5247,36 @@ const docTemplateadmin = `{
                         "$ref": "#/definitions/repository.SettlementPayment"
                     }
                 },
+                "platform_fee_usd": {
+                    "description": "PlatformFeeUSD is Zentrix's part of ExpectedUSD, held or released; present only for SUPER_ADMIN.",
+                    "type": "string"
+                },
                 "recalled_released_usd": {
                     "description": "RecalledReleasedUSD was recalled from an earlier settlement's released money, so members already lost it.",
                     "type": "string"
                 },
                 "release_usd": {
-                    "description": "ReleaseUSD moves from held to available when the settlement is released, or did so. It is\nExpectedUSD - AlreadyAvailableUSD + RecalledReleasedUSD.",
+                    "description": "ReleaseUSD moves from held to available when the settlement is released, or did so. It is\nthe sum of Shares - AlreadyAvailableUSD + RecalledReleasedUSD.",
                     "type": "string"
                 },
                 "released_at": {
                     "type": "string"
                 },
                 "shares": {
-                    "description": "Shares says who gets ExpectedUSD; the parts add up to it.",
+                    "description": "Shares says which members get the rest of ExpectedUSD.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/repository.RoleShares"
                         }
+                    ]
+                },
+                "source": {
+                    "description": "Source is MANUAL for an admin, SCHEDULE and REALTIME for the broker's settlement rule.",
+                    "type": "string",
+                    "enum": [
+                        "MANUAL",
+                        "SCHEDULE",
+                        "REALTIME"
                     ]
                 },
                 "status": {
@@ -4598,6 +5293,25 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "repository.SettlementAutomation": {
+            "type": "object",
+            "properties": {
+                "tenants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/repository.SettlementRule"
+                    }
+                },
+                "treasury": {
+                    "description": "Treasury is null when the server reads no treasury.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/repository.Treasury"
+                        }
+                    ]
+                }
+            }
+        },
         "repository.SettlementPayment": {
             "type": "object",
             "properties": {
@@ -4605,6 +5319,10 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "created_at": {
+                    "type": "string"
+                },
+                "deposit_id": {
+                    "description": "DepositID is set when the server read the payment from the chain; Reference is then the transaction hash in capitals.",
                     "type": "string"
                 },
                 "id": {
@@ -4618,6 +5336,41 @@ const docTemplateadmin = `{
                 },
                 "reference": {
                     "type": "string"
+                }
+            }
+        },
+        "repository.SettlementRule": {
+            "type": "object",
+            "properties": {
+                "blocked_date": {
+                    "description": "BlockedDate is the day (UTC) whose statement stops the realtime release; null while nothing does.",
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "MANUAL",
+                        "DAILY",
+                        "WEEKLY",
+                        "MONTHLY",
+                        "REALTIME"
+                    ]
+                },
+                "tenant_code": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "waiting_usd": {
+                    "description": "WaitingUSD was received and pays no settlement yet.",
+                    "type": "string"
+                },
+                "wallets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/repository.BrokerWallet"
+                    }
                 }
             }
         },
@@ -4786,6 +5539,27 @@ const docTemplateadmin = `{
                 }
             }
         },
+        "repository.SymbolVolume": {
+            "type": "object",
+            "properties": {
+                "lots": {
+                    "description": "Lots are standard lots, the unit of the fee: a cent lot counts as 0.01.",
+                    "type": "string"
+                },
+                "rebate_usd": {
+                    "description": "RebateUSD is what the broker pays, before the fee.",
+                    "type": "string"
+                },
+                "symbol": {
+                    "description": "Symbol is in capitals, as rates are stored.",
+                    "type": "string"
+                },
+                "usd_per_lot": {
+                    "description": "USDPerLot is the rate in force now, null when neither the symbol nor the default has one.",
+                    "type": "string"
+                }
+            }
+        },
         "repository.Tenant": {
             "type": "object",
             "properties": {
@@ -4882,7 +5656,11 @@ const docTemplateadmin = `{
                 "clawback_usd": {
                     "type": "string"
                 },
+                "commission_recalled_usd": {
+                    "type": "string"
+                },
                 "commission_usd": {
+                    "description": "CommissionUSD is what members got, net of CommissionRecalledUSD.",
                     "type": "string"
                 },
                 "days": {
@@ -4936,6 +5714,10 @@ const docTemplateadmin = `{
                 "open_time": {
                     "type": "string"
                 },
+                "platform_fee_usd": {
+                    "description": "PlatformFeeUSD is Zentrix's part of RebateUSD, negative on a CLAWBACK row; present only for SUPER_ADMIN.",
+                    "type": "string"
+                },
                 "rebate_amount": {
                     "type": "string"
                 },
@@ -4943,6 +5725,7 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "rebate_usd": {
+                    "description": "RebateUSD is what the broker pays.",
                     "type": "string"
                 },
                 "received_at": {
@@ -5044,6 +5827,23 @@ const docTemplateadmin = `{
                     "type": "string"
                 },
                 "tenant_user_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "repository.Treasury": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "chain_id": {
+                    "type": "integer"
+                },
+                "checked_at": {
+                    "type": "string"
+                },
+                "token": {
                     "type": "string"
                 }
             }

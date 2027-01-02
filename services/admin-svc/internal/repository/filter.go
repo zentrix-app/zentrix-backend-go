@@ -31,8 +31,10 @@ type Filter struct {
 	Latest bool
 	// Issued keeps only invoices that were sent; a broker must not see a draft, not even one voided later
 	Issued bool
-	Limit  int
-	Offset int
+	// PlatformFee fills platform_fee_usd; only a super admin may see it
+	PlatformFee bool
+	Limit       int
+	Offset      int
 }
 
 // Scope is the tenants a query may touch: the requested one, else the allow list.

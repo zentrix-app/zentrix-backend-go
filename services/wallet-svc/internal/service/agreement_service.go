@@ -289,16 +289,16 @@ func appliesFrom(at time.Time) string {
 
 // branchRateText explains a new R1 to its F1 with an example whose parts add up.
 func branchRateText(r1, r2 *entity.CommissionAgreement) string {
-	text := fmt.Sprintf("Mức mới của nhánh bạn là %s%% số sàn trả, %s.", r1.Rate, appliesFrom(r1.EffectiveFrom))
+	text := fmt.Sprintf("Mức mới của nhánh bạn là %s%% hoa hồng để chia, %s.", r1.Rate, appliesFrom(r1.EffectiveFrom))
 	branch := r1.Rate // of 100 USD
 	switch {
 	case branch.IsZero():
 		return text + " Bạn và trader của bạn không có hoa hồng từ các lệnh này."
 	case r2 == nil:
-		return text + fmt.Sprintf(" Ví dụ sàn trả 100 USD: nhánh nhận %s USD và bạn giữ toàn bộ. Bạn chưa đặt tỷ lệ cho trader của mình.", branch)
+		return text + fmt.Sprintf(" Ví dụ hoa hồng để chia là 100 USD: nhánh nhận %s USD và bạn giữ toàn bộ. Bạn chưa đặt tỷ lệ cho trader của mình.", branch)
 	}
 	trader := traderRate(r1, r2).Truncate(2)
-	return text + fmt.Sprintf(" Ví dụ sàn trả 100 USD: nhánh nhận %s USD, trader nhận %s USD (%s%% phần của nhánh), bạn giữ %s USD.",
+	return text + fmt.Sprintf(" Ví dụ hoa hồng để chia là 100 USD: nhánh nhận %s USD, trader nhận %s USD (%s%% phần của nhánh), bạn giữ %s USD.",
 		branch, trader, r2.Rate, branch.Sub(trader))
 }
 

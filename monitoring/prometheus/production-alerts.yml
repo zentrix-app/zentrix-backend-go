@@ -160,7 +160,8 @@ groups:
           summary: "Elevated admin login failures / throttling"
           description: "Admin login failures or throttles exceeded threshold in the last 5 minutes."
 
-  # Fed by cmd/server/business_metrics.go every 5 minutes; the kinds are the ones of GET /api/v1/admin/notices.
+  # Fed by cmd/server/business_metrics.go every 5 minutes; the kinds are the ones of GET /api/v1/admin/notices,
+  # plus "platform_wallet" and "split", which only monitoring gets.
   # Quota and overdue invoice warnings stay in the admin UI: they are follow-ups with the broker, not incidents.
   - name: zentrix-broker-money
     interval: 1m
@@ -220,6 +221,24 @@ groups:
           summary: "{{ $labels.tenant }}: a paid settlement waits for approval"
           description: "{{ $value }} settlement(s) are fully paid but not released, so members cannot withdraw that commission. A super admin has to approve, see /settlements in the admin UI."
 
+      - alert: BrokerDepositNeedsAttention
+        expr: zentrix_admin_notices{kind="deposit",env!="staging"} > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "USDT of an unknown sender, or the treasury cannot be read"
+          description: "Either a transfer to the treasury came from a wallet of no broker, or the chain went unread for 10 minutes and no broker payment is booked. See /settlements in the admin UI and SETTLEMENT_RPC_URL."
+
+      - alert: RealtimeReleaseBlocked
+        expr: zentrix_admin_notices{kind="realtime",env!="staging"} > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.tenant }}: realtime release stopped by a statement"
+          description: "A broker statement differs from the recorded trades, so paid commission stays held. See /reconciliation in the admin UI."
+
       - alert: StatementReconciliationMismatch
         expr: zentrix_admin_notices{kind="reconciliation",env!="staging"} > 0
         for: 10m
@@ -228,6 +247,34 @@ groups:
         annotations:
           summary: "{{ $labels.tenant }}: statement differs from recorded trades"
           description: "{{ $value }} day(s) of the last week do not match, see /reconciliation in the admin UI."
+
+      - alert: PlatformWalletMismatch
+        expr: zentrix_admin_notices{kind="platform_wallet",level="critical",env!="staging"} > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The platform fee balance differs from its ledger"
+          description: "platform_wallet.balance_usd is not the sum of platform_ledgers. Record no transfer until it is explained, see \"platform wallet balance\" in the server log."
+
+      # A recall after the money was moved may cause it; the next fees fill it up again
+      - alert: PlatformWalletNegative
+        expr: zentrix_admin_notices{kind="platform_wallet",level="warn",env!="staging"} > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The platform fee balance is negative"
+          description: "Brokers recalled more fee than is left after the recorded transfers. Return the difference to the treasury or wait for new fees."
+
+      - alert: TradeSplitMismatch
+        expr: zentrix_admin_notices{kind="split",env!="staging"} > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.tenant }}: a rebate is not fully split"
+          description: "Unreleased trades have a rebate other than the platform fee plus the members' commission. Do not release the settlement; the server log names a ticket."
 
       - alert: WithdrawalsWaitingTooLong
         expr: zentrix_admin_notices{kind="withdrawal",env!="staging"} > 0

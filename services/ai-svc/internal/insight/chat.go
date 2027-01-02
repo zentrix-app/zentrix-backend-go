@@ -275,7 +275,7 @@ func (r *Report) replyBranch(b *BranchNode) ChatReply {
 	}
 	out.Content += r.ownPart(*b)
 	if b.R1Rate != nil {
-		out.Content += r.tr(" Mức chia cho nhánh là %s số sàn trả.", " The branch's split rate is %s of what the broker pays.", pct(*b.R1Rate))
+		out.Content += r.tr(" Mức chia cho nhánh là %s hoa hồng để chia.", " The branch's split rate is %s of the commission to split.", pct(*b.R1Rate))
 	}
 	return out
 }

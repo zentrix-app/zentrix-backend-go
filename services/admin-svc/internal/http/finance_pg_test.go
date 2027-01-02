@@ -307,6 +307,8 @@ func TestPG_ReconciliationFindsEveryDifference(t *testing.T) {
 func TestPG_Notices(t *testing.T) {
 	v := newEnv(t)
 	v.at("2026-03-11 12:00") // Wednesday, 05:00 UTC
+	// Other tests share the database, and a transfer of an unknown sender concerns the whole platform
+	v.exec(`UPDATE broker_deposits SET ignored_at = NOW() WHERE tenant_id IS NULL`)
 	n, day := v.moneyBook()
 	v.exec(`UPDATE tenants SET status = 'ACTIVE' WHERE id = $1`, n.id)
 	sub := v.admin("TENANT", false, n.id)
@@ -428,7 +430,7 @@ func TestPG_TenantAccountSeesOnlyItsBroker(t *testing.T) {
 	broker := v.admin("TENANT", false, mine.id)
 	const base = "/api/v1/admin"
 	lists := []string{"/tenants", "/members", "/trading-accounts/unowned", "/trades", "/withdrawals", "/statements", "/analytics", "/agents", "/subscriptions",
-		"/usage", "/invoices", "/settlements", "/receivables", "/reconciliation", "/ingest-failures", "/notices"}
+		"/usage", "/invoices", "/settlements", "/receivables", "/reconciliation", "/ingest-failures", "/notices", "/settlement-automation", "/deposits"}
 	allowed := map[string]bool{"/tenants/:id": true, "/tenants/:id/broker-tree": true, "/invoices/:id": true, "/withdrawals/summary": true, "/activity": true, "/plans": true}
 	hidden := []string{other.id.String(), other.code, other.member.String(), v.someAdmin().String(), "internal note", "payload"}
 	for _, path := range lists {

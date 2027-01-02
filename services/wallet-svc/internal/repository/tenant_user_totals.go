@@ -79,27 +79,27 @@ const (
 		WITH owner AS (
 			SELECT * FROM unnest($4::uuid[], $5::uuid[], $6::timestamptz[]) AS o(id, node_id, since)
 		), line AS (
-			SELECT t.f1_tenant_user_id AS node_id, t.id, t.lots, t.rebate_usd
+			SELECT t.f1_tenant_user_id AS node_id, t.id, t.lots, t.rebate_usd - t.platform_fee_usd AS net
 			FROM transactions t
 			WHERE t.f1_tenant_user_id = ANY($3) AND t.f0_tenant_user_id = $2 AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE'
 			UNION ALL
-			SELECT o.node_id, t.id, t.lots, t.rebate_usd
+			SELECT o.node_id, t.id, t.lots, t.rebate_usd - t.platform_fee_usd AS net
 			FROM transactions t JOIN owner o ON o.id = t.tenant_user_id
 			WHERE t.tenant_user_id = ANY($4) AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE' AND t.status = 'PROCESSED'
 			  AND t.close_time >= o.since AND t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = $2
 			UNION ALL
-			SELECT o.node_id, t.id, t.lots, t.rebate_usd
+			SELECT o.node_id, t.id, t.lots, t.rebate_usd - t.platform_fee_usd AS net
 			FROM trading_accounts ta JOIN transactions t ON t.trading_account_id = ta.id JOIN owner o ON o.id = ta.tenant_user_id
 			WHERE ta.tenant_user_id = ANY($4) AND t.tenant_user_id IS NULL AND t.tenant_id IS NOT DISTINCT FROM $1 AND t.type = 'TRADE'
 			  AND t.status = 'PROCESSED' AND t.close_time >= o.since AND t.f1_tenant_user_id IS NULL AND t.f0_tenant_user_id = $2
 		), leg AS (
 			SELECT * FROM line
 			UNION ALL
-			SELECT l.node_id, c.id, 0, c.rebate_usd FROM line l JOIN transactions c ON c.original_transaction_id = l.id AND c.type = 'CLAWBACK'
+			SELECT l.node_id, c.id, 0, c.rebate_usd - c.platform_fee_usd FROM line l JOIN transactions c ON c.original_transaction_id = l.id AND c.type = 'CLAWBACK'
 		)
 		SELECT node_id, COALESCE(SUM(lots), 0), COALESCE(SUM(rebate), 0), COALESCE(SUM(agent), 0), COALESCE(SUM(viewer), 0)
 		FROM (
-			SELECT node_id, SUM(lots) AS lots, SUM(rebate_usd) AS rebate, NULL::numeric AS agent, NULL::numeric AS viewer
+			SELECT node_id, SUM(lots) AS lots, SUM(net) AS rebate, NULL::numeric AS agent, NULL::numeric AS viewer
 			FROM leg GROUP BY 1
 			UNION ALL
 			SELECT l.node_id, NULL, NULL, SUM(ct.commission_amount) FILTER (WHERE ct.role = 'F1'),

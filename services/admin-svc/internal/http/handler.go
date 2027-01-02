@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/adminaccess"
+	"github.com/zentrix-app/zentrix-backend-go/pkg/core/contracts"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/logger"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/response"
 	"github.com/zentrix-app/zentrix-backend-go/services/admin-svc/internal/repository"
@@ -35,10 +36,12 @@ type Handler struct {
 	// vault reads the payout vault's USDT; nil when payouts are not wired.
 	vault  VaultBalance
 	system SystemSource
+	// treasury is where brokers pay; nil when none is configured.
+	treasury *contracts.DepositAccount
 }
 
-func NewHandler(repo *repository.Repository, log logger.Logger, vault VaultBalance, system SystemSource) *Handler {
-	return &Handler{repo: repo, log: log, now: time.Now, vault: vault, system: system}
+func NewHandler(repo *repository.Repository, log logger.Logger, vault VaultBalance, treasury *contracts.DepositAccount, system SystemSource) *Handler {
+	return &Handler{repo: repo, log: log, now: time.Now, vault: vault, treasury: treasury, system: system}
 }
 
 var (
@@ -77,14 +80,17 @@ func badParam(name, value string) error {
 
 // filter parses tenant_id, from, to, status, type, role, symbol, search, latest, page and page_size.
 func (h *Handler) filter(c echo.Context) (repository.Filter, int, error) {
+	access := adminaccess.From(c)
 	f := repository.Filter{
 		// Nil access yields an empty allow list, so a route mounted without the middleware shows nothing
-		Tenants: adminaccess.From(c).TenantFilter(),
+		Tenants: access.TenantFilter(),
 		Status:  strings.ToUpper(c.QueryParam("status")),
 		Type:    strings.ToUpper(c.QueryParam("type")),
 		Role:    strings.ToUpper(c.QueryParam("role")),
 		Symbol:  strings.ToUpper(c.QueryParam("symbol")),
 		Search:  strings.TrimSpace(c.QueryParam("search")),
+
+		PlatformFee: access.IsSuperAdmin(),
 	}
 	if v := c.QueryParam("tenant_id"); v != "" {
 		id, err := uuid.Parse(v)
@@ -323,7 +329,7 @@ func (h *Handler) ListUnownedAccounts(c echo.Context) error {
 
 // ListTrades godoc
 // @Summary List trades and clawbacks
-// @Description Newest close first. rebate_usd of a clawback is negative. shares is who was paid, empty while a trade waits for its trader's place in the tree.
+// @Description Newest close first. rebate_usd of a clawback is negative. shares is who was paid, empty while a trade waits for its trader's place in the tree. platform_fee_usd is returned only to a SUPER_ADMIN.
 // @Tags Operations
 // @Produce json
 // @Security BearerAuth

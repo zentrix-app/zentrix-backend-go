@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -213,6 +214,125 @@ func TestTrades_NeverRevealUplineIncome(t *testing.T) {
 	}
 	if _, err := svc.GetTradeDetail(WithAdminViewer(ctx), tenantID, f2.ID, "paid"); err != nil {
 		t.Fatalf("an admin may still inspect an inactive member: %v", err)
+	}
+}
+
+// The example of user-spec 4.7: 1000 from the broker, 125 of it the fee; members split 875 and lose 175 of a recall of 200.
+func TestTrades_NeverRevealThePlatformFee(t *testing.T) {
+	n := decimal.RequireFromString
+	tenantID := uuid.New()
+	f0 := &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, Role: entity.RoleF0}
+	f1 := &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, Role: entity.RoleF1, ParentTenantUserID: &f0.ID}
+	f2 := &entity.TenantUser{ID: uuid.New(), TenantID: tenantID, Role: entity.RoleF2, ParentTenantUserID: &f1.ID}
+	members := []*entity.TenantUser{f0, f1, f2}
+	tx := func(kind, rebate, fee string) *entity.Transaction {
+		perLot := n("2.5")
+		return &entity.Transaction{ID: uuid.New(), TenantID: tenantID, TenantUserID: &f2.ID, F0TenantUserID: &f0.ID, F1TenantUserID: &f1.ID, ExternalTransactionID: kind,
+			Type: kind, Status: entity.TransactionStatusProcessed, RebateAmount: n(rebate), RebateUsd: n(rebate), PlatformFeeUsd: n(fee), PlatformFeePerLot: &perLot}
+	}
+	r1, r2 := n("70"), n("40")
+	var paid []*entity.CommissionTransaction
+	for i, amount := range []string{"262.5", "367.5", "245"} {
+		paid = append(paid, &entity.CommissionTransaction{BeneficiaryTenantUserID: members[i].ID, Role: members[i].Role, R1Used: &r1, R2Used: &r2, CommissionAmount: n(amount), Held: true})
+	}
+	split := func(linked bool, recalled ...string) repository.TradeSlices {
+		out := repository.TradeSlices{Paid: paid, Linked: linked, Recalled: map[uuid.UUID]decimal.Decimal{}}
+		for i, amount := range recalled {
+			out.Recalled[members[i].ID] = n(amount)
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		trade  *entity.Transaction
+		recall *entity.Transaction
+		slices repository.TradeSlices
+		want   [3]string // what F0, F1 and F2 read
+	}{
+		"no recall": {tx("TRADE", "1000", "125"), nil, split(true), [3]string{
+			"settled, mine 262.5 held, listed 875, all 875, 30%=262.5-0 42%=367.5-0 28%=245-0",
+			"settled, mine 367.5 held, listed 612.5, all 875, 60%=367.5-0 40%=245-0",
+			"settled, mine 245 held, listed 245"}},
+		"part recalled": {tx("TRADE", "1000", "125"), tx("CLAWBACK", "-200", "-25"), split(true, "52.5", "73.5", "49"), [3]string{
+			"partialClawback 20% 175, mine 210 held, listed 875, all 875, 30%=262.5-52.5 42%=367.5-73.5 28%=245-49",
+			"partialClawback 20% 122.5, mine 294 held, listed 612.5, all 875, 60%=367.5-73.5 40%=245-49",
+			"partialClawback 0% 49, mine 196 held, listed 245"}},
+		"all recalled": {tx("TRADE", "1000", "125"), tx("CLAWBACK", "-1000", "-125"), split(true, "262.5", "367.5", "245"), [3]string{
+			"fullClawback 100% 875, mine 0 recalled, listed 875, all 875, 30%=262.5-262.5 42%=367.5-367.5 28%=245-245",
+			"fullClawback 100% 612.5, mine 0 recalled, listed 612.5, all 875, 60%=367.5-367.5 40%=245-245",
+			"fullClawback 0% 245, mine 0 recalled, listed 245"}},
+		"the fee took it all": {tx("TRADE", "1000", "1000"), tx("CLAWBACK", "-200", "-200"), repository.TradeSlices{Linked: true}, [3]string{
+			"settled, mine 0 no_rebate, listed 0, all 0,", "settled, mine 0 no_rebate, listed 0, all 0,", "settled, mine 0 no_rebate, listed 0"}},
+		"the fee took it all, not linked": {tx("TRADE", "1000", "1000"), nil, repository.TradeSlices{}, [3]string{
+			"settled, mine 0 no_rebate, listed 0, all 0,", "settled, mine 0 no_rebate, listed 0, all 0,", "settled, mine 0 no_rebate, listed 0"}},
+	} {
+		txRepo := &testutil.MockTransactionRepository{
+			FindByExternalIDFn: func(context.Context, uuid.UUID, string) (*entity.Transaction, error) { return tc.trade, nil },
+			ListClawbacksFn: func(context.Context, uuid.UUID, uuid.UUID) ([]*entity.Transaction, error) {
+				if tc.recall == nil {
+					return nil, nil
+				}
+				return []*entity.Transaction{tc.recall}, nil
+			},
+			ListTradesFilteredFn: func(context.Context, uuid.UUID, repository.TradeScope, repository.TransactionListFilter, int, int) ([]*repository.TransactionWithAccount, int64, error) {
+				return []*repository.TransactionWithAccount{{Transaction: tc.trade}}, 1, nil
+			},
+		}
+		commRepo := &testutil.MockCommissionRepository{FindTradeSlicesFn: func(context.Context, []uuid.UUID) (map[uuid.UUID]*repository.TradeSlices, error) {
+			return map[uuid.UUID]*repository.TradeSlices{tc.trade.ID: &tc.slices}, nil
+		}}
+		svc := NewTradeQueryService(txRepo, commRepo, testutil.NewMockTenantUserRepository(f0, f1, f2), testutil.NewMockWalletRepository())
+		for i, viewer := range members {
+			d, err := svc.GetTradeDetail(context.Background(), tenantID, viewer.ID, "TRADE")
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			items, _, err := svc.ListTrades(context.Background(), tenantID, viewer.ID, dto.TradeListQuery{})
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			asAdmin, _, err := svc.ListTrades(WithAdminViewer(context.Background()), tenantID, viewer.ID, dto.TradeListQuery{})
+			if err != nil {
+				t.Fatal(name, err)
+			}
+
+			got := d.Status
+			if d.Clawback != nil {
+				got += fmt.Sprintf(" %s%% %s", d.Clawback.RatePercent, d.Clawback.Amount)
+			}
+			state := d.Mine.State
+			if d.Mine.ZeroReason != nil {
+				state = *d.Mine.ZeroReason
+			}
+			got += fmt.Sprintf(", mine %s %s, listed %s", d.Mine.Net, state, items[0].RebateUSD)
+			if d.Split != nil {
+				got += fmt.Sprintf(", all %s,", d.Split.Total)
+				whole := d.Commission
+				if viewer == f1 {
+					whole = d.BranchAmount
+				}
+				sum := decimal.Zero
+				for _, r := range d.Recipients {
+					got += fmt.Sprintf(" %s%%=%s-%s", r.SharePercent, r.Original, r.Clawback)
+					sum = sum.Add(r.Original)
+				}
+				if !whole.Equal(sum) || !whole.Equal(items[0].RebateUSD) {
+					t.Errorf("%s: %s reads %s of %s", name, viewer.Role, sum, whole)
+				}
+			}
+			if got != tc.want[i] {
+				t.Errorf("%s:\n got %s\nwant %s", name, got, tc.want[i])
+			}
+
+			raw, err := json.Marshal([]any{d, items, asAdmin})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, secret := range []string{"platform", `"1000"`, `"125"`, `"2.5"`, `"200"`, `"25"`, `"-200"`, `"-1000"`} {
+				if strings.Contains(strings.ToLower(string(raw)), secret) {
+					t.Errorf("%s: %s reads %s in %s", name, viewer.Role, secret, raw)
+				}
+			}
+		}
 	}
 }
 

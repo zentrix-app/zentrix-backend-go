@@ -28,6 +28,14 @@ func TestAccessScope(t *testing.T) {
 	}
 }
 
+func TestTenantMayNotCallThePlatformFeeRoutes(t *testing.T) {
+	broker := &Access{Role: RoleTenant}
+	require.True(t, broker.MayCall(http.MethodGet, "/api/v1/admin/settlements"))
+	for _, path := range []string{"/platform-fees", "/platform-wallet", "/platform-wallet/ledger", "/platform-wallet/transfers"} {
+		require.False(t, broker.MayCall(http.MethodGet, "/api/v1/admin"+path), path)
+	}
+}
+
 func TestRequireSuperAdmin(t *testing.T) {
 	for name, tc := range map[string]struct {
 		access *Access

@@ -38,12 +38,14 @@ const roleShares = `COALESCE(SUM(ct.commission_amount) FILTER (WHERE ct.role = '
 
 // TenantWindow sums trade data over the last Days days.
 type TenantWindow struct {
-	Days          int             `json:"days"`
-	Trades        int64           `json:"trades"`
-	Lots          decimal.Decimal `json:"lots"`
-	RebateUSD     decimal.Decimal `json:"rebate_usd"`
-	ClawbackUSD   decimal.Decimal `json:"clawback_usd"`
-	CommissionUSD decimal.Decimal `json:"commission_usd"`
+	Days        int             `json:"days"`
+	Trades      int64           `json:"trades"`
+	Lots        decimal.Decimal `json:"lots"`
+	RebateUSD   decimal.Decimal `json:"rebate_usd"`
+	ClawbackUSD decimal.Decimal `json:"clawback_usd"`
+	// CommissionUSD is what members got, net of CommissionRecalledUSD.
+	CommissionUSD         decimal.Decimal `json:"commission_usd"`
+	CommissionRecalledUSD decimal.Decimal `json:"commission_recalled_usd"`
 	// Shares says who gets CommissionUSD; the parts add up to it.
 	Shares RoleShares `json:"shares"`
 	// MonthCommissionUSD is net commission since the 1st of this month in ReportTimeZone.
@@ -151,15 +153,18 @@ type Trade struct {
 	CloseTime      time.Time       `json:"close_time"`
 	RebateAmount   decimal.Decimal `json:"rebate_amount"`
 	RebateCurrency string          `json:"rebate_currency"`
-	RebateUSD      decimal.Decimal `json:"rebate_usd"`
-	CommissionUSD  decimal.Decimal `json:"commission_usd"`
-	Status         string          `json:"status"`
-	ReceivedAt     time.Time       `json:"received_at"`
-	AccountNumber  string          `json:"account_number"`
-	TenantUserID   *uuid.UUID      `json:"tenant_user_id"`
-	UserName       *string         `json:"user_name"`
-	UserEmail      *string         `json:"user_email"`
-	Role           *string         `json:"role"`
+	// RebateUSD is what the broker pays.
+	RebateUSD decimal.Decimal `json:"rebate_usd"`
+	// PlatformFeeUSD is Zentrix's part of RebateUSD, negative on a CLAWBACK row; present only for SUPER_ADMIN.
+	PlatformFeeUSD *decimal.Decimal `json:"platform_fee_usd,omitempty"`
+	CommissionUSD  decimal.Decimal  `json:"commission_usd"`
+	Status         string           `json:"status"`
+	ReceivedAt     time.Time        `json:"received_at"`
+	AccountNumber  string           `json:"account_number"`
+	TenantUserID   *uuid.UUID       `json:"tenant_user_id"`
+	UserName       *string          `json:"user_name"`
+	UserEmail      *string          `json:"user_email"`
+	Role           *string          `json:"role"`
 	// F1Name is the agent whose branch the trade was split in, null without one.
 	F1Name *string `json:"f1_name"`
 	// Shares is who was paid, F0 first; empty while the trade waits for its trader's place in the tree.

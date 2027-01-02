@@ -75,8 +75,8 @@ func TestPG_RateNoticesFollowWhatEachOneReceives(t *testing.T) {
 	p.setRate("r1", f0, f1, "70")
 	texts := f1.told("RATE_CHANGED")
 	equal(t, 2, len(texts))
-	contains(t, texts[1], "70% số sàn trả, áp dụng cho lệnh đóng từ ")
-	contains(t, texts[1], "Ví dụ sàn trả 100 USD: nhánh nhận 70 USD, trader nhận 28 USD (40% phần của nhánh), bạn giữ 42 USD.")
+	contains(t, texts[1], "70% hoa hồng để chia, áp dụng cho lệnh đóng từ ")
+	contains(t, texts[1], "Ví dụ hoa hồng để chia là 100 USD: nhánh nhận 70 USD, trader nhận 28 USD (40% phần của nhánh), bạn giữ 42 USD.")
 
 	p.setRate("r2", f0, f1, "45")
 	equal(t, 2, len(f1.told("RATE_CHANGED")), "the F1 set R2 himself")

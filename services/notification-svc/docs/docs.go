@@ -1434,12 +1434,14 @@ const docTemplatenotification = `{
         "contracts.TemplateID": {
             "type": "string",
             "enum": [
+                "LOGIN_CODE",
                 "WALLET_OTP",
                 "PAYOUT_RECEIPT",
                 "ADMIN_ALERT",
                 "MEMBER_NOTICE"
             ],
             "x-enum-varnames": [
+                "TemplateLoginCode",
                 "TemplateWalletOtp",
                 "TemplatePayoutReceipt",
                 "TemplateAdminAlert",

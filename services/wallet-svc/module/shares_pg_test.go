@@ -245,12 +245,12 @@ func (p *pgEnv) requireSharesAddUp(members ...*pgMember) {
 	}
 	checked := 0
 	for ticket, amount := range amounts {
-		same(t, decimal.RequireFromString(p.text(`SELECT rebate_usd::text FROM transactions WHERE tenant_id = $1 AND external_transaction_id = $2`, members[0].tenant, ticket)), amount, "shares of", ticket)
-		same(t, decimal.RequireFromString(p.text(`SELECT SUM(x.rebate_usd)::text FROM transactions t JOIN transactions x ON x.id = t.id OR x.original_transaction_id = t.id
+		same(t, decimal.RequireFromString(p.text(`SELECT (rebate_usd - platform_fee_usd)::text FROM transactions WHERE tenant_id = $1 AND external_transaction_id = $2`, members[0].tenant, ticket)), amount, "shares of", ticket)
+		same(t, decimal.RequireFromString(p.text(`SELECT SUM(x.rebate_usd - x.platform_fee_usd)::text FROM transactions t JOIN transactions x ON x.id = t.id OR x.original_transaction_id = t.id
 			WHERE t.tenant_id = $1 AND t.external_transaction_id = $2`, members[0].tenant, ticket)), nets[ticket], "net shares of", ticket)
 		checked++
 	}
-	equal(t, p.count(`SELECT COUNT(*) FROM transactions WHERE tenant_id = $1`, members[0].tenant), checked, "every transaction is somebody's")
+	equal(t, p.count(`SELECT COUNT(*) FROM transactions WHERE tenant_id = $1 AND (type = 'TRADE' OR rebate_usd <> platform_fee_usd)`, members[0].tenant), checked, "every transaction is somebody's")
 }
 
 func (p *pgEnv) requireShare(m *pgMember, ticket, want string) {
@@ -564,4 +564,107 @@ func TestPG_RawResponsesKeepTheUplineHidden(t *testing.T) {
 	}
 	code, body = p.do(f2.token(), http.MethodGet, "/tree/"+f2.path(), "")
 	equal(t, http.StatusForbidden, code, body)
+}
+
+// booked writes a trade or recall of f2 as it is stored after its platform fee was taken out, with the held shares of f0, f1 and f2.
+func (p *pgEnv) booked(f0, f1, f2 *pgMember, ticket, original, currency, amount, rebate, fee string, shares ...string) {
+	p.t.Helper()
+	kind, lots := "TRADE", "50"
+	if original != "" {
+		kind, lots = "CLAWBACK", "0"
+	}
+	id := uuid.New()
+	p.exec(`INSERT INTO transactions (id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, original_transaction_id, symbol, lots, close_time,
+			rebate_amount, rebate_currency, rebate_usd, platform_fee_usd, platform_fee_per_lot, platform_fee_held, status, f0_tenant_user_id, f1_tenant_user_id)
+		VALUES ($1, $2, $3, $3, $4, $5, (SELECT id FROM transactions WHERE tenant_id = $2 AND external_transaction_id = NULLIF($6, '')), 'XAUUSD', $7::numeric, $8,
+			$9::numeric, $10, $11::numeric, $12::numeric, 2.5, TRUE, 'PROCESSED', $13, $14)`,
+		id, f0.tenant, f2.id, ticket, kind, original, lots, yesterday(), amount, currency, rebate, fee, f0.id, f1.id)
+	for i, share := range shares {
+		m := []*pgMember{f0, f1, f2}[i]
+		p.exec(`INSERT INTO commission_transactions (tenant_id, transaction_id, beneficiary_tenant_user_id, role, r1_used, r2_used, base_amount, commission_amount, held)
+			VALUES ($1, $2, $3, $4, 70, 40, $5::numeric, $6::numeric, TRUE)`, f0.tenant, id, m.id, []string{"F0", "F1", "F2"}[i], rebate, share)
+		p.exec(`INSERT INTO wallet_accounts (tenant_id, tenant_user_id) SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM wallet_accounts WHERE tenant_user_id = $2)`, f0.tenant, m.id)
+		p.exec(`UPDATE wallet_accounts SET held_balance = held_balance + $2::numeric WHERE tenant_user_id = $1`, m.id, share)
+	}
+}
+
+// The example of user-spec 4.7: the broker pays 1000 and recalls 200, but members split 875 and lose 175.
+func TestPG_MembersSeeOnlyWhatIsLeftAfterThePlatformFee(t *testing.T) {
+	p := newPgEnv(t)
+	f0, f1, f2 := p.branch()
+	p.booked(f0, f1, f2, "t", "", "USD", "1000", "1000", "125", "262.5", "367.5", "245")
+	p.booked(f0, f1, f2, "cb", "t", "USD", "-200", "-200", "-25", "-52.5", "-73.5", "-49")
+	// A cent account: the broker's own amount is in cents.
+	p.booked(f0, f1, f2, "cent", "", "USC", "1000", "10", "1.25", "2.625", "3.675", "2.45")
+	// The fee took the whole rebate, so the recall took nothing from the members.
+	p.booked(f0, f1, f2, "all-fee", "", "USD", "99", "99", "99")
+	p.booked(f0, f1, f2, "cb-all-fee", "all-fee", "USD", "-33", "-33", "-33")
+
+	p.requireSharesAddUp(f0, f1, f2)
+	for _, tc := range []struct {
+		m                  *pgMember
+		trade, cb, allFee  string
+		listed, listedCent string // rebateUsd
+	}{
+		{f0, "F0 262.5-52.5=210 held", "F0 -52.5-0=-52.5 held", "F0 0-0=0 none no_rebate", "875", "8.75"},
+		{f1, "F1 367.5-73.5=294 held", "F1 -73.5-0=-73.5 held", "F1 0-0=0 none no_rebate", "612.5", "6.125"},
+		{f2, "F2 245-49=196 held", "F2 -49-0=-49 held", "F2 0-0=0 none no_rebate", "245", "2.45"},
+	} {
+		equal(t, "all-fee cb cent t", tickets(tc.m.shares("")))
+		p.requireShare(tc.m, "t", tc.trade)
+		p.requireShare(tc.m, "cb", tc.cb)
+		p.requireShare(tc.m, "all-fee", tc.allFee)
+		raw := tc.m.read("/trades", nil)
+		contains(t, raw, `"rebateUsd":"`+tc.listed+`"`)
+		contains(t, raw, `"rebateUsd":"`+tc.listedCent+`"`)
+	}
+	same(t, decimal.RequireFromString("875"), f0.shares("")["t"].Split.Total)
+	same(t, decimal.RequireFromString("-175"), f1.shares("")["cb"].Split.Total)
+	same(t, decimal.RequireFromString("8.75"), f1.shares("")["cent"].Split.Total)
+
+	_, nodes := f0.tree()
+	equal(t, "708.75 212.625", nodes[f1.id].BranchRebate.String()+" "+nodes[f1.id].Viewer.String())
+	equal(t, " 2 trades 100 lots, 708.75 = 212.625 + 496.125 (297.675 + 198.45), mine 212.625", nodes[f1.id].Flow.String())
+	equal(t, "downline 2 trades 100 lots, 708.75 = 212.625 + 496.125 (297.675 + 198.45), mine 212.625", f0.earnings("0").groups())
+	var o struct {
+		Network struct{ ClawbackAmount decimal.Decimal }
+	}
+	f0.read("/analytics/overview", &o)
+	same(t, decimal.RequireFromString("175"), o.Network.ClawbackAmount)
+
+	var detail struct {
+		Commission decimal.Decimal
+		Status     string
+		Clawback   *struct{ RatePercent, Amount decimal.Decimal }
+	}
+	f0.read("/trades/t", &detail)
+	equal(t, "875 partialClawback 20 175", fmt.Sprintf("%s %s %s %s", detail.Commission, detail.Status, detail.Clawback.RatePercent, detail.Clawback.Amount))
+	f0.read("/trades/all-fee", &detail)
+	equal(t, "0 settled true", fmt.Sprintf("%s %s %t", detail.Commission, detail.Status, detail.Clawback == nil))
+
+	// Gross amounts, fees, the rate, and what is left of them after the recalls.
+	hidden := []string{"1000", "800", "125", "200", "25", "2.5", "10", "1.25", "99", "66", "33", "810", "876", "1010", "1109", "101.25", "126.25"}
+	operator := p.admin("OPERATOR", f0.tenant)
+	for _, m := range []*pgMember{f0, f1, f2} {
+		raw := map[string]string{}
+		for _, path := range []string{"/trades", "/trades/t", "/trades/cb", "/trades/cent", "/trades/all-fee", "/trades/" + m.path(), "/earnings/summary?days=0", "/analytics/overview",
+			"/ledger", "/balances/" + m.path(), "/tree/" + m.path()} {
+			if m != f2 || !strings.HasPrefix(path, "/tree/") {
+				raw[path] = m.read(path, nil)
+			}
+		}
+		code, body := p.call(operator, http.MethodGet, "/trades/"+m.path(), "")
+		equal(t, http.StatusOK, code, body)
+		raw["an operator's view"] = body
+		for path, body := range raw {
+			if strings.Contains(strings.ToLower(body), "platform") {
+				t.Errorf("%s names the fee: %s", path, body)
+			}
+			for _, amount := range hidden {
+				if strings.Contains(body, `"`+amount+`"`) || strings.Contains(body, `"-`+amount+`"`) {
+					t.Errorf("%s shows %s: %s", path, amount, body)
+				}
+			}
+		}
+	}
 }

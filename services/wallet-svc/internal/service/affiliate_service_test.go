@@ -112,6 +112,21 @@ type noReports struct{}
 
 func (noReports) SyncNew(context.Context, uuid.UUID) error { return nil }
 
+// memFees is one rate for every symbol, none by default, and the recalls booked on the platform wallet.
+type memFees struct {
+	rate    *decimal.Decimal
+	recalls []*entity.Transaction
+}
+
+func (m *memFees) RateAt(context.Context, uuid.UUID, string, time.Time) (*decimal.Decimal, error) {
+	return m.rate, nil
+}
+
+func (m *memFees) PostRecall(_ context.Context, clawback *entity.Transaction) error {
+	m.recalls = append(m.recalls, clawback)
+	return nil
+}
+
 type affiliateFixture struct {
 	svc             *affiliateService
 	txs             *memTxs
@@ -141,6 +156,7 @@ func newAffiliateFixture() *affiliateFixture {
 		commRepo:       &memComms{},
 		walletRepo:     wallets,
 		accountRepo:    memAccounts{},
+		platformFees:   &memFees{},
 		tree:           noReports{},
 	}
 	return &affiliateFixture{svc, txs, wallets, minh, lan, hung, unlinked, uuid.New()}

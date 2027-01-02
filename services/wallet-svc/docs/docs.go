@@ -17,11 +17,6 @@ const docTemplatewallet = `{
     "paths": {
         "/accounts/{tenantId}/{tenantUserId}/adjust": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Signed correction, once per idempotency_key; a negative amount cannot make Available negative.",
                 "consumes": [
                     "application/json"
@@ -121,16 +116,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/accounts/{tenantId}/{tenantUserId}/freeze": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/accounts/{tenantId}/{tenantUserId}/freeze": {
+            "post": {
                 "description": "Blocks new withdrawals; commissions, clawbacks and running withdrawals are unaffected.",
                 "consumes": [
                     "application/json"
@@ -216,16 +211,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/accounts/{tenantId}/{tenantUserId}/ledger": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/accounts/{tenantId}/{tenantUserId}/ledger": {
+            "get": {
                 "description": "Newest first.",
                 "produces": [
                     "application/json"
@@ -314,16 +309,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/accounts/{tenantId}/{tenantUserId}/unfreeze": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/accounts/{tenantId}/{tenantUserId}/unfreeze": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -408,16 +403,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/history/{tenantId}/{parentTenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/history/{tenantId}/{parentTenantUserId}": {
+            "get": {
                 "description": "Every rate the parent has set (R1 for an F0, R2 for an F1), newest first.",
                 "produces": [
                     "application/json"
@@ -494,16 +489,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/mine": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/mine": {
+            "get": {
                 "description": "What the calling member may know about his own rates. An F2 gets no rate, only whether he earns and his recent USD per lot.",
                 "produces": [
                     "application/json"
@@ -543,16 +538,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/r1": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/r1": {
+            "post": {
                 "description": "F0 sets custom commission percentage for an assigned F1 partner: 0 to 100, at most 2 decimals. It replaces the current rate from now on; trades closed earlier keep the old one.",
                 "consumes": [
                     "application/json"
@@ -612,16 +607,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/r1/{tenantId}/{f0Id}/{f1Id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/r1/{tenantId}/{f0Id}/{f1Id}": {
+            "get": {
                 "description": "Readable by that F0, that F1 and admins of the tenant.",
                 "produces": [
                     "application/json"
@@ -690,16 +685,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/r2": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/r2": {
+            "post": {
                 "description": "F1 sets common commission percentage for all downline F2s: 0 to 100, at most 2 decimals. It replaces the current rate from now on; trades closed earlier keep the old one.",
                 "consumes": [
                     "application/json"
@@ -759,16 +754,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/agreements/r2/{tenantId}/{f1Id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/agreements/r2/{tenantId}/{f1Id}": {
+            "get": {
                 "description": "Readable by that F1, its F0 and admins of the tenant.",
                 "produces": [
                     "application/json"
@@ -830,16 +825,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/analytics/overview": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/analytics/overview": {
+            "get": {
                 "description": "Dashboard numbers in the caller's own scope; an admin names the member to view as. A value that cannot be computed is left out. Also served at /api/v1/analytics/overview and /api/v1/analytics/metrics.",
                 "produces": [
                     "application/json"
@@ -899,16 +894,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/analytics/overview/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/analytics/overview/{tenantId}/{tenantUserId}": {
+            "get": {
                 "description": "Dashboard numbers in that member's scope; a value that cannot be computed is left out. Also served at /api/v1/analytics/overview/{tenantId}/{tenantUserId}.",
                 "produces": [
                     "application/json"
@@ -970,16 +965,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auto-withdraw": {
-            "put": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auto-withdraw": {
+            "put": {
                 "description": "Replaces the whole setting. threshold is at least 10 USDT and, when enabled, at most the current max_amount. Without user_wallet_id, enabling uses the default payout wallet. Saving also lets a failed attempt run again the same day.",
                 "consumes": [
                     "application/json"
@@ -1039,16 +1034,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/auto-withdraw/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/auto-withdraw/{tenantId}/{tenantUserId}": {
+            "get": {
                 "description": "A member who never saved one gets the default: off, threshold 100 USDT. available is false while the platform has the feature switched off; last_attempt_at and last_error describe the worker's latest attempt.",
                 "produces": [
                     "application/json"
@@ -1110,16 +1105,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/balances/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/balances/{tenantId}/{tenantUserId}": {
+            "get": {
                 "description": "Retrieves Available, Pending, Held (commission waiting for the broker's payment) and Withdrawn balances. frozen_reason is returned to admins only.",
                 "produces": [
                     "application/json"
@@ -1181,16 +1176,292 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/earnings/summary": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/broker-wallets": {
+            "post": {
+                "description": "USDT this address sends to the treasury counts as the broker's payment, including transfers received before.",
+                "consumes": [
+                    "application/json"
                 ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Register A Broker's Sending Wallet (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "description": "Wallet",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.BrokerWalletRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Wallet registered",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.BrokerWallet"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request or invalid_broker_wallet",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "tenant_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "broker_wallet_taken",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/broker-wallets/{id}": {
+            "delete": {
+                "description": "Later transfers from it are unknown again; money already received stays with the broker.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Remove A Broker's Sending Wallet (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Broker wallet UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Wallet removed",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "broker_wallet_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/deposits/{id}/ignore": {
+            "post": {
+                "description": "For USDT the treasury received from a wallet that is no broker's, such as our own top-up.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Ignore An Unknown Transfer (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Deposit UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.IgnoreDepositRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Deposit ignored",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id or invalid_note",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "deposit_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "deposit_state_conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/deposits/{id}/restore": {
+            "post": {
+                "description": "No body, but Content-Type must be application/json.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Restore An Ignored Transfer (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Deposit UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Deposit restored",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "deposit_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "deposit_state_conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/earnings/summary": {
+            "get": {
                 "description": "Sums the trades that paid the viewer, net of clawbacks, by close time. F0 and F1 get where the rebate went, in total and per group of trades, with ` + "`" + `master` + "`" + ` only for an F0. An F2 gets only his own amounts and ` + "`" + `perLot` + "`" + `.",
                 "produces": [
                     "application/json"
@@ -1238,7 +1509,12 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/health": {
@@ -1275,11 +1551,6 @@ const docTemplatewallet = `{
         },
         "/ingest-failures/{id}/ignore": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Closes a failure of any source without processing it.",
                 "consumes": [
                     "application/json"
@@ -1358,16 +1629,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/ingest-failures/{id}/retry": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/ingest-failures/{id}/retry": {
+            "post": {
                 "description": "Runs an event the commission engine refused again. Lines refused by broker-svc are retried there. No body, but Content-Type must be application/json.",
                 "consumes": [
                     "application/json"
@@ -1443,16 +1714,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/ledger": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/ledger": {
+            "get": {
                 "description": "Every movement of the member's own wallet, newest first.",
                 "produces": [
                     "application/json"
@@ -1515,16 +1786,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/members/{tenantId}/{tenantUserId}/activate": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/members/{tenantId}/{tenantUserId}/activate": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1609,16 +1880,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/members/{tenantId}/{tenantUserId}/suspend": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/members/{tenantId}/{tenantUserId}/suspend": {
+            "post": {
                 "description": "The member cannot sign in or withdraw but still receives commission.",
                 "consumes": [
                     "application/json"
@@ -1704,16 +1975,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/payout-wallets": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/payout-wallets": {
+            "post": {
                 "description": "Registers a new EVM wallet address and sends 15-minute OTP. Registering the same address again sends a new code. otp_code is returned only when APP_ENV is local or development.",
                 "consumes": [
                     "application/json"
@@ -1799,16 +2070,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/payout-wallets/verify-otp": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/payout-wallets/verify-otp": {
+            "post": {
                 "description": "Activates a registered payout wallet after OTP verification and makes it the default. usable_at is when withdrawals to an address added after the first one open. A code is void after 5 wrong tries.",
                 "consumes": [
                     "application/json"
@@ -1874,16 +2145,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/payout-wallets/{id}": {
-            "delete": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/payout-wallets/{id}": {
+            "delete": {
                 "description": "Disables the caller's own address and any auto-withdraw that pays to it; the newest other verified address becomes the default.",
                 "produces": [
                     "application/json"
@@ -1944,16 +2215,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/payout-wallets/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/payout-wallets/{tenantId}/{tenantUserId}": {
+            "get": {
                 "description": "Every address in any status, newest first.",
                 "produces": [
                     "application/json"
@@ -2018,16 +2289,406 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/settlements": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ]
+            }
+        },
+        "/platform-fees/{tenantId}": {
+            "put": {
+                "description": "Applies to trades closed from now on; closed trades keep their rate however late they arrive. Symbol * is the broker's default, a symbol with rate 0 is free. Sending the current rate again changes nothing.",
+                "consumes": [
+                    "application/json"
                 ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform Fee"
+                ],
+                "summary": "Set Platform Fee Per Lot (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Rate",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.PlatformFeeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Rate saved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.PlatformFeeRate"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request or invalid_platform_fee_rate",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "tenant_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "delete": {
+                "description": "Trades closed from now on use the broker's default rate; without the default (symbol *) they are free.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform Fee"
+                ],
+                "summary": "End Platform Fee Of A Symbol (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Symbol or *",
+                        "name": "symbol",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Rate ended",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id or invalid_platform_fee_rate",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "platform_fee_rate_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/platform-transfers": {
+            "post": {
+                "description": "The server moves no money: it records USDT somebody already sent from the treasury to Zentrix's own wallet and lowers the platform balance.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform Fee"
+                ],
+                "summary": "Record Transfer To Zentrix's Wallet (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "description": "Transfer",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.PlatformTransferRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Transfer recorded",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.PlatformTransfer"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request, invalid_platform_transfer or invalid_note",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "platform_balance_too_low or duplicate_tx_hash",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/platform-transfers/{id}/void": {
+            "post": {
+                "description": "Takes back a mistyped transfer: the row stays with the reason and the balance rises again. Its transaction hash can then be recorded anew.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform Fee"
+                ],
+                "summary": "Void Transfer To Zentrix's Wallet (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Transfer UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Transfer voided",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.PlatformTransfer"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id or invalid_reason",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "platform_transfer_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "platform_transfer_voided",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/settlement-rules/{tenantId}": {
+            "put": {
+                "description": "MANUAL, DAILY, WEEKLY, MONTHLY (a settlement is made after each period, an admin releases it) or REALTIME (made and released by the server once USDT read from the chain covers the trades).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Settlements"
+                ],
+                "summary": "Set How A Broker Is Settled (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Rule",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.SettlementRuleRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Rule saved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.SettlementRuleResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id or invalid_settlement_mode",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "tenant_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "treasury_not_configured",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/settlements": {
+            "post": {
                 "description": "Takes every unsettled transaction of the tenant closed up to the end of cutoff_date (UTC), or until now when it is left out.",
                 "consumes": [
                     "application/json"
@@ -2093,16 +2754,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/settlements/{id}": {
-            "delete": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/settlements/{id}": {
+            "delete": {
                 "description": "Only an open settlement without payments; its transactions fall into the next one.",
                 "produces": [
                     "application/json"
@@ -2151,16 +2812,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/settlements/{id}/payments": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/settlements/{id}/payments": {
+            "post": {
                 "description": "Only records the bank transfer; the held commission waits for the release. An amount above the outstanding one needs allow_overpaid.",
                 "consumes": [
                     "application/json"
@@ -2228,7 +2889,7 @@ const docTemplatewallet = `{
                         }
                     },
                     "409": {
-                        "description": "duplicate_reference or settlement_not_open",
+                        "description": "duplicate_reference, payment_from_chain or settlement_not_open",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -2245,16 +2906,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/settlements/{id}/payments/{paymentId}": {
-            "delete": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/settlements/{id}/payments/{paymentId}": {
+            "delete": {
                 "description": "Removes a mistyped payment while the settlement is open; the audit log keeps it.",
                 "produces": [
                     "application/json"
@@ -2317,22 +2978,22 @@ const docTemplatewallet = `{
                         }
                     },
                     "409": {
-                        "description": "settlement_not_open",
+                        "description": "settlement_not_open or payment_from_chain",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/settlements/{id}/release": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Approves the money received and makes the held commission available, once payments and credit cover the expected amount. No body, but Content-Type must be application/json.",
+                ]
+            }
+        },
+        "/settlements/{id}/release": {
+            "post": {
+                "description": "Approves the money received and makes the held commission available, once payments and credit cover the expected amount. When a broker statement of the settlement's days differs from the recorded trades, an override_reason is needed.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2350,6 +3011,14 @@ const docTemplatewallet = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "Override",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ReleaseSettlementRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -2372,7 +3041,7 @@ const docTemplatewallet = `{
                         }
                     },
                     "400": {
-                        "description": "Invalid id",
+                        "description": "Invalid id or invalid_note",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -2390,7 +3059,7 @@ const docTemplatewallet = `{
                         }
                     },
                     "409": {
-                        "description": "settlement_underpaid or settlement_not_open",
+                        "description": "settlement_underpaid, settlement_not_open or statement_mismatch (the message lists the days)",
                         "schema": {
                             "$ref": "#/definitions/response.ResponseModel"
                         }
@@ -2401,17 +3070,17 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/trades": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer (an admin names the member to view as): what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
+                ]
+            }
+        },
+        "/trades": {
+            "get": {
+                "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer (an admin names the member to view as): what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the whole commission to split for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
                 ],
@@ -2551,16 +3220,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/trades/clawback": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/trades/clawback": {
+            "post": {
                 "description": "Recalls commission previously distributed for an aborted/cancelled trade, at the rates of that trade. It is taken from the held balance, or from the available balance (which may go negative) once the commission was released. close_time is optional and not stored. Sending the same recall again returns it without deducting twice.",
                 "consumes": [
                     "application/json"
@@ -2637,16 +3306,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/trades/ingest": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/trades/ingest": {
+            "post": {
                 "description": "Ingests a closed trade to calculate and distribute multi-tier affiliate rebates. The commission stays in the held balance until the broker pays the settlement. Leave tenant_user_id empty for an account without a member: the F0 then keeps 100%. Sending the same trade again returns it without paying twice.",
                 "consumes": [
                     "application/json"
@@ -2723,17 +3392,17 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/trades/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
-                "description": "Returns paginated and optionally filtered trade/clawback history scoped to the viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
+                ]
+            }
+        },
+        "/trades/{tenantId}/{tenantUserId}": {
+            "get": {
+                "description": "Returns paginated and optionally filtered trade/clawback history scoped to the viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the whole commission to split for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
                 ],
@@ -2875,16 +3544,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/trades/{tenantId}/{tenantUserId}/{ticket}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/trades/{tenantId}/{tenantUserId}/{ticket}": {
+            "get": {
                 "description": "The trade as that member sees it. scope tells which fields are set: exchange (F0: commission, splitRates, recipients), branch (F1: branchAmount, traderRate, recipients without the F0) or own (F2: rebate, rebateClawback, balanceAfterClawback). clawback is null when nothing was recalled. Every amount is in USD.",
                 "produces": [
                     "application/json"
@@ -2953,16 +3622,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/trades/{ticket}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/trades/{ticket}": {
+            "get": {
                 "description": "The trade as the caller sees it; an admin names the member to view as. scope tells which fields are set: exchange (F0: commission, splitRates, recipients), branch (F1: branchAmount, traderRate, recipients without the F0) or own (F2: rebate, rebateClawback, balanceAfterClawback). clawback is null when nothing was recalled. Every amount is in USD.",
                 "produces": [
                     "application/json"
@@ -3029,16 +3698,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/tree/me": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/tree/me": {
+            "get": {
                 "description": "Returns the caller's own role and link time in the tenant tree; the upline is never shown. Identity comes only from the token (tenant_id, tenant_user_id); tokens without tenant claims are rejected.",
                 "produces": [
                     "application/json"
@@ -3084,16 +3753,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/tree/register-trader": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/tree/register-trader": {
+            "post": {
                 "description": "Returns the membership of external_uuid. A member may only name their own; a super admin also creates a missing one, as an unlinked F2. Admins also get parent_tenant_user_id and tree_path.",
                 "consumes": [
                     "application/json"
@@ -3147,16 +3816,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/tree/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/tree/{tenantId}/{tenantUserId}": {
+            "get": {
                 "description": "Retrieves downline tree hierarchy (transparent downwards, hiding upline). An F0 gets its F1s and their F2s plus unlinked, its F2s without an agent; an F1 gets its F2s and no unlinked. On each downline node ` + "`" + `flow` + "`" + ` is where the rebate of their trades that paid the viewer went. On an F1's own node ` + "`" + `rebate_rate` + "`" + ` is the R2 he gives and ` + "`" + `received_rate` + "`" + ` the R1 he gets. Admins also get tree_path on every node.",
                 "produces": [
                     "application/json"
@@ -3235,16 +3904,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals": {
+            "get": {
                 "description": "Returns paginated withdrawal history, newest first. Members always get their own. Admins name a member with tenant_id and tenant_user_id, which win over the path; without a member the list is empty. approved_by, reviewed_by and requested_by_admin are returned to admins only.",
                 "produces": [
                     "application/json"
@@ -3331,16 +4000,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/limits": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/limits": {
+            "get": {
                 "description": "max_amount is the lower of the wallet setting and what the payout vault accepts right now; approval_threshold 0 means no manual approval. Admins also get operator_approval_max. Users also get auto_approve_remaining, what they can still withdraw before the total of the last 24 hours needs an admin (null when approval is off).",
                 "produces": [
                     "application/json"
@@ -3368,16 +4037,16 @@ const docTemplatewallet = `{
                             ]
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/request": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/request": {
+            "post": {
                 "description": "Submits a withdrawal request (1 USD = 1 USDT, min 10 USDT, fee 0.2 USDT). When the user's total of the last 24 hours exceeds the approval threshold it waits in PENDING_APPROVAL. Sending the same idempotency_key again returns the first withdrawal. approved_by, reviewed_by and requested_by_admin are returned to admins only.",
                 "consumes": [
                     "application/json"
@@ -3443,16 +4112,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{id}/approve": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/{id}/approve": {
+            "post": {
                 "description": "PENDING_APPROVAL to PENDING; only now is it handed to payout. An operator may approve up to operator_approval_max. No body, but Content-Type must be application/json.",
                 "consumes": [
                     "application/json"
@@ -3528,16 +4197,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{id}/cancel": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/{id}/cancel": {
+            "post": {
                 "description": "The member takes back a withdrawal still in PENDING_APPROVAL; it becomes FAILED with failure_reason canceled_by_member and a full refund.",
                 "produces": [
                     "application/json"
@@ -3598,16 +4267,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{id}/confirm": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/{id}/confirm": {
+            "post": {
                 "description": "Closes a NEEDS_REVIEW withdrawal as CONFIRMED once the chain shows that tx_hash paid it; the block read from the chain replaces block_number. override_chain_check (super admin only) skips a refusal that allows it. Repeating it on a CONFIRMED withdrawal changes nothing.",
                 "consumes": [
                     "application/json"
@@ -3692,16 +4361,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{id}/fail": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/{id}/fail": {
+            "post": {
                 "description": "Refunds a NEEDS_REVIEW withdrawal once the chain shows its transfer can never land. override_chain_check (super admin only) skips the check, but never after a transfer that succeeded.",
                 "consumes": [
                     "application/json"
@@ -3786,16 +4455,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{id}/reject": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/{id}/reject": {
+            "post": {
                 "description": "PENDING_APPROVAL to FAILED with a full refund.",
                 "consumes": [
                     "application/json"
@@ -3874,16 +4543,16 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
-            }
-        },
-        "/withdrawals/{tenantId}/{tenantUserId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/withdrawals/{tenantId}/{tenantUserId}": {
+            "get": {
                 "description": "Returns paginated withdrawal history, newest first. Members always get their own. Admins name a member with tenant_id and tenant_user_id, which win over the path; without a member the list is empty. approved_by, reviewed_by and requested_by_admin are returned to admins only.",
                 "produces": [
                     "application/json"
@@ -3984,7 +4653,12 @@ const docTemplatewallet = `{
                             "$ref": "#/definitions/response.ResponseModel"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         }
     },
@@ -4047,6 +4721,23 @@ const docTemplatewallet = `{
                 "reason": {
                     "type": "string",
                     "example": "Suspicious login from a new country"
+                }
+            }
+        },
+        "dto.BrokerWalletRequest": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string",
+                    "example": "0x52908400098527886E0F7030069857D2E4169EE7"
+                },
+                "label": {
+                    "type": "string",
+                    "example": "Main wallet"
+                },
+                "tenant_id": {
+                    "type": "string",
+                    "example": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
                 }
             }
         },
@@ -4330,6 +5021,15 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "dto.IgnoreDepositRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "example": "Our own top-up"
+                }
+            }
+        },
         "dto.IngestTradeRequest": {
             "type": "object",
             "properties": {
@@ -4549,7 +5249,7 @@ const docTemplatewallet = `{
                     "type": "integer"
                 },
                 "clawbackAmount": {
-                    "description": "ClawbackAmount is the gross rebate the broker recalled in the period, whenever the trade closed; never negative.",
+                    "description": "ClawbackAmount is what recalls took from everyone together in the period, whenever the trade closed; never negative.",
                     "type": "string"
                 },
                 "traders": {
@@ -4635,6 +5335,45 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "dto.PlatformFeeRequest": {
+            "type": "object",
+            "properties": {
+                "symbol": {
+                    "description": "* is the default of every other symbol",
+                    "type": "string",
+                    "example": "XAUUSD"
+                },
+                "usd_per_lot": {
+                    "type": "string",
+                    "example": "1.5"
+                }
+            }
+        },
+        "dto.PlatformTransferRequest": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "100.5"
+                },
+                "note": {
+                    "type": "string",
+                    "example": "December fees"
+                },
+                "to_address": {
+                    "type": "string",
+                    "example": "0x52908400098527886E0F7030069857D2E4169EE7"
+                },
+                "transferred_at": {
+                    "type": "string",
+                    "example": "2027-01-02T08:00:00Z"
+                },
+                "tx_hash": {
+                    "type": "string",
+                    "example": "0x88df016429689c079f3b2f6ad39fa052532c56795b733da78a91ebe6a713944b"
+                }
+            }
+        },
         "dto.RegisterPayoutWalletRequest": {
             "type": "object",
             "properties": {
@@ -4666,6 +5405,16 @@ const docTemplatewallet = `{
                 "user_id": {
                     "type": "integer",
                     "example": 1002
+                }
+            }
+        },
+        "dto.ReleaseSettlementRequest": {
+            "type": "object",
+            "properties": {
+                "override_reason": {
+                    "description": "OverrideReason is needed when a statement of the settlement's days differs from the recorded trades.",
+                    "type": "string",
+                    "example": "Broker confirmed the two missing trades by email"
                 }
             }
         },
@@ -4759,6 +5508,40 @@ const docTemplatewallet = `{
                 "reference": {
                     "type": "string",
                     "example": "FT26300123456"
+                }
+            }
+        },
+        "dto.SettlementRuleRequest": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "MANUAL",
+                        "DAILY",
+                        "WEEKLY",
+                        "MONTHLY",
+                        "REALTIME"
+                    ],
+                    "example": "REALTIME"
+                }
+            }
+        },
+        "dto.SettlementRuleResponse": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "MANUAL",
+                        "DAILY",
+                        "WEEKLY",
+                        "MONTHLY",
+                        "REALTIME"
+                    ]
+                },
+                "tenant_id": {
+                    "type": "string"
                 }
             }
         },
@@ -5234,6 +6017,26 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "entity.BrokerWallet": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                }
+            }
+        },
         "entity.CommissionAgreement": {
             "type": "object",
             "properties": {
@@ -5423,6 +6226,58 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "entity.PlatformFeeRate": {
+            "type": "object",
+            "properties": {
+                "effective_from": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "usd_per_lot": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.PlatformTransfer": {
+            "type": "object",
+            "properties": {
+                "amount_usd": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "to_address": {
+                    "type": "string"
+                },
+                "transferred_at": {
+                    "type": "string"
+                },
+                "tx_hash": {
+                    "type": "string"
+                },
+                "void_reason": {
+                    "type": "string"
+                },
+                "voided_at": {
+                    "type": "string"
+                }
+            }
+        },
         "entity.Settlement": {
             "type": "object",
             "properties": {
@@ -5463,6 +6318,9 @@ const docTemplatewallet = `{
                 "released_at": {
                     "type": "string"
                 },
+                "source": {
+                    "type": "string"
+                },
                 "status": {
                     "type": "string"
                 },
@@ -5484,6 +6342,10 @@ const docTemplatewallet = `{
                     "type": "string"
                 },
                 "created_at": {
+                    "type": "string"
+                },
+                "deposit_id": {
+                    "description": "DepositID is set when the payment comes from the chain.",
                     "type": "string"
                 },
                 "id": {
@@ -5643,7 +6505,7 @@ const docTemplatewallet = `{
                     "type": "string"
                 },
                 "rebate_usd": {
-                    "description": "P",
+                    "description": "what the broker pays",
                     "type": "string"
                 },
                 "received_at": {

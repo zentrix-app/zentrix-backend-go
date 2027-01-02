@@ -336,6 +336,17 @@ definitions:
           $ref: '#/definitions/repository.TreeProblem'
         type: array
     type: object
+  repository.BrokerWallet:
+    properties:
+      address:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      label:
+        type: string
+    type: object
   repository.CommissionFact:
     properties:
       a:
@@ -353,6 +364,39 @@ definitions:
       s:
         type: string
       t:
+        type: string
+    type: object
+  repository.Deposit:
+    properties:
+      amount_usd:
+        description: RemainingUSD pays no settlement yet.
+        type: string
+      chain_id:
+        type: integer
+      from_address:
+        type: string
+      id:
+        type: string
+      ignore_reason:
+        type: string
+      received_at:
+        type: string
+      remaining_usd:
+        type: string
+      status:
+        enum:
+        - UNKNOWN
+        - WAITING
+        - USED
+        - IGNORED
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        description: TenantID and TenantCode are null while the sender is no broker's
+          wallet.
+        type: string
+      tx_hash:
         type: string
     type: object
   repository.FactAgent:
@@ -735,6 +779,127 @@ definitions:
       tier:
         type: string
     type: object
+  repository.PlatformFeeRate:
+    properties:
+      created_by:
+        description: CreatedBy is the email of the admin who set it.
+        type: string
+      effective_from:
+        type: string
+      effective_to:
+        description: EffectiveTo is null while the rate is current.
+        type: string
+      id:
+        type: string
+      symbol:
+        description: Symbol is "*" for the broker's default.
+        type: string
+      usd_per_lot:
+        type: string
+    type: object
+  repository.PlatformFees:
+    properties:
+      rates:
+        description: Rates lists the current ones first, the default before the symbols,
+          then the ended ones, newest first.
+        items:
+          $ref: '#/definitions/repository.PlatformFeeRate'
+        type: array
+      symbols:
+        description: Symbols are the ones traded in the last 30 days, most lots first.
+        items:
+          $ref: '#/definitions/repository.SymbolVolume'
+        type: array
+    type: object
+  repository.PlatformLedgerEntry:
+    properties:
+      amount_usd:
+        type: string
+      balance_after:
+        type: string
+      created_at:
+        type: string
+      seq:
+        type: integer
+      settlement_id:
+        description: SettlementID is set for FEE, Ticket (the recall's own, as in
+          /admin/trades) for CLAWBACK, TxHash for both transfer types.
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        description: TenantID and TenantCode are null for a transfer.
+        type: string
+      ticket:
+        type: string
+      tx_hash:
+        type: string
+      type:
+        enum:
+        - FEE
+        - CLAWBACK
+        - TRANSFER
+        - TRANSFER_VOID
+        type: string
+    type: object
+  repository.PlatformTenantFee:
+    properties:
+      earned_usd:
+        type: string
+      held_usd:
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      tenant_name:
+        type: string
+    type: object
+  repository.PlatformTransfer:
+    properties:
+      amount_usd:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      note:
+        type: string
+      recorded_by:
+        description: RecordedBy is the email of the admin who recorded it.
+        type: string
+      to_address:
+        type: string
+      transferred_at:
+        type: string
+      tx_hash:
+        type: string
+      void_reason:
+        type: string
+      voided_at:
+        description: VoidedAt is null unless the transfer was recorded by mistake.
+        type: string
+    type: object
+  repository.PlatformWallet:
+    properties:
+      balance_usd:
+        type: string
+      earned_usd:
+        description: EarnedUSD is the released fee less what recalls gave back.
+        type: string
+      held_usd:
+        description: HeldUSD is the fee of trades whose settlement is not released;
+          BalanceUSD does not include it.
+        type: string
+      tenants:
+        description: Tenants lists the brokers with a fee, the most earned first.
+        items:
+          $ref: '#/definitions/repository.PlatformTenantFee'
+        type: array
+      transferred_usd:
+        description: TransferredUSD leaves out the voided transfers.
+        type: string
+    type: object
   repository.Receivable:
     properties:
       credit_usd:
@@ -950,6 +1115,10 @@ definitions:
         items:
           $ref: '#/definitions/repository.SettlementPayment'
         type: array
+      platform_fee_usd:
+        description: PlatformFeeUSD is Zentrix's part of ExpectedUSD, held or released;
+          present only for SUPER_ADMIN.
+        type: string
       recalled_released_usd:
         description: RecalledReleasedUSD was recalled from an earlier settlement's
           released money, so members already lost it.
@@ -957,14 +1126,22 @@ definitions:
       release_usd:
         description: |-
           ReleaseUSD moves from held to available when the settlement is released, or did so. It is
-          ExpectedUSD - AlreadyAvailableUSD + RecalledReleasedUSD.
+          the sum of Shares - AlreadyAvailableUSD + RecalledReleasedUSD.
         type: string
       released_at:
         type: string
       shares:
         allOf:
         - $ref: '#/definitions/repository.RoleShares'
-        description: Shares says who gets ExpectedUSD; the parts add up to it.
+        description: Shares says which members get the rest of ExpectedUSD.
+      source:
+        description: Source is MANUAL for an admin, SCHEDULE and REALTIME for the
+          broker's settlement rule.
+        enum:
+        - MANUAL
+        - SCHEDULE
+        - REALTIME
+        type: string
       status:
         type: string
       tenant_code:
@@ -974,11 +1151,26 @@ definitions:
       trade_count:
         type: integer
     type: object
+  repository.SettlementAutomation:
+    properties:
+      tenants:
+        items:
+          $ref: '#/definitions/repository.SettlementRule'
+        type: array
+      treasury:
+        allOf:
+        - $ref: '#/definitions/repository.Treasury'
+        description: Treasury is null when the server reads no treasury.
+    type: object
   repository.SettlementPayment:
     properties:
       amount_usd:
         type: string
       created_at:
+        type: string
+      deposit_id:
+        description: DepositID is set when the server read the payment from the chain;
+          Reference is then the transaction hash in capitals.
         type: string
       id:
         type: string
@@ -988,6 +1180,32 @@ definitions:
         type: string
       reference:
         type: string
+    type: object
+  repository.SettlementRule:
+    properties:
+      blocked_date:
+        description: BlockedDate is the day (UTC) whose statement stops the realtime
+          release; null while nothing does.
+        type: string
+      mode:
+        enum:
+        - MANUAL
+        - DAILY
+        - WEEKLY
+        - MONTHLY
+        - REALTIME
+        type: string
+      tenant_code:
+        type: string
+      tenant_id:
+        type: string
+      waiting_usd:
+        description: WaitingUSD was received and pays no settlement yet.
+        type: string
+      wallets:
+        items:
+          $ref: '#/definitions/repository.BrokerWallet'
+        type: array
     type: object
   repository.SkippedTenant:
     properties:
@@ -1100,6 +1318,23 @@ definitions:
       trial_ends_at:
         type: string
     type: object
+  repository.SymbolVolume:
+    properties:
+      lots:
+        description: 'Lots are standard lots, the unit of the fee: a cent lot counts
+          as 0.01.'
+        type: string
+      rebate_usd:
+        description: RebateUSD is what the broker pays, before the fee.
+        type: string
+      symbol:
+        description: Symbol is in capitals, as rates are stored.
+        type: string
+      usd_per_lot:
+        description: USDPerLot is the rate in force now, null when neither the symbol
+          nor the default has one.
+        type: string
+    type: object
   repository.Tenant:
     properties:
       billing_email:
@@ -1165,7 +1400,10 @@ definitions:
     properties:
       clawback_usd:
         type: string
+      commission_recalled_usd:
+        type: string
       commission_usd:
+        description: CommissionUSD is what members got, net of CommissionRecalledUSD.
         type: string
       days:
         type: integer
@@ -1202,11 +1440,16 @@ definitions:
         type: string
       open_time:
         type: string
+      platform_fee_usd:
+        description: PlatformFeeUSD is Zentrix's part of RebateUSD, negative on a
+          CLAWBACK row; present only for SUPER_ADMIN.
+        type: string
       rebate_amount:
         type: string
       rebate_currency:
         type: string
       rebate_usd:
+        description: RebateUSD is what the broker pays.
         type: string
       received_at:
         type: string
@@ -1276,6 +1519,17 @@ definitions:
       role:
         type: string
       tenant_user_id:
+        type: string
+    type: object
+  repository.Treasury:
+    properties:
+      address:
+        type: string
+      chain_id:
+        type: integer
+      checked_at:
+        type: string
+      token:
         type: string
     type: object
   repository.TreeProblem:
@@ -1763,6 +2017,69 @@ paths:
       summary: Monthly recurring revenue and revenue share (SUPER_ADMIN)
       tags:
       - Billing
+  /admin/deposits:
+    get:
+      description: Newest first. Transfers of an unknown or ignored sender belong
+        to no tenant, so only an admin of every broker sees them.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Status, any case
+        enum:
+        - UNKNOWN
+        - WAITING
+        - USED
+        - IGNORED
+        in: query
+        name: status
+        type: string
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range
+        in: query
+        maximum: 500
+        minimum: 1
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.Deposit'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List USDT received by the treasury
+      tags:
+      - Finance
   /admin/feature-flags:
     get:
       description: overrides holds only the tenants in the caller's scope.
@@ -2404,9 +2721,9 @@ paths:
       - Tenants & Members
   /admin/notices:
     get:
-      description: Critical ones first; a warning never blocks anything. Vault and
-        statement submission warnings are only for SUPER_ADMIN. Quota and reconciliation
-        warnings may be up to 10 minutes old.
+      description: Critical ones first; a warning never blocks anything. Vault, treasury,
+        release and statement submission warnings are only for SUPER_ADMIN. Quota
+        and reconciliation warnings may be up to 10 minutes old.
       parameters:
       - description: Tenant UUID
         format: uuid
@@ -2618,6 +2935,189 @@ paths:
       summary: Update a plan (SUPER_ADMIN)
       tags:
       - Billing
+  /admin/platform-fees:
+    get:
+      description: rates lists the current ones first, then the ended ones, newest
+        first; "*" is the broker's default. symbols are the ones traded in the last
+        30 days with the rate in force now, null when there is none.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.PlatformFees'
+              type: object
+        "400":
+          description: tenant_id is missing or invalid
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Zentrix's fee per lot of one broker (SUPER_ADMIN)
+      tags:
+      - Platform fee
+  /admin/platform-wallet:
+    get:
+      description: balance_usd = earned_usd - transferred_usd and may be negative
+        after a recall. held_usd is the fee of trades whose settlement is not released
+        yet; the balance does not include it.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.PlatformWallet'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Zentrix's own balance (SUPER_ADMIN)
+      tags:
+      - Platform fee
+  /admin/platform-wallet/ledger:
+    get:
+      description: Newest first. amount_usd is signed. Transfers belong to no tenant,
+        so tenant_id leaves them out.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      - description: Type, any case
+        enum:
+        - FEE
+        - CLAWBACK
+        - TRANSFER
+        - TRANSFER_VOID
+        in: query
+        name: type
+        type: string
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range. page_size works too
+        in: query
+        maximum: 500
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.PlatformLedgerEntry'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List the changes of Zentrix's balance (SUPER_ADMIN)
+      tags:
+      - Platform fee
+  /admin/platform-wallet/transfers:
+    get:
+      description: Newest first, voided ones included. A person sends the money; the
+        server only records it.
+      parameters:
+      - default: 1
+        description: Page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Rows per page; clamped to the range. page_size works too
+        in: query
+        maximum: 500
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponsePaginationModel'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/repository.PlatformTransfer'
+                  type: array
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: List the transfers to Zentrix's own wallet (SUPER_ADMIN)
+      tags:
+      - Platform fee
   /admin/receivables:
     get:
       description: Covers trades in no settlement yet and open settlements, one row
@@ -2705,10 +3205,49 @@ paths:
       summary: Compare a day's broker statement with recorded transactions
       tags:
       - Finance
+  /admin/settlement-automation:
+    get:
+      description: One row per tenant; a broker without a rule is MANUAL. treasury
+        is null when the server reads no treasury.
+      parameters:
+      - description: Tenant UUID
+        format: uuid
+        in: query
+        name: tenant_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/repository.SettlementAutomation'
+              type: object
+        "400":
+          description: Invalid parameter
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Not an admin, or the tenant is outside your scope
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: How each broker is settled and where it pays
+      tags:
+      - Finance
   /admin/settlements:
     get:
       description: Newest first, with their payments. expected_usd is the live sum
-        of the settlement's transactions.
+        of the settlement's transactions. platform_fee_usd is returned only to a SUPER_ADMIN.
       parameters:
       - description: Tenant UUID
         format: uuid
@@ -3185,6 +3724,7 @@ paths:
     get:
       description: Newest close first. rebate_usd of a clawback is negative. shares
         is who was paid, empty while a trade waits for its trader's place in the tree.
+        platform_fee_usd is returned only to a SUPER_ADMIN.
       parameters:
       - description: Tenant UUID
         format: uuid

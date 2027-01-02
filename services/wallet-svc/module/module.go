@@ -35,6 +35,9 @@ const autoWithdrawInterval = time.Minute
 // waitingTradesInterval is how often trades that waited for a place in the tree are looked up without a change of the tree.
 const waitingTradesInterval = time.Minute
 
+// settlementInterval is how often broker payments are read from the chain and settlement rules are applied.
+const settlementInterval = 10 * time.Second
+
 // Module is the wallet bounded context: ledger, affiliate tree, agreements and withdrawals.
 type Module struct {
 	cfg        *config.Config
@@ -59,7 +62,8 @@ type Module struct {
 	tradeWorker        *worker.TradeIngestionWorker
 	treeWorker         *worker.TreeSyncWorker
 	withdrawalWorker   *worker.WithdrawalStatusWorker
-	waitingWorker      *worker.WaitingTradesWorker
+	waitingWorker      *worker.PollWorker
+	settlementWorker   *worker.PollWorker
 	autoWithdrawWorker *worker.AutoWithdrawWorker
 }
 
@@ -81,6 +85,28 @@ type options struct {
 	paymentCheck          service.PaymentCheckFunc
 
 	addressScreen service.AddressScreenFunc
+
+	settlement settlementDeps
+}
+
+// settlementDeps is what settlements need from the other modules; both may be nil.
+type settlementDeps struct {
+	deposits   contracts.DepositSource
+	statements service.StatementCheck
+}
+
+// WithDeposits injects payout-svc's reader of broker payments; without it only an admin can record them.
+func WithDeposits(source contracts.DepositSource) Option {
+	return func(o *options) {
+		o.settlement.deposits = source
+	}
+}
+
+// WithStatementCheck injects admin-svc's comparison of broker statements with the recorded trades; without it no release is checked.
+func WithStatementCheck(check func(ctx context.Context, tenantID uuid.UUID, days []string) ([]string, error)) Option {
+	return func(o *options) {
+		o.settlement.statements = check
+	}
 }
 
 // WithAddressScreen injects payout-svc's answer to whether an address is sanctioned; nil accepts every address.
@@ -222,7 +248,7 @@ func New(opts ...Option) (*Module, error) {
 		metrics = telemetry.NewMetrics("wallet_svc")
 	}
 
-	m := wire(db, appLogger, metrics, jwtManager, pub, sub,
+	m := wire(db, appLogger, metrics, jwtManager, pub, sub, opt.settlement,
 		[]service.PayoutWalletOption{service.WithPayoutWalletCooldown(cfg.PayoutWalletCooldown), service.WithAddressScreen(opt.addressScreen)},
 		service.WithMaxWithdrawal(cfg.Withdrawal.Max()),
 		service.WithApprovalThreshold(cfg.Withdrawal.Threshold()),
@@ -245,6 +271,7 @@ func wire(
 	jwtManager *security.JWTManager,
 	pub messaging.Publisher,
 	sub messaging.Subscriber,
+	settlement settlementDeps,
 	payoutWalletOpts []service.PayoutWalletOption,
 	walletOpts ...service.WalletOption,
 ) *Module {
@@ -264,11 +291,12 @@ func wire(
 	walletOtpRepo := repository.NewWalletOtpRepository(db)
 	userRepo := repository.NewUserRepository(db)
 	autoWithdrawRepo := repository.NewAutoWithdrawRepository(db)
+	platformRepo := repository.NewPlatformRepository(db)
 	outboxRepo := database.NewOutboxRepository(db)
 
 	notifier := service.NewNotifier(outboxRepo)
 	treeSyncSvc := service.NewTreeSyncService(txManager, tenantUserRepo, repository.NewBrokerTreeRepository(db), agreementRepo, notifier)
-	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, repository.NewTradingAccountRepository(db), treeSyncSvc,
+	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, repository.NewTradingAccountRepository(db), platformRepo, treeSyncSvc,
 		service.WithAffiliateMetrics(metrics), service.WithAffiliateNotifier(notifier))
 	flags := func(ctx context.Context, key string, tenantID uuid.UUID) (bool, error) {
 		return featureflag.Enabled(ctx, db, key, tenantID)
@@ -276,7 +304,8 @@ func wire(
 	audit := func(ctx context.Context, e adminaccess.Entry) error { return adminaccess.Record(ctx, db, e) }
 	walletOpts = append(walletOpts, service.WithWalletMetrics(metrics), service.WithFlags(flags), service.WithAudit(audit))
 	walletSvc := service.NewWalletService(txManager, walletRepo, withdrawalRepo, userWalletRepo, tenantUserRepo, userRepo, pub, outboxRepo, walletOpts...)
-	settlementSvc := service.NewSettlementService(txManager, repository.NewSettlementRepository(db), notifier, audit)
+	settlementSvc := service.NewSettlementAutomation(
+		service.NewSettlementService(txManager, repository.NewSettlementRepository(db), notifier, audit, settlement.statements), settlement.deposits)
 	ingestFailureSvc := service.NewIngestFailureService(txManager, repository.NewIngestFailureRepository(db), affiliateSvc, audit)
 	treeSvc := service.NewTreeService(txManager, tenantUserRepo, agreementRepo, notifier)
 	agreementSvc := service.NewAgreementService(txManager, tenantUserRepo, agreementRepo, notifier)
@@ -294,6 +323,7 @@ func wire(
 		AutoWithdrawHandler: http.NewAutoWithdrawHandler(appLogger, autoWithdrawSvc),
 
 		SettlementHandler:    http.NewSettlementHandler(settlementSvc),
+		PlatformHandler:      http.NewPlatformHandler(service.NewPlatformService(txManager, platformRepo, tenantUserRepo, audit)),
 		IngestFailureHandler: http.NewIngestFailureHandler(appLogger, ingestFailureSvc),
 	}
 	m.tenantUserRepo = tenantUserRepo
@@ -306,7 +336,9 @@ func wire(
 	// Dispatch rebate events persisted by standalone broker-svc onto this process's bus.
 	m.brokerOutboxWorker = database.NewOutboxWorker(contracts.ServiceBroker, outboxRepo, pub, metrics, appLogger, 1*time.Second)
 	m.tradeWorker = worker.NewTradeIngestionWorker(sub, affiliateSvc, ingestFailureSvc, appLogger)
-	m.waitingWorker = worker.NewWaitingTradesWorker(service.NewWaitingTradeService(treeSyncSvc, txRepo, affiliateSvc, ingestFailureSvc), waitingTradesInterval, appLogger)
+	m.waitingWorker = worker.NewPollWorker(service.NewWaitingTradeService(treeSyncSvc, txRepo, affiliateSvc, ingestFailureSvc), waitingTradesInterval,
+		"waiting trades not split, will retry", appLogger)
+	m.settlementWorker = worker.NewPollWorker(settlementSvc, settlementInterval, "automatic settlement failed, will retry", appLogger)
 	m.treeWorker = worker.NewTreeSyncWorker(sub, treeSyncSvc, m.waitingWorker.Wake, appLogger)
 	m.withdrawalWorker = worker.NewWithdrawalStatusWorker(sub, walletSvc, appLogger)
 	m.autoWithdrawWorker = worker.NewAutoWithdrawWorker(
@@ -366,12 +398,16 @@ func (m *Module) Start(ctx context.Context) error {
 	// Start after tradeWorker and treeWorker subscribe so synchronous MemoryBus dispatch never misses the first batch.
 	m.brokerOutboxWorker.Start(ctx)
 	m.waitingWorker.Start(ctx)
+	m.settlementWorker.Start(ctx)
 	m.autoWithdrawWorker.Start(ctx)
 	return nil
 }
 
 // Stop drains the outbox before closing the bus it publishes to.
 func (m *Module) Stop(context.Context) error {
+	if m.settlementWorker != nil {
+		m.settlementWorker.Stop()
+	}
 	if m.waitingWorker != nil {
 		m.waitingWorker.Stop()
 	}

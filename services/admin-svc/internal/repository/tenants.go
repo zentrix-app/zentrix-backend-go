@@ -60,7 +60,7 @@ SELECT t.id, t.code, t.name, t.status, t.billing_email, t.created_at,
        (SELECT MAX(received_at) FROM transactions x WHERE x.tenant_id = t.id),
        st.statement_date::text, st.status, st.source, st.received_at,
        w.trades, w.lots, w.rebate, w.clawback,
-       c.total, c.f0, c.f1, c.f2,
+       c.total, c.recalled, c.f0, c.f1, c.f2,
        (SELECT COALESCE(SUM(ct.commission_amount), 0) FROM transactions cx
          JOIN commission_transactions ct ON ct.transaction_id = cx.id
          WHERE cx.tenant_id = t.id AND cx.close_time >= ` + monthStart + `),
@@ -86,7 +86,7 @@ CROSS JOIN LATERAL (
          COALESCE(SUM(-rebate_usd) FILTER (WHERE type = 'CLAWBACK'), 0) AS clawback
   FROM transactions x WHERE x.tenant_id = t.id AND x.close_time >= $1) w
 CROSS JOIN LATERAL (
-  SELECT COALESCE(SUM(ct.commission_amount), 0) AS total, ` + roleShares + `
+  SELECT COALESCE(SUM(ct.commission_amount), 0) AS total, COALESCE(-SUM(ct.commission_amount) FILTER (WHERE ct.commission_amount < 0), 0) AS recalled, ` + roleShares + `
   FROM transactions cx JOIN commission_transactions ct ON ct.transaction_id = cx.id
   WHERE cx.tenant_id = t.id AND cx.close_time >= $1) c
 LEFT JOIN LATERAL ( -- the oldest of them; m.f0 counts all
@@ -130,7 +130,7 @@ func (r *Repository) tenants(ctx context.Context, sql string, days int, now time
 			&t.TradingAccounts, &t.UnownedAccounts, &t.PartnerClients,
 			&f0ID, &f0Client, &f0Name, &f0Email, &f0Since, &t.F0Names, &t.LastTradeReceivedAt,
 			&stDate, &stStatus, &stSource, &stAt,
-			&t.Window.Trades, &t.Window.Lots, &t.Window.RebateUSD, &t.Window.ClawbackUSD, &t.Window.CommissionUSD,
+			&t.Window.Trades, &t.Window.Lots, &t.Window.RebateUSD, &t.Window.ClawbackUSD, &t.Window.CommissionUSD, &t.Window.CommissionRecalledUSD,
 			&t.Window.Shares.F0USD, &t.Window.Shares.F1USD, &t.Window.Shares.F2USD,
 			&t.Window.MonthCommissionUSD, &t.WithdrawalsInReview, &t.WithdrawalsPendingApproval,
 			&t.WithdrawalsInProgress, &t.WithdrawalsInProgressAmount)

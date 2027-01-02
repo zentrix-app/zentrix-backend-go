@@ -32,7 +32,7 @@ type TradeQueryService interface {
 
 type adminViewerKey struct{}
 
-// WithAdminViewer marks a read an admin makes through a member's scope: list rebates stay gross and an inactive member is still readable.
+// WithAdminViewer marks a read an admin makes through a member's scope: list rebates stay whole and an inactive member is still readable.
 func WithAdminViewer(ctx context.Context) context.Context {
 	return context.WithValue(ctx, adminViewerKey{}, true)
 }
@@ -161,18 +161,22 @@ func (s *tradeQueryService) mayOpenTrade(ctx context.Context, viewer *entity.Ten
 			trade.F0TenantUserID != nil && viewer.ParentTenantUserID != nil && *trade.F0TenantUserID == *viewer.ParentTenantUserID)
 }
 
-// clawbackSummary sums up every recall of a trade; clawbacks come oldest first.
+// clawbackSummary sums up what every recall took from the members; clawbacks come oldest first. One that took nothing from
+// them is left out, as in the list.
 func clawbackSummary(trade *entity.Transaction, clawbacks []*entity.Transaction) (status string, summary *dto.TradeClawbackDTO) {
+	clawbacks = slices.DeleteFunc(slices.Clone(clawbacks), func(cb *entity.Transaction) bool {
+		return !cb.PlatformFeeUsd.IsZero() && cb.NetUsd().IsZero()
+	})
 	if len(clawbacks) == 0 {
 		return "settled", nil
 	}
 	recalled := decimal.Zero
 	for _, cb := range clawbacks {
-		recalled = recalled.Add(cb.RebateUsd.Abs())
+		recalled = recalled.Add(cb.NetUsd().Abs())
 	}
 	latest := clawbacks[len(clawbacks)-1]
 	summary = &dto.TradeClawbackDTO{
-		RatePercent: percentOf(recalled, trade.RebateUsd),
+		RatePercent: percentOf(recalled, trade.NetUsd()),
 		Amount:      recalled,
 		Reference:   latest.ExternalTransactionID,
 		At:          latest.CreatedAt,
@@ -180,7 +184,7 @@ func clawbackSummary(trade *entity.Transaction, clawbacks []*entity.Transaction)
 	if latest.ClawbackReason != nil {
 		summary.Reason = *latest.ClawbackReason
 	}
-	if recalled.GreaterThanOrEqual(trade.RebateUsd) {
+	if recalled.GreaterThanOrEqual(trade.NetUsd()) {
 		return "fullClawback", summary
 	}
 	return "partialClawback", summary
@@ -217,7 +221,7 @@ func (s *tradeQueryService) tradeRecipients(
 				AvatarTone:   i + 1,
 				Level:        level,
 				Role:         role,
-				SharePercent: percentOf(c.CommissionAmount, trade.RebateUsd),
+				SharePercent: percentOf(c.CommissionAmount, trade.NetUsd()),
 				Original:     c.CommissionAmount,
 				Clawback:     paid.Recalled[c.BeneficiaryTenantUserID],
 			})
@@ -228,7 +232,8 @@ func (s *tradeQueryService) tradeRecipients(
 
 func showExchange(resp *dto.TradeDetailResponse, trade *entity.Transaction, commissions []*entity.CommissionTransaction, recipients []dto.TradeRecipientDTO) {
 	resp.Scope = "exchange"
-	resp.Commission = &trade.RebateUsd
+	total := trade.NetUsd()
+	resp.Commission = &total
 	resp.Recipients = recipients
 	if r1, r2 := usedRates(commissions); r1 != nil {
 		resp.SplitRates = &dto.SplitRatesDTO{R1: r1, R2: r2}
@@ -317,7 +322,7 @@ func (s *tradeQueryService) ListTrades(ctx context.Context, tenantID, viewerTena
 		tx := row.Transaction
 		view := viewTrade(viewer, tx, paid[tx.ID])
 		if admin {
-			view.rebate = tx.RebateUsd
+			view.rebate = tx.NetUsd()
 		}
 		items = append(items, dto.TradeListItem{
 			TradeViewDTO:         view.TradeViewDTO,

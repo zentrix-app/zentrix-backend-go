@@ -56,12 +56,12 @@ const referenceIncome = `
 			ELSE t.status = 'PROCESSED' AND (o.id = n.id OR o.parent_tenant_user_id = n.id)
 			     AND (t.close_time >= date_trunc('second', o.linked_at) OR (o.id = n.id AND o.linked_at IS NULL)) END
 	), counted AS (
-		SELECT l.node_id, CASE WHEN t.type = 'TRADE' THEN t.lots ELSE 0 END AS lots, t.rebate_usd,
+		SELECT l.node_id, CASE WHEN t.type = 'TRADE' THEN t.lots ELSE 0 END AS lots, t.rebate_usd - t.platform_fee_usd AS net,
 		       (SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.transaction_id = t.id AND ct.role = 'F1' AND ct.status = 'POSTED') AS agent,
 		       (SELECT SUM(ct.commission_amount) FROM commission_transactions ct WHERE ct.transaction_id = t.id AND ct.beneficiary_tenant_user_id = $2 AND ct.status = 'POSTED') AS viewer
 		FROM line l JOIN transactions t ON t.id = l.id OR (t.original_transaction_id = l.id AND t.type = 'CLAWBACK')
 	)
-	SELECT n.id, n.role, COALESCE(SUM(c.rebate_usd), 0), COALESCE(SUM(c.viewer), 0), COALESCE(SUM(c.lots), 0), COALESCE(SUM(c.agent), 0)
+	SELECT n.id, n.role, COALESCE(SUM(c.net), 0), COALESCE(SUM(c.viewer), 0), COALESCE(SUM(c.lots), 0), COALESCE(SUM(c.agent), 0)
 	FROM tenant_users n LEFT JOIN counted c ON c.node_id = n.id WHERE n.tenant_id = $1 GROUP BY 1, 2`
 
 func TestPG_ViewerIncomeMatchesTheReference(t *testing.T) {
@@ -286,10 +286,11 @@ func randomTree(t *testing.T, tx pgx.Tx, rnd *rand.Rand) uuid.UUID {
 		}
 		var id uuid.UUID
 		rebate := decimal.New(int64(rnd.Intn(3_000_000)-500_000), -6)
-		scan(&id, `INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, symbol, lots, close_time, rebate_amount, rebate_usd, status, original_transaction_id)
-			VALUES ($1, $2, $3, $4, $5, 'X', $6, $7, $8, $8, $9, $10) RETURNING id`, tenant, owner, accounts[rnd.Intn(len(accounts))], fmt.Sprint(i), kind,
+		fee := rebate.Mul(decimal.NewFromInt(int64(rnd.Intn(5)))).Div(decimal.NewFromInt(4)).Truncate(6)
+		scan(&id, `INSERT INTO transactions (tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type, symbol, lots, close_time, rebate_amount, rebate_usd, status, original_transaction_id, platform_fee_usd, platform_fee_per_lot)
+			VALUES ($1, $2, $3, $4, $5, 'X', $6, $7, $8, $8, $9, $10, $11, 1) RETURNING id`, tenant, owner, accounts[rnd.Intn(len(accounts))], fmt.Sprint(i), kind,
 			decimal.New(int64(rnd.Intn(500)), -2), base.Add(time.Duration(rnd.Intn(40))*500*time.Millisecond),
-			rebate, []string{"PROCESSED", "PROCESSED", "PENDING"}[rnd.Intn(3)], original)
+			rebate, []string{"PROCESSED", "PROCESSED", "PENDING"}[rnd.Intn(3)], original, fee)
 		if kind == "TRADE" {
 			trades = append(trades, id)
 		}

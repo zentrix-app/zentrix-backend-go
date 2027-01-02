@@ -23,7 +23,7 @@ const (
 	querySettlementLock = `SELECT 1 FROM broker_settlements WHERE id = $1 FOR UPDATE`
 
 	querySettlementFind = `
-		SELECT s.id, s.tenant_id, t.code, s.cutoff, s.status, s.note, s.created_at, s.released_at, s.carried_usd,
+		SELECT s.id, s.tenant_id, t.code, s.cutoff, s.status, s.source, s.note, s.created_at, s.released_at, s.carried_usd,
 		       x.expected, x.trades, x.clawbacks,
 		       (SELECT COALESCE(SUM(amount_usd), 0) FROM broker_settlement_payments WHERE settlement_id = s.id)
 		FROM broker_settlements s
@@ -38,7 +38,7 @@ const (
 	`
 
 	querySettlementPayments = `
-		SELECT id, amount_usd, reference, note, paid_at, created_at
+		SELECT id, amount_usd, reference, note, paid_at, created_at, deposit_id
 		FROM broker_settlement_payments
 		WHERE settlement_id = $1
 		ORDER BY created_at, id
@@ -53,12 +53,13 @@ const (
 		SELECT COALESCE(SUM(rebate_usd), 0) FROM taken
 	`
 
-	// Migration 000045 defines the free credit; carried_usd of a RELEASED settlement cancels out.
+	// Migration 000045 defines the free credit; carried_usd of a RELEASED settlement cancels out. Only settlements released by a
+	// server older than migration 000058 are summed here.
 	querySettlementCredit = `
 		SELECT (SELECT COALESCE(SUM(p.amount_usd), 0) FROM broker_settlement_payments p JOIN broker_settlements s ON s.id = p.settlement_id
 		        WHERE s.tenant_id = $1 AND s.status = '` + entity.SettlementStatusReleased + `')
-		     - (SELECT COALESCE(SUM(t.rebate_usd), 0) FROM transactions t JOIN broker_settlements s ON s.id = t.settlement_id
-		        WHERE s.tenant_id = $1 AND s.status = '` + entity.SettlementStatusReleased + `')
+		     - (SELECT COALESCE(SUM(COALESCE(s.settled_usd, (SELECT COALESCE(SUM(t.rebate_usd), 0) FROM transactions t WHERE t.settlement_id = s.id))), 0)
+		        FROM broker_settlements s WHERE s.tenant_id = $1 AND s.status = '` + entity.SettlementStatusReleased + `')
 		     - (SELECT COALESCE(SUM(carried_usd), 0) FROM broker_settlements
 		        WHERE tenant_id = $1 AND status <> '` + entity.SettlementStatusReleased + `')
 	`
@@ -136,7 +137,7 @@ func (r *SettlementRepository) Lock(ctx context.Context, id uuid.UUID) error {
 
 func (r *SettlementRepository) Find(ctx context.Context, id uuid.UUID) (*entity.Settlement, error) {
 	var s entity.Settlement
-	err := r.exec(ctx).QueryRow(ctx, querySettlementFind, id).Scan(&s.ID, &s.TenantID, &s.TenantCode, &s.Cutoff, &s.Status, &s.Note,
+	err := r.exec(ctx).QueryRow(ctx, querySettlementFind, id).Scan(&s.ID, &s.TenantID, &s.TenantCode, &s.Cutoff, &s.Status, &s.Source, &s.Note,
 		&s.CreatedAt, &s.ReleasedAt, &s.CarriedUsd, &s.ExpectedUsd, &s.TradeCount, &s.ClawbackCount, &s.PaidUsd)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrSettlementNotFound
@@ -154,7 +155,7 @@ func (r *SettlementRepository) Find(ctx context.Context, id uuid.UUID) (*entity.
 	s.Payments = []entity.SettlementPayment{}
 	for rows.Next() {
 		var p entity.SettlementPayment
-		if err := rows.Scan(&p.ID, &p.AmountUsd, &p.Reference, &p.Note, &p.PaidAt, &p.CreatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.AmountUsd, &p.Reference, &p.Note, &p.PaidAt, &p.CreatedAt, &p.DepositID); err != nil {
 			return nil, err
 		}
 		s.Payments = append(s.Payments, p)
@@ -182,10 +183,11 @@ func (r *SettlementRepository) FreeCredit(ctx context.Context, tenantID uuid.UUI
 	return credit, err
 }
 
-func (r *SettlementRepository) Create(ctx context.Context, id, tenantID uuid.UUID, cutoff time.Time, carried decimal.Decimal, note string, adminID uuid.UUID) error {
+// Create stores an open settlement; adminID is nil when the server made it.
+func (r *SettlementRepository) Create(ctx context.Context, s *entity.Settlement, adminID *uuid.UUID) error {
 	_, err := r.exec(ctx).Exec(ctx, `
-		INSERT INTO broker_settlements (id, tenant_id, cutoff, carried_usd, note, created_by) VALUES ($1, $2, $3, $4, $5, $6)`,
-		id, tenantID, cutoff, carried, note, adminID)
+		INSERT INTO broker_settlements (id, tenant_id, cutoff, source, carried_usd, note, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		s.ID, s.TenantID, s.Cutoff, s.Source, s.CarriedUsd, s.Note, adminID)
 	return err
 }
 
@@ -202,10 +204,11 @@ func (r *SettlementRepository) ReferenceUsed(ctx context.Context, tenantID uuid.
 	return used, err
 }
 
-func (r *SettlementRepository) AddPayment(ctx context.Context, s *entity.Settlement, p entity.SettlementPayment, adminID uuid.UUID) error {
+// AddPayment books money on a settlement; adminID is nil for a transfer read from the chain.
+func (r *SettlementRepository) AddPayment(ctx context.Context, s *entity.Settlement, p entity.SettlementPayment, adminID *uuid.UUID) error {
 	_, err := r.exec(ctx).Exec(ctx, `
-		INSERT INTO broker_settlement_payments (settlement_id, tenant_id, amount_usd, reference, note, paid_at, recorded_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, s.ID, s.TenantID, p.AmountUsd, p.Reference, p.Note, p.PaidAt, adminID)
+		INSERT INTO broker_settlement_payments (settlement_id, tenant_id, amount_usd, reference, note, paid_at, recorded_by, deposit_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, s.ID, s.TenantID, p.AmountUsd, p.Reference, p.Note, p.PaidAt, adminID, p.DepositID)
 	if database.IsUniqueViolation(err) {
 		return ErrDuplicateReference
 	}
@@ -217,17 +220,26 @@ func (r *SettlementRepository) DeletePayment(ctx context.Context, settlementID, 
 	return err
 }
 
-// Release makes the settlement's held commission available and marks it RELEASED. The caller holds the settlement lock,
-// so no recall changes the sums meanwhile.
-func (r *SettlementRepository) Release(ctx context.Context, s *entity.Settlement, currency string) ([]HeldRelease, error) {
+// Release makes the settlement's held commission available, moves its platform fee into Zentrix's wallet and marks it
+// RELEASED. It returns what each member got and the fee. The caller holds LockTenant and the settlement lock, so no recall
+// changes the sums meanwhile.
+func (r *SettlementRepository) Release(ctx context.Context, s *entity.Settlement, currency string) ([]HeldRelease, decimal.Decimal, error) {
 	db := r.exec(ctx)
+	var fee decimal.Decimal
+	if err := db.QueryRow(ctx, queryPlatformFreeFee, s.ID).Scan(&fee); err != nil {
+		return nil, fee, err
+	}
+	// A held recall is always settled with its trade and never takes more than that trade's fee, so this is a broken book.
+	if fee.IsNegative() {
+		return nil, fee, fmt.Errorf("%w: settlement %s has a platform fee of %s", ErrBalanceInvariant, s.ID, fee)
+	}
 	rows, err := db.Query(ctx, querySettlementUnhold, s.ID)
 	if err != nil {
-		return nil, err
+		return nil, fee, err
 	}
 	releases, err := pgx.CollectRows(rows, pgx.RowToStructByPos[HeldRelease])
 	if err != nil {
-		return nil, err
+		return nil, fee, err
 	}
 
 	members, amounts := make([]uuid.UUID, len(releases)), make([]string, len(releases))
@@ -236,18 +248,23 @@ func (r *SettlementRepository) Release(ctx context.Context, s *entity.Settlement
 	}
 	if len(releases) > 0 {
 		if _, err := db.Exec(ctx, querySettlementLockWallets, s.TenantID, members, currency); err != nil {
-			return nil, err
+			return nil, fee, err
 		}
 		// Read after the locks, so ledger rows sort in chain order.
 		tag, err := db.Exec(ctx, querySettlementMoveHeld, s.TenantID, members, amounts, currency, s.ID, time.Now().UTC())
 		if err != nil {
-			return nil, mapWalletWriteError(err)
+			return nil, fee, mapWalletWriteError(err)
 		}
 		if tag.RowsAffected() != int64(len(releases)) {
-			return nil, fmt.Errorf("%w: %d of %d wallets released", ErrBalanceInvariant, tag.RowsAffected(), len(releases))
+			return nil, fee, fmt.Errorf("%w: %d of %d wallets released", ErrBalanceInvariant, tag.RowsAffected(), len(releases))
 		}
 	}
-	_, err = db.Exec(ctx, `UPDATE broker_settlements SET status = $2, released_at = $3 WHERE id = $1`,
-		s.ID, entity.SettlementStatusReleased, time.Now().UTC())
-	return releases, err
+	if _, err := db.Exec(ctx, `UPDATE broker_settlements SET status = $2, released_at = $3, settled_usd = $4 WHERE id = $1`,
+		s.ID, entity.SettlementStatusReleased, time.Now().UTC(), s.ExpectedUsd); err != nil {
+		return nil, fee, err
+	}
+	if fee.IsPositive() {
+		err = postPlatform(ctx, db, platformPosting{kind: entity.PlatformLedgerFee, amount: fee, tenant: &s.TenantID, settlement: &s.ID})
+	}
+	return releases, fee, err
 }

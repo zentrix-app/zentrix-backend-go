@@ -33,9 +33,14 @@ type Transaction struct {
 	CloseTime             time.Time       `json:"close_time"`
 	RebateAmount          decimal.Decimal `json:"rebate_amount"`
 	RebateCurrency        string          `json:"rebate_currency"`
-	RebateUsd             decimal.Decimal `json:"rebate_usd"` // P
-	Status                string          `json:"status"`
-	SettlementID          *uuid.UUID      `json:"settlement_id,omitempty"`
+	RebateUsd             decimal.Decimal `json:"rebate_usd"` // what the broker pays
+	// The platform fee is for admins only, so it is never serialized with the entity. It has the sign of RebateUsd.
+	PlatformFeeUsd    decimal.Decimal  `json:"-"`
+	PlatformFeePerLot *decimal.Decimal `json:"-"`
+	// PlatformFeeHeld is true until the settlement of the trade is released.
+	PlatformFeeHeld bool       `json:"-"`
+	Status          string     `json:"status"`
+	SettlementID    *uuid.UUID `json:"settlement_id,omitempty"`
 	// F0TenantUserID is the F0 the trade was split under, nil while it is PENDING.
 	F0TenantUserID *uuid.UUID `json:"-"`
 	// F1TenantUserID is the F1 the trade was split under, also when his share was zero; nil when the F0 kept everything.
@@ -45,3 +50,6 @@ type Transaction struct {
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
+
+// NetUsd is P: what the F0, F1 and F2 split, and the only total a member may see.
+func (t *Transaction) NetUsd() decimal.Decimal { return t.RebateUsd.Sub(t.PlatformFeeUsd) }
