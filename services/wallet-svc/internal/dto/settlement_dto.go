@@ -8,10 +8,10 @@ import (
 	"github.com/zentrix-app/zentrix-backend-go/services/wallet-svc/internal/entity"
 )
 
-// CreateSettlementRequest settles everything a broker owes up to and including cutoff_date (UTC).
+// CreateSettlementRequest settles everything a broker owes up to and including cutoff_date (UTC), or until now when it is left out.
 type CreateSettlementRequest struct {
 	TenantID   string `json:"tenant_id" example:"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"`
-	CutoffDate string `json:"cutoff_date" example:"2026-10-31"`
+	CutoffDate string `json:"cutoff_date,omitempty" example:"2026-10-31"`
 	Note       string `json:"note" example:"October"`
 }
 

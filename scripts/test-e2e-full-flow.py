@@ -262,7 +262,7 @@ def main():
     W = API + "/api/v1/wallet"
     yesterday = str(today - datetime.timedelta(days=1))
     s, r = http("POST", W + "/settlements", {"tenant_id": T, "cutoff_date": yesterday, "note": ""}, admin)
-    eq("today's trades cannot be settled yet", s, 422)
+    eq("yesterday has nothing to settle", s, 422)
     sql("UPDATE transactions SET close_time = close_time - INTERVAL '1 day'")  # stands for one day passing
     s, r = http("POST", W + "/settlements", {"tenant_id": T, "cutoff_date": yesterday, "note": ""}, tok["sim-minh"])
     eq("a member may not settle", s, 403)

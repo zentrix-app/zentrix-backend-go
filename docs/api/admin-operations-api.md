@@ -251,7 +251,7 @@ Nghiệp vụ: mục 4.6 của [`user-spec.md`](../business/user-spec.md).
 | :--- | :--- | :--- |
 | `GET /admin/receivables` | V | Theo sàn: chưa vào kỳ (`unsettled_usd`), kỳ đang mở, đã trả, còn thiếu, đang chờ đối soát (`held_usd`) |
 | `GET /admin/settlements` | V | Danh sách kỳ, kèm các lần trả. Lọc `tenant_id`, `status` |
-| `POST /wallet/settlements` | S | `{tenant_id, cutoff_date, note?}`; `cutoff_date` là ngày UTC đã kết thúc và được tính trọn. `422` khi tổng kỳ không dương |
+| `POST /wallet/settlements` | S | `{tenant_id, cutoff_date?, note?}`. **(02/01)** Bỏ trống `cutoff_date` thì gom mọi lệnh đã đóng tới lúc gọi, một ngày tạo được nhiều kỳ. Có gửi thì là ngày UTC đã kết thúc và được tính trọn. `422` khi tổng kỳ không dương |
 | `POST /wallet/settlements/:id/payments` | S | `{amount_usd, reference, note?, paid_at, allow_overpaid?}`. **(31/12)** Chỉ ghi nhận, không giải ngân. `reference` được bỏ khoảng trắng và viết hoa. `409` `duplicate_reference`, `settlement_not_open`; `422` `payment_above_outstanding`, trừ khi `allow_overpaid = true` |
 | `DELETE /wallet/settlements/:id/payments/:paymentId` | S | **(31/12)** Hủy khoản ghi nhầm khi kỳ còn mở. `404` `settlement_payment_not_found`; `409` `settlement_not_open` |
 | `POST /wallet/settlements/:id/release` | S | **(31/12)** Duyệt tiền và giải ngân, bắt buộc với mọi kỳ. `409` `settlement_underpaid` khi tiền trả cộng số ghi có chưa đủ, `settlement_not_open` khi đã giải ngân |
