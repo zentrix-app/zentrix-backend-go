@@ -6,12 +6,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/shopspring/decimal"
 	"github.com/zentrix-app/zentrix-backend-go/pkg/core/tradesql"
 )
 
 var queryTrades = `
 SELECT x.id, x.tenant_id, t.code, x.external_transaction_id, x.type, x.symbol, x.lots, x.open_time, x.close_time,
-       x.rebate_amount, x.rebate_currency, x.rebate_usd,
+       x.rebate_amount, x.rebate_currency, x.rebate_usd, x.platform_fee_usd,
        COALESCE((SELECT SUM(commission_amount) FROM commission_transactions ct WHERE ct.transaction_id = x.id), 0),
        x.status, x.received_at, ta.account_number, tu.id, ` + memberName("tu") + `, ` + memberEmail("tu", "u") + `, tu.role,
        (SELECT ` + memberName("f1") + ` FROM tenant_users f1 WHERE f1.id = x.f1_tenant_user_id)
@@ -59,9 +60,13 @@ func (r *Repository) ListTrades(ctx context.Context, f Filter) ([]Trade, int64, 
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Trade, error) {
 		var t Trade
+		var fee decimal.Decimal
 		err := row.Scan(&t.ID, &t.TenantID, &t.TenantCode, &t.Ticket, &t.Type, &t.Symbol, &t.Lots, &t.OpenTime,
-			&t.CloseTime, &t.RebateAmount, &t.RebateCurrency, &t.RebateUSD, &t.CommissionUSD, &t.Status,
+			&t.CloseTime, &t.RebateAmount, &t.RebateCurrency, &t.RebateUSD, &fee, &t.CommissionUSD, &t.Status,
 			&t.ReceivedAt, &t.AccountNumber, &t.TenantUserID, &t.UserName, &t.UserEmail, &t.Role, &t.F1Name)
+		if f.PlatformFee {
+			t.PlatformFeeUSD = &fee
+		}
 		return t, err
 	})
 	if err != nil || len(list) == 0 {

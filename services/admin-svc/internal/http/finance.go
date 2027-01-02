@@ -74,7 +74,7 @@ func hideInvoiceInternals(v *repository.Invoice) {
 
 // ListSettlements godoc
 // @Summary List broker settlements
-// @Description Newest first, with their payments. expected_usd is the live sum of the settlement's transactions.
+// @Description Newest first, with their payments. expected_usd is the live sum of the settlement's transactions. platform_fee_usd is returned only to a SUPER_ADMIN.
 // @Tags Finance
 // @Produce json
 // @Security BearerAuth
@@ -281,9 +281,14 @@ func (h *Handler) platform(ctx context.Context) *repository.Platform {
 	return &repository.Platform{Vault: h.vaultBalance(ctx), Treasury: h.treasury}
 }
 
-// PlatformNotices returns every live warning, for monitoring.
+// PlatformNotices returns every live warning and the broken fee invariants, for monitoring.
 func (h *Handler) PlatformNotices(ctx context.Context) ([]repository.Notice, error) {
-	return h.repo.Notices(ctx, nil, h.platform(ctx), h.clock(), true)
+	list, err := h.repo.Notices(ctx, nil, h.platform(ctx), h.clock(), true)
+	if err != nil {
+		return nil, err
+	}
+	fee, err := h.platformFeeNotices(ctx)
+	return append(list, fee...), err
 }
 
 // StatementMismatches serves wallet-svc's releases; see repository.StatementMismatches.

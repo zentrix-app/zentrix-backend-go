@@ -177,8 +177,8 @@ func (r *Report) playbook() int {
 		items = append(items, PlaybookItem{
 			ID: "unlinked-pool", Severity: severityInfo, Category: "idleNetwork",
 			Title: r.tr("%d trader chưa có đại lý", "Traders without an agent: %d", s.UnlinkedCount),
-			Summary: r.tr("Bạn giữ %s số tiền sàn trả cho lệnh của họ, cho tới khi sàn gắn họ vào một đại lý.",
-				"You keep %s of what the broker pays for their trades, until the broker places them under an agent.", pct(hundred)),
+			Summary: r.tr("Bạn giữ %s hoa hồng để chia từ lệnh của họ, cho tới khi sàn gắn họ vào một đại lý.",
+				"You keep %s of the commission to split from their trades, until the broker places them under an agent.", pct(hundred)),
 			MetricValue: fmt.Sprint(s.UnlinkedCount), Href: routeNetwork,
 		})
 	}
@@ -220,7 +220,7 @@ func (r *Report) branchItems() (items []PlaybookItem, penalty int) {
 		n := r.AllBranches[overpaid]
 		items = append(items, PlaybookItem{
 			ID: "deal-efficiency", Severity: severityWarning, Category: "commissionSplit",
-			Title: r.tr("%s được chia %s số sàn trả nhưng mới có %s lot", "%s gets %s of what the broker pays, with only %s lots",
+			Title: r.tr("%s nhận %s hoa hồng để chia nhưng mới có %s lot", "%s gets %s of the commission to split, with only %s lots",
 				capital(r.downline(n.Name)), pct(*n.R1Rate), Amount(n.VolumeLots)),
 			Summary: r.tr("Mức chia này cao so với lượng giao dịch. Hãy thử mức khác trong mục Thử mức chia khác bên dưới trước khi đổi.",
 				"This split rate is high for so little trading. Try another rate in the rate simulator below before you change it."),

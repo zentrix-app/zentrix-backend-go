@@ -8,6 +8,8 @@
 
 > **Bổ sung 31/12/2026**, theo yêu cầu của chủ sản phẩm: tiền sàn trả phải được **Admin duyệt** rồi mới giải ngân cho F0, F1, F2 (mục 4.6). Ghi nhận tiền về và duyệt là hai bước riêng.
 
+> **Bổ sung 02/01/2027**, chủ sản phẩm đã chốt: **phí Zentrix theo lot** trừ vào tiền sàn trả trước khi chia cho F0, F1, F2 (mục 4.7). Chỉ Admin của Zentrix thấy phí này.
+
 > **Ghi chú:** Các quy tắc có nhãn **(mới)** được bổ sung ngày 24/10/2026, cần Product Owner xác nhận trước khi code.
 
 **Thuật ngữ**
@@ -15,14 +17,15 @@
 - **Sàn:** sàn forex (Exness, XM…). Mỗi sàn có cây đại lý và giao kèo riêng.
 - **Tài khoản giao dịch:** tài khoản MT4/MT5 của trader trên sàn. **(mới)** Một trader có thể có nhiều tài khoản trên cùng một sàn; hoa hồng của mọi tài khoản đều tính cho trader đó.
 - **Lot:** đơn vị khối lượng giao dịch forex. "Volume" trong tài liệu này tính bằng lot.
-- **Hoa hồng sàn (P):** số tiền sàn trả cho đại lý (IB) khi trader giao dịch, thường tính theo lot (ví dụ 8 USD/lot). Hoa hồng trong hệ thống được chia từ khoản này.
+- **Số sàn trả:** số tiền sàn trả cho đại lý (IB) khi trader giao dịch, thường tính theo lot (ví dụ 8 USD/lot).
+- **Hoa hồng để chia (P):** **(02/01)** số sàn trả trừ phí Zentrix theo lot (mục 4.7). Sàn không có mức phí thì P bằng số sàn trả. F0, F1, F2 chia nhau khoản này.
 - **Giờ đóng lệnh:** thời điểm lệnh được đóng trên sàn. **Chỉ khi đóng lệnh mới chốt rebate**, nên mọi mốc thời gian đều so theo giờ đóng lệnh (không phải giờ mở lệnh, cũng không phải lúc sàn gửi dữ liệu hay trả tiền về).
 
 ---
 
 ## 1. Vai trò và quyền xem
 
-Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.** **(26/12)** Ngoại lệ: F1 được xem số tiền sàn trả và mức R1 của chính mình (xem bảng "Mỗi người thấy gì trên một lệnh").
+Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.** **(26/12)** Ngoại lệ: F1 được xem hoa hồng để chia (P) và mức R1 của chính mình (xem bảng "Mỗi người thấy gì trên một lệnh").
 
 | Vai trò | Là ai         | Được xem gì                                          | Được làm gì                  |
 | :------ | :------------ | :--------------------------------------------------- | :--------------------------- |
@@ -36,11 +39,12 @@ Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.** **(26/12)*
 
 | Người xem | Số chính      | Phần giải thích đi kèm                                                               | Không bao giờ hiện                          |
 | :-------- | :------------ | :----------------------------------------------------------------------------------- | :------------------------------------------ |
-| **F0**    | Bạn giữ 30    | Sàn trả 100, nhánh nhận 70% = 70, F1 giữ 42, trader nhận 40% phần của nhánh = 28     |                                             |
-| **F1**    | Bạn giữ 42    | Sàn trả 100, nhánh nhận 70% = 70, trader nhận 40% phần của nhánh = 28                | Dòng ghi phần của F0                        |
+| **F0**    | Bạn giữ 30    | Hoa hồng để chia 100, nhánh nhận 70% = 70, F1 giữ 42, trader nhận 40% phần của nhánh = 28     |                                             |
+| **F1**    | Bạn giữ 42    | Hoa hồng để chia 100, nhánh nhận 70% = 70, trader nhận 40% phần của nhánh = 28                | Dòng ghi phần của F0                        |
 | **F2**    | Bạn nhận 28   | Số lot, USD mỗi lot                                                                  | Phần trăm, P, phần của F1 hoặc F0           |
 
-- Phần trăm luôn ghi rõ tính trên số nào: R1 trên **số sàn trả**, R2 trên **phần của nhánh**.
+- **(02/01)** P là hoa hồng **để chia**, tức số sàn trả sau phí Zentrix (mục 4.7). Cổng thành viên không gọi P là "sàn trả" và không nhắc tới phí.
+- Phần trăm luôn ghi rõ tính trên số nào: R1 trên **hoa hồng để chia**, R2 trên **phần của nhánh**.
 - Mỗi lệnh ghi rõ tiền đang **Chờ đối soát**, **Đã vào ví** hay **Đã thu hồi**. Không gọi tiền Chờ đối soát là đã nhận.
 - Người từng được chia tiền của một lệnh luôn xem lại được lệnh đó, kể cả khi tuyến đã đổi hoặc F0 đã được thay. Lệnh hiện theo cách chia lúc đó. **(31/12)** Người lên cấp vẫn xem lệnh cũ theo vai lúc đó: F2 lên F1 hoặc F0 không thấy phần của tuyến trên cũ.
 - **(31/12)** F1 đổi F0 thì F0 mới không thấy gì của thời F0 cũ: lệnh, lot, hoa hồng của F1 và F2 đều chỉ tính từ các lệnh chia cho chính F0 đó. F1 cũng không thấy lệnh đã chia cho một F0 khác khi lệnh đó không có phần của mình.
@@ -97,8 +101,8 @@ Nguyên tắc: **giấu tuyến trên, minh bạch tuyến dưới.** **(26/12)*
 
 ## 3. Giao kèo % hoa hồng
 
-- F0 đặt **% cho F1** (gọi là **R1**): F1 được bao nhiêu % trên **hoa hồng sàn trả**.
-- F1 đặt **% cho F2** (gọi là **R2**): F2 được bao nhiêu % trên **phần F1 nhận được**, không phải trên tổng hoa hồng sàn trả.
+- F0 đặt **% cho F1** (gọi là **R1**): F1 được bao nhiêu % trên **hoa hồng để chia (P)**.
+- F1 đặt **% cho F2** (gọi là **R2**): F2 được bao nhiêu % trên **phần F1 nhận được**, không phải trên P.
 - Giao kèo đặt **riêng cho từng sàn**.
 
 **Quy tắc:**
@@ -138,7 +142,7 @@ Nguyên tắc: **chỉ khi đóng lệnh mới chốt rebate.** Mỗi lệnh tí
 
 ### 4.1. Công thức
 
-Với mỗi lệnh của F2 mà sàn trả hoa hồng là **P**:
+Với mỗi lệnh của F2 mà hoa hồng để chia là **P** (số sàn trả, trừ phí Zentrix ở mục 4.7 nếu có):
 
 Chia theo **2 bước**, như chia bánh: F0 cắt cho F1 một phần, rồi F1 cắt tiếp phần của mình cho F2.
 
@@ -250,6 +254,27 @@ Hoa hồng mới **chưa rút được ngay**, vì sàn chưa chắc đã trả 
 > **Ví dụ:** ngày 10/10 lệnh P = 1,000 chia F0 = 300, F1 = 420, F2 = 280, cả ba ở **Chờ đối soát**.
 > Ngày 12/10 sàn thu hồi 200 của lệnh này → Chờ đối soát còn 240 / 336 / 224, sàn chỉ còn phải trả 800.
 > Ngày 15/10 sàn trả 500 → chưa giải ngân. Ngày 16/10 trả nốt 300 → Admin duyệt → cả ba khoản chuyển sang **Khả dụng**.
+
+### 4.7. (02/01) Phí Zentrix theo lot
+
+Zentrix thu phí trên khối lượng, trừ vào tiền sàn trả **trước khi** chia cho F0, F1, F2.
+
+- **Phí của một lệnh = số lot × mức phí USD/lot**, làm tròn xuống 6 chữ số. Hoa hồng để chia: **P = số sàn trả − phí**.
+- `SUPER_ADMIN` đặt mức phí **theo từng sàn và từng symbol**. Symbol chưa có mức riêng thì dùng **mức mặc định** (`*`) của sàn. Chưa đặt gì thì phí là 0. Đặt mức riêng bằng 0 là miễn phí symbol đó. Symbol so khớp đúng tên sàn gửi, không phân biệt hoa thường: `XAUUSD` và `XAUUSDm` là hai symbol.
+- Mức phí tính theo **giờ đóng lệnh**, như R1 và R2. Không đặt lùi ngày được: mức mới chỉ áp dụng cho lệnh đóng sau lúc lưu; lệnh đã đóng giữ mức cũ, kể cả khi tiền sàn về sau.
+- Phí **không vượt quá** số sàn trả cho lệnh đó. Khi phí bằng cả số sàn trả thì F0, F1, F2 không có gì từ lệnh này.
+- Tài khoản cent: 1 lot cent tính là 0.01 lot.
+- Số **sàn phải trả không đổi**: kỳ đối soát vẫn tính theo số sàn báo. Khi kỳ được giải ngân (duyệt tay hoặc realtime), phí của kỳ vào **ví Zentrix** cùng lúc hoa hồng vào Khả dụng. Trước đó phí cũng là **chờ đối soát**.
+- **Thu hồi:** Zentrix hoàn phí theo đúng tỷ lệ bị thu hồi, phần còn lại trừ vào F0, F1, F2 như mục 4.5. Lệnh chưa giải ngân thì trừ vào phí đang chờ; đã giải ngân thì trừ ngay vào ví Zentrix. Ví Zentrix có thể âm.
+- **Ví Zentrix** là số dư trong hệ thống. Tiền thật vẫn ở ví treasury cho tới khi người giữ khóa chuyển sang ví riêng của Zentrix; `SUPER_ADMIN` ghi lại lần chuyển kèm mã giao dịch thì số dư giảm. Không ghi được quá số dư. Ghi nhầm thì hủy được, kèm lý do.
+- **Chỉ `SUPER_ADMIN` của Zentrix thấy phí.** F0, F1, F2 và tài khoản của sàn không thấy phí ở bất kỳ màn hình hay API nào.
+
+> **Ví dụ:** XAUUSD phí 1 USD/lot. F2 giao dịch 125 lot, sàn trả 1,000. R1 = 70%, R2 = 40%.
+>
+> - Phí Zentrix = 125 × 1 = **125**, P = 1,000 − 125 = **875**.
+> - F1 và F2 nhận 875 × 70% = 612.5, F0 giữ **262.5**. F2 nhận 612.5 × 40% = **245**, F1 giữ **367.5**.
+> - Kiểm tra: 125 + 262.5 + 367.5 + 245 = 1,000 ✅
+> - Sàn thu hồi 200: Zentrix hoàn **25**, còn 175 chia ra F0 = **52.5**, F1 = **73.5**, F2 = **49**.
 
 ---
 

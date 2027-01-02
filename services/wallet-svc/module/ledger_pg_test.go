@@ -49,7 +49,7 @@ func (m *pgMember) balance() string {
 func (p *pgEnv) tradeWorker() *worker.TradeIngestionWorker {
 	affiliate := service.NewAffiliateService(repository.NewTransactionManager(p.db), repository.NewTenantUserRepository(p.db),
 		repository.NewAgreementRepository(p.db), repository.NewTransactionRepository(p.db), repository.NewCommissionRepository(p.db),
-		repository.NewWalletRepository(p.db), repository.NewTradingAccountRepository(p.db), p.tree())
+		repository.NewWalletRepository(p.db), repository.NewTradingAccountRepository(p.db), repository.NewPlatformRepository(p.db), p.tree())
 	return worker.NewTradeIngestionWorker(nil, affiliate,
 		service.NewIngestFailureService(repository.NewTransactionManager(p.db), repository.NewIngestFailureRepository(p.db), affiliate, nil), nil)
 }

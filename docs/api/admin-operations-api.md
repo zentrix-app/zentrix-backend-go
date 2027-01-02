@@ -266,6 +266,17 @@ Nghiệp vụ: mục 4.6 của [`user-spec.md`](../business/user-spec.md).
 | `GET /admin/solvency` | S | Số dư vault so với số phải chi (`payable_usd` = Khả dụng dương + Đang xử lý) |
 | `GET /admin/system` | S | Trạng thái hệ thống, chỉ xem: `commit`, `started_at`, `email_sender`, hạn mức rút (`withdrawals`), và `monitoring` đọc từ Prometheus: cảnh báo đang bật, dịch vụ, `backup_at`, `offsite_backup_at` (`null` = chưa có bản sao ngoài server). `monitoring.state` khác `OK` thì các mục đó rỗng, không có nghĩa là ổn |
 
+**(02/01) Phí Zentrix theo lot** (mục 4.7 của [`user-spec.md`](../business/user-spec.md)). Phần đọc: xem [`admin-read-api.md`](./admin-read-api.md).
+
+| Endpoint | Quyền | Body / Kết quả |
+| :--- | :--- | :--- |
+| `PUT /wallet/platform-fees/:tenantId` | S | `{symbol, usd_per_lot}`, `*` là mức mặc định, `usd_per_lot` từ 0 đến 1000, tối đa 6 số lẻ. Trả `{id, tenant_id, symbol, usd_per_lot, effective_from}`. Áp dụng cho lệnh đóng từ lúc lưu; gửi lại đúng mức đang dùng thì không đổi gì. `400` `invalid_platform_fee_rate`; `404` `tenant_not_found` |
+| `DELETE /wallet/platform-fees/:tenantId?symbol=` | S | Ngừng mức đang dùng: symbol quay về mức mặc định, bỏ `*` thì không thu phí. `404` `platform_fee_rate_not_found` |
+| `POST /wallet/platform-transfers` | S | `{amount, to_address, tx_hash, transferred_at, note?}`, trả `201`. Chỉ ghi lại lần chuyển đã thực hiện, server không chuyển tiền. `transferred_at` theo RFC3339, không ở tương lai. `400` `invalid_platform_transfer`; `409` `platform_balance_too_low`, `duplicate_tx_hash` |
+| `POST /wallet/platform-transfers/:id/void` | S | `{reason}`. Trả tiền về số dư; mã giao dịch ghi lại được. `404` `platform_transfer_not_found`; `409` `platform_transfer_voided` |
+
+- Giải ngân kỳ có phí ghi thêm nhật ký `platform_fee.release` (`platform_fee_usd`), tách khỏi `settlement.release` vì `OPERATOR` đọc được mục sau. Mọi nhật ký về phí không gắn sàn nên chỉ `SUPER_ADMIN` thấy.
+
 - Ngày xử lý trước khi có `broker_statement_lines` sẽ hiện mọi lệnh là "không có trong sao kê"; cảnh báo tự bỏ qua các ngày đó.
 
 ## 10. Dữ liệu sàn bị từ chối (24/12)

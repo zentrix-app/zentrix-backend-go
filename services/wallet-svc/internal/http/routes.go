@@ -25,6 +25,7 @@ type Handlers struct {
 	AutoWithdrawHandler *AutoWithdrawHandler
 
 	SettlementHandler    *SettlementHandler
+	PlatformHandler      *PlatformHandler
 	IngestFailureHandler *IngestFailureHandler
 }
 
@@ -82,6 +83,12 @@ func SetupRoutes(
 		wallet.DELETE("/broker-wallets/:id", h.SettlementHandler.RemoveBrokerWallet, mw.RequireAdmin(), adminaccess.RequireSuperAdmin())
 		wallet.POST("/deposits/:id/ignore", h.SettlementHandler.IgnoreDeposit, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
 		wallet.POST("/deposits/:id/restore", h.SettlementHandler.RestoreDeposit, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
+	}
+	if h.PlatformHandler != nil {
+		wallet.PUT("/platform-fees/:tenantId", h.PlatformHandler.SetPlatformFee, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
+		wallet.DELETE("/platform-fees/:tenantId", h.PlatformHandler.EndPlatformFee, mw.RequireAdmin(), adminaccess.RequireSuperAdmin())
+		wallet.POST("/platform-transfers", h.PlatformHandler.RecordPlatformTransfer, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
+		wallet.POST("/platform-transfers/:id/void", h.PlatformHandler.VoidPlatformTransfer, mw.RequireAdmin(), requireJSON, adminaccess.RequireSuperAdmin())
 	}
 	if h.IngestFailureHandler != nil {
 		wallet.POST("/ingest-failures/:id/retry", h.IngestFailureHandler.RetryIngestFailure, mw.RequireAdmin(), requireJSON)

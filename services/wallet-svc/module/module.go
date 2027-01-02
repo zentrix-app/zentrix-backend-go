@@ -291,11 +291,12 @@ func wire(
 	walletOtpRepo := repository.NewWalletOtpRepository(db)
 	userRepo := repository.NewUserRepository(db)
 	autoWithdrawRepo := repository.NewAutoWithdrawRepository(db)
+	platformRepo := repository.NewPlatformRepository(db)
 	outboxRepo := database.NewOutboxRepository(db)
 
 	notifier := service.NewNotifier(outboxRepo)
 	treeSyncSvc := service.NewTreeSyncService(txManager, tenantUserRepo, repository.NewBrokerTreeRepository(db), agreementRepo, notifier)
-	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, repository.NewTradingAccountRepository(db), treeSyncSvc,
+	affiliateSvc := service.NewAffiliateService(txManager, tenantUserRepo, agreementRepo, txRepo, commRepo, walletRepo, repository.NewTradingAccountRepository(db), platformRepo, treeSyncSvc,
 		service.WithAffiliateMetrics(metrics), service.WithAffiliateNotifier(notifier))
 	flags := func(ctx context.Context, key string, tenantID uuid.UUID) (bool, error) {
 		return featureflag.Enabled(ctx, db, key, tenantID)
@@ -322,6 +323,7 @@ func wire(
 		AutoWithdrawHandler: http.NewAutoWithdrawHandler(appLogger, autoWithdrawSvc),
 
 		SettlementHandler:    http.NewSettlementHandler(settlementSvc),
+		PlatformHandler:      http.NewPlatformHandler(service.NewPlatformService(txManager, platformRepo, tenantUserRepo, audit)),
 		IngestFailureHandler: http.NewIngestFailureHandler(appLogger, ingestFailureSvc),
 	}
 	m.tenantUserRepo = tenantUserRepo

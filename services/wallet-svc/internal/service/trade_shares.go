@@ -14,7 +14,7 @@ import (
 type tradeView struct {
 	dto.TradeViewDTO
 	mine dto.TradeMineDTO
-	// rebate is what the list always showed: the gross rebate for an F0, the branch's part for an F1, an F2's own share.
+	// rebate is what the list always showed: the whole commission to split for an F0, the branch's part for an F1, an F2's own share.
 	rebate decimal.Decimal
 }
 
@@ -39,7 +39,7 @@ func viewTrade(viewer *entity.TenantUser, tx *entity.Transaction, trade *reposit
 	}
 	view.Split = splitOf(tx, trade.Paid)
 	if view.ViewerRole == entity.RoleF0 {
-		view.rebate = tx.RebateUsd
+		view.rebate = tx.NetUsd()
 	} else {
 		view.rebate = view.Split.Branch
 		view.Split.Master = nil
@@ -107,7 +107,7 @@ func zeroReason(role string, trade *repository.TradeSlices) string {
 
 // splitOf leaves R2 out when there was no R1: the branch then had nothing to share.
 func splitOf(tx *entity.Transaction, paid []*entity.CommissionTransaction) *dto.TradeSplitDTO {
-	split := &dto.TradeSplitDTO{Total: tx.RebateUsd}
+	split := &dto.TradeSplitDTO{Total: tx.NetUsd()}
 	var master decimal.Decimal
 	for _, c := range paid {
 		switch c.Role {

@@ -121,7 +121,7 @@ func (h *TradeQueryHandler) GetTradeDetailByTicket(c echo.Context) error {
 
 // ListTrades handles GET /api/v1/wallet/trades/:tenantId/:tenantUserId
 // @Summary List Trades (Paginated)
-// @Description Returns paginated and optionally filtered trade/clawback history scoped to the viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). `mine` is his own share and `split` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
+// @Description Returns paginated and optionally filtered trade/clawback history scoped to the viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). `mine` is his own share and `split` how the trade was split (never for an F2). rebateUsd is the whole commission to split for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
 // @Tags Trades
 // @Produce json
 // @Security BearerAuth
@@ -161,7 +161,7 @@ func (h *TradeQueryHandler) ListTrades(c echo.Context) error {
 
 // ListTradesDefault handles GET /api/v1/wallet/trades (viewer from resolveQueryViewer).
 // @Summary List Own Trades (Paginated)
-// @Description Returns paginated and optionally filtered trade/clawback history for the authenticated viewer (an admin names the member to view as): what paid him, his own, and his branch's since each member linked (F0: the whole tenant). `mine` is his own share and `split` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
+// @Description Returns paginated and optionally filtered trade/clawback history for the authenticated viewer (an admin names the member to view as): what paid him, his own, and his branch's since each member linked (F0: the whole tenant). `mine` is his own share and `split` how the trade was split (never for an F2). rebateUsd is the whole commission to split for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).
 // @Tags Trades
 // @Produce json
 // @Security BearerAuth

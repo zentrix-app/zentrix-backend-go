@@ -220,17 +220,26 @@ func (r *SettlementRepository) DeletePayment(ctx context.Context, settlementID, 
 	return err
 }
 
-// Release makes the settlement's held commission available and marks it RELEASED. The caller holds the settlement lock,
-// so no recall changes the sums meanwhile.
-func (r *SettlementRepository) Release(ctx context.Context, s *entity.Settlement, currency string) ([]HeldRelease, error) {
+// Release makes the settlement's held commission available, moves its platform fee into Zentrix's wallet and marks it
+// RELEASED. It returns what each member got and the fee. The caller holds LockTenant and the settlement lock, so no recall
+// changes the sums meanwhile.
+func (r *SettlementRepository) Release(ctx context.Context, s *entity.Settlement, currency string) ([]HeldRelease, decimal.Decimal, error) {
 	db := r.exec(ctx)
+	var fee decimal.Decimal
+	if err := db.QueryRow(ctx, queryPlatformFreeFee, s.ID).Scan(&fee); err != nil {
+		return nil, fee, err
+	}
+	// A held recall is always settled with its trade and never takes more than that trade's fee, so this is a broken book.
+	if fee.IsNegative() {
+		return nil, fee, fmt.Errorf("%w: settlement %s has a platform fee of %s", ErrBalanceInvariant, s.ID, fee)
+	}
 	rows, err := db.Query(ctx, querySettlementUnhold, s.ID)
 	if err != nil {
-		return nil, err
+		return nil, fee, err
 	}
 	releases, err := pgx.CollectRows(rows, pgx.RowToStructByPos[HeldRelease])
 	if err != nil {
-		return nil, err
+		return nil, fee, err
 	}
 
 	members, amounts := make([]uuid.UUID, len(releases)), make([]string, len(releases))
@@ -239,18 +248,23 @@ func (r *SettlementRepository) Release(ctx context.Context, s *entity.Settlement
 	}
 	if len(releases) > 0 {
 		if _, err := db.Exec(ctx, querySettlementLockWallets, s.TenantID, members, currency); err != nil {
-			return nil, err
+			return nil, fee, err
 		}
 		// Read after the locks, so ledger rows sort in chain order.
 		tag, err := db.Exec(ctx, querySettlementMoveHeld, s.TenantID, members, amounts, currency, s.ID, time.Now().UTC())
 		if err != nil {
-			return nil, mapWalletWriteError(err)
+			return nil, fee, mapWalletWriteError(err)
 		}
 		if tag.RowsAffected() != int64(len(releases)) {
-			return nil, fmt.Errorf("%w: %d of %d wallets released", ErrBalanceInvariant, tag.RowsAffected(), len(releases))
+			return nil, fee, fmt.Errorf("%w: %d of %d wallets released", ErrBalanceInvariant, tag.RowsAffected(), len(releases))
 		}
 	}
-	_, err = db.Exec(ctx, `UPDATE broker_settlements SET status = $2, released_at = $3, settled_usd = $4 WHERE id = $1`,
-		s.ID, entity.SettlementStatusReleased, time.Now().UTC(), s.ExpectedUsd)
-	return releases, err
+	if _, err := db.Exec(ctx, `UPDATE broker_settlements SET status = $2, released_at = $3, settled_usd = $4 WHERE id = $1`,
+		s.ID, entity.SettlementStatusReleased, time.Now().UTC(), s.ExpectedUsd); err != nil {
+		return nil, fee, err
+	}
+	if fee.IsPositive() {
+		err = postPlatform(ctx, db, platformPosting{kind: entity.PlatformLedgerFee, amount: fee, tenant: &s.TenantID, settlement: &s.ID})
+	}
+	return releases, fee, err
 }

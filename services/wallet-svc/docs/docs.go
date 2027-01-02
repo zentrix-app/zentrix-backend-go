@@ -2297,6 +2297,308 @@ const docTemplatewallet = `{
                 ]
             }
         },
+        "/platform-fees/{tenantId}": {
+            "put": {
+                "description": "Applies to trades closed from now on; closed trades keep their rate however late they arrive. Symbol * is the broker's default, a symbol with rate 0 is free. Sending the current rate again changes nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform Fee"
+                ],
+                "summary": "Set Platform Fee Per Lot (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Rate",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.PlatformFeeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Rate saved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.PlatformFeeRate"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request or invalid_platform_fee_rate",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "tenant_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "delete": {
+                "description": "Trades closed from now on use the broker's default rate; without the default (symbol *) they are free.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform Fee"
+                ],
+                "summary": "End Platform Fee Of A Symbol (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Symbol or *",
+                        "name": "symbol",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Rate ended",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id or invalid_platform_fee_rate",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "platform_fee_rate_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/platform-transfers": {
+            "post": {
+                "description": "The server moves no money: it records USDT somebody already sent from the treasury to Zentrix's own wallet and lowers the platform balance.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform Fee"
+                ],
+                "summary": "Record Transfer To Zentrix's Wallet (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "description": "Transfer",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.PlatformTransferRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Transfer recorded",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.PlatformTransfer"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request, invalid_platform_transfer or invalid_note",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "platform_balance_too_low or duplicate_tx_hash",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/platform-transfers/{id}/void": {
+            "post": {
+                "description": "Takes back a mistyped transfer: the row stays with the reason and the balance rises again. Its transaction hash can then be recorded anew.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform Fee"
+                ],
+                "summary": "Void Transfer To Zentrix's Wallet (SUPER_ADMIN)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Transfer UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AdminReasonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Transfer voided",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/response.ResponseModel"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/entity.PlatformTransfer"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid id or invalid_reason",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "403": {
+                        "description": "Super admin access required",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "404": {
+                        "description": "platform_transfer_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "409": {
+                        "description": "platform_transfer_voided",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    },
+                    "415": {
+                        "description": "Content-Type is not application/json",
+                        "schema": {
+                            "$ref": "#/definitions/response.ResponseModel"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/settlement-rules/{tenantId}": {
             "put": {
                 "description": "MANUAL, DAILY, WEEKLY, MONTHLY (a settlement is made after each period, an admin releases it) or REALTIME (made and released by the server once USDT read from the chain covers the trades).",
@@ -2778,7 +3080,7 @@ const docTemplatewallet = `{
         },
         "/trades": {
             "get": {
-                "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer (an admin names the member to view as): what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
+                "description": "Returns paginated and optionally filtered trade/clawback history for the authenticated viewer (an admin names the member to view as): what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the whole commission to split for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
                 ],
@@ -3100,7 +3402,7 @@ const docTemplatewallet = `{
         },
         "/trades/{tenantId}/{tenantUserId}": {
             "get": {
-                "description": "Returns paginated and optionally filtered trade/clawback history scoped to the viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the gross rebate for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
+                "description": "Returns paginated and optionally filtered trade/clawback history scoped to the viewer: what paid him, his own, and his branch's since each member linked (F0: the whole tenant). ` + "`" + `mine` + "`" + ` is his own share and ` + "`" + `split` + "`" + ` how the trade was split (never for an F2). rebateUsd is the whole commission to split for F0 and admins, the branch's share for F1 and the own share for F2 (0 while a trade has no commission).",
                 "produces": [
                     "application/json"
                 ],
@@ -4947,7 +5249,7 @@ const docTemplatewallet = `{
                     "type": "integer"
                 },
                 "clawbackAmount": {
-                    "description": "ClawbackAmount is the gross rebate the broker recalled in the period, whenever the trade closed; never negative.",
+                    "description": "ClawbackAmount is what recalls took from everyone together in the period, whenever the trade closed; never negative.",
                     "type": "string"
                 },
                 "traders": {
@@ -5030,6 +5332,45 @@ const docTemplatewallet = `{
                 },
                 "totalVolumeChangePercent": {
                     "type": "string"
+                }
+            }
+        },
+        "dto.PlatformFeeRequest": {
+            "type": "object",
+            "properties": {
+                "symbol": {
+                    "description": "* is the default of every other symbol",
+                    "type": "string",
+                    "example": "XAUUSD"
+                },
+                "usd_per_lot": {
+                    "type": "string",
+                    "example": "1.5"
+                }
+            }
+        },
+        "dto.PlatformTransferRequest": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "100.5"
+                },
+                "note": {
+                    "type": "string",
+                    "example": "December fees"
+                },
+                "to_address": {
+                    "type": "string",
+                    "example": "0x52908400098527886E0F7030069857D2E4169EE7"
+                },
+                "transferred_at": {
+                    "type": "string",
+                    "example": "2027-01-02T08:00:00Z"
+                },
+                "tx_hash": {
+                    "type": "string",
+                    "example": "0x88df016429689c079f3b2f6ad39fa052532c56795b733da78a91ebe6a713944b"
                 }
             }
         },
@@ -5885,6 +6226,58 @@ const docTemplatewallet = `{
                 }
             }
         },
+        "entity.PlatformFeeRate": {
+            "type": "object",
+            "properties": {
+                "effective_from": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "usd_per_lot": {
+                    "type": "string"
+                }
+            }
+        },
+        "entity.PlatformTransfer": {
+            "type": "object",
+            "properties": {
+                "amount_usd": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "to_address": {
+                    "type": "string"
+                },
+                "transferred_at": {
+                    "type": "string"
+                },
+                "tx_hash": {
+                    "type": "string"
+                },
+                "void_reason": {
+                    "type": "string"
+                },
+                "voided_at": {
+                    "type": "string"
+                }
+            }
+        },
         "entity.Settlement": {
             "type": "object",
             "properties": {
@@ -6112,7 +6505,7 @@ const docTemplatewallet = `{
                     "type": "string"
                 },
                 "rebate_usd": {
-                    "description": "P",
+                    "description": "what the broker pays",
                     "type": "string"
                 },
                 "received_at": {

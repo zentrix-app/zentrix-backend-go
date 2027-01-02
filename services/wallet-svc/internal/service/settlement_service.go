@@ -215,14 +215,19 @@ func (s *SettlementService) Release(ctx context.Context, id, adminID uuid.UUID, 
 		if len(differ) > 0 && overrideReason == "" {
 			return fmt.Errorf("%w on %s", ErrStatementMismatch, strings.Join(differ, ", "))
 		}
-		if err := s.release(txCtx, st, false); err != nil {
+		fee, err := s.release(txCtx, st, false)
+		if err != nil {
 			return err
 		}
 		released := map[string]any{"status": entity.SettlementStatusReleased, "paid_usd": st.PaidUsd, "carried_usd": st.CarriedUsd, "expected_usd": st.ExpectedUsd}
 		if len(differ) > 0 {
 			released["differing_statements"], released["override_reason"] = differ, overrideReason
 		}
-		return s.audit(txCtx, settlementAudit(st, adminID, "settlement.release", map[string]any{"status": st.Status}, released))
+		if err := s.audit(txCtx, settlementAudit(st, adminID, "settlement.release", map[string]any{"status": st.Status}, released)); err != nil || fee.IsZero() {
+			return err
+		}
+		// An entry of its own: the operators of the broker read the one above.
+		return s.audit(txCtx, platformAudit(adminID, "platform_fee.release", "settlement", id, nil, map[string]any{"platform_fee_usd": fee}))
 	})
 }
 
@@ -298,12 +303,12 @@ func (s *SettlementService) change(ctx context.Context, id uuid.UUID, fn func(ct
 	return updated, nil
 }
 
-// release moves the commission and tells the members. A realtime broker is released many times a day, so its members hear of
-// the first time only.
-func (s *SettlementService) release(ctx context.Context, st *entity.Settlement, realtime bool) error {
-	members, err := s.repo.Release(ctx, st, contracts.CurrencyUSD)
+// release moves the commission, tells the members and returns the platform fee, which nobody outside Zentrix may learn. A
+// realtime broker is released many times a day, so its members hear of the first time only.
+func (s *SettlementService) release(ctx context.Context, st *entity.Settlement, realtime bool) (decimal.Decimal, error) {
+	members, fee, err := s.repo.Release(ctx, st, contracts.CurrencyUSD)
 	if err != nil {
-		return err
+		return fee, err
 	}
 	var told map[uuid.UUID]bool
 	text := " USD hoa hồng đã chuyển vào số dư khả dụng của bạn."
@@ -313,7 +318,7 @@ func (s *SettlementService) release(ctx context.Context, st *entity.Settlement, 
 			ids[i] = m.TenantUserID
 		}
 		if told, err = s.repo.ReleasedToday(ctx, st.ID, ids); err != nil {
-			return err
+			return fee, err
 		}
 		text += " Các khoản tiếp theo trong ngày sẽ tự vào ví, không báo thêm."
 	}
@@ -329,9 +334,9 @@ func (s *SettlementService) release(ctx context.Context, st *entity.Settlement, 
 		})
 	}
 	if err := s.notifier.Members(ctx, notices); err != nil {
-		return err
+		return fee, err
 	}
-	return s.notifier.Partner(ctx, contracts.PartnerEvent{
+	return fee, s.notifier.Partner(ctx, contracts.PartnerEvent{
 		Type: contracts.PartnerCommissionSettled, TenantID: st.TenantID,
 		Data: map[string]any{"settlement_id": st.ID, "amount_usd": st.ExpectedUsd, "cutoff": st.Cutoff.UTC()},
 	})

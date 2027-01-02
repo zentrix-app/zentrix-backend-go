@@ -31,6 +31,9 @@ const (
 	NoticeSubmission     = "submission"
 	NoticeDeposit        = "deposit"
 	NoticeRealtime       = "realtime"
+	// These two go to monitoring only; the list of warnings never has them.
+	NoticePlatformWallet = "platform_wallet"
+	NoticeSplit          = "split"
 
 	quotaWarnPct = 80
 	// statementDueHourUTC leaves the puller, which starts at 02:00 UTC, two hours of retries before a statement is missing.

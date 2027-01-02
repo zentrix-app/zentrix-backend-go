@@ -227,7 +227,8 @@ func (a *SettlementAutomation) settleFunded(ctx context.Context, rule *entity.Se
 	if st.Covered().LessThan(st.ExpectedUsd) {
 		return nil
 	}
-	return a.release(ctx, st, true)
+	_, err = a.release(ctx, st, true)
+	return err
 }
 
 // releaseRealtime releases an open settlement the chain paid for; false means it stays open.
@@ -242,7 +243,8 @@ func (a *SettlementAutomation) releaseRealtime(ctx context.Context, rule *entity
 	if match, err := a.statementsMatch(ctx, rule, days); err != nil || !match {
 		return false, err
 	}
-	return true, a.release(ctx, st, true)
+	_, err = a.release(ctx, st, true)
+	return true, err
 }
 
 // statementsMatch stops the realtime release while a statement of days differs from the recorded trades.

@@ -404,8 +404,8 @@ definitions:
       activeTraders:
         type: integer
       clawbackAmount:
-        description: ClawbackAmount is the gross rebate the broker recalled in the
-          period, whenever the trade closed; never negative.
+        description: ClawbackAmount is what recalls took from everyone together in
+          the period, whenever the trade closed; never negative.
         type: string
       traders:
         description: Traders counts active F2s, linked or not; ActiveTraders are those
@@ -463,6 +463,34 @@ definitions:
           change percentages compare them with the 30 days before and are omitted without a base.
         type: string
       totalVolumeChangePercent:
+        type: string
+    type: object
+  dto.PlatformFeeRequest:
+    properties:
+      symbol:
+        description: '* is the default of every other symbol'
+        example: XAUUSD
+        type: string
+      usd_per_lot:
+        example: "1.5"
+        type: string
+    type: object
+  dto.PlatformTransferRequest:
+    properties:
+      amount:
+        example: "100.5"
+        type: string
+      note:
+        example: December fees
+        type: string
+      to_address:
+        example: 0x52908400098527886E0F7030069857D2E4169EE7
+        type: string
+      transferred_at:
+        example: "2027-01-02T08:00:00Z"
+        type: string
+      tx_hash:
+        example: 0x88df016429689c079f3b2f6ad39fa052532c56795b733da78a91ebe6a713944b
         type: string
     type: object
   dto.RegisterPayoutWalletRequest:
@@ -1057,6 +1085,40 @@ definitions:
       wallet_account_id:
         type: string
     type: object
+  entity.PlatformFeeRate:
+    properties:
+      effective_from:
+        type: string
+      id:
+        type: string
+      symbol:
+        type: string
+      tenant_id:
+        type: string
+      usd_per_lot:
+        type: string
+    type: object
+  entity.PlatformTransfer:
+    properties:
+      amount_usd:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      note:
+        type: string
+      to_address:
+        type: string
+      transferred_at:
+        type: string
+      tx_hash:
+        type: string
+      void_reason:
+        type: string
+      voided_at:
+        type: string
+    type: object
   entity.Settlement:
     properties:
       carried_usd:
@@ -1215,7 +1277,7 @@ definitions:
       rebate_currency:
         type: string
       rebate_usd:
-        description: P
+        description: what the broker pays
         type: string
       received_at:
         type: string
@@ -2903,6 +2965,197 @@ paths:
       summary: Verify Payout Wallet OTP (member only)
       tags:
       - Wallet
+  /platform-fees/{tenantId}:
+    delete:
+      description: Trades closed from now on use the broker's default rate; without
+        the default (symbol *) they are free.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Symbol or *
+        in: query
+        name: symbol
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Rate ended
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "400":
+          description: Invalid id or invalid_platform_fee_rate
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: platform_fee_rate_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: End Platform Fee Of A Symbol (SUPER_ADMIN)
+      tags:
+      - Platform Fee
+    put:
+      consumes:
+      - application/json
+      description: Applies to trades closed from now on; closed trades keep their
+        rate however late they arrive. Symbol * is the broker's default, a symbol
+        with rate 0 is free. Sending the current rate again changes nothing.
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenantId
+        required: true
+        type: string
+      - description: Rate
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.PlatformFeeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Rate saved
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.PlatformFeeRate'
+              type: object
+        "400":
+          description: Bad request or invalid_platform_fee_rate
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: tenant_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Set Platform Fee Per Lot (SUPER_ADMIN)
+      tags:
+      - Platform Fee
+  /platform-transfers:
+    post:
+      consumes:
+      - application/json
+      description: 'The server moves no money: it records USDT somebody already sent
+        from the treasury to Zentrix''s own wallet and lowers the platform balance.'
+      parameters:
+      - description: Transfer
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.PlatformTransferRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Transfer recorded
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.PlatformTransfer'
+              type: object
+        "400":
+          description: Bad request, invalid_platform_transfer or invalid_note
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: platform_balance_too_low or duplicate_tx_hash
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Record Transfer To Zentrix's Wallet (SUPER_ADMIN)
+      tags:
+      - Platform Fee
+  /platform-transfers/{id}/void:
+    post:
+      consumes:
+      - application/json
+      description: 'Takes back a mistyped transfer: the row stays with the reason
+        and the balance rises again. Its transaction hash can then be recorded anew.'
+      parameters:
+      - description: Transfer UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Reason
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AdminReasonRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Transfer voided
+          schema:
+            allOf:
+            - $ref: '#/definitions/response.ResponseModel'
+            - properties:
+                data:
+                  $ref: '#/definitions/entity.PlatformTransfer'
+              type: object
+        "400":
+          description: Invalid id or invalid_reason
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "403":
+          description: Super admin access required
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "404":
+          description: platform_transfer_not_found
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "409":
+          description: platform_transfer_voided
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+        "415":
+          description: Content-Type is not application/json
+          schema:
+            $ref: '#/definitions/response.ResponseModel'
+      security:
+      - BearerAuth: []
+      summary: Void Transfer To Zentrix's Wallet (SUPER_ADMIN)
+      tags:
+      - Platform Fee
   /settlement-rules/{tenantId}:
     put:
       consumes:
@@ -3213,8 +3466,9 @@ paths:
         for the authenticated viewer (an admin names the member to view as): what
         paid him, his own, and his branch''s since each member linked (F0: the whole
         tenant). `mine` is his own share and `split` how the trade was split (never
-        for an F2). rebateUsd is the gross rebate for F0 and admins, the branch''s
-        share for F1 and the own share for F2 (0 while a trade has no commission).'
+        for an F2). rebateUsd is the whole commission to split for F0 and admins,
+        the branch''s share for F1 and the own share for F2 (0 while a trade has no
+        commission).'
       parameters:
       - description: Tenant UUID to view as; admins only, required for them
         in: query
@@ -3314,9 +3568,9 @@ paths:
       description: 'Returns paginated and optionally filtered trade/clawback history
         scoped to the viewer: what paid him, his own, and his branch''s since each
         member linked (F0: the whole tenant). `mine` is his own share and `split`
-        how the trade was split (never for an F2). rebateUsd is the gross rebate for
-        F0 and admins, the branch''s share for F1 and the own share for F2 (0 while
-        a trade has no commission).'
+        how the trade was split (never for an F2). rebateUsd is the whole commission
+        to split for F0 and admins, the branch''s share for F1 and the own share for
+        F2 (0 while a trade has no commission).'
       parameters:
       - description: Tenant UUID
         in: path

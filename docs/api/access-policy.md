@@ -218,6 +218,10 @@ Mọi thay đổi đều ghi nhật ký.
 | --- | --- | --- | --- |
 | GET | `/api/v1/admin/system` | SUPER_ADMIN | Phiên bản, hạn mức rút, cảnh báo và sao lưu; chỉ xem |
 | GET | `/api/v1/admin/solvency` | SUPER_ADMIN | Vault so với số phải trả |
+| GET | `/api/v1/admin/platform-fees` | SUPER_ADMIN | Mức phí Zentrix của một sàn |
+| GET | `/api/v1/admin/platform-wallet` | SUPER_ADMIN | Số dư ví Zentrix |
+| GET | `/api/v1/admin/platform-wallet/ledger` | SUPER_ADMIN | Sổ cái ví Zentrix |
+| GET | `/api/v1/admin/platform-wallet/transfers` | SUPER_ADMIN | Các lần chuyển sang ví riêng của Zentrix |
 | POST | `/api/v1/admin/plans` | SUPER_ADMIN | Tạo gói |
 | PATCH | `/api/v1/admin/plans/:id` | SUPER_ADMIN | Sửa gói |
 | DELETE | `/api/v1/admin/plans/:id` | SUPER_ADMIN | Xóa gói |
@@ -262,6 +266,10 @@ Mọi thay đổi đều ghi nhật ký.
 | DELETE | `/api/v1/wallet/broker-wallets/:id` | SUPER_ADMIN | Gỡ ví của sàn |
 | POST | `/api/v1/wallet/deposits/:id/ignore` | SUPER_ADMIN | Bỏ qua khoản không phải của sàn nào |
 | POST | `/api/v1/wallet/deposits/:id/restore` | SUPER_ADMIN | Khôi phục khoản đã bỏ qua |
+| PUT | `/api/v1/wallet/platform-fees/:tenantId` | SUPER_ADMIN | Đặt phí Zentrix theo lot của một symbol |
+| DELETE | `/api/v1/wallet/platform-fees/:tenantId` | SUPER_ADMIN | Ngừng mức phí của một symbol |
+| POST | `/api/v1/wallet/platform-transfers` | SUPER_ADMIN | Ghi lần chuyển sang ví riêng của Zentrix |
+| POST | `/api/v1/wallet/platform-transfers/:id/void` | SUPER_ADMIN | Hủy lần chuyển ghi nhầm, cần lý do |
 | POST | `/api/v1/wallet/accounts/:tenantId/:tenantUserId/adjust` | SUPER_ADMIN | Điều chỉnh số dư |
 | POST | `/api/v1/notifications/test-send` | SUPER_ADMIN | Gửi thử thông báo |
 | GET | `/api/v1/admin/partner/:tenantId/keys` | SUPER_ADMIN | Khóa API của sàn |

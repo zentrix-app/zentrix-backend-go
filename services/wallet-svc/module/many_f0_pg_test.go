@@ -19,7 +19,7 @@ import (
 func (p *pgEnv) affiliate() service.AffiliateService {
 	return service.NewAffiliateService(repository.NewTransactionManager(p.db), repository.NewTenantUserRepository(p.db), repository.NewAgreementRepository(p.db),
 		repository.NewTransactionRepository(p.db), repository.NewCommissionRepository(p.db), repository.NewWalletRepository(p.db),
-		repository.NewTradingAccountRepository(p.db), p.tree(), service.WithAffiliateNotifier(service.NewNotifier(database.NewOutboxRepository(p.db))))
+		repository.NewTradingAccountRepository(p.db), repository.NewPlatformRepository(p.db), p.tree(), service.WithAffiliateNotifier(service.NewNotifier(database.NewOutboxRepository(p.db))))
 }
 
 func (p *pgEnv) splitWaiting() {

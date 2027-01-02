@@ -20,12 +20,14 @@ import (
 const (
 	transactionColumns = `id, tenant_id, tenant_user_id, trading_account_id, external_transaction_id, type,
 		       original_transaction_id, symbol, lots, open_time, close_time, rebate_amount,
-		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at, settlement_id, clawback_reason, f1_tenant_user_id, f0_tenant_user_id`
+		       rebate_currency, rebate_usd, status, received_at, created_at, updated_at, settlement_id, clawback_reason, f1_tenant_user_id, f0_tenant_user_id,
+		       platform_fee_usd, platform_fee_per_lot, platform_fee_held`
 
 	// transactionColumnsT is transactionColumns of the alias t.
 	transactionColumnsT = `t.id, t.tenant_id, t.tenant_user_id, t.trading_account_id, t.external_transaction_id, t.type,
 		       t.original_transaction_id, t.symbol, t.lots, t.open_time, t.close_time, t.rebate_amount,
-		       t.rebate_currency, t.rebate_usd, t.status, t.received_at, t.created_at, t.updated_at, t.settlement_id, t.clawback_reason, t.f1_tenant_user_id, t.f0_tenant_user_id`
+		       t.rebate_currency, t.rebate_usd, t.status, t.received_at, t.created_at, t.updated_at, t.settlement_id, t.clawback_reason, t.f1_tenant_user_id, t.f0_tenant_user_id,
+		       t.platform_fee_usd, t.platform_fee_per_lot, t.platform_fee_held`
 
 	queryTransactionFindByID = `
 		SELECT ` + transactionColumns + `
@@ -45,7 +47,7 @@ const (
 
 	queryTransactionCreate = `
 		INSERT INTO transactions (` + transactionColumns + `)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
 		ON CONFLICT (tenant_id, external_transaction_id) DO NOTHING
 		RETURNING received_at, created_at, updated_at
 	`
@@ -57,7 +59,8 @@ const (
 	`
 
 	queryTransactionMarkSplit = `
-		UPDATE transactions SET status = $2, tenant_user_id = $3, f0_tenant_user_id = $4, f1_tenant_user_id = $5, updated_at = NOW()
+		UPDATE transactions SET status = $2, tenant_user_id = $3, f0_tenant_user_id = $4, f1_tenant_user_id = $5,
+		       platform_fee_usd = $6, platform_fee_per_lot = $7, platform_fee_held = $8, updated_at = NOW()
 		WHERE id = $1
 	`
 
@@ -118,7 +121,7 @@ var (
 				SELECT ` + tradeOwner + ` FROM transactions t
 				WHERE t.f0_tenant_user_id = $1 AND t.type = 'TRADE' AND t.close_time >= $2 AND t.close_time < $3
 			)),
-			(SELECT COALESCE(SUM(-rebate_usd), 0) FROM transactions
+			(SELECT COALESCE(SUM(platform_fee_usd - rebate_usd), 0) FROM transactions
 			 WHERE f0_tenant_user_id = $1 AND type = 'CLAWBACK' AND received_at >= $2 AND received_at < $3)
 		FROM tenant_users tu
 		WHERE tu.role = 'F2' AND tu.status = 'ACTIVE'
@@ -183,7 +186,7 @@ type TransactionRepository interface {
 	Create(ctx context.Context, tx *entity.Transaction) error
 	// SumClawbackUsd returns the USD already recalled from an original trade (positive).
 	SumClawbackUsd(ctx context.Context, originalTxID uuid.UUID) (decimal.Decimal, error)
-	// MarkSplit stores the status, trader, F0 and F1 of a trade that waited.
+	// MarkSplit stores the status, trader, F0, F1 and platform fee of a trade that waited.
 	MarkSplit(ctx context.Context, tx *entity.Transaction) error
 	// ListSplittable returns PENDING trades of any tenant whose trader has a place in the tree, oldest first after the given one.
 	ListSplittable(ctx context.Context, after WaitingTrade, limit int) ([]WaitingTrade, error)
@@ -216,6 +219,7 @@ func transactionDest(tx *entity.Transaction) []any {
 		&tx.ID, &tx.TenantID, &tx.TenantUserID, &tx.TradingAccountID, &tx.ExternalTransactionID, &tx.Type,
 		&tx.OriginalTransactionID, &tx.Symbol, &tx.Lots, &tx.OpenTime, &tx.CloseTime, &tx.RebateAmount,
 		&tx.RebateCurrency, &tx.RebateUsd, &tx.Status, &tx.ReceivedAt, &tx.CreatedAt, &tx.UpdatedAt, &tx.SettlementID, &tx.ClawbackReason, &tx.F1TenantUserID, &tx.F0TenantUserID,
+		&tx.PlatformFeeUsd, &tx.PlatformFeePerLot, &tx.PlatformFeeHeld,
 	}
 }
 
@@ -331,6 +335,9 @@ func (r *transactionRepository) Create(ctx context.Context, tx *entity.Transacti
 		tx.ClawbackReason,
 		tx.F1TenantUserID,
 		tx.F0TenantUserID,
+		tx.PlatformFeeUsd,
+		tx.PlatformFeePerLot,
+		tx.PlatformFeeHeld,
 	).Scan(&tx.ReceivedAt, &tx.CreatedAt, &tx.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrTransactionExists
@@ -350,7 +357,8 @@ func (r *transactionRepository) SumClawbackUsd(ctx context.Context, originalTxID
 
 func (r *transactionRepository) MarkSplit(ctx context.Context, tx *entity.Transaction) error {
 	_, err := database.ResolveExecutor(ctx, r.db, nil).
-		Exec(ctx, queryTransactionMarkSplit, tx.ID, tx.Status, tx.TenantUserID, tx.F0TenantUserID, tx.F1TenantUserID)
+		Exec(ctx, queryTransactionMarkSplit, tx.ID, tx.Status, tx.TenantUserID, tx.F0TenantUserID, tx.F1TenantUserID,
+			tx.PlatformFeeUsd, tx.PlatformFeePerLot, tx.PlatformFeeHeld)
 	return err
 }
 
@@ -481,7 +489,9 @@ func buildTransactionFilterWhere(tenantID uuid.UUID, scope TradeScope, filter Tr
 	}
 	clauses = append(clauses, `t.id IN (
 			SELECT transaction_id FROM commission_transactions WHERE beneficiary_tenant_user_id = `+viewer+`
-			UNION ALL`+downline+`)`)
+			UNION ALL`+downline+`)`,
+		// A recall the members lost nothing to is not theirs to see.
+		"(t.type <> 'CLAWBACK' OR t.platform_fee_usd = 0 OR t.rebate_usd <> t.platform_fee_usd)")
 
 	if filter.Type != "" {
 		args = append(args, strings.ToUpper(filter.Type))

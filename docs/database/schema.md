@@ -592,11 +592,11 @@ Mỗi sàn tối đa một dòng đang chạy (`ended_at IS NULL`). Đổi đi�
 
 ---
 
-## 14d. Đối soát, dữ liệu lỗi, đối tác, KYC (migration `000028` đến `000046`, `000058`)
+## 14d. Đối soát, dữ liệu lỗi, đối tác, KYC (migration `000028` đến `000046`, `000058` đến `000060`)
 
 Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn chạy đúng trên schema này: cột mới có giá trị mặc định, hoa hồng server cũ ghi vẫn vào thẳng Khả dụng với `held = false`.
 
-**Khi deploy blue/green:** sàn chưa được báo đổi tuyến cho tới khi slot cũ đã dừng hẳn, nên bật broker-svc bản mới sau cùng. Server cũ không đọc `tree_history`, nên lệnh về trễ trong lúc hai slot cùng chạy sẽ chia sai tuyến. Server cũ cũng chưa kiểm thời gian chờ ví mới, KYC và giới hạn duyệt của OPERATOR.
+**Khi deploy blue/green:** sàn chưa được báo đổi tuyến cho tới khi slot cũ đã dừng hẳn, nên bật broker-svc bản mới sau cùng. Server cũ không đọc `tree_history`, nên lệnh về trễ trong lúc hai slot cùng chạy sẽ chia sai tuyến. Server cũ cũng chưa kiểm thời gian chờ ví mới, KYC và giới hạn duyệt của OPERATOR. Server cũ không biết phí Zentrix: chỉ đặt mức phí đầu tiên **sau khi slot cũ đã dừng hẳn**, và khi đã có lệnh thu phí thì không quay về bản trước `000059`. `scripts/deploy.sh` từ chối bản cũ khi đã có mức phí; trigger trong database chặn server cũ giải ngân kỳ còn phí đang chờ và chặn thu hồi không ghi phần phí.
 
 **Bảng mới**
 
@@ -607,6 +607,9 @@ Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn
 | `broker_wallets` | Ví sàn dùng để trả tiền, mỗi địa chỉ chỉ thuộc một sàn |
 | `broker_deposits` | USDT treasury đã nhận. `tenant_id` trống khi chưa rõ của ai; `remaining_usd` là phần chưa trả cho kỳ nào |
 | `deposit_cursors` | Đã đọc chain đến block nào, theo từng ví treasury |
+| `platform_fee_rates` | Mức phí Zentrix USD/lot theo sàn và symbol, `*` là mặc định. Mỗi lần đổi đóng dòng cũ và mở dòng mới; lệnh dùng mức có hiệu lực tại giờ đóng lệnh |
+| `platform_wallet`, `platform_ledgers` | Số dư ví Zentrix (một dòng duy nhất) và sổ cái của ví. Số dư luôn bằng tổng sổ cái |
+| `platform_transfers` | Lần chuyển USDT từ treasury sang ví riêng của Zentrix, do admin nhập. Hủy thì giữ dòng, có lý do |
 | `broker_statement_lines` | Lệnh và thu hồi đã nhận trong sao kê, để so với `transactions` |
 | `ingest_failures` | Dữ liệu sàn bị từ chối, kèm nội dung gốc và lý do, để sửa rồi chạy lại |
 | `statement_submissions` | Sao kê do tài khoản của sàn gửi, chờ `SUPER_ADMIN` duyệt |
@@ -623,6 +626,9 @@ Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn
 | `wallet_accounts.held_balance`, `wallet_ledgers.held_before/held_after` | Số dư Chờ đối soát |
 | `commission_transactions.held` | `true` khi khoản này còn nằm trong Chờ đối soát |
 | `transactions.settlement_id` | Kỳ đối soát đã nhận lệnh này; trống nghĩa là chưa vào kỳ nào |
+| `transactions.platform_fee_usd` | Phí Zentrix của lệnh, cùng dấu với `rebate_usd`. `rebate_usd` vẫn là số sàn trả; phần chia cho F0, F1, F2 là `rebate_usd - platform_fee_usd` |
+| `transactions.platform_fee_per_lot` | Mức phí đã dùng, trống khi không có mức nào |
+| `transactions.platform_fee_held` | `true` khi phí chưa vào ví Zentrix vì kỳ chưa giải ngân |
 | `transactions.clawback_reason` | Lý do thu hồi sàn gửi |
 | `tenant_users.contact_email` | Email đã xác minh mà SSO của sàn đang báo; OTP và thông báo gửi tới đây. `users.email` là định danh đăng nhập dùng chung, không đổi |
 | `tenant_users.status_reason`, `status_changed_at`, `status_changed_by` | Khóa / mở thành viên |

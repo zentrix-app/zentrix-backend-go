@@ -173,6 +173,14 @@ type TreeSyncer interface {
 	SyncNew(ctx context.Context, tenantID uuid.UUID) error
 }
 
+// PlatformFees knows Zentrix's fee per lot and its wallet (PlatformRepository).
+type PlatformFees interface {
+	// RateAt is the fee per lot for a trade closed at closeTime, nil when none was set.
+	RateAt(ctx context.Context, tenantID uuid.UUID, symbol string, closeTime time.Time) (*decimal.Decimal, error)
+	// PostRecall takes the fee of a recall out of the wallet.
+	PostRecall(ctx context.Context, clawback *entity.Transaction) error
+}
+
 type affiliateService struct {
 	txManager      repository.TransactionManager
 	tenantUserRepo repository.TenantUserRepository
@@ -181,6 +189,7 @@ type affiliateService struct {
 	commRepo       repository.CommissionRepository
 	walletRepo     repository.WalletRepository
 	accountRepo    repository.TradingAccountRepository
+	platformFees   PlatformFees
 	tree           TreeSyncer
 	notifier       *Notifier
 
@@ -197,6 +206,7 @@ func NewAffiliateService(
 	commRepo repository.CommissionRepository,
 	walletRepo repository.WalletRepository,
 	accountRepo repository.TradingAccountRepository,
+	platformFees PlatformFees,
 	tree TreeSyncer,
 	opts ...AffiliateOption,
 ) AffiliateService {
@@ -208,6 +218,7 @@ func NewAffiliateService(
 		commRepo:       commRepo,
 		walletRepo:     walletRepo,
 		accountRepo:    accountRepo,
+		platformFees:   platformFees,
 		tree:           tree,
 	}
 	for _, opt := range opts {
@@ -236,8 +247,12 @@ func (s *affiliateService) ProcessTrade(ctx context.Context, cmd IngestTradeComm
 	return tx, comms, err
 }
 
+func validSymbol(symbol string) bool {
+	return utf8.RuneCountInString(symbol) <= maxSymbol && !strings.ContainsRune(symbol, 0) && utf8.ValidString(symbol)
+}
+
 func (cmd IngestTradeCommand) validate() error {
-	if cmd.TenantID == uuid.Nil || cmd.TradingAccountID == uuid.Nil || !validExternalID(cmd.ExternalTransactionID) || utf8.RuneCountInString(cmd.Symbol) > maxSymbol || cmd.CloseTime.IsZero() {
+	if cmd.TenantID == uuid.Nil || cmd.TradingAccountID == uuid.Nil || !validExternalID(cmd.ExternalTransactionID) || !validSymbol(cmd.Symbol) || cmd.CloseTime.IsZero() {
 		return ErrInvalidTradeInput
 	}
 	// broker-data-contract 4.3: rebate_amount >= 0; recalls arrive as clawbacks.
@@ -254,6 +269,8 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 	if err := cmd.validate(); err != nil {
 		return nil, nil, err
 	}
+	// transactions.lots has 2 decimals: the fee must not depend on whether the trade waited before its split.
+	cmd.Lots = cmd.Lots.Round(2)
 	currency, rebateUsd, err := toUSD(cmd.RebateCurrency, cmd.RebateAmount)
 	if err != nil {
 		return nil, nil, err
@@ -296,12 +313,6 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 			}
 		}
 
-		// nil keeps the trade waiting: nobody is paid before the broker says whose client the trader is.
-		split, err := s.calculateTradeSplit(txCtx, trader, rebateUsd, cmd.CloseTime)
-		if err != nil {
-			return err
-		}
-
 		transaction = &entity.Transaction{
 			ID:                    uuid.New(),
 			TenantID:              cmd.TenantID,
@@ -319,9 +330,10 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 			Status:                entity.TransactionStatusPending,
 			ReceivedAt:            time.Now().UTC(),
 		}
-		if split != nil {
-			transaction.Status = entity.TransactionStatusProcessed
-			transaction.F0TenantUserID, transaction.F1TenantUserID = &split.F0UserID, split.F1UserID
+		// nil keeps the trade waiting: nobody is paid before the broker says whose client the trader is.
+		split, err := s.split(txCtx, transaction, trader)
+		if err != nil {
+			return err
 		}
 		err = s.txRepo.Create(txCtx, transaction)
 		if errors.Is(err, repository.ErrTransactionExists) {
@@ -347,6 +359,27 @@ func (s *affiliateService) processTrade(ctx context.Context, cmd IngestTradeComm
 	})
 
 	return transaction, commTxs, err
+}
+
+// split decides the platform fee and the shares of a trade and marks it PROCESSED. While its trader has no place in the tree
+// it changes nothing and returns nil.
+func (s *affiliateService) split(ctx context.Context, trade *entity.Transaction, trader *entity.TenantUser) (*CommissionSplitResult, error) {
+	perLot, err := s.platformFees.RateAt(ctx, trade.TenantID, trade.Symbol, trade.CloseTime)
+	if err != nil {
+		// Brokers can read this text in the ingest failures, so it does not name the fee.
+		return nil, fmt.Errorf("prepare split at %s: %w", trade.CloseTime, err)
+	}
+	fee := decimal.Zero
+	if perLot != nil {
+		fee = entity.PlatformFee(trade.RebateUsd, trade.Lots, trade.RebateCurrency, *perLot)
+	}
+	split, err := s.calculateTradeSplit(ctx, trader, trade.RebateUsd.Sub(fee), trade.CloseTime)
+	if err != nil || split == nil {
+		return nil, err
+	}
+	trade.PlatformFeeUsd, trade.PlatformFeePerLot, trade.PlatformFeeHeld = fee, perLot, fee.IsPositive()
+	trade.Status, trade.F0TenantUserID, trade.F1TenantUserID = entity.TransactionStatusProcessed, &split.F0UserID, split.F1UserID
+	return split, nil
 }
 
 // payTrade books the shares of a trade on the held balances.
@@ -394,11 +427,10 @@ func (s *affiliateService) SplitWaiting(ctx context.Context, tradeID uuid.UUID) 
 		if err != nil {
 			return err
 		}
-		split, err := s.calculateTradeSplit(txCtx, trader, trade.RebateUsd, trade.CloseTime)
+		split, err := s.split(txCtx, trade, trader)
 		if err != nil || split == nil {
 			return err
 		}
-		trade.Status, trade.F0TenantUserID, trade.F1TenantUserID = entity.TransactionStatusProcessed, &split.F0UserID, split.F1UserID
 		if err := s.txRepo.MarkSplit(txCtx, trade); err != nil {
 			return err
 		}
@@ -437,7 +469,7 @@ func heldCommissions(trade *entity.Transaction, split *CommissionSplitResult) []
 			R2AgreementID:           split.R2AgreementID,
 			R1Used:                  split.R1Rate,
 			R2Used:                  split.R2Rate,
-			BaseAmount:              trade.RebateUsd,
+			BaseAmount:              trade.NetUsd(),
 			CommissionAmount:        share.amount,
 			Currency:                contracts.CurrencyUSD,
 			Status:                  entity.CommissionStatusPosted,
@@ -495,9 +527,9 @@ func (s *affiliateService) accountOwner(ctx context.Context, cmd IngestTradeComm
 	return owner.TenantUserID, nil
 }
 
-// calculateTradeSplit decides who gets what of a trade by the tree and the rates of the moment it closed, so data that arrives
-// after a move still pays the upline of that moment. A trade closed before its trader had a place is split as if it had closed
-// when he got one. The result is nil while he has none.
+// calculateTradeSplit decides who gets what of p, the rebate without the platform fee, by the tree and the rates of the moment
+// the trade closed, so data that arrives after a move still pays the upline of that moment. A trade closed before its trader
+// had a place is split as if it had closed when he got one. The result is nil while he has none.
 func (s *affiliateService) calculateTradeSplit(
 	ctx context.Context,
 	trader *entity.TenantUser,
@@ -697,13 +729,21 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 		if err != nil {
 			return err
 		}
-		if len(origComms) == 0 {
+		// The members split a trade without the platform fee, so only the rest of each recall is theirs.
+		feeBefore := entity.PlatformFeeRecall(origTx.PlatformFeeUsd, origTx.RebateUsd, decimal.Zero, alreadyRecalled)
+		fee := entity.PlatformFeeRecall(origTx.PlatformFeeUsd, origTx.RebateUsd, alreadyRecalled, recallAmount)
+		netRecall := recallAmount.Sub(fee)
+		if len(origComms) == 0 && netRecall.IsPositive() {
 			return errors.New("no original commission slices found to reverse")
 		}
-		// Every slice of a trade is held or released together. A recall of held money lowers what the broker owes for that
-		// settlement; a recall of released money is netted by the next one.
+		// Every slice of a trade and its fee are held or released together. A recall of held money lowers what the broker owes
+		// for that settlement; a recall of released money is netted by the next one.
+		held := origTx.PlatformFeeHeld
+		if len(origComms) > 0 {
+			held = origComms[0].Held
+		}
 		var settlementID *uuid.UUID
-		if origComms[0].Held {
+		if held {
 			settlementID = origTx.SettlementID
 		}
 
@@ -723,6 +763,9 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 			RebateAmount:          negativeRebate,
 			RebateCurrency:        contracts.CurrencyUSD,
 			RebateUsd:             negativeRebate,
+			PlatformFeeUsd:        fee.Neg(),
+			PlatformFeePerLot:     origTx.PlatformFeePerLot,
+			PlatformFeeHeld:       held && fee.IsPositive(),
 			Status:                entity.TransactionStatusProcessed,
 			SettlementID:          settlementID,
 			ClawbackReason:        reason,
@@ -738,17 +781,26 @@ func (s *affiliateService) processClawback(ctx context.Context, cmd IngestClawba
 			return err
 		}
 
-		if commTxs, err = reversals(clawbackTx, origComms, alreadyRecalled, recallAmount); err != nil {
+		if netRecall.IsPositive() {
+			if commTxs, err = reversals(clawbackTx, origComms, alreadyRecalled.Sub(feeBefore), netRecall); err != nil {
+				return err
+			}
+		}
+		if err := s.saveRecall(txCtx, origTx, commTxs); err != nil {
 			return err
 		}
-		return s.saveRecall(txCtx, origTx, commTxs)
+		// A held fee leaves with the release of its settlement. Everyone's wallet is locked last.
+		if held || fee.IsZero() {
+			return nil
+		}
+		return s.platformFees.PostRecall(txCtx, clawbackTx)
 	})
 
 	return clawbackTx, commTxs, err
 }
 
 // reversals takes a recall back from everyone the trade paid, at the original rates (Section 4.5); every slice of a trade
-// carries the same rates.
+// carries the same rates. Both amounts are without the platform fee, like the slices.
 func reversals(clawbackTx *entity.Transaction, origComms []*entity.CommissionTransaction, already, recall decimal.Decimal) ([]*entity.CommissionTransaction, error) {
 	var r1Used, r2Used *decimal.Decimal
 	origByRole := make(map[string]*entity.CommissionTransaction, len(origComms))
@@ -796,7 +848,7 @@ func (s *affiliateService) saveRecall(ctx context.Context, trade *entity.Transac
 		notices[i] = contracts.MemberNotice{
 			TenantID: c.TenantID, TenantUserID: c.BeneficiaryTenantUserID, Kind: contracts.NoticeClawback,
 			Title: "Sàn thu hồi hoa hồng",
-			Message: fmt.Sprintf("Sàn đã thu hồi %s USD hoa hồng của lệnh %s. Số tiền được trừ vào %s của bạn.",
+			Message: fmt.Sprintf("Sàn thu hồi hoa hồng của lệnh %[2]s. Phần của bạn là %[1]s USD, được trừ vào %[3]s.",
 				moneyText(c.CommissionAmount.Abs()), trade.ExternalTransactionID, from),
 			Ref: trade.ExternalTransactionID,
 		}
@@ -838,7 +890,7 @@ func reverseSlice(
 		R2AgreementID:           orig.R2AgreementID,
 		R1Used:                  r1Used,
 		R2Used:                  r2Used,
-		BaseAmount:              clawbackTx.RebateUsd,
+		BaseAmount:              clawbackTx.NetUsd(),
 		CommissionAmount:        amount.Neg(),
 		Currency:                contracts.CurrencyUSD,
 		Status:                  entity.CommissionStatusPosted,
