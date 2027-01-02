@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	ErrCutoffNotPast           = errors.New("cutoff_date must be before today (UTC)")
+	ErrCutoffNotPast           = errors.New("cutoff_date must be before today (UTC); leave it out to settle until now")
 	ErrNothingToSettle         = errors.New("the broker owes nothing for this period")
 	ErrSettlementNotOpen       = errors.New("settlement is already released")
 	ErrSettlementHasPayments   = errors.New("settlement already has payments")
@@ -57,15 +57,19 @@ func NewSettlementService(txManager repository.TransactionManager, repo *reposit
 	return &SettlementService{txManager: txManager, repo: repo, notifier: notifier, audit: audit}
 }
 
-// Create settles every unsettled transaction closed up to the end of the UTC day cutoffDate.
-func (s *SettlementService) Create(ctx context.Context, tenantID uuid.UUID, cutoffDate time.Time, note string, adminID uuid.UUID) (*entity.Settlement, error) {
+// Create settles every unsettled transaction closed up to the end of the UTC day cutoffDate, or closed until now when it is nil.
+func (s *SettlementService) Create(ctx context.Context, tenantID uuid.UUID, cutoffDate *time.Time, note string, adminID uuid.UUID) (*entity.Settlement, error) {
 	note, err := cleanNote(note)
 	if err != nil {
 		return nil, err
 	}
-	cutoff := utcDay(cutoffDate).AddDate(0, 0, 1)
-	if cutoff.After(utcDay(time.Now())) {
-		return nil, ErrCutoffNotPast
+	cutoff := time.Now().UTC().Truncate(time.Microsecond) // what the column stores
+	if cutoffDate != nil {
+		end := utcDay(*cutoffDate).AddDate(0, 0, 1)
+		if end.After(cutoff) {
+			return nil, ErrCutoffNotPast
+		}
+		cutoff = end
 	}
 
 	var created *entity.Settlement

@@ -23,7 +23,7 @@ func NewSettlementHandler(svc *service.SettlementService) *SettlementHandler {
 
 // CreateSettlement godoc
 // @Summary Create Broker Settlement (SUPER_ADMIN)
-// @Description Takes every unsettled transaction of the tenant closed up to the end of cutoff_date (UTC).
+// @Description Takes every unsettled transaction of the tenant closed up to the end of cutoff_date (UTC), or until now when it is left out.
 // @Tags Settlements
 // @Accept json
 // @Produce json
@@ -44,9 +44,13 @@ func (h *SettlementHandler) CreateSettlement(ctx echo.Context) error {
 	if err != nil {
 		return response.BadRequest(ctx, "invalid tenant_id")
 	}
-	cutoffDate, err := time.Parse(time.DateOnly, body.CutoffDate)
-	if err != nil {
-		return response.BadRequest(ctx, "cutoff_date must be YYYY-MM-DD")
+	var cutoffDate *time.Time
+	if body.CutoffDate != "" {
+		day, err := time.Parse(time.DateOnly, body.CutoffDate)
+		if err != nil {
+			return response.BadRequest(ctx, "cutoff_date must be YYYY-MM-DD")
+		}
+		cutoffDate = &day
 	}
 	adminID, ok := reviewerID(ctx)
 	if !ok {

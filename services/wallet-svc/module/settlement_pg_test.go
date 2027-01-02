@@ -917,3 +917,45 @@ func TestPG_MemberLedgerExplainsEveryRow(t *testing.T) {
 	contains(t, body, `"reason":"FRAUD"`)
 	equal(t, 1, p.partnerEvents(f0.tenant, "trade.created"))
 }
+
+// createNow settles until now: the request names no day.
+func (m *pgMember) createNow() (int, string) {
+	return m.p.call(m.p.super, http.MethodPost, "/settlements", fmt.Sprintf(`{"tenant_id":%q}`, m.tenant))
+}
+
+func TestPG_SettlesAtAnyTimeOfTheDay(t *testing.T) {
+	p := newPgEnv(t)
+	f0, f1, f2 := p.branch()
+	members := []*pgMember{f0, f1, f2}
+
+	// Two settlements within one day, each with only the trades closed since the one before
+	for i := range 2 {
+		f2.trade(fmt.Sprint("today", i), "1", time.Now())
+		before := time.Now()
+		code, body := f0.createNow()
+		equal(t, http.StatusCreated, code, body)
+		s := p.decodeSettlement(body)
+		equal(t, "1000 1", fmt.Sprint(s.ExpectedUsd, " ", s.TradeCount))
+		equal(t, 1, p.count(`SELECT COUNT(*) FROM broker_settlements WHERE id = $1 AND cutoff BETWEEN $2 AND $3`, s.ID, before.Add(-time.Millisecond), time.Now()))
+		equal(t, "RELEASED", p.approve(s.ID, "1000", fmt.Sprint("ref", i)).Status)
+		p.requireHeldInvariant(f0.tenant)
+	}
+	f0.requireMoney("both are released", members, "601/0", "840/0", "560/0")
+	equal(t, 2, p.count(`SELECT COUNT(*) FROM broker_settlements WHERE tenant_id = $1`, f0.tenant), "the history keeps both")
+
+	code, body := f0.createNow()
+	equal(t, "422 nothing_to_settle", codeOf(t, code, body))
+	f2.trade("ahead", "1", time.Now().Add(time.Hour))
+	code, body = f0.createNow()
+	equal(t, "422 nothing_to_settle", codeOf(t, code, body), "a trade that closes later waits")
+}
+
+func TestPG_ParallelSettlementsTakeATradeOnce(t *testing.T) {
+	p := newPgEnv(t)
+	f0, _, f2 := p.branch()
+	f2.trade("t1", "1", time.Now())
+	create := func() int { code, _ := f0.createNow(); return code }
+	codes := parallel(create, create, create, create)
+	equal(t, 1, tally(codes, http.StatusCreated), codes)
+	equal(t, 1, p.count(`SELECT COUNT(*) FROM broker_settlements WHERE tenant_id = $1`, f0.tenant))
+}
