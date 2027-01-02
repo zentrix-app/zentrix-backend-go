@@ -196,6 +196,10 @@ type PayoutState struct {
 	// QueueReason and NextAttemptAt are set only while Status is QUEUED.
 	QueueReason   *string    `json:"queue_reason"`
 	NextAttemptAt *time.Time `json:"next_attempt_at"`
+	// ChainID is the chain the transfer was signed for; null when unsigned or signed before it was recorded.
+	ChainID *int64 `json:"chain_id"`
+	// SendError is set when the node did not accept the transfer. It is refunded after its deadline unless it was mined after all.
+	SendError *string `json:"send_error" enums:"NO_GAS,REJECTED,UNKNOWN"`
 }
 
 // Withdrawal is a withdrawal request with its member and on-chain payout state.

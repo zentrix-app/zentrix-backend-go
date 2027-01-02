@@ -592,7 +592,7 @@ Mỗi sàn tối đa một dòng đang chạy (`ended_at IS NULL`). Đổi đi�
 
 ---
 
-## 14d. Đối soát, dữ liệu lỗi, đối tác, KYC (migration `000028` đến `000046`, `000058` đến `000060`)
+## 14d. Đối soát, dữ liệu lỗi, đối tác, KYC (migration `000028` đến `000046`, `000058` đến `000061`)
 
 Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn chạy đúng trên schema này: cột mới có giá trị mặc định, hoa hồng server cũ ghi vẫn vào thẳng Khả dụng với `held = false`.
 
@@ -634,6 +634,7 @@ Chạy hết migration rồi mới khởi động server mới. Server cũ vẫn
 | `tenant_users.status_reason`, `status_changed_at`, `status_changed_by` | Khóa / mở thành viên |
 | `user_wallets.usable_at` | Trước mốc này chưa rút về địa chỉ đó được |
 | `payout_transactions.queued_since`, `next_attempt_at`, `queue_reason` | Lệnh đang xếp hàng, chưa ký |
+| `payout_transactions.send_error` | Lý do node không nhận giao dịch (migration `000061`); trống khi node đã nhận. Lệnh vẫn được theo dõi tới hạn rồi mới hoàn tiền, vì node khác có thể đã nhận |
 | `tenants.billing_email` | Nơi nhận hóa đơn |
 | `broker_settlements.carried_usd` | Tiền sàn trả dư ở các kỳ trước, trừ vào kỳ này |
 | `broker_settlements.source` | `MANUAL`, `SCHEDULE` hoặc `REALTIME`. `created_by` trống khi hệ thống tạo |

@@ -158,6 +158,9 @@ func (m *MockPayoutRepository) Transition(ctx context.Context, withdrawalID uuid
 	if t.FailureReason != nil {
 		p.FailureReason = t.FailureReason
 	}
+	if t.SendError != nil {
+		p.SendError = t.SendError
+	}
 	p.UpdatedAt = t.At
 	return nil
 }

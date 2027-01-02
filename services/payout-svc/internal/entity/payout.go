@@ -28,6 +28,12 @@ const (
 	QueueVaultPaused = "VAULT_PAUSED"
 )
 
+const (
+	SendNoGas    = "NO_GAS"
+	SendRejected = "REJECTED"
+	SendUnknown  = "UNKNOWN"
+)
+
 // TrackedPayout is the payout-svc record of one withdrawal transfer.
 type TrackedPayout struct {
 	WithdrawalID   uuid.UUID       `json:"withdrawal_id"`
@@ -54,6 +60,8 @@ type TrackedPayout struct {
 	// NextAttemptAt and QueueReason (DAILY_LIMIT, VAULT_FUNDS, VAULT_PAUSED) are set only while QUEUED.
 	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
 	QueueReason   *string    `json:"queue_reason,omitempty"`
+	// SendError is why the node did not accept the transfer. Another node may still have it, so its hash is tracked anyway.
+	SendError *string `json:"-"`
 	// RequestID is the request that asked for the payout; the poller and the queue log with it.
 	RequestID string `json:"-"`
 }
