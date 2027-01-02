@@ -321,6 +321,37 @@ func TestPayoutService_ProcessWithdrawalRequest_BroadcastUnknownError(t *testing
 	}
 }
 
+type nodeAnswer string
+
+func (e nodeAnswer) Error() string { return string(e) }
+func (nodeAnswer) ErrorCode() int  { return -32000 }
+
+func TestPayoutService_RecordsWhyTheNodeRefusedTheTransfer(t *testing.T) {
+	for want, err := range map[string]error{
+		"":                  nil,
+		entity.SendNoGas:    fmt.Errorf("send: %w", nodeAnswer("insufficient funds for gas * price + value: balance 600000000000000, tx cost 900000000000000")),
+		entity.SendRejected: nodeAnswer("nonce too low"),
+		entity.SendUnknown:  errors.New(`Post "https://rpc.example/secret-key": context deadline exceeded`),
+	} {
+		repo := testutil.NewMockPayoutRepository()
+		chain := &mockChainClient{broadcastFn: func(context.Context, *blockchain.SignedTx) error { return err }}
+		svc := newTestPayoutService(repo, chain, &mockOutboxRepository{})
+		req := makeWithdrawalRequest()
+		if err := svc.ProcessWithdrawalRequest(context.Background(), repo.Request(req)); err != nil {
+			t.Fatal(err)
+		}
+		p, _ := repo.FindByID(context.Background(), req.WithdrawalID)
+		got := ""
+		if p.SendError != nil {
+			got = *p.SendError
+		}
+		// Refused or not, the hash stays tracked and nothing is refunded yet.
+		if got != want || p.Status != contracts.WithdrawalStatusBroadcast || p.TxHash == "" {
+			t.Errorf("%v: send error %q, want %q; status %s", err, got, want, p.Status)
+		}
+	}
+}
+
 func TestPayoutService_CheckPendingConfirmations_Confirmed(t *testing.T) {
 	repo := testutil.NewMockPayoutRepository()
 	chain := &mockChainClient{

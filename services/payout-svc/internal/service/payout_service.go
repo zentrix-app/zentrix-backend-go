@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/shopspring/decimal"
@@ -222,7 +223,7 @@ func (s *payoutService) processWithdrawalRequest(ctx context.Context, req *entit
 			return nil
 		case p.TxHash != "":
 			// A previous attempt stopped after signing; the transfer may be on chain.
-			return s.markBroadcast(ctx, p, now)
+			return s.markBroadcast(ctx, p, nil, now)
 		case recorded == nil || recorded.Status != contracts.WithdrawalStatusPending:
 			return errNotPayable
 		case !recorded.Matches(req):
@@ -297,7 +298,7 @@ func (s *payoutService) broadcast(ctx context.Context, withdrawalID uuid.UUID, s
 			s.logger.WithContext(ctx).Warn("broadcast outcome unknown, tracking tx hash",
 				logger.String("withdrawal_id", p.WithdrawalID.String()), logger.String("tx_hash", p.TxHash), logger.Error(berr))
 		}
-		return s.markBroadcast(ctx, p, s.now())
+		return s.markBroadcast(ctx, p, sendError(berr), s.now())
 	})
 }
 
@@ -318,9 +319,25 @@ func (s *payoutService) rejectReason(w *entity.WithdrawalRecord) string {
 	return ""
 }
 
-func (s *payoutService) markBroadcast(ctx context.Context, p *entity.TrackedPayout, now time.Time) error {
+// sendError names why a broadcast failed, nil when it did not. The error itself may hold the RPC URL with its key.
+func sendError(err error) *string {
+	if err == nil {
+		return nil
+	}
+	var answer rpc.Error
+	code := entity.SendUnknown
+	switch {
+	case strings.Contains(strings.ToLower(err.Error()), "insufficient funds"):
+		code = entity.SendNoGas
+	case errors.As(err, &answer):
+		code = entity.SendRejected
+	}
+	return &code
+}
+
+func (s *payoutService) markBroadcast(ctx context.Context, p *entity.TrackedPayout, sendErr *string, now time.Time) error {
 	if err := s.repo.Transition(ctx, p.WithdrawalID, repository.Transition{
-		From: []string{entity.StatusSigning}, Status: contracts.WithdrawalStatusBroadcast, BroadcastAt: &now, At: now,
+		From: []string{entity.StatusSigning}, Status: contracts.WithdrawalStatusBroadcast, BroadcastAt: &now, SendError: sendErr, At: now,
 	}); err != nil {
 		return err
 	}
@@ -385,7 +402,7 @@ func (s *payoutService) checkNext(ctx context.Context, cycleStart time.Time) (bo
 			now = cycleStart.Add(time.Millisecond)
 		}
 		if p.Status == entity.StatusSigning {
-			return s.markBroadcast(ctx, p, now)
+			return s.markBroadcast(ctx, p, nil, now)
 		}
 
 		if s.otherChain(p) {

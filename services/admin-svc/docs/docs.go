@@ -4692,6 +4692,10 @@ const docTemplateadmin = `{
                 "broadcast_at": {
                     "type": "string"
                 },
+                "chain_id": {
+                    "description": "ChainID is the chain the transfer was signed for; null when unsigned or signed before it was recorded.",
+                    "type": "integer"
+                },
                 "confirmed_block": {
                     "type": "integer"
                 },
@@ -4704,6 +4708,15 @@ const docTemplateadmin = `{
                 "queue_reason": {
                     "description": "QueueReason and NextAttemptAt are set only while Status is QUEUED.",
                     "type": "string"
+                },
+                "send_error": {
+                    "description": "SendError is set when the node did not accept the transfer. It is refunded after its deadline unless it was mined after all.",
+                    "type": "string",
+                    "enum": [
+                        "NO_GAS",
+                        "REJECTED",
+                        "UNKNOWN"
+                    ]
                 },
                 "status": {
                     "type": "string"

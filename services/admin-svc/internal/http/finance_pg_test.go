@@ -507,6 +507,10 @@ func TestPG_TenantAccountSeesOnlyItsBroker(t *testing.T) {
 	if p := w["payout"].(obj); w["approved_by"] == nil || p["queue_reason"] != "VAULT_FUNDS" || p["next_attempt_at"] == nil {
 		t.Errorf("withdrawal for operator = %v", w)
 	}
+	v.exec(`UPDATE payout_transactions SET status = 'BROADCAST', tx_hash = '0xab', chain_id = 97, send_error = 'NO_GAS' WHERE tenant_id = $1`, mine.id)
+	if p := v.want(200, op, "GET", "/withdrawals", nil).list()[0].(obj)["payout"].(obj); p["chain_id"] != 97.0 || p["send_error"] != "NO_GAS" {
+		t.Errorf("refused transfer = %v", p)
+	}
 	if m := v.want(200, op, "GET", "/members", nil).list()[0].(obj); m["status_reason"] != "internal note" || m["held_balance"] != "0" {
 		t.Errorf("member for operator = %v", m)
 	}

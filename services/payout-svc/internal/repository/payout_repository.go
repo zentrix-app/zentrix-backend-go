@@ -23,7 +23,7 @@ var (
 
 const payoutColumns = `withdrawal_id, tenant_id, tenant_user_id, recipient_email, to_address,
 	amount, fee, receive_amount, tx_hash, status, broadcast_at, confirmed_block, failure_reason, updated_at, expires_at,
-	COALESCE(vault_address, ''), COALESCE(chain_id, 0), queued_since, next_attempt_at, queue_reason, COALESCE(request_id, '')`
+	COALESCE(vault_address, ''), COALESCE(chain_id, 0), queued_since, next_attempt_at, queue_reason, COALESCE(request_id, ''), send_error`
 
 const (
 	sqlClaimPayout = `
@@ -51,6 +51,7 @@ const (
 			confirmed_block = $5,
 			failure_reason = $6,
 			updated_at = $7,
+			send_error = COALESCE($8, send_error),
 			next_attempt_at = NULL,
 			queue_reason = NULL
 		WHERE withdrawal_id = $1 AND status = ANY($2)
@@ -120,6 +121,7 @@ type Transition struct {
 	BroadcastAt    *time.Time
 	ConfirmedBlock *int64
 	FailureReason  *string
+	SendError      *string
 	At             time.Time
 }
 
@@ -187,7 +189,7 @@ func scanPayout(row pgx.Row) (*entity.TrackedPayout, error) {
 	err := row.Scan(&p.WithdrawalID, &p.TenantID, &p.TenantUserID, &email, &p.ToAddress,
 		&p.Amount, &p.Fee, &p.ReceiveAmount, &p.TxHash, &p.Status, &p.BroadcastAt,
 		&p.ConfirmedBlock, &p.FailureReason, &p.UpdatedAt, &p.ExpiresAt, &p.VaultAddress, &p.ChainID,
-		&p.QueuedSince, &p.NextAttemptAt, &p.QueueReason, &p.RequestID)
+		&p.QueuedSince, &p.NextAttemptAt, &p.QueueReason, &p.RequestID, &p.SendError)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +221,7 @@ func (r *payoutRepository) SetSigned(ctx context.Context, withdrawalID uuid.UUID
 
 func (r *payoutRepository) Transition(ctx context.Context, withdrawalID uuid.UUID, t Transition) error {
 	return r.mustAffect(r.exec(ctx).Exec(ctx, sqlTransition, withdrawalID, t.From, t.Status,
-		t.BroadcastAt, t.ConfirmedBlock, t.FailureReason, t.At))
+		t.BroadcastAt, t.ConfirmedBlock, t.FailureReason, t.At, t.SendError))
 }
 
 func (r *payoutRepository) NextBroadcast(ctx context.Context, before, staleBefore time.Time) (*entity.TrackedPayout, error) {
