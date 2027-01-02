@@ -3217,7 +3217,7 @@ paths:
       consumes:
       - application/json
       description: Takes every unsettled transaction of the tenant closed up to the
-        end of cutoff_date (UTC).
+        end of cutoff_date (UTC), or until now when it is left out.
       parameters:
       - description: Settlement
         in: body

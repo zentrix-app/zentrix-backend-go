@@ -322,7 +322,7 @@ func (r *Repository) settlementNotices(ctx context.Context, scope []uuid.UUID, n
 		n := tenantNotice(NoticeSettlement, LevelWarn, tenant, code)
 		n.Key += ":" + id.String()
 		n.Title, n.Href = "Sàn chưa thanh toán hoa hồng", "/settlements"
-		n.Detail = fmt.Sprintf("Kỳ đến hết ngày %s còn thiếu %s USD.", lastDay(cutoff), left.StringFixed(2))
+		n.Detail = fmt.Sprintf("Kỳ đến %s còn thiếu %s USD.", periodEnd(cutoff), left.StringFixed(2))
 		return n, err
 	})
 }
@@ -341,7 +341,7 @@ func (r *Repository) releaseNotices(ctx context.Context, scope []uuid.UUID, _ ti
 		n := tenantNotice(NoticeRelease, LevelWarn, tenant, code)
 		n.Key += ":" + id.String()
 		n.Title, n.Href = "Kỳ đối soát đủ tiền, chờ bạn duyệt", "/settlements?settlement="+id.String()
-		n.Detail = fmt.Sprintf("Kỳ đến hết ngày %s (%s USD) chưa giải ngân, thành viên chưa rút được.", lastDay(cutoff), expected.StringFixed(2))
+		n.Detail = fmt.Sprintf("Kỳ đến %s (%s USD) chưa giải ngân, thành viên chưa rút được.", periodEnd(cutoff), expected.StringFixed(2))
 		return n, err
 	})
 }
@@ -389,8 +389,14 @@ func (r *Repository) depositNotices(ctx context.Context, account *contracts.Depo
 	return out, nil
 }
 
-// lastDay is the last day an exclusive cutoff covers.
-func lastDay(cutoff time.Time) string { return cutoff.UTC().Add(-time.Nanosecond).Format("02/01/2006") }
+// periodEnd names an exclusive cutoff: the last day it covers, or the time when it is inside a day.
+func periodEnd(cutoff time.Time) string {
+	cutoff = cutoff.UTC()
+	if cutoff.Equal(cutoff.Truncate(24 * time.Hour)) {
+		return "hết ngày " + cutoff.AddDate(0, 0, -1).Format("02/01/2006")
+	}
+	return cutoff.Format("15:04 02/01/2006") + " (UTC)"
+}
 
 // reconNotices checks the days of the last week that have a statement.
 func (r *Repository) reconNotices(ctx context.Context, scope []uuid.UUID, now time.Time) ([]Notice, error) {

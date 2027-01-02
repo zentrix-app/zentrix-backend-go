@@ -220,7 +220,7 @@ Sàn forex có thể **thu hồi hoa hồng** của lệnh đã trả trước �
 Hoa hồng mới **chưa rút được ngay**, vì sàn chưa chắc đã trả tiền cho Zentrix.
 
 1. Lệnh đóng → phần của mỗi người vào số dư **Chờ đối soát**.
-2. `SUPER_ADMIN` tạo **kỳ đối soát** cho một sàn đến hết một ngày (UTC). Kỳ gom mọi lệnh và khoản thu hồi chưa thuộc kỳ nào, có giờ đóng lệnh tới hết ngày đó. Số sàn phải trả = tổng hoa hồng − tổng thu hồi của kỳ.
+2. `SUPER_ADMIN` tạo **kỳ đối soát** cho một sàn **bất kỳ lúc nào**, một ngày có thể nhiều kỳ **(02/01)**. Kỳ gom mọi lệnh và khoản thu hồi chưa thuộc kỳ nào, đã đóng tới lúc tạo, hoặc tới hết một ngày (UTC) đã qua nếu admin chọn ngày. Mỗi kỳ được lưu lại kèm giờ chốt, và mọi thao tác có ghi nhật ký. Số sàn phải trả = tổng hoa hồng − tổng thu hồi của kỳ.
 3. Admin ghi từng lần sàn chuyển tiền, kèm mã giao dịch ngân hàng. Mỗi mã chỉ ghi được một lần.
 4. **(31/12)** Đủ tiền → `SUPER_ADMIN` bấm **Duyệt và giải ngân** (trừ sàn realtime, xem bên dưới), toàn bộ hoa hồng của kỳ chuyển từ **Chờ đối soát** sang **Khả dụng**. Chưa duyệt hoặc trả thiếu thì chưa ai được giải ngân.
 5. **(31/12)** Khoản ghi nhầm hủy được khi kỳ chưa giải ngân, có ghi nhật ký. Sàn chuyển nhiều hơn số còn phải trả thì Admin xác nhận, phần dư được ghi có cho kỳ sau.

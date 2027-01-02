@@ -2689,7 +2689,7 @@ const docTemplatewallet = `{
         },
         "/settlements": {
             "post": {
-                "description": "Takes every unsettled transaction of the tenant closed up to the end of cutoff_date (UTC).",
+                "description": "Takes every unsettled transaction of the tenant closed up to the end of cutoff_date (UTC), or until now when it is left out.",
                 "consumes": [
                     "application/json"
                 ],
